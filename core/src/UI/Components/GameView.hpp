@@ -1,4 +1,5 @@
 #pragma once
+#include "Renderer.hpp"
 #include "UI/UIComponent.hpp"
 
 namespace IWXMVM::UI
@@ -39,7 +40,7 @@ namespace IWXMVM::UI
         // a placeholder for the black frames the game shows while it switches render sizes for a capture
         void DrawRenderSizeSwitch();
 
-        IDirect3DTexture9* texture = NULL;
+        Renderer::GameViewTexture texture;
         ImVec2 textureSize = ImVec2(0, 0);
 
         ImVec2 viewportPosition = ImVec2(0, 0);

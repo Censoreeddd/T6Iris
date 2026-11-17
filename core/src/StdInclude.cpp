@@ -8,6 +8,10 @@
 
 #include "backends/imgui_impl_win32.cpp"
 #include "backends/imgui_impl_dx9.cpp"
+#pragma warning(push)
+#pragma warning(disable : 4005)
+#include "backends/imgui_impl_dx11.cpp"
+#pragma warning(pop)
 
 #include "buffer.c"
 #include "hook.c"

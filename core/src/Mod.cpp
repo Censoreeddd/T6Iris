@@ -3,6 +3,7 @@
 
 #include "GameInterface.hpp"
 #include "Version.hpp"
+#include "Renderer.hpp"
 #include "WindowsConsole.hpp"
 #include "Input.hpp"
 #include "Utilities/HookManager.hpp"
@@ -77,7 +78,7 @@ namespace IWXMVM
             Components::PoseSignatures::Initialize();
 
             LOG_DEBUG("Installing game hooks and patches...");
-            D3D9::Initialize();
+            Renderer::Initialize();
             gameInterface->InstallHooksAndPatches();
             gameInterface->SetupEventListeners();
 
@@ -95,7 +96,7 @@ namespace IWXMVM
             // what the game holds of the mod's goes first, while the hooks that would make it again still run, then
             // the UI and the graphics' resources, on the render thread (from this one the driver hung now and then)
             gameInterface->PrepareUnload();
-            if (D3D9::ReleaseForUnload(std::chrono::seconds(5)))
+            if (Renderer::ReleaseForUnload(std::chrono::seconds(5)))
                 LOG_DEBUG("Released UI and graphic resources");
             else
                 LOG_ERROR("The render thread didn't release the UI and graphic resources in time");

@@ -115,14 +115,12 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\Entrypoint.cpp" />
-    <ClCompile Include="src\GameDevice.cpp" />
     <ClCompile Include="src\StdInclude.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Create</PrecompiledHeader>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="src\GameDevice.hpp" />
     <ClInclude Include="src\T6Interface.hpp" />
   </ItemGroup>
   <ItemGroup>

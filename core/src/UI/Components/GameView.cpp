@@ -6,6 +6,7 @@
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "Mod.hpp"
 #include "D3D9.hpp"
+#include "Renderer.hpp"
 #include "UI/UIManager.hpp"
 #include "Utilities/PathUtils.hpp"
 #include "Utilities/MathUtils.hpp"
@@ -655,7 +656,7 @@ namespace IWXMVM::UI
         // F and Escape (the fly commands) give the free camera the keyboard and mouse and take them back; holding the
         // right mouse button in the view flies until it is let go. The other cameras have them while the view has
         // the focus, which the right mouse button gives it too, so it orbits at once.
-        const auto isGameFocused = D3D9::FindWindowHandle() == GetForegroundWindow();
+        const auto isGameFocused = Renderer::FindWindowHandle() == GetForegroundWindow();
         const bool viewHovered = ImGui::IsWindowHovered();
         const bool rightClickedView = viewHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
         const bool rightHeld = HandleRightClick(rightClickedView);
@@ -697,7 +698,7 @@ namespace IWXMVM::UI
         if (textureSize.x != newTextureSize.x || textureSize.y != newTextureSize.y)
         {
             textureSize = newTextureSize;
-            D3D9::CreateTexture(texture, textureSize);
+            texture.Resize(textureSize);
         }
 
         // the game shows black frames while it restarts its renderer (a capture's render size, Shadow quality), and
@@ -709,7 +710,7 @@ namespace IWXMVM::UI
         // otherwise, for a brief second, you'd see the first frame of the demo
         if (!Components::Rewinding::IsRewinding() && !switchingRenderSize)
         {
-            if (!D3D9::CaptureBackBuffer(texture))
+            if (!texture.Capture())
             {
                 throw std::exception("Failed to capture game view");
             }
@@ -736,7 +737,7 @@ namespace IWXMVM::UI
         else if (captureManager.IsCapturing() && captureManager.MultiPassEnabled())
         {
             ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.05f);
-            ImGui::Image((void*)texture, textureSize);
+            texture.Draw(textureSize);
             ImGui::PopStyleVar();
 
             const char* label = "PREVIEW IS DIMMED DURING MULTIPASS RECORDING";
@@ -748,7 +749,7 @@ namespace IWXMVM::UI
         }
         else
         {
-            ImGui::Image((void*)texture, textureSize); 
+            texture.Draw(textureSize);
         }
 
         Events::Invoke(EventType::OnRenderGameView);
@@ -824,12 +825,7 @@ namespace IWXMVM::UI
 
     void GameView::Release()
     {
-        if (texture != NULL)
-        {
-            textureSize = ImVec2(0, 0);
-
-            texture->Release();
-            texture = NULL;
-        }
+        textureSize = ImVec2(0, 0);
+        texture.Release();
     }
 }  // namespace IWXMVM::UI

@@ -2,6 +2,7 @@
 #include "UIImage.hpp"
 
 #include "Mod.hpp"
+#include "Renderer.hpp"
 
 namespace IWXMVM::UI
 {
@@ -24,16 +25,7 @@ namespace IWXMVM::UI
 
         UIImage image;
 
-        PDIRECT3DTEXTURE9 texture;
-        const HRESULT hresult = D3DXCreateTextureFromFileInMemory(D3D9::GetDevice(), data, size, &texture);
-        if (hresult != S_OK)
-            throw std::exception("failed to load image");
-
-        D3DSURFACE_DESC imageDesc;
-        texture->GetLevelDesc(0, &imageDesc);
-
-        image.texture = texture;
-        image.dimensions = ImVec2(static_cast<float>(imageDesc.Width), static_cast<float>(imageDesc.Height));
+        image.texture = Renderer::CreateTextureFromMemory(data, size, image.dimensions);
 
         resourceImageCache.insert({(uint8_t*)data, image});
 
@@ -48,8 +40,7 @@ namespace IWXMVM::UI
 
             if (search != resourceImageCache.end())
             {
-                PDIRECT3DTEXTURE9 texture = (PDIRECT3DTEXTURE9)search->second.texture;
-                texture->Release();
+                Renderer::ReleaseTexture(search->second.texture);
 
                 resourceImageCache.erase(search);
             }

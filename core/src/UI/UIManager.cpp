@@ -26,6 +26,8 @@
 
 #include <imgui_internal.h>
 
+#include "Renderer.hpp"
+
 namespace IWXMVM::UI
 {
     void UIManager::ShutdownImGui()
@@ -43,7 +45,7 @@ namespace IWXMVM::UI
 
         TaskbarProgress::Shutdown();
 
-        ImGui_ImplDX9_Shutdown();
+        Renderer::ShutdownImGuiBackend();
         ImGui_ImplWin32_Shutdown();
         ImGui::DestroyContext();
 
@@ -54,16 +56,14 @@ namespace IWXMVM::UI
     // the desktop's resolution, is scaled into the window, so the overlay is drawn at the back buffer's scale.
     void ScaleDrawDataToBackBuffer(ImDrawData* drawData)
     {
-        IDirect3DSurface9* backBuffer = nullptr;
-        if (drawData->DisplaySize.x <= 0 || drawData->DisplaySize.y <= 0 ||
-            FAILED(D3D9::GetDevice()->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)))
+        if (drawData->DisplaySize.x <= 0 || drawData->DisplaySize.y <= 0)
+            return;
+        const auto backBufferSize = Renderer::GetBackBufferSize();
+        if (!backBufferSize)
             return;
 
-        D3DSURFACE_DESC desc{};
-        const auto result = backBuffer->GetDesc(&desc);
-        backBuffer->Release();
-        const ImVec2 scale(desc.Width / drawData->DisplaySize.x, desc.Height / drawData->DisplaySize.y);
-        if (FAILED(result) || (scale.x == 1.0f && scale.y == 1.0f))
+        const ImVec2 scale(backBufferSize->x / drawData->DisplaySize.x, backBufferSize->y / drawData->DisplaySize.y);
+        if (scale.x == 1.0f && scale.y == 1.0f)
             return;
 
         for (int i = 0; i < drawData->CmdListsCount; i++)
@@ -103,10 +103,10 @@ namespace IWXMVM::UI
             if (const auto size = GetWantedFontSize(); size != fontSize)
             {
                 LoadFonts(size);
-                ImGui_ImplDX9_InvalidateDeviceObjects();
+                Renderer::InvalidateImGuiDeviceObjects();
             }
 
-            ImGui_ImplDX9_NewFrame();
+            Renderer::ImGuiNewFrame();
             ImGui_ImplWin32_NewFrame();
             // The input events of a frame aren't spread over frames (see Initialize), so a button pressed and let go
             // before a frame came would never be seen down: a click was lost when the frames stopped about as long as
@@ -166,7 +166,7 @@ namespace IWXMVM::UI
             ImGui::EndFrame();
             ImGui::Render();
             ScaleDrawDataToBackBuffer(ImGui::GetDrawData());
-            ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+            Renderer::RenderImGui(ImGui::GetDrawData());
         }
         catch (std::exception& e)
         {
@@ -750,15 +750,14 @@ namespace IWXMVM::UI
 
             if (hwnd == nullptr)
             {
-                hwnd = D3D9::FindWindowHandle();
+                hwnd = Renderer::FindWindowHandle();
             }
             this->windowHandle = hwnd;
             
             LOG_DEBUG("Initializing ImGui_ImplWin32 with HWND {0:x}", (std::uintptr_t)hwnd);
             ImGui_ImplWin32_Init(hwnd);
 
-            LOG_DEBUG("Initializing ImGui_ImplDX9 with D3D9 Device {0:x}", (std::uintptr_t)device);
-            ImGui_ImplDX9_Init(device);
+            Renderer::InitImGuiBackend(device);
 
             LOG_DEBUG("Hooking WndProc at {0:x}", Mod::GetGameInterface()->GetWndProc());
 
@@ -775,7 +774,9 @@ namespace IWXMVM::UI
             isInitialized = true;
             ++initializeCount;
 
-            Components::CaptureManager::Get().Initialize();
+            // capture is D3D9's so far (a D3D11 game has none yet)
+            if (Renderer::GetApi() == Types::GraphicsApi::D3D9)
+                Components::CaptureManager::Get().Initialize();
             TaskbarProgress::Initialize(hwnd);
 
             LOG_INFO("Initialized UI");

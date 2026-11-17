@@ -10,11 +10,21 @@ main menu with F1. Nothing reads or changes the game yet, demos don't play, and 
 | --- | --- |
 | `src/Entrypoint.cpp`, `src/T6iris.def` | The plugin functions Redacted calls (`PreInit`, `PostInit`, ...). `PreInit` starts the mod's thread in `t6mp*.exe` only. |
 | `src/T6Interface.hpp` | Every method core requires, as stubs. Each `TODO(T6)` says what replaces it and in which phase. |
-| `src/GameDevice.cpp/.hpp` | Finds the game's window and D3D9 device with no game addresses: it swaps `EndScene` in the device vtable until one frame is drawn, then restores it. |
 | `hello/` | A standalone plugin that only logs. Run it first. |
 
-Also changed outside this folder: `T6` in `core/src/Types/Game.hpp`, `T6iris` in `core/src/Version.hpp`, and the `t6`
-project in `IWXMVM.sln`.
+BO2 renders with **Direct3D 11**, not 9 (the hello plugin showed `d3d9.dll` never loads), so core gained a D3D11
+path, chosen per game by `GameInterface::GetGraphicsApi()`:
+
+| In core | What it does |
+| --- | --- |
+| `src/D3D11.cpp/.hpp` | Hooks `IDXGISwapChain::Present` and `ResizeBuffers`, found through a swap chain of its own made for a moment. The game's device, context and window come from its swap chain at its first frame. Draws the UI, copies the frame for the game view, loads images. |
+| `src/Renderer.cpp/.hpp` | What the UI needs from the graphics API, for D3D9 and D3D11. The D3D9 side calls exactly what the UI called before, so T5iris is unchanged. |
+| `src/Types/GraphicsApi.hpp` | `D3D9` or `D3D11`; T6 says `D3D11`. |
+
+`UIManager`, `GameView`, `UIImage` and `Mod` now go through `Renderer` instead of calling D3D9 directly. Also changed:
+`T6` in `core/src/Types/Game.hpp`, `T6iris` in `core/src/Version.hpp`, and the `t6` project in `IWXMVM.sln`.
+
+Not on D3D11 yet: the 3D drawing of campaths and gizmos, capture, the depth buffer and ReShade.
 
 ## Step 1: the hello plugin
 
@@ -22,6 +32,7 @@ project in `IWXMVM.sln`.
    `<game folder>\Plugins\`.
 2. Start the game the way you normally start Redacted and wait for the main menu. Then close it.
 3. Open `IrisT6Hello.log` next to the game's executable. It shows:
+   - which exports Redacted's loader (`steam_api.dll`) looks up; it requires `SendMessageB`;
    - whether Redacted loaded the plugin at all (no log file means it didn't);
    - which executable runs (`t6mp.exe` or `t6mpv43.exe`);
    - the order of `PreInit`, `PostInit` and the info calls, and their threads;
@@ -42,25 +53,34 @@ Start the game. A console window opens with the mod's log. You should see, in or
 
 ```
 Loading T6iris 1.0
-Found the game window: class '...', title '...'
-Captured the game's D3D9 device at 0x...
-Hooked D3D9
+Hooked D3D11 (Present at ..., ResizeBuffers at ...)
 T6: no game hooks yet (overlay only)
 Initialized T6iris!
+Found the game's D3D11 swap chain: 1920x1080, format ..., 1 sample(s), window class '...'
+Initializing ImGui_ImplDX11 with D3D11 Device ...
+Initialized UI
 ```
 
 Press F1 at the main menu for the editor.
 
 **If it stops early:**
-- "drew no frame ... within 30000 ms": ReShade or another D3D9 wrapper is installed. Remove it for now.
+- No "Found the game's D3D11 swap chain" line: the game's frames don't reach the hooked `Present`. Send the log.
+- The editor draws but the game view is black or see-through: send the swap chain line (its format and sample
+  count decide how the frame is copied).
+- ReShade or another D3D11 wrapper: not supported yet; remove it if anything looks wrong.
 - The overlay draws but the mouse also turns the game: expected, `SetMouseMode` is still a stub.
 - A crash: send the console log and `IrisT6Hello.log`.
 
 ## Unverified
 
-These are inferred from disassembling `ExtendedConsole.Red32n`, not from Redacted's documentation:
-- that the plugin interface is exactly these eight functions, cdecl;
-- that `OfficialMod` returning 0 is fine with `AllowUnofficial = 1`.
+Confirmed by the hello plugin's log: Redacted's loader (`steam_api.dll`) looks up nine exports (`Uninit`, `PreInit`,
+`PostInit`, `AuthorInfo`, `ExtendedInfo`, `OfficialMod`, `DependencyCount`, `GetDependency`, `SendMessageB`) and stops
+without `SendMessageB`. It calls `DependencyCount`, `AuthorInfo`, `PreInit` (about 0.5 s in, before any window or
+device) and `PostInit` on the main thread, and `Uninit` at exit. Still inferred: what `SendMessageB` is passed, and
+that `OfficialMod` returning 0 is fine (it isn't called with `AllowUnofficial = 1`).
 
-Also unverified: that the game shares d3d9.dll's device vtable (no wrapper), and the film file extension
-(`GetDemoExtension`).
+Also unverified until it runs in the game: the D3D11 overlay as a whole (it was syntax-checked with MinGW, not built
+with MSVC or run), and the film file extension (`GetDemoExtension`).
+
+The D3D11 path needs `d3dx11_43.dll` and `d3dcompiler_43.dll` from the DirectX June 2010 runtime, the same runtime
+T5iris already needs for `d3dx9_43.dll`.

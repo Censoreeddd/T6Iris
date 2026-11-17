@@ -29,6 +29,18 @@
 #pragma comment(lib, "d3dx9.lib")
 #include <d3dx9tex.h>
 
+// T6 renders with Direct3D 11 (see D3D11.hpp). The June 2010 SDK's DXGI headers define DXGI_STATUS_* and others that
+// the Windows SDK's winerror.h defines as well (C4005), which warnings-as-errors would stop at.
+#pragma warning(push)
+#pragma warning(disable : 4005)
+#include <dxgi.h>
+#include <d3d11.h>
+#pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dxgi.lib")
+#include <d3dx11.h>
+#pragma comment(lib, "d3dx11.lib")
+#pragma warning(pop)
+
 #include <Windows.h>
 #include <psapi.h>
 #include <shobjidl.h>
@@ -50,6 +62,7 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "imgui.h"
 #include "backends/imgui_impl_dx9.h"
+#include "backends/imgui_impl_dx11.h"
 #include "backends/imgui_impl_win32.h"
 #pragma warning(pop)
 

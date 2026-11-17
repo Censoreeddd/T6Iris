@@ -5,6 +5,7 @@
 #include "Components/Camera.hpp"
 #include "Types/GameState.hpp"
 #include "Types/Game.hpp"
+#include "Types/GraphicsApi.hpp"
 #include "Types/DemoInfo.hpp"
 #include "Types/MouseMode.hpp"
 #include "Types/Dvar.hpp"
@@ -80,6 +81,13 @@ namespace IWXMVM
 
         // File > Exit: closes the game
         virtual void Quit() = 0;
+
+        // The API the game renders with. D3D9 games give core their device (GetGameDevicePtr); a D3D11 game's device
+        // and window come from its swap chain the first time it presents (D3D11), and GetGameDevicePtr is null.
+        virtual Types::GraphicsApi GetGraphicsApi()
+        {
+            return Types::GraphicsApi::D3D9;
+        }
 
         virtual IDirect3DDevice9* GetGameDevicePtr() const = 0;
         virtual uintptr_t GetWndProc() = 0;

@@ -183,6 +183,8 @@
     <ClCompile Include="src\Configuration\InputConfiguration.cpp" />
     <ClCompile Include="src\Configuration\PreferencesConfiguration.cpp" />
     <ClCompile Include="src\D3D9.cpp" />
+    <ClCompile Include="src\D3D11.cpp" />
+    <ClCompile Include="src\Renderer.cpp" />
     <ClCompile Include="src\ReShade.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
@@ -346,6 +348,7 @@
     <ClInclude Include="src\Types\MapEffects.hpp" />
     <ClInclude Include="src\Types\FrozenSpan.hpp" />
     <ClInclude Include="src\Types\Game.hpp" />
+    <ClInclude Include="src\Types\GraphicsApi.hpp" />
     <ClInclude Include="src\Types\GameState.hpp" />
     <ClInclude Include="src\Types\HudInfo.hpp" />
     <ClInclude Include="src\Types\Keyframe.hpp" />
@@ -381,6 +384,8 @@
   <ItemGroup>
     <ClInclude Include="src\Components\Camera.hpp" />
     <ClInclude Include="src\D3D9.hpp" />
+    <ClInclude Include="src\D3D11.hpp" />
+    <ClInclude Include="src\Renderer.hpp" />
     <ClInclude Include="src\ReShade.hpp" />
     <ClInclude Include="src\Resources.hpp" />
     <ClInclude Include="src\UI\Components\Background.hpp" />

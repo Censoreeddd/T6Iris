@@ -2,13 +2,14 @@
 #include "StdInclude.hpp"
 #include "GameInterface.hpp"
 
-#include "GameDevice.hpp"
+#include "D3D11.hpp"
 
 // Black Ops II multiplayer (t6mp) on the Redacted LAN client.
 //
-// Phase 2 binding: every method core requires is here, and none of them needs an address of the game yet. The window
-// and the D3D9 device are found without signatures (GameDevice), which is enough for the editor's overlay to draw over
-// the main menu. Everything else returns "nothing here" values that keep core's demo paths switched off:
+// Phase 2 binding: every method core requires is here, and none of them needs an address of the game yet. BO2 renders
+// with Direct3D 11 (d3d9.dll never loads), so core draws the editor through its D3D11 module, which finds the game's
+// device and window from its swap chain: enough for the overlay over the main menu, with no signatures. Everything
+// else returns "nothing here" values that keep core's demo paths switched off:
 // GetGameState() never reports a demo, IsPlayingDemo() is false, and the playback addresses point at scratch memory
 // so a stray rewind can't write into the game.
 //
@@ -32,21 +33,9 @@ namespace IWXMVM::T6
             GetModuleInformation(GetCurrentProcess(), GetModuleHandle(nullptr), &moduleInfo, sizeof(moduleInfo));
             LOG_DEBUG("Main module: {} (base {}, size {:X})", exePath, moduleInfo.lpBaseOfDll, moduleInfo.SizeOfImage);
 
-            GameDevice::WaitForGameWindow();
-
             // TODO(T6) Phase 1: scan the game's signatures here (a T6 Signatures.hpp like T5's), with the same
-            // "unsupported game version" message box when one isn't found.
-
-            // core reads the game's device as soon as it hooks D3D9, right after this returns
-            if (!GameDevice::CaptureDevice(std::chrono::seconds(30)))
-            {
-                MessageBoxA(nullptr,
-                            "T6iris couldn't find the game's Direct3D 9 device, so it won't start.\n\nIf ReShade or "
-                            "another D3D9 wrapper is installed, remove it for now and try again.",
-                            "T6iris", MB_OK | MB_ICONWARNING);
-                // Mod::Initialize catches this and stops before hooking anything
-                throw std::runtime_error("the game's D3D9 device wasn't found");
-            }
+            // "unsupported game version" message box when one isn't found. Nothing waits for the game's window or
+            // device: core hooks D3D11's Present, which works before the game has made its swap chain.
         }
 
         void InstallHooksAndPatches() override
@@ -66,6 +55,11 @@ namespace IWXMVM::T6
             return "Redacted T6";
         }
 
+        Types::GraphicsApi GetGraphicsApi() override
+        {
+            return Types::GraphicsApi::D3D11;
+        }
+
         Types::Features GetSupportedFeatures() override
         {
             return Types::Features_None;
@@ -75,16 +69,20 @@ namespace IWXMVM::T6
 
         IDirect3DDevice9* GetGameDevicePtr() const override
         {
-            // TODO(T6) Phase 1: the game's own device pointer by signature (T5: d3d9DevicePointer), which also
-            // works with ReShade
-            return GameDevice::GetDevice();
+            // a D3D11 game: core takes the device from the swap chain (D3D11::GetDevice)
+            return nullptr;
         }
 
         uintptr_t GetWndProc() override
         {
-            // TODO(T6) Phase 1: the game's MainWndProc by signature. GetWindowLongPtr gives what the window calls
-            // now, which is the steam overlay's or another hook's procedure if one was installed before us.
-            return GameDevice::GetWindowProcedure(GameDevice::FindGameWindow());
+            // TODO(T6) Phase 1: the game's MainWndProc by signature. What the window calls now can be the Steam
+            // overlay's or another hook's procedure, if one was installed before ours.
+            const HWND window = D3D11::FindWindowHandle();
+            if (!window)
+                return 0;
+            // the real function, not the handle GetWindowLongPtr gives for a window of the other character set
+            return IsWindowUnicode(window) ? static_cast<uintptr_t>(GetWindowLongPtrW(window, GWLP_WNDPROC))
+                                           : static_cast<uintptr_t>(GetWindowLongPtrA(window, GWLP_WNDPROC));
         }
 
         void SetMouseMode(Types::MouseMode mode) override
@@ -108,7 +106,7 @@ namespace IWXMVM::T6
         void Quit() override
         {
             // TODO(T6): Cbuf_AddText("quit") once Cbuf_AddText is found
-            if (const auto window = GameDevice::FindGameWindow())
+            if (const auto window = D3D11::FindWindowHandle())
                 PostMessageA(window, WM_CLOSE, 0, 0);
         }
 
