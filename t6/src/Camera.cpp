@@ -4,7 +4,10 @@
 #include "Addresses.hpp"
 #include "Mod.hpp"
 #include "Structures.hpp"
+#include "Functions.hpp"
 #include "Components/CameraManager.hpp"
+#include "Components/KeyframeManager.hpp"
+#include "Components/Playback.hpp"
 #include "Utilities/HookManager.hpp"
 #include "Utilities/MathUtils.hpp"
 
@@ -20,6 +23,67 @@ namespace IWXMVM::T6::Camera
             return *reinterpret_cast<const std::uintptr_t*>(GetGameAddresses().cgViewPointer());
         }
 
+        // The camera for this frame, taken once before the game builds its view, as T5iris does
+        struct CameraState
+        {
+            bool isModControlled = false;
+            glm::vec3 position{};
+            glm::vec3 rotation{};
+            float fov = 0.0f;
+        };
+        CameraState frameState;
+        std::optional<bool> frameThirdPerson;
+
+        // The dolly camera: the campath at the timeline's tick. The keyframes are copied first, as the UI may be
+        // editing them on the render thread. TODO(T6): copy them at the render thread's sync, as T5iris does.
+        void ApplyDollyCamera(CameraState& state)
+        {
+            auto& keyframeManager = Components::KeyframeManager::Get();
+            const auto& property = keyframeManager.GetProperty(Types::KeyframeablePropertyType::CampathCamera);
+            const auto keyframes = keyframeManager.GetKeyframes(property);
+            if (keyframes.empty())
+                return;
+
+            const auto value =
+                keyframeManager.Interpolate(property, keyframes, Components::Playback::GetTimelineTick());
+            state.position = value.cameraData.position;
+            state.rotation = value.cameraData.rotation;
+            state.fov = value.cameraData.fov;
+        }
+
+        CameraState GetCameraState()
+        {
+            CameraState state;
+            auto& camera = Components::CameraManager::Get().GetActiveCamera();
+            if (!camera)
+                return state;
+            state = {camera->IsModControlledCameraMode(), camera->GetPosition(), camera->GetRotation(),
+                     camera->GetFov()};
+            if (camera->GetMode() == Components::Camera::Mode::Dolly)
+                ApplyDollyCamera(state);
+            return state;
+        }
+
+        // While the editor flies the camera, the game draws the view as from a third person: the player's own body and
+        // what the first-person view leaves out. As T5iris does; cg_thirdPerson is set back once it doesn't.
+        void UpdateThirdPerson()
+        {
+            const bool thirdPerson = frameState.isModControlled;
+            static auto cg_thirdPerson = Functions::FindDvar("cg_thirdPerson");
+            if (!cg_thirdPerson || (!thirdPerson && frameThirdPerson == thirdPerson))
+            {
+                frameThirdPerson = thirdPerson;
+                return;
+            }
+            if (cg_thirdPerson->type == Structures::DVAR_TYPE_BOOL)
+                cg_thirdPerson->current.enabled = thirdPerson;
+            else
+                cg_thirdPerson->current.integer = thirdPerson ? 1 : 0;
+            if (frameThirdPerson != thirdPerson)
+                LOG_DEBUG("T6: cg_thirdPerson (type {}) {}", cg_thirdPerson->type, thirdPerson ? "on" : "off");
+            frameThirdPerson = thirdPerson;
+        }
+
         void UpdateRefdef()
         {
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
@@ -33,18 +97,21 @@ namespace IWXMVM::T6::Camera
             if (!camera)
                 return;
 
-            if (!camera->IsModControlledCameraMode())
+            const auto& state = frameState;
+            if (!state.isModControlled)
             {
-                // the game's view: the editor's camera follows it
+                // the game's view: the editor's camera follows it (unless the UI switched to a flown one meanwhile)
+                if (camera->IsModControlledCameraMode())
+                    return;
                 camera->GetPosition() = glm::make_vec3(refdef.vieworg);
                 camera->GetRotation() = MathUtils::AxisToAngles(glm::make_mat3x3(&refdef.viewaxis[0][0]));
                 camera->GetFov() = glm::degrees(std::atan(refdef.tanHalfFovX) * 2.0f);
                 return;
             }
 
-            const auto position = camera->GetPosition();
-            const auto rotation = camera->GetRotation();
-            const auto fov = camera->GetFov();
+            const auto position = state.position;
+            const auto rotation = state.rotation;
+            const auto fov = state.fov;
 
             for (int i = 0; i < 3; ++i)
                 refdef.vieworg[i] = position[i];
@@ -68,6 +135,17 @@ namespace IWXMVM::T6::Camera
 
         void __cdecl CG_CalcViewValues_Hook(int localClientNum)
         {
+            if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
+            {
+                frameState = GetCameraState();
+                UpdateThirdPerson();
+            }
+            else
+            {
+                frameState = {};
+                frameThirdPerson.reset();
+            }
+
             CG_CalcViewValues_Trampoline(localClientNum);
             UpdateRefdef();
         }
