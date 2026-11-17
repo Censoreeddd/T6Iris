@@ -50,6 +50,11 @@ namespace IWXMVM::T6::Signatures
         // CG_CalcViewValues. Not the structure at 0x11C7D74 (cgPointer), which has the film's time.
         Sig("?? ?? ?? ?? ?? 08 53 8B 5C 24 10 56 8B 35 ?? ?? ?? ?? 8B 86 8C 80 04 00 F3 0F 11 86 00 D9 04 00",
             GAType::Data, 14, Lambda::DereferenceAddress) > cgViewPointer;
+        // the theater's Demo_SetCameraMode(localClientNum, mode) (0x405DE0): what the theater's change-camera key
+        // (0x48E770) calls with the next mode. Sets the mode at theater + 0xD4C00 (Structures.hpp) and, going into or
+        // out of the free camera, starts or ends it (from the third person it starts where that view was)
+        Sig("?? ?? ?? ?? ?? 53 55 8B 6C 24 0C 33 DB 3B 2D ?? ?? ?? ?? 56 8B 74 24 14 0F 9D C3 57 8B B8 00 4C 0D 00",
+            GAType::Code, 0) > Demo_SetCameraMode;
         // the loaded film's name (0x30D3380, 256 characters), which demo_play compares its argument with
         Sig("68 ?? ?? ?? ?? 85 C0 75 24 68 ?? ?? ?? ?? 8D 44 24 34 68 00 01 00 00", GAType::Data, 1,
             Lambda::DereferenceAddress) > filmName;

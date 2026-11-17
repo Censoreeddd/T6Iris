@@ -33,7 +33,8 @@ namespace IWXMVM::T6::Camera
             float fov = 0.0f;
         };
         CameraState frameState;
-        std::optional<bool> frameThirdPerson;
+        // the theater's camera mode from before the editor flew the camera, to go back to afterwards
+        std::optional<std::int32_t> savedTheaterMode;
 
         // The dolly camera: the campath at the timeline's tick. The keyframes are copied first, as the UI may be
         // editing them on the render thread. TODO(T6): copy them at the render thread's sync, as T5iris does.
@@ -65,24 +66,43 @@ namespace IWXMVM::T6::Camera
             return state;
         }
 
-        // While the editor flies the camera, the game draws the view as from a third person: the player's own body and
-        // what the first-person view leaves out. As T5iris does; cg_thirdPerson is set back once it doesn't.
-        void UpdateThirdPerson()
+        // While the editor flies the camera, the theater's camera is its free camera, so the game draws the view as
+        // from outside: the followed player's body, and no gun or first-person hud. (BO2 never reads cg_thirdPerson.)
+        // It's set again whenever it isn't, as going back in the film restores a snapshot with its first-person
+        // camera, and set back to what it was once the editor stops flying it.
+        void UpdateTheaterCameraMode(int localClientNum)
         {
-            const bool thirdPerson = frameState.isModControlled;
-            static auto cg_thirdPerson = Functions::FindDvar("cg_thirdPerson");
-            if (!cg_thirdPerson || (!thirdPerson && frameThirdPerson == thirdPerson))
+            const auto theater = *reinterpret_cast<const std::uintptr_t*>(GetGameAddresses().theater());
+            if (!theater)
             {
-                frameThirdPerson = thirdPerson;
+                savedTheaterMode.reset();
                 return;
             }
-            if (cg_thirdPerson->type == Structures::DVAR_TYPE_BOOL)
-                cg_thirdPerson->current.enabled = thirdPerson;
-            else
-                cg_thirdPerson->current.integer = thirdPerson ? 1 : 0;
-            if (frameThirdPerson != thirdPerson)
-                LOG_DEBUG("T6: cg_thirdPerson (type {}) {}", cg_thirdPerson->type, thirdPerson ? "on" : "off");
-            frameThirdPerson = thirdPerson;
+            const auto mode = *reinterpret_cast<const std::int32_t*>(theater + Structures::THEATER_CAMERA_MODE);
+
+            typedef void(__cdecl * Demo_SetCameraMode_t)(int localClientNum, std::int32_t mode);
+            const auto Demo_SetCameraMode = reinterpret_cast<Demo_SetCameraMode_t>(GetGameAddresses().Demo_SetCameraMode());
+
+            if (frameState.isModControlled)
+            {
+                if (!savedTheaterMode)
+                {
+                    savedTheaterMode = mode;
+                    LOG_DEBUG("T6: the editor flies the camera; the theater's camera was mode {}", mode);
+                }
+                if (mode != Structures::THEATER_CAMERA_FREE)
+                    Demo_SetCameraMode(localClientNum, Structures::THEATER_CAMERA_FREE);
+                return;
+            }
+
+            if (savedTheaterMode)
+            {
+                if (mode != *savedTheaterMode && *savedTheaterMode >= Structures::THEATER_CAMERA_FIRST_PERSON &&
+                    *savedTheaterMode <= Structures::THEATER_CAMERA_FREE)
+                    Demo_SetCameraMode(localClientNum, *savedTheaterMode);
+                LOG_DEBUG("T6: the game has the camera again; the theater's camera is back to mode {}", *savedTheaterMode);
+                savedTheaterMode.reset();
+            }
         }
 
         void UpdateRefdef()
@@ -139,12 +159,12 @@ namespace IWXMVM::T6::Camera
             if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
             {
                 frameState = GetCameraState();
-                UpdateThirdPerson();
+                UpdateTheaterCameraMode(localClientNum);
             }
             else
             {
                 frameState = {};
-                frameThirdPerson.reset();
+                savedTheaterMode.reset();
             }
 
             CG_CalcViewValues_Trampoline(localClientNum);

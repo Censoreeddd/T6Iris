@@ -245,7 +245,9 @@ namespace IWXMVM::T6::TheaterProbe
         std::uint32_t state = 0;
         if (!Read(DEMO_STATE, state))
             return;
-        if (state == 2)
+        // found: the mode is at theater + 0xD4C00 (Structures.hpp), so the watch is off
+        constexpr bool WATCH_FOR_CAMERA_MODE = false;
+        if (WATCH_FOR_CAMERA_MODE && state == 2)
             WatchForCameraMode();
 
         const auto now = GetTickCount64();

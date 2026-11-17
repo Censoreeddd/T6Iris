@@ -80,6 +80,18 @@ namespace IWXMVM::T6::Structures
     constexpr std::uintptr_t CG_REFDEF = 0x4D8A0;
     constexpr std::uintptr_t CG_REFDEF_VIEW_ANGLES = 0x648F0;
 
+    // the theater's camera, in its playback structure (the pointer at 0x3183A00): the mode the change-camera key
+    // cycles through (first person, third person, free), and the free camera's kind (2 the dolly camera), as the menus'
+    // demoisanyfreemovecamera (0x6D7B20) and demoisdollycamera (0x63D6A0) read them
+    constexpr std::uintptr_t THEATER_CAMERA_MODE = 0xD4C00;
+    constexpr std::uintptr_t THEATER_FREE_CAMERA_KIND = 0xD4C04;
+    enum TheaterCameraMode : std::int32_t
+    {
+        THEATER_CAMERA_FIRST_PERSON = 0,
+        THEATER_CAMERA_THIRD_PERSON = 1,
+        THEATER_CAMERA_FREE = 2,
+    };
+
     // KEYCATCH_* as T5 has them; console, UI and chat are tested the same way in T6's CL_MouseEvent and key code
     constexpr std::int32_t KEYCATCH_CONSOLE = 0x1;
     constexpr std::int32_t KEYCATCH_UI = 0x10;

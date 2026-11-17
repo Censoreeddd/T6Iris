@@ -66,6 +66,9 @@ Commands (registered at 0x498D70): `demo_play` 0x927D60, `demo_stop` 0x928040, `
 | 0x51C0B0 | `demo_back` -> target snapshot (0x5A8F90) -> 0x92FB30 |
 | 0x92FB30 | jump to snapshot(index): restores its state and file position (writes +0x634A0) |
 | 0x56CDF0 | called by `demo_jumptostart` with a float |
+| +0xD4C00 | **the theater's camera mode**: 0 first person, 1 third person, 2 free (the change-camera key 0x48E770 cycles 0, 1, 2). Read by the menus' `demoisanyfreemovecamera` (0x6D7B20) |
+| +0xD4C04 | the free camera's kind: 2 the dolly camera (`demoisdollycamera`, 0x63D6A0), 1 tested by 0x560040; written at 0x41C4FA |
+| 0x405DE0 | `Demo_SetCameraMode(localClientNum, mode)`: going into the free camera starts it (from the third person where that view was, saved at +0xEE734); leaving it ends it (0x6FB410). T6iris calls it while the editor flies the camera (confirmed by static reading only) |
 | 0x11C7D6C | number of local clients (1 in a film) |
 | 0x11C7D74 | pointer to cg (one local client) |
 | cg+0x58 | **film time, ms**: +1000 a second at timescale 1, frozen while paused, jumps with the snapshot on a skip (confirmed) |
