@@ -8,6 +8,7 @@
 #include "Functions.hpp"
 #include "Structures.hpp"
 #include "Events.hpp"
+#include "TheaterProbe.hpp"
 
 // Black Ops II multiplayer (t6mp) on the Redacted LAN client.
 //
@@ -104,6 +105,9 @@ namespace IWXMVM::T6
                 }
                 LOG_INFO("T6: keyCatchers = {:#x}", Functions::GetKeyCatchers());
             });
+
+            // diagnostic: the theater's candidate fields while a film plays (see TheaterProbe.hpp)
+            Events::RegisterListener(EventType::OnFrame, TheaterProbe::OnFrame);
 
             // TODO(T6) Phase 3: register PostDemoLoad and the camera's OnCameraChanged, as T5 does.
         }
