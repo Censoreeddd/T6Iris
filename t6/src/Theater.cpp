@@ -51,8 +51,9 @@ namespace IWXMVM::T6::Theater
 
         constexpr std::uintptr_t SNAPSHOT_TIME = 0x08;
 
-        // Seeking (SeekTo): demo_back restores the last snapshot at or before a time, and nothing comes of a time
-        // before the first; demo_forward with a time does nothing (seen in the game). So a seek goes back with
+        // Seeking (SeekTo): demo_back restores the last snapshot at or before a time, but not the first snapshot
+        // (demo_back 660 and 400 did nothing, while 15300 went to the second's 10601), for which demo_jumptostart is
+        // there; demo_forward with a time does nothing (all seen in the game). So a seek goes back with
         // demo_back when it has to, then plays forward at a raised timescale, slowing as it nears the time, and puts
         // the speed and the pause back once there.
         enum class SeekState
@@ -270,10 +271,14 @@ namespace IWXMVM::T6::Theater
 
     namespace
     {
-        std::int32_t GetFirstSnapshotTime()
+        // the time of the earliest snapshot demo_back goes to (the second; entries 0 to the count are filled),
+        // none before the theater has recorded it
+        std::optional<std::int32_t> GetFirstJumpableSnapshotTime()
         {
             const auto theater = ReadGlobal<std::uintptr_t>(GetGameAddresses().theater());
-            return theater ? ReadGlobal<std::int32_t>(theater + SNAPSHOTS + SNAPSHOT_TIME) : 0;
+            if (!theater || ReadGlobal<std::int32_t>(theater + SNAPSHOT_COUNT) < 1)
+                return std::nullopt;
+            return ReadGlobal<std::int32_t>(theater + SNAPSHOTS + SNAPSHOT_SIZE + SNAPSHOT_TIME);
         }
 
         Structures::dvar_t* FindBool(const char* name)
@@ -344,9 +349,12 @@ namespace IWXMVM::T6::Theater
 
                     if (back)
                     {
-                        // nothing comes of a time before the first snapshot, so that one; forwarding goes on from it
-                        const auto jumpTo = std::max(target, GetFirstSnapshotTime());
-                        Functions::Cbuf_AddText(std::format("demo_back {}", std::max(jumpTo, 1)));
+                        // before the second snapshot, the film's start; forwarding goes on from there
+                        const auto second = GetFirstJumpableSnapshotTime();
+                        if (second && target >= *second)
+                            Functions::Cbuf_AddText(std::format("demo_back {}", target));
+                        else
+                            Functions::Cbuf_AddText("demo_jumptostart");
                         lastJumpSent = now;
                         seekState = SeekState::Jumping;
                         seekStepStarted = now;
@@ -381,6 +389,12 @@ namespace IWXMVM::T6::Theater
                 case SeekState::Forwarding:
                 {
                     const auto remaining = seekTarget - time;
+                    if (remaining < -SEEK_TOLERANCE_MS * 10)
+                    {
+                        LOG_WARN("T6: couldn't go back to {}: the film is still at {}", seekTarget, time);
+                        FinishSeek("the theater didn't go back");
+                        return false;
+                    }
                     if (remaining <= SEEK_TOLERANCE_MS)
                     {
                         FinishSeek("there");
