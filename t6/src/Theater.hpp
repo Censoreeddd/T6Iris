@@ -33,6 +33,10 @@ namespace IWXMVM::T6::Theater
     // Asked for as often as every frame while the timeline is dragged; OnFrame carries it out.
     void SeekTo(std::int32_t filmTime);
 
+    // the time a seek is going to, while one is asked for or under way: the timeline shows it, not the film's way there
+    // (a jump to the start and the fast play on), so its playhead stays where it was put
+    std::optional<std::int32_t> GetSeekTarget();
+
     // Once a frame: tells core when a film starts and stops (PreDemoLoad, PostDemoLoad) and keeps its pause and the
     // theater's demo_pause the same, whichever of them changed
     void OnFrame();

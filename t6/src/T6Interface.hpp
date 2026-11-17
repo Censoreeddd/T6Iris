@@ -216,7 +216,8 @@ namespace IWXMVM::T6
             info.name = Theater::GetFilmName();
             info.path = Theater::GetFilmPath().string();
 
-            const auto time = Theater::GetFilmTime();
+            // while seeking, where it's going (see Theater::GetSeekTarget)
+            const auto time = Theater::GetSeekTarget().value_or(Theater::GetFilmTime());
             if (const auto times = Theater::GetFilmTimes())
             {
                 info.endTick = static_cast<std::uint32_t>(times->end - times->start);
