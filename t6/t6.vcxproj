@@ -121,6 +121,9 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="src\Addresses.hpp" />
+    <ClInclude Include="src\Patches.hpp" />
+    <ClInclude Include="src\Signatures.hpp" />
     <ClInclude Include="src\T6Interface.hpp" />
   </ItemGroup>
   <ItemGroup>

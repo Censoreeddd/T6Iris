@@ -3,6 +3,8 @@
 #include "GameInterface.hpp"
 
 #include "D3D11.hpp"
+#include "Addresses.hpp"
+#include "Patches.hpp"
 
 // Black Ops II multiplayer (t6mp) on the Redacted LAN client.
 //
@@ -33,16 +35,31 @@ namespace IWXMVM::T6
             GetModuleInformation(GetCurrentProcess(), GetModuleHandle(nullptr), &moduleInfo, sizeof(moduleInfo));
             LOG_DEBUG("Main module: {} (base {}, size {:X})", exePath, moduleInfo.lpBaseOfDll, moduleInfo.SizeOfImage);
 
-            // TODO(T6) Phase 1: scan the game's signatures here (a T6 Signatures.hpp like T5's), with the same
-            // "unsupported game version" message box when one isn't found. Nothing waits for the game's window or
-            // device: core hooks D3D11's Present, which works before the game has made its swap chain.
+            // Nothing waits for the game's window or device: core hooks D3D11's Present, which works before the game
+            // has made its swap chain. The code is mapped by the time Redacted calls PreInit, so the scan can run now.
+            try
+            {
+                GetGameAddresses();
+            }
+            catch (std::exception& ex)
+            {
+                LOG_ERROR("Failed to find required signature: {}", ex.what());
+                MessageBoxA(nullptr,
+                            "It seems like you are running an unsupported game version.\n\nT6iris supports Call of "
+                            "Duty: Black Ops II multiplayer as the Redacted LAN client runs it (t6mpv43.exe).",
+                            "Unsupported game version", MB_OK | MB_ICONWARNING);
+                // Mod::Initialize stops here, before anything is hooked
+                throw;
+            }
         }
 
         void InstallHooksAndPatches() override
         {
+            // the patches are made here, none applied yet (SetMouseMode applies IN_Frame's)
+            Patches::GetGamePatches();
             // TODO(T6) Phase 3-4: the camera (CG_CalcViewValues equivalent), playback (timescale, pause) and
             // rendering hooks, as t5/src/Hooks does.
-            LOG_INFO("T6: no game hooks yet (overlay only)");
+            LOG_INFO("T6: input patch ready; no other game hooks yet");
         }
 
         void SetupEventListeners() override
@@ -87,14 +104,12 @@ namespace IWXMVM::T6
 
         void SetMouseMode(Types::MouseMode mode) override
         {
-            // TODO(T6) Phase 2: stop the game reading the mouse while the editor has it (T5 patches IN_Frame and
-            // forces the system cursor). Until then the game still turns the view when the menu is closed.
-            static std::optional<Types::MouseMode> logged;
-            if (logged != mode)
-            {
-                logged = mode;
-                LOG_DEBUG("T6: SetMouseMode({}) not implemented yet", magic_enum::enum_name(mode));
-            }
+            // As T5: while the editor has the mouse, IN_Frame returns at once. Core shows the system cursor again on
+            // every window message while the editor is up, which undoes the game hiding it.
+            if (mode == Types::MouseMode::Capture)
+                Patches::GetGamePatches().IN_Frame.Apply();
+            else
+                Patches::GetGamePatches().IN_Frame.Revert();
         }
 
         bool IsConsoleOpen() override
