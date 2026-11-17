@@ -18,6 +18,8 @@ namespace IWXMVM::T6::Camera
         typedef void(__cdecl* CG_ViewFunction_t)(int localClientNum);
         CG_ViewFunction_t CG_CalcViewValues_Trampoline = nullptr;
         CG_ViewFunction_t CG_TheaterCamera_Trampoline = nullptr;
+        CG_ViewFunction_t CG_TheaterFreeCamera_Trampoline = nullptr;
+        CG_ViewFunction_t CG_OtherView_Trampoline = nullptr;
 
         std::uintptr_t GetCg()
         {
@@ -179,6 +181,20 @@ namespace IWXMVM::T6::Camera
             CG_TheaterCamera_Trampoline(localClientNum);
             UpdateRefdef();
         }
+
+        // In the free camera (which the theater is in while the editor flies the camera), the frame runs the theater's
+        // free camera after that, which writes the view once more; and another view (0x6D8EF0) can too
+        void __cdecl CG_TheaterFreeCamera_Hook(int localClientNum)
+        {
+            CG_TheaterFreeCamera_Trampoline(localClientNum);
+            UpdateRefdef();
+        }
+
+        void __cdecl CG_OtherView_Hook(int localClientNum)
+        {
+            CG_OtherView_Trampoline(localClientNum);
+            UpdateRefdef();
+        }
     }  // namespace
 
     void Install()
@@ -189,7 +205,14 @@ namespace IWXMVM::T6::Camera
         HookManager::CreateHook(GetGameAddresses().CG_TheaterCamera(),
                                 reinterpret_cast<std::uintptr_t>(CG_TheaterCamera_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&CG_TheaterCamera_Trampoline));
-        LOG_DEBUG("T6: hooked CG_CalcViewValues at {:#x} and the theater's camera at {:#x}",
-                  GetGameAddresses().CG_CalcViewValues(), GetGameAddresses().CG_TheaterCamera());
+        HookManager::CreateHook(GetGameAddresses().CG_TheaterFreeCamera(),
+                                reinterpret_cast<std::uintptr_t>(CG_TheaterFreeCamera_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CG_TheaterFreeCamera_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().CG_OtherView(), reinterpret_cast<std::uintptr_t>(CG_OtherView_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CG_OtherView_Trampoline));
+        LOG_DEBUG("T6: hooked CG_CalcViewValues at {:#x}, the theater's camera at {:#x}, its free camera at {:#x} and "
+                  "the other view at {:#x}",
+                  GetGameAddresses().CG_CalcViewValues(), GetGameAddresses().CG_TheaterCamera(),
+                  GetGameAddresses().CG_TheaterFreeCamera(), GetGameAddresses().CG_OtherView());
     }
 }  // namespace IWXMVM::T6::Camera

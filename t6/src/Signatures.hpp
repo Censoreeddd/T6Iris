@@ -46,6 +46,14 @@ namespace IWXMVM::T6::Signatures
         // camera isn't first person
         Sig("?? ?? ?? ?? ?? ?? 81 EC 98 00 00 00 56 8B 35 ?? ?? ?? ?? 83 BE 28 99 06 00 00 57 75 0D", GAType::Code, 0)
             > CG_TheaterCamera;
+        // the theater's free camera's view (0x430BC0, localClientNum): the frame (0x51DCD0) runs it after the theater's
+        // camera when the camera is free (demoisanyfreemovecamera), and it writes the refdef's origin and axis again
+        Sig("?? ?? ?? ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 75 19 E8 ?? ?? ?? ?? 84 C0 75 10 A1 ?? ?? ?? ?? 0F 57 C0 F3 0F 11 80 "
+            "84 BC 0E 00",
+            GAType::Code, 0) > CG_TheaterFreeCamera;
+        // another view the frame runs after the theater's camera (0x6D8EF0, localClientNum), when cg + 0x6496C has bit
+        // 1; it writes the refdef's origin and axis too
+        Sig("?? ?? ?? ?? ?? 5C 24 20 56 8B 35 ?? ?? ?? ?? F6 86 6C 49 06 00 04 57 74", GAType::Code, 0) > CG_OtherView;
         // the pointer to the client game's cg (0x113F18C), the one with the refdef, read at the start of
         // CG_CalcViewValues. Not the structure at 0x11C7D74 (cgPointer), which has the film's time.
         Sig("?? ?? ?? ?? ?? 08 53 8B 5C 24 10 56 8B 35 ?? ?? ?? ?? 8B 86 8C 80 04 00 F3 0F 11 86 00 D9 04 00",
