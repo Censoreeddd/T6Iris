@@ -29,12 +29,15 @@
 #pragma comment(lib, "d3dx9.lib")
 #include <d3dx9tex.h>
 
-// T6 renders with Direct3D 11 (see D3D11.hpp). The June 2010 SDK's DXGI headers define DXGI_STATUS_* and others that
-// the Windows SDK's winerror.h defines as well (C4005), which warnings-as-errors would stop at.
+// T6 renders with Direct3D 11 (see D3D11.hpp). DXGI and D3D11 come from the Windows SDK, not the June 2010 SDK, whose
+// include folder is searched first: its dxgi.h is older than what TexturePack's <dxgi1_4.h> needs (DXGI_RGBA,
+// DXGI_COLOR_SPACE_TYPE), and a header once included isn't read again. Only the Windows SDK has these two, and they
+// bring its own dxgi.h, d3d11.h and d3dcommon.h from their folders before the 2010 SDK's can be found. d3dx11 is the
+// 2010 SDK's (the Windows SDK has none); its includes of those headers are then skipped.
 #pragma warning(push)
 #pragma warning(disable : 4005)
-#include <dxgi.h>
-#include <d3d11.h>
+#include <dxgi1_4.h>
+#include <d3d11_1.h>
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 #include <d3dx11.h>
