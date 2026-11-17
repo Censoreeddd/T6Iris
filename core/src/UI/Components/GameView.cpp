@@ -694,7 +694,8 @@ namespace IWXMVM::UI
         auto viewportSize = ImGui::GetContentRegionMax();
         viewportSize.y -= topBarHeight;
 
-        auto newTextureSize = ClampImage(viewportSize);
+        // (whole pixels, so the picture isn't scaled across half a pixel as well)
+        auto newTextureSize = ImFloor(ClampImage(viewportSize));
         if (textureSize.x != newTextureSize.x || textureSize.y != newTextureSize.y)
         {
             textureSize = newTextureSize;
@@ -718,8 +719,8 @@ namespace IWXMVM::UI
 
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
 
-        ImGui::SetCursorPos(
-            ImVec2((viewportSize.x - textureSize.x) / 2.0f, (viewportSize.y - textureSize.y) / 2.0f + topBarHeight));
+        ImGui::SetCursorPos(ImFloor(
+            ImVec2((viewportSize.x - textureSize.x) / 2.0f, (viewportSize.y - textureSize.y) / 2.0f + topBarHeight)));
         ImGui::BeginChildFrame(ImGui::GetID("gameViewportInternal"), textureSize,
                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize |
                                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |

@@ -2,6 +2,8 @@
 #include "D3D11.hpp"
 
 #include "MinHook.h"
+#include <d3dcompiler.h>
+#pragma comment(lib, "d3dcompiler.lib")
 
 #include "Mod.hpp"
 #include "UI/UIManager.hpp"
@@ -28,6 +30,10 @@ namespace IWXMVM::D3D11
         ID3D11DeviceContext* context = nullptr;  // held
         ID3D11RenderTargetView* backBufferView = nullptr;
         ID3D11BlendState* opaqueBlendState = nullptr;
+        // the game view's picture, scaled with a Catmull-Rom filter (sharper than ImGui's bilinear one, as the
+        // picture is shown smaller than the game draws it); none if it couldn't be made, and ImGui's is used
+        ID3D11PixelShader* gameViewShader = nullptr;
+        bool gameViewShaderTried = false;
         // the swap chain of the frame being drawn, null outside one
         IDXGISwapChain* frameSwapChain = nullptr;
 
@@ -96,6 +102,8 @@ namespace IWXMVM::D3D11
         {
             ReleaseBackBufferView();
             SafeRelease(opaqueBlendState);
+            SafeRelease(gameViewShader);
+            gameViewShaderTried = false;
             SafeRelease(context);
             SafeRelease(device);
         }
@@ -222,6 +230,65 @@ namespace IWXMVM::D3D11
                     return;
             }
             context->OMSetBlendState(opaqueBlendState, nullptr, 0xFFFFFFFF);
+        }
+
+        // Catmull-Rom in five bilinear taps (the corners' weights are left out), as ImGui's vertex shader passes it
+        // the position, colour and uv; opaque
+        constexpr char GAME_VIEW_SHADER[] = R"(
+Texture2D picture : register(t0);
+SamplerState linearSampler : register(s0);
+struct PS_INPUT { float4 pos : SV_POSITION; float4 col : COLOR0; float2 uv : TEXCOORD0; };
+float4 main(PS_INPUT input) : SV_Target
+{
+    float width, height;
+    picture.GetDimensions(width, height);
+    float2 size = float2(width, height);
+    float2 position = input.uv * size;
+    float2 texel1 = floor(position - 0.5f) + 0.5f;
+    float2 f = position - texel1;
+    float2 w0 = f * (-0.5f + f * (1.0f - 0.5f * f));
+    float2 w1 = 1.0f + f * f * (-2.5f + 1.5f * f);
+    float2 w2 = f * (0.5f + f * (2.0f - 1.5f * f));
+    float2 w3 = f * f * (-0.5f + 0.5f * f);
+    float2 w12 = w1 + w2;
+    float2 uv0 = (texel1 - 1.0f) / size;
+    float2 uv3 = (texel1 + 2.0f) / size;
+    float2 uv12 = (texel1 + w2 / w12) / size;
+    float3 color = picture.SampleLevel(linearSampler, float2(uv0.x, uv12.y), 0).rgb * (w0.x * w12.y)
+                 + picture.SampleLevel(linearSampler, float2(uv12.x, uv0.y), 0).rgb * (w12.x * w0.y)
+                 + picture.SampleLevel(linearSampler, uv12, 0).rgb * (w12.x * w12.y)
+                 + picture.SampleLevel(linearSampler, float2(uv3.x, uv12.y), 0).rgb * (w3.x * w12.y)
+                 + picture.SampleLevel(linearSampler, float2(uv12.x, uv3.y), 0).rgb * (w12.x * w3.y);
+    float weight = w0.x * w12.y + w12.x * w0.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return float4(saturate(color / weight), 1.0f) * float4(input.col.rgb, 1.0f);
+}
+)";
+
+        void SetGameViewDrawing(const ImDrawList* drawList, const ImDrawCmd* command)
+        {
+            SetOpaqueBlending(drawList, command);
+            if (!gameViewShaderTried)
+            {
+                gameViewShaderTried = true;
+                ID3DBlob* code = nullptr;
+                ID3DBlob* errors = nullptr;
+                if (SUCCEEDED(D3DCompile(GAME_VIEW_SHADER, sizeof(GAME_VIEW_SHADER) - 1, "GameView", nullptr, nullptr,
+                                         "main", "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors)))
+                {
+                    if (FAILED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
+                                                         &gameViewShader)))
+                        LOG_ERROR("Couldn't make the game view's pixel shader; it's drawn bilinear");
+                }
+                else
+                {
+                    LOG_ERROR("Couldn't compile the game view's pixel shader ({}); it's drawn bilinear",
+                              errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+                }
+                SafeRelease(code);
+                SafeRelease(errors);
+            }
+            if (gameViewShader)
+                context->PSSetShader(gameViewShader, nullptr, 0);
         }
 
         // A swap chain of our own for a moment, for the addresses of IDXGISwapChain's functions in dxgi.dll
@@ -386,7 +453,7 @@ namespace IWXMVM::D3D11
     void DrawOpaqueImage(ImTextureID texture, ImVec2 size)
     {
         auto drawList = ImGui::GetWindowDrawList();
-        drawList->AddCallback(SetOpaqueBlending, nullptr);
+        drawList->AddCallback(SetGameViewDrawing, nullptr);
         ImGui::Image(texture, size);
         drawList->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
     }
