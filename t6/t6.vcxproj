@@ -115,6 +115,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\Entrypoint.cpp" />
+    <ClCompile Include="src\Functions.cpp" />
     <ClCompile Include="src\StdInclude.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Create</PrecompiledHeader>
@@ -122,8 +123,10 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\Addresses.hpp" />
+    <ClInclude Include="src\Functions.hpp" />
     <ClInclude Include="src\Patches.hpp" />
     <ClInclude Include="src\Signatures.hpp" />
+    <ClInclude Include="src\Structures.hpp" />
     <ClInclude Include="src\T6Interface.hpp" />
   </ItemGroup>
   <ItemGroup>

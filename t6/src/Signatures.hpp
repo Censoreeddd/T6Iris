@@ -20,6 +20,16 @@ namespace IWXMVM::T6::Signatures
         Sig("?? ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 83 C4 04 84 C0 74 16 8B 0D ?? ?? ?? ?? 6A 00 6A 01 68 01 02 00 00 51 FF 15",
             GAType::Code, 0) > IN_Frame;
 
+        // Cbuf_AddText(localClientNum, text) (0x5C6F10): T5's signature matches it byte for byte
+        Sig("?? ?? ?? ?? ?? ?? ?? 8B 4C 24 0C 83 C4 04 8B D1 85 C9 74 1F 8A 01 3C 70", GAType::Code, 0) > Cbuf_AddText;
+        // Dvar_FindVar (0x8C8950), name in eax: a djb2 hash of the lowercased name (5381, then hash * 33 + c), then
+        // Dvar_FindMalleableVar (0x8C88E0) with the hash in esi, as T5 calls it
+        Sig("?? ?? ?? ?? ?? FF 75 0A 33 F6 E8 ?? ?? ?? ?? 5F 5E C3 8A 07 BE 05 15 00 00 84 C0", GAType::Code, 0)
+            > Dvar_FindVar;
+        // the client's keyCatchers (0x11C7844), from Key_AddCatcher (0x4C5D00): keyCatchers |= catcher
+        Sig("83 7C 24 04 FF 74 0A 8B 44 24 08 09 05 ?? ?? ?? ?? C3", GAType::Data, 13, Lambda::DereferenceAddress)
+            > keyCatchers;
+
 #undef Sig
 #undef Lambda
     };

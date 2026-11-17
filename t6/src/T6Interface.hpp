@@ -5,6 +5,9 @@
 #include "D3D11.hpp"
 #include "Addresses.hpp"
 #include "Patches.hpp"
+#include "Functions.hpp"
+#include "Structures.hpp"
+#include "Events.hpp"
 
 // Black Ops II multiplayer (t6mp) on the Redacted LAN client.
 //
@@ -64,6 +67,44 @@ namespace IWXMVM::T6
 
         void SetupEventListeners() override
         {
+            // Once, at the first frame: the dvars and the console state as T6iris reads them, which the log shows
+            // match the game (cg_fov 65 and timescale 1 by default, the console closed at the menu)
+            Events::RegisterListener(EventType::OnFrame, [] {
+                static bool logged = false;
+                if (logged)
+                    return;
+                logged = true;
+
+                for (const auto name : {"cg_fov", "timescale", "com_maxfps", "cl_ingame", "fs_game"})
+                {
+                    const auto dvar = Functions::FindDvar(name);
+                    if (!dvar)
+                    {
+                        LOG_INFO("T6: dvar {} not found", name);
+                        continue;
+                    }
+                    switch (dvar->type)
+                    {
+                        case Structures::DVAR_TYPE_BOOL:
+                            LOG_INFO("T6: dvar {} = {} (bool)", dvar->name, dvar->current.enabled);
+                            break;
+                        case Structures::DVAR_TYPE_FLOAT:
+                            LOG_INFO("T6: dvar {} = {} (float)", dvar->name, dvar->current.value);
+                            break;
+                        case Structures::DVAR_TYPE_INT:
+                            LOG_INFO("T6: dvar {} = {} (int)", dvar->name, dvar->current.integer);
+                            break;
+                        case Structures::DVAR_TYPE_STRING:
+                            LOG_INFO("T6: dvar {} = '{}' (string)", dvar->name,
+                                     dvar->current.string ? dvar->current.string : "");
+                            break;
+                        default:
+                            LOG_INFO("T6: dvar {} has type {}", dvar->name, dvar->type);
+                    }
+                }
+                LOG_INFO("T6: keyCatchers = {:#x}", Functions::GetKeyCatchers());
+            });
+
             // TODO(T6) Phase 3: register PostDemoLoad and the camera's OnCameraChanged, as T5 does.
         }
 
@@ -114,15 +155,19 @@ namespace IWXMVM::T6
 
         bool IsConsoleOpen() override
         {
-            // TODO(T6) Phase 2: the client's keyCatchers & KEYCATCH_CONSOLE, by signature
-            return false;
+            return (Functions::GetKeyCatchers() & Structures::KEYCATCH_CONSOLE) != 0;
+        }
+
+        // the console, a menu or the chat field has the keyboard, as in T5
+        bool IsGameUITakingKeys() override
+        {
+            return (Functions::GetKeyCatchers() &
+                    (Structures::KEYCATCH_CONSOLE | Structures::KEYCATCH_UI | Structures::KEYCATCH_MESSAGE)) != 0;
         }
 
         void Quit() override
         {
-            // TODO(T6): Cbuf_AddText("quit") once Cbuf_AddText is found
-            if (const auto window = D3D11::FindWindowHandle())
-                PostMessageA(window, WM_CLOSE, 0, 0);
+            Functions::Cbuf_AddText("quit");
         }
 
         void Vid_Restart() override
@@ -136,8 +181,12 @@ namespace IWXMVM::T6
 
         Types::GameState GetGameState() override
         {
-            // TODO(T6) Phase 3: cl_ingame and clc.demoplaying (or the theater's own state)
-            return Types::GameState::MainMenu;
+            // cl_ingame is set while the client is connected to a game, as in T5.
+            // TODO(T6) Phase 3: InDemo while a theater film plays
+            const auto cl_ingame = Functions::FindDvar("cl_ingame");
+            if (!cl_ingame || cl_ingame->type != Structures::DVAR_TYPE_BOOL || !cl_ingame->current.enabled)
+                return Types::GameState::MainMenu;
+            return Types::GameState::InGame;
         }
 
         bool IsPlayingDemo() override
@@ -172,7 +221,7 @@ namespace IWXMVM::T6
 
         void Disconnect() override
         {
-            // TODO(T6): Cbuf_AddText("disconnect")
+            Functions::Cbuf_AddText("disconnect");
         }
 
         void ExecuteNewServerCommands() override
@@ -216,13 +265,25 @@ namespace IWXMVM::T6
 
         std::optional<Types::Dvar> GetDvar(const std::string_view name) override
         {
-            // TODO(T6) Phase 6: Dvar_FindMalleableVar (or T6's Dvar_FindVar) by signature
-            return std::nullopt;
+            const auto gameDvar = Functions::FindDvar(name);
+            if (!gameDvar)
+                return std::nullopt;
+
+            Types::Dvar dvar;
+            dvar.name = gameDvar->name;
+            dvar.value = reinterpret_cast<Types::Dvar::Value*>(&gameDvar->current);
+            return dvar;
         }
 
         void SetFov(float fov) override
         {
-            // TODO(T6) Phase 4: cg_fov
+            // as T5 does; only written when it changes, since core sets it every frame in first person
+            const auto cg_fov = Functions::FindDvar("cg_fov");
+            if (cg_fov && cg_fov->type == Structures::DVAR_TYPE_FLOAT && cg_fov->current.value != fov)
+            {
+                cg_fov->current.value = fov;
+                cg_fov->modified = true;
+            }
         }
 
         Types::Sun GetSun() override
