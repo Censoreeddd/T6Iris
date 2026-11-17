@@ -463,6 +463,13 @@ namespace IWXMVM::T6::Theater
                 // the theater has loaded it by now, so both at once
                 Events::Invoke(EventType::PreDemoLoad);
                 Events::Invoke(EventType::PostDemoLoad);
+                // The timeline sets its view (what a click's x is a tick of) and the capture range their default from
+                // the demo's length, on this event; T5's demo parser raises it. Without it the view stays 0 to 0 and
+                // every click on the timeline is tick 0. The length is read from the file first.
+                if (GetFilmTimes())
+                    Events::Invoke(EventType::OnDemoBoundsDetermined);
+                else
+                    LOG_WARN("T6: the film's length isn't known, so the timeline has no view to click in");
                 const auto demo_pause = Functions::FindDvar("demo_pause");
                 lastGamePause = demo_pause && demo_pause->current.enabled;
                 if (Components::Playback::IsPaused() != lastGamePause)
