@@ -1,7 +1,8 @@
 #pragma once
 #include "StdInclude.hpp"
 
-// The editor's cameras in T6, as t5/src/Hooks/Camera.cpp does it for T5: after CG_CalcViewValues has built the view,
+// The editor's cameras in T6, as t5/src/Hooks/Camera.cpp does it for T5: after CG_CalcViewValues has built the view
+// (and after the theater's camera, which writes it again),
 // the editor's camera replaces it when the editor flies it (free, orbit), and takes the game's view when the game has
 // it (first person), so switching to a free camera starts where the view was.
 //

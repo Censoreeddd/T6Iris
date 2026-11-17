@@ -15,8 +15,9 @@ namespace IWXMVM::T6::Camera
 {
     namespace
     {
-        typedef void(__cdecl* CG_CalcViewValues_t)(int localClientNum);
-        CG_CalcViewValues_t CG_CalcViewValues_Trampoline = nullptr;
+        typedef void(__cdecl* CG_ViewFunction_t)(int localClientNum);
+        CG_ViewFunction_t CG_CalcViewValues_Trampoline = nullptr;
+        CG_ViewFunction_t CG_TheaterCamera_Trampoline = nullptr;
 
         std::uintptr_t GetCg()
         {
@@ -149,6 +150,15 @@ namespace IWXMVM::T6::Camera
             CG_CalcViewValues_Trampoline(localClientNum);
             UpdateRefdef();
         }
+
+        // The theater's camera writes the view again after CG_CalcViewValues (in its third person, free and dolly
+        // modes), so the editor's is written after it too: the last writer before the frame copies the refdef out
+        // for the renderer (0x4F7E70). With the editor's camera following the game's, it follows the theater's.
+        void __cdecl CG_TheaterCamera_Hook(int localClientNum)
+        {
+            CG_TheaterCamera_Trampoline(localClientNum);
+            UpdateRefdef();
+        }
     }  // namespace
 
     void Install()
@@ -156,6 +166,10 @@ namespace IWXMVM::T6::Camera
         HookManager::CreateHook(GetGameAddresses().CG_CalcViewValues(),
                                 reinterpret_cast<std::uintptr_t>(CG_CalcViewValues_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&CG_CalcViewValues_Trampoline));
-        LOG_DEBUG("T6: hooked CG_CalcViewValues at {:#x}", GetGameAddresses().CG_CalcViewValues());
+        HookManager::CreateHook(GetGameAddresses().CG_TheaterCamera(),
+                                reinterpret_cast<std::uintptr_t>(CG_TheaterCamera_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CG_TheaterCamera_Trampoline));
+        LOG_DEBUG("T6: hooked CG_CalcViewValues at {:#x} and the theater's camera at {:#x}",
+                  GetGameAddresses().CG_CalcViewValues(), GetGameAddresses().CG_TheaterCamera());
     }
 }  // namespace IWXMVM::T6::Camera

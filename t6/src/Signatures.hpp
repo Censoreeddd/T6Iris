@@ -41,6 +41,11 @@ namespace IWXMVM::T6::Signatures
         // CG_CalcViewValues(localClientNum) (0x7D7120): builds the view in cg's refdef (see Structures.hpp)
         Sig("?? ?? ?? ?? ?? 08 53 8B 5C 24 10 56 8B 35 ?? ?? ?? ?? 8B 86 8C 80 04 00 F3 0F 11 86 00 D9 04 00",
             GAType::Code, 0) > CG_CalcViewValues;
+        // the theater's camera (0x6DB530, localClientNum): run by the frame (0x418540) right after
+        // CG_CalcViewValues, it writes the refdef's origin and axis and the view angles again when the theater's
+        // camera isn't first person
+        Sig("?? ?? ?? ?? ?? ?? 81 EC 98 00 00 00 56 8B 35 ?? ?? ?? ?? 83 BE 28 99 06 00 00 57 75 0D", GAType::Code, 0)
+            > CG_TheaterCamera;
         // the pointer to the client game's cg (0x113F18C), the one with the refdef, read at the start of
         // CG_CalcViewValues. Not the structure at 0x11C7D74 (cgPointer), which has the film's time.
         Sig("?? ?? ?? ?? ?? 08 53 8B 5C 24 10 56 8B 35 ?? ?? ?? ?? 8B 86 8C 80 04 00 F3 0F 11 86 00 D9 04 00",
