@@ -85,8 +85,53 @@ namespace IWXMVM::T6::TheaterProbe
             return det > 0.99f && det < 1.01f && !identity;
         }
 
+        // Once: who points at the refdef found at cg+0x21AEC0 (the axis at +0x21AEF4 turned with the view, with the
+        // origin and tan(fov/2) beside it as in T5's refdef). cg_t is 0x8A3E0 bytes, so it isn't in cg; no code
+        // addresses it from cg either. So: its absolute address, its allocation, and every pointer in the game's
+        // .data into the 4 MB before it, which names the structure it's in.
+        constexpr std::uintptr_t FOUND_REFDEF = 0x21AEC0;
+        bool ownersLogged = false;
+
+        void LogRefdefOwners(std::uintptr_t cg)
+        {
+            const auto refdef = cg + FOUND_REFDEF;
+            MEMORY_BASIC_INFORMATION info{};
+            VirtualQuery(reinterpret_cast<void*>(refdef), &info, sizeof(info));
+            LOG_INFO("T6 owners: cg={:#x} refdef={:#x} allocation base={:#x} region base={:#x} size={:#x}", cg, refdef,
+                     reinterpret_cast<std::uintptr_t>(info.AllocationBase),
+                     reinterpret_cast<std::uintptr_t>(info.BaseAddress), info.RegionSize);
+
+            // the game's .data, from its section header
+            const auto base = reinterpret_cast<const std::uint8_t*>(GetModuleHandleA(nullptr));
+            const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+            auto section = IMAGE_FIRST_SECTION(nt);
+            for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section)
+            {
+                if (std::memcmp(section->Name, ".data", 6) != 0)
+                    continue;
+                const auto start = reinterpret_cast<std::uintptr_t>(base) + section->VirtualAddress;
+                const auto end = start + section->Misc.VirtualSize;
+                int found = 0;
+                for (std::uintptr_t at = start; at + 4 <= end && found < 40; at += 4)
+                {
+                    const auto value = *reinterpret_cast<const std::uintptr_t*>(at);
+                    if (value <= refdef && refdef - value < 0x400000)
+                    {
+                        ++found;
+                        LOG_INFO("T6 owners: [{:#x}] = {:#x}, refdef at +{:#x}", at, value, refdef - value);
+                    }
+                }
+                LOG_INFO("T6 owners: {} pointers in .data ({:#x} to {:#x})", found, start, end);
+            }
+        }
+
         void ScanCg(std::uintptr_t cg)
         {
+            if (!ownersLogged)
+            {
+                ownersLogged = true;
+                LogRefdefOwners(cg);
+            }
             // the committed memory from cg on, up to 4 MB
             std::uintptr_t end = cg;
             MEMORY_BASIC_INFORMATION info{};
