@@ -11,7 +11,10 @@ namespace IWXMVM::T6::Theater
     // the film's time in ms (cg's time), 0 while none plays
     std::int32_t GetFilmTime();
 
-    // the film's name as the theater has it, without ".demo"
+    // the film's title as the theater has it ("Film" unless it was named)
+    std::string GetFilmTitle();
+
+    // the film's file's name without ".demo", or its title when the file wasn't found
     std::string GetFilmName();
 
     // the film's file in Redacted's film folder, empty when it isn't there

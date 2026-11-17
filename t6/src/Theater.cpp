@@ -15,6 +15,11 @@ namespace IWXMVM::T6::Theater
         constexpr std::int32_t DEMO_STATE_PLAYING = 2;
         constexpr std::uintptr_t CG_TIME = 0x58;
         constexpr std::size_t FILM_NAME_SIZE = 256;
+        // the theater's snapshot table (RE-NOTES.md): entries of 0x30 bytes, +0x04 the offset in the .demo file
+        constexpr std::uintptr_t SNAPSHOTS = 0x60580;
+        constexpr std::uintptr_t SNAPSHOT_SIZE = 0x30;
+        constexpr std::uintptr_t SNAPSHOT_FILE_OFFSET = 0x04;
+        constexpr std::uintptr_t SNAPSHOT_COUNT = 0x63490;
 
         template <typename T>
         T ReadGlobal(std::uintptr_t address)
@@ -39,6 +44,11 @@ namespace IWXMVM::T6::Theater
         std::filesystem::path timesPath;
         std::optional<FilmTimes> times;
 
+        // the film's file, found once per film (see FindFilmFile)
+        std::mutex fileMutex;
+        std::filesystem::path filmFile;
+        bool filmFileSearched = false;
+
         bool wasPlaying = false;
         // demo_pause as it was last seen, to tell which side changed it
         bool lastGamePause = false;
@@ -58,7 +68,89 @@ namespace IWXMVM::T6::Theater
         return ReadGlobal<std::int32_t>(GetCg() + CG_TIME);
     }
 
-    std::string GetFilmName()
+    namespace
+    {
+        // the offsets in the .demo file of the chunks the theater's snapshots so far start at (the first is the second
+        // chunk's, 8 + the size of the first)
+        std::vector<std::uint32_t> GetSnapshotFileOffsets()
+        {
+            std::vector<std::uint32_t> offsets;
+            const auto theater = ReadGlobal<std::uintptr_t>(GetGameAddresses().theater());
+            if (!theater)
+                return offsets;
+            const auto count = ReadGlobal<std::int32_t>(theater + SNAPSHOT_COUNT);
+            // the first is there from the start, before the count says so
+            for (std::int32_t i = 0; i < std::clamp(count, 1, 64); ++i)
+                offsets.push_back(
+                    ReadGlobal<std::uint32_t>(theater + SNAPSHOTS + i * SNAPSHOT_SIZE + SNAPSHOT_FILE_OFFSET));
+            return offsets;
+        }
+
+        // whether a chunk of the file starts at each offset: walking its chunk headers lands on every one of them
+        // (checked on the test film: its snapshots' 5224, 13490, 25851, 50847 and 66278 are all chunk starts)
+        bool FileHasChunksAt(const std::filesystem::path& path, const std::vector<std::uint32_t>& offsets)
+        {
+            std::ifstream file(path, std::ios::binary);
+            if (!file)
+                return false;
+            file.seekg(0, std::ios::end);
+            const auto size = static_cast<std::uint64_t>(file.tellg());
+
+            std::vector<std::uint32_t> wanted(offsets);
+            std::sort(wanted.begin(), wanted.end());
+            std::size_t next = 0;
+            std::uint64_t offset = 0;
+            while (next < wanted.size() && offset + 8 <= size)
+            {
+                if (offset == wanted[next])
+                    ++next;
+                else if (offset > wanted[next])
+                    return false;
+
+                std::uint32_t header[2]{};
+                file.seekg(static_cast<std::streamoff>(offset));
+                if (!file.read(reinterpret_cast<char*>(header), sizeof(header)) || header[0] == 0)
+                    return false;
+                offset += 8 + header[0];
+            }
+            return next == wanted.size();
+        }
+
+        // Redacted doesn't give the theater the file's name (its name buffer holds the film's title, "Film"), so the
+        // file is the one in the film folder whose chunks start where the theater's snapshots do. With several that
+        // fit, the newest.
+        std::filesystem::path FindFilmFile()
+        {
+            const auto offsets = GetSnapshotFileOffsets();
+            if (offsets.empty() || offsets.front() == 0)
+                return {};
+
+            std::error_code error;
+            std::filesystem::path best;
+            std::filesystem::file_time_type bestTime{};
+            std::size_t matches = 0;
+            for (const auto& entry : std::filesystem::directory_iterator(GetFilmFolder(), error))
+            {
+                if (!entry.is_regular_file(error) || _stricmp(entry.path().extension().string().c_str(), ".demo") != 0)
+                    continue;
+                if (!FileHasChunksAt(entry.path(), offsets))
+                    continue;
+                ++matches;
+                const auto time = entry.last_write_time(error);
+                if (best.empty() || time > bestTime)
+                {
+                    best = entry.path();
+                    bestTime = time;
+                }
+            }
+            if (matches > 1)
+                LOG_WARN("T6: {} films fit the theater's snapshots; taking the newest, {}", matches,
+                         best.filename().string());
+            return best;
+        }
+    }  // namespace
+
+    std::string GetFilmTitle()
     {
         const auto buffer = reinterpret_cast<const char*>(GetGameAddresses().filmName());
         std::string name(buffer, strnlen(buffer, FILM_NAME_SIZE));
@@ -69,12 +161,25 @@ namespace IWXMVM::T6::Theater
 
     std::filesystem::path GetFilmPath()
     {
-        const auto name = GetFilmName();
-        if (name.empty())
+        if (!IsFilmPlaying())
             return {};
-        auto path = GetFilmFolder() / (name + ".demo");
-        std::error_code error;
-        return std::filesystem::exists(path, error) ? path : std::filesystem::path{};
+        std::lock_guard lock(fileMutex);
+        if (!filmFileSearched)
+        {
+            filmFileSearched = true;
+            filmFile = FindFilmFile();
+            if (filmFile.empty())
+                LOG_WARN("T6: no film in {} fits the theater's snapshots", GetFilmFolder().string());
+            else
+                LOG_INFO("T6: the film's file is {}", filmFile.filename().string());
+        }
+        return filmFile;
+    }
+
+    std::string GetFilmName()
+    {
+        const auto path = GetFilmPath();
+        return path.empty() ? GetFilmTitle() : path.stem().string();
     }
 
     std::optional<FilmTimes> ReadFilmTimes(const std::filesystem::path& path)
@@ -138,7 +243,12 @@ namespace IWXMVM::T6::Theater
             wasPlaying = playing;
             if (playing)
             {
-                LOG_INFO("T6: film '{}' started (file: {})", GetFilmName(), GetFilmPath().string());
+                {
+                    std::lock_guard lock(fileMutex);
+                    filmFileSearched = false;
+                    filmFile.clear();
+                }
+                LOG_INFO("T6: film '{}' started (file: {})", GetFilmTitle(), GetFilmPath().string());
                 // the theater has loaded it by now, so both at once
                 Events::Invoke(EventType::PreDemoLoad);
                 Events::Invoke(EventType::PostDemoLoad);
