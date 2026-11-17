@@ -2,7 +2,7 @@
 #include "StdInclude.hpp"
 #include "Utilities/Signatures.hpp"
 
-// Patterns were taken from t6mpv43.exe, the executable the Redacted LAN client runs (PE timestamp 0x536E3FB4, SHA-256
+// Patterns were taken from t6mpv43.exe, the executable the Redacted LAN client runs (PE timestamp 0x536E8FB4, SHA-256
 // 770318175f0161aa7a1ff0f9a5530336836a99e72900d7608a63973e56004adf), and checked to match once in its image.
 // Function names follow T5's and Quake 3's for the same code.
 namespace IWXMVM::T6::Signatures

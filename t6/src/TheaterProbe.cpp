@@ -7,7 +7,7 @@ namespace IWXMVM::T6::TheaterProbe
 {
     namespace
     {
-        constexpr std::uint32_t T6MPV43_TIMESTAMP = 0x536E3FB4;
+        constexpr std::uint32_t T6MPV43_TIMESTAMP = 0x536E8FB4;
 
         constexpr std::uintptr_t DEMO_STATE = 0x30D3404;   // 2 while a film plays (every theater command checks it)
         constexpr std::uintptr_t DEMO_STATE_PREV = 0x30D3400;

@@ -1,6 +1,6 @@
 # T6 reverse-engineering notes
 
-`t6mpv43.exe` as the Redacted LAN client runs it: PE timestamp 0x536E3FB4, image base 0x400000,
+`t6mpv43.exe` as the Redacted LAN client runs it: PE timestamp 0x536E8FB4, image base 0x400000,
 SHA-256 `770318175f0161aa7a1ff0f9a5530336836a99e72900d7608a63973e56004adf`. Not packed (`.text` entropy 6.7; only the
 small `.conceal` section is encrypted). Renders with Direct3D 11. Window class `CoDBlackOps`.
 
