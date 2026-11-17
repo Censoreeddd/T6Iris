@@ -5,8 +5,8 @@
 // for a moment (whose functions in dxgi.dll the game's swap chain shares). The game's device, context and window come
 // from its swap chain the first time it presents.
 //
-// What this covers so far: the editor's UI, the game view (the game's frame copied into a texture the editor shows) and
-// images. Not yet: the 3D drawing of campaths and gizmos (GFX), capture, the depth buffer, ReShade.
+// What this covers so far: the editor's UI, the game view (the game's frame copied into a texture the editor shows),
+// images and capture's reading of the frame. Not yet: the 3D drawing of gizmos (GFX), the depth buffer, ReShade.
 namespace IWXMVM::D3D11
 {
     // Hooks Present and ResizeBuffers. Any thread, before or after the game made its swap chain.
@@ -41,6 +41,15 @@ namespace IWXMVM::D3D11
     bool CreateTextureFromMemory(const std::uint8_t* data, std::uint32_t size, ImTextureID& texture,
                                  ImVec2& dimensions);
     void ReleaseTexture(ImTextureID texture);
+
+    // For a capture, render thread, inside the frame: the back buffer read back to memory (resolved when multisampled,
+    // through a staging texture kept until ReleaseFrameReading), handed to use as rows of 4 bytes a pixel, rowPitch
+    // apart. False when it couldn't be read, or isn't 8 bits a channel.
+    bool ReadFrame(const std::function<void(const std::uint8_t* pixels, std::uint32_t rowPitch, std::uint32_t width,
+                                            std::uint32_t height)>& use);
+    void ReleaseFrameReading();
+    // the channels' order in what ReadFrame hands over, as ffmpeg names it ("rgba" or "bgra"); the frame's back buffer's
+    std::string_view GetFramePixelFormat();
 
     // As D3D9::ReleaseForUnload: the render thread lets go of the UI at its next Present, after which the hooks only
     // pass through

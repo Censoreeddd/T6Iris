@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "Theater.hpp"
+#include "Components/CaptureManager.hpp"
 
 #include "Addresses.hpp"
 #include "Events.hpp"
@@ -293,6 +294,11 @@ namespace IWXMVM::T6::Theater
         pendingSeek = std::max(filmTime, 0);
     }
 
+    bool IsSeeking()
+    {
+        return pendingSeek.load() >= 0 || seekState != SeekState::Idle;
+    }
+
     std::optional<std::int32_t> GetSeekTarget()
     {
         const auto pending = pendingSeek.load();
@@ -462,6 +468,41 @@ namespace IWXMVM::T6::Theater
             }
             return false;
         }
+        // whether fixedtime is the capture's now, to put it back to 0 once
+        bool recordingTime = false;
+
+        // Records' time: see OnFrame in Theater.hpp. Returns whether the capture has the film's time and pause now.
+        bool UpdateRecording(bool playing, bool seeking)
+        {
+            auto& capture = Components::CaptureManager::Get();
+            const bool recording = playing && !seeking && capture.IsCapturing();
+            const auto fixedtime = Functions::FindDvar("fixedtime");
+            if (!fixedtime || fixedtime->type != Structures::DVAR_TYPE_INT)
+            {
+                if (recording && !recordingTime)
+                    LOG_ERROR("T6: no fixedtime dvar, so the recording plays at the game's own speed");
+                recordingTime = recording;
+                return recording;
+            }
+
+            if (recording)
+            {
+                const auto framerate = std::max(capture.GetCaptureSettings().framerate, 1);
+                const auto frameTime = std::clamp(1000 / framerate, 1, 1000);
+                if (!recordingTime)
+                    LOG_INFO("T6: recording, {} ms of the film a frame", frameTime);
+                fixedtime->current.integer = frameTime;
+                SetPause(false);
+                lastGamePause = false;
+            }
+            else if (recordingTime)
+            {
+                fixedtime->current.integer = 0;
+                LOG_INFO("T6: the film's time is the game's again");
+            }
+            recordingTime = recording;
+            return recording;
+        }
     }  // namespace
 
     void OnFrame()
@@ -500,6 +541,7 @@ namespace IWXMVM::T6::Theater
         }
         if (!playing)
         {
+            UpdateRecording(false, false);
             pendingSeek = -1;
             if (seekState != SeekState::Idle)
                 FinishSeek("the film stopped");
@@ -507,6 +549,12 @@ namespace IWXMVM::T6::Theater
         }
 
         if (UpdateSeek())
+        {
+            UpdateRecording(true, true);
+            return;
+        }
+        // (the pause is the capture's while it records)
+        if (UpdateRecording(true, IsSeeking()))
             return;
 
         const auto demo_pause = Functions::FindDvar("demo_pause");

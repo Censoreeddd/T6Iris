@@ -183,6 +183,13 @@ namespace IWXMVM
             return false;
         }
 
+        // Whether the game is on its way to a time of the demo asked for by SeekDemo (T6 plays on fast to it): a capture
+        // takes no frames meanwhile
+        virtual bool IsDemoSeeking()
+        {
+            return false;
+        }
+
         // The size of the sun's shadow map (each half; Black Ops' 1,024, Features_ShadowQuality), and a new one, which
         // the renderer takes as it restarts: with restart, a restart now (about 0.6 s, the demo staying where it is), else
         // at the next one (a capture's change of render size); none and false in a game without

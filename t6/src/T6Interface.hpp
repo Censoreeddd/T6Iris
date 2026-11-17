@@ -178,6 +178,11 @@ namespace IWXMVM::T6
         }
 
         // the theater's key handler (0x5F3E30) takes Escape for its own menu (0x653650), and the film plays on
+        bool IsDemoSeeking() override
+        {
+            return Theater::IsSeeking();
+        }
+
         bool DoesEscapeOpenDemoMenu() override
         {
             return true;

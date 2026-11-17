@@ -13,11 +13,28 @@
 #include "Setup/Folders.hpp"
 #include "UI/Toasts.hpp"
 #include "D3D9.hpp"
+#include "D3D11.hpp"
+#include "Renderer.hpp"
 #include "Events.hpp"
 #include "ReShade.hpp"
 
 namespace IWXMVM::Components
 {
+    namespace
+    {
+        // A D3D11 game's frame is read back by D3D11::ReadFrame, in Present, instead of the D3D9 surfaces below
+        bool IsD3D11()
+        {
+            return Renderer::GetApi() == Types::GraphicsApi::D3D11;
+        }
+
+        // the order of the channels the frames are piped to ffmpeg in
+        std::string_view GetInputPixelFormat()
+        {
+            return IsD3D11() ? D3D11::GetFramePixelFormat() : "bgra";
+        }
+    }  // namespace
+
     std::string_view CaptureManager::GetOutputFormatLabel(OutputFormat outputFormat)
     {
         switch (outputFormat)
@@ -67,23 +84,38 @@ namespace IWXMVM::Components
             r_smp_backend.value().value->int32 = false;
         }
 
-        IDirect3DDevice9* device = D3D9::GetDevice();
-
-        if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)))
-        {
-            LOG_ERROR("Failed to capture backbuffer. Capture resolution not found.");
-            return;
-        }
-
         D3DSURFACE_DESC bbDesc = {};
-        if (FAILED(backBuffer->GetDesc(&bbDesc)))
+        if (IsD3D11())
         {
-            LOG_ERROR("Failed to get backbuffer description. Capture resolution not found.");
-            return;
+            // (the UI initializes inside the game's first Present, where the back buffer is known)
+            const auto size = D3D11::GetBackBufferSize();
+            if (!size)
+            {
+                LOG_ERROR("The back buffer's size isn't known. Capture resolution not found.");
+                return;
+            }
+            bbDesc.Width = static_cast<UINT>(size->x);
+            bbDesc.Height = static_cast<UINT>(size->y);
         }
+        else
+        {
+            IDirect3DDevice9* device = D3D9::GetDevice();
 
-        backBuffer->Release();
-        backBuffer = nullptr;
+            if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)))
+            {
+                LOG_ERROR("Failed to capture backbuffer. Capture resolution not found.");
+                return;
+            }
+
+            if (FAILED(backBuffer->GetDesc(&bbDesc)))
+            {
+                LOG_ERROR("Failed to get backbuffer description. Capture resolution not found.");
+                return;
+            }
+
+            backBuffer->Release();
+            backBuffer = nullptr;
+        }
 
         const Resolution backBufferResolution = {
             static_cast<std::int32_t>(bbDesc.Width),
@@ -148,6 +180,9 @@ namespace IWXMVM::Components
         // neither are the frames the game built before the capture or during the rewind (see OnFrameHandedOver)
         if (reportsFrameHandOver ? drawnFrame < 0 : Rewinding::IsRewinding() || holdingStart)
             return;
+        // nor those of a game's own seek (T6's theater plays on fast to the start tick)
+        if (Mod::GetGameInterface()->IsDemoSeeking())
+            return;
 
         const auto passIndex = GetCurrentPassIndex();
         // (whether ReShade drew its effects in the frame captured now: not while it loads them, see RestartLogic)
@@ -163,6 +198,28 @@ namespace IWXMVM::Components
             outputPipe = captureSettings.passes[passIndex].pipe;
         }
 
+        if (IsD3D11())
+        {
+            const auto written = D3D11::ReadFrame([&](const std::uint8_t* pixels, std::uint32_t rowPitch,
+                                                       std::uint32_t width, std::uint32_t height) {
+                const auto rowBytes = static_cast<std::size_t>(width) * 4;
+                if (rowPitch == rowBytes)
+                {
+                    std::fwrite(pixels, rowBytes * height, 1, outputPipe);
+                    return;
+                }
+                for (std::uint32_t row = 0; row < height; ++row)
+                    std::fwrite(pixels + static_cast<std::size_t>(row) * rowPitch, rowBytes, 1, outputPipe);
+            });
+            if (!written)
+            {
+                LOG_ERROR("Failed to read the frame back");
+                StopCapture();
+                return;
+            }
+        }
+        else
+        {
         IDirect3DDevice9* device = D3D9::GetDevice();
 
         if (FAILED(device->StretchRect(backBuffer, NULL, downsampledRenderTarget, NULL, D3DTEXF_NONE)))
@@ -190,6 +247,14 @@ namespace IWXMVM::Components
         const auto surfaceByteSize = screenDimensions.width * screenDimensions.height * 4;
         std::fwrite(lockedRect.pBits, surfaceByteSize, 1, outputPipe);
 
+        if (FAILED(tempSurface->UnlockRect()))
+        {
+            LOG_ERROR("Failed to unlock surface");
+            StopCapture();
+            return;
+        }
+        }
+
         if (capturedFrameCount == 0)
         {
             const auto pack = TexturePack::GetStats();
@@ -199,13 +264,6 @@ namespace IWXMVM::Components
                           .surfaceLeft = SurfaceDepth::GetLoad().drawn};
         }
         capturedFrameCount++;
-
-        if (FAILED(tempSurface->UnlockRect()))
-        {
-            LOG_ERROR("Failed to unlock surface");
-            StopCapture();
-            return;
-        }
 
         // a multi-pass capture ends after its last pass, so that every pass gets the same frames
         const auto wroteAllPasses = !MultiPassEnabled() || passIndex == captureSettings.passes.size() - 1;
@@ -285,6 +343,13 @@ namespace IWXMVM::Components
 
     std::optional<Resolution> GetBackBufferSize()
     {
+        if (IsD3D11())
+        {
+            const auto size = D3D11::GetBackBufferSize();
+            if (!size)
+                return std::nullopt;
+            return Resolution{static_cast<std::int32_t>(size->x), static_cast<std::int32_t>(size->y)};
+        }
         IDirect3DSurface9* surface = nullptr;
         if (FAILED(D3D9::GetDevice()->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &surface)))
             return std::nullopt;
@@ -597,9 +662,9 @@ namespace IWXMVM::Components
         {
             case OutputFormat::ImageSequence:
                 return std::format(
-                    "{} -f rawvideo -pix_fmt bgra -s {}x{} -r {} -i - -q:v 0 "
+                    "{} -f rawvideo -pix_fmt {} -s {}x{} -r {} -i - -q:v 0 "
                     "-vf scale={}:{} -y \"{}\\output_{}_%06d.tga\" 2>&1",
-                    shortPath,
+                    shortPath, GetInputPixelFormat(),
                     screenDimensions.width, screenDimensions.height, captureSettings.framerate,
                     captureSettings.resolution.width, captureSettings.resolution.height, outputDirectory.string(), passIndex);
             case OutputFormat::Video:
@@ -644,9 +709,9 @@ namespace IWXMVM::Components
                 }
 
                 return std::format(
-                    "{} -f rawvideo -pix_fmt bgra -s {}x{} -r {} -i - -c:v prores -profile:v {} -q:v 1 "
+                    "{} -f rawvideo -pix_fmt {} -s {}x{} -r {} -i - -c:v prores -profile:v {} -q:v 1 "
                     "-pix_fmt {} -vf scale={}:{} -y \"{}\\{}\" 2>&1",
-                    shortPath, screenDimensions.width, screenDimensions.height, captureSettings.framerate, profile,
+                    shortPath, GetInputPixelFormat(), screenDimensions.width, screenDimensions.height, captureSettings.framerate, profile,
                     pixelFormat, captureSettings.resolution.width, captureSettings.resolution.height, outputDirectory.string(), filename);
             }
             default:
@@ -706,6 +771,29 @@ namespace IWXMVM::Components
 
         LOG_INFO("Starting capture at {0} ({1} fps)", captureSettings.resolution.ToString(), captureSettings.framerate);
 
+        D3DSURFACE_DESC bbDesc = {};
+        if (IsD3D11())
+        {
+            // passes draw each frame differently by the D3D9 shaders and the frame's pass, which a D3D11 game hasn't
+            if (MultiPassEnabled())
+            {
+                LOG_ERROR("Passes can't be recorded in this game yet");
+                UI::Toasts::Show("Passes can't be recorded in this game yet: remove them to record");
+                StopCapture();
+                return;
+            }
+            const auto size = GetBackBufferSize();
+            if (!size)
+            {
+                LOG_ERROR("The back buffer's size isn't known");
+                StopCapture();
+                return;
+            }
+            bbDesc.Width = static_cast<UINT>(size->width);
+            bbDesc.Height = static_cast<UINT>(size->height);
+        }
+        else
+        {
         IDirect3DDevice9* device = D3D9::GetDevice();
 
         if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)))
@@ -715,7 +803,6 @@ namespace IWXMVM::Components
             return;
         }
 
-        D3DSURFACE_DESC bbDesc = {};
         if (FAILED(backBuffer->GetDesc(&bbDesc)))
         {
             LOG_ERROR("Failed to get backbuffer description");
@@ -736,6 +823,7 @@ namespace IWXMVM::Components
             LOG_ERROR("Failed to create render target");
             StopCapture();
             return;
+        }
         }
 
         screenDimensions.width = static_cast<std::int32_t>(bbDesc.Width);
@@ -823,6 +911,9 @@ namespace IWXMVM::Components
                 pass.pipe = nullptr;
             }
         }
+
+        if (IsD3D11())
+            D3D11::ReleaseFrameReading();
 
         if (tempSurface)
         {

@@ -40,8 +40,14 @@ namespace IWXMVM::T6::Theater
     // (a jump to the start and the fast play on), so its playhead stays where it was put
     std::optional<std::int32_t> GetSeekTarget();
 
+    // a seek is asked for or under way
+    bool IsSeeking();
+
     // Once a frame: tells core when a film starts and stops (PreDemoLoad, PostDemoLoad) and keeps its pause and the
-    // theater's demo_pause the same, whichever of them changed
+    // theater's demo_pause the same, whichever of them changed. While core records (CaptureManager), the film plays
+    // (demo_pause off) and each frame is the capture's frame time with fixedtime (0x2562B40; Com_Frame, 0x88CBC0, then
+    // uses it as the frame's msec in place of the real time and the timescale); during a seek fixedtime is 0 again, so
+    // the seek's fast play works, and it's 0 once the capture ends.
     void OnFrame();
 
     // Reads a film's start and end from its file: the last chunk is the metadata, which starts u32 version,

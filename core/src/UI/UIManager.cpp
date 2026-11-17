@@ -775,9 +775,7 @@ namespace IWXMVM::UI
             isInitialized = true;
             ++initializeCount;
 
-            // capture is D3D9's so far (a D3D11 game has none yet)
-            if (Renderer::GetApi() == Types::GraphicsApi::D3D9)
-                Components::CaptureManager::Get().Initialize();
+            Components::CaptureManager::Get().Initialize();
             TaskbarProgress::Initialize(hwnd);
 
             LOG_INFO("Initialized UI");

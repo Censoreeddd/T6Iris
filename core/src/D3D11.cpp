@@ -6,6 +6,7 @@
 #pragma comment(lib, "d3dcompiler.lib")
 
 #include "Mod.hpp"
+#include "Components/CaptureManager.hpp"
 #include "UI/UIManager.hpp"
 #include "Utilities/HookManager.hpp"
 
@@ -34,6 +35,10 @@ namespace IWXMVM::D3D11
         // picture is shown smaller than the game draws it); none if it couldn't be made, and ImGui's is used
         ID3D11PixelShader* gameViewShader = nullptr;
         bool gameViewShaderTried = false;
+        // what a capture reads the frame back through
+        ID3D11Texture2D* readStaging = nullptr;
+        ID3D11Texture2D* readResolved = nullptr;
+        D3D11_TEXTURE2D_DESC readDesc{};
         // the swap chain of the frame being drawn, null outside one
         IDXGISwapChain* frameSwapChain = nullptr;
 
@@ -104,6 +109,8 @@ namespace IWXMVM::D3D11
             SafeRelease(opaqueBlendState);
             SafeRelease(gameViewShader);
             gameViewShaderTried = false;
+            SafeRelease(readStaging);
+            SafeRelease(readResolved);
             SafeRelease(context);
             SafeRelease(device);
         }
@@ -184,6 +191,16 @@ namespace IWXMVM::D3D11
             {
                 if (!UI::UIManager::Get().IsInitialized())
                     UI::UIManager::Get().Initialize(nullptr, gameWindow.load());
+
+                // A capture takes the game's frame before the UI is drawn over it, as D3D9's EndScene does: the frame
+                // prepared last time is the one in the back buffer now
+                auto& capture = Components::CaptureManager::Get();
+                if (capture.IsCapturing())
+                {
+                    if (capture.IsFramePrepared())
+                        capture.CaptureFrame();
+                    capture.PrepareFrame();
+                }
 
                 if (backBufferView || CreateBackBufferView(swapChain))
                 {
@@ -489,6 +506,102 @@ float4 main(PS_INPUT input) : SV_Target
     {
         if (texture)
             static_cast<ID3D11ShaderResourceView*>(texture)->Release();
+    }
+
+    bool ReadFrame(const std::function<void(const std::uint8_t* pixels, std::uint32_t rowPitch, std::uint32_t width,
+                                            std::uint32_t height)>& use)
+    {
+        if (!frameSwapChain || !device || !context)
+            return false;
+
+        ID3D11Texture2D* backBuffer = nullptr;
+        if (FAILED(frameSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+            return false;
+        D3D11_TEXTURE2D_DESC desc{};
+        backBuffer->GetDesc(&desc);
+
+        const auto format = ViewFormat(desc.Format);
+        if (format != DXGI_FORMAT_R8G8B8A8_UNORM && format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
+            format != DXGI_FORMAT_B8G8R8A8_UNORM && format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB &&
+            format != DXGI_FORMAT_B8G8R8X8_UNORM)
+        {
+            LOG_ERROR("Can't capture a back buffer of format {}", static_cast<int>(desc.Format));
+            backBuffer->Release();
+            return false;
+        }
+
+        if (!readStaging || readDesc.Width != desc.Width || readDesc.Height != desc.Height ||
+            readDesc.Format != desc.Format || readDesc.SampleDesc.Count != desc.SampleDesc.Count)
+        {
+            ReleaseFrameReading();
+            D3D11_TEXTURE2D_DESC staging{};
+            staging.Width = desc.Width;
+            staging.Height = desc.Height;
+            staging.MipLevels = 1;
+            staging.ArraySize = 1;
+            staging.Format = desc.Format;
+            staging.SampleDesc.Count = 1;
+            staging.Usage = D3D11_USAGE_STAGING;
+            staging.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(device->CreateTexture2D(&staging, nullptr, &readStaging)))
+            {
+                LOG_ERROR("Couldn't make the capture's staging texture ({}x{})", desc.Width, desc.Height);
+                backBuffer->Release();
+                return false;
+            }
+            if (desc.SampleDesc.Count > 1)
+            {
+                D3D11_TEXTURE2D_DESC resolved = staging;
+                resolved.Usage = D3D11_USAGE_DEFAULT;
+                resolved.CPUAccessFlags = 0;
+                if (FAILED(device->CreateTexture2D(&resolved, nullptr, &readResolved)))
+                {
+                    LOG_ERROR("Couldn't make the capture's resolve texture");
+                    ReleaseFrameReading();
+                    backBuffer->Release();
+                    return false;
+                }
+            }
+            readDesc = desc;
+        }
+
+        if (readResolved)
+        {
+            context->ResolveSubresource(readResolved, 0, backBuffer, 0, format);
+            context->CopyResource(readStaging, readResolved);
+        }
+        else
+        {
+            context->CopyResource(readStaging, backBuffer);
+        }
+        backBuffer->Release();
+
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(context->Map(readStaging, 0, D3D11_MAP_READ, 0, &mapped)))
+        {
+            LOG_ERROR("Couldn't read the frame back");
+            return false;
+        }
+        use(static_cast<const std::uint8_t*>(mapped.pData), mapped.RowPitch, desc.Width, desc.Height);
+        context->Unmap(readStaging, 0);
+        return true;
+    }
+
+    void ReleaseFrameReading()
+    {
+        SafeRelease(readStaging);
+        SafeRelease(readResolved);
+        readDesc = {};
+    }
+
+    std::string_view GetFramePixelFormat()
+    {
+        DXGI_SWAP_CHAIN_DESC desc{};
+        const auto swapChain = frameSwapChain ? frameSwapChain : gameSwapChain;
+        if (!swapChain || FAILED(swapChain->GetDesc(&desc)))
+            return "bgra";
+        const auto format = ViewFormat(desc.BufferDesc.Format);
+        return format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? "rgba" : "bgra";
     }
 
     bool ReleaseForUnload(std::chrono::milliseconds timeout)
