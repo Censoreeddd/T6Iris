@@ -28,9 +28,9 @@ namespace IWXMVM::T6::Theater
     };
     std::optional<FilmTimes> GetFilmTimes();
 
-    // Moves the film to a time (ms, film time), through the theater's own demo_back and demo_forward, which take a
-    // time: back restores the last snapshot before it, forward plays on to it. Asked for as often as every frame
-    // while the timeline is dragged, so the latest is sent at most every SEEK_INTERVAL_MS (OnFrame).
+    // Moves the film to a time (ms, film time): back with the theater's demo_back when it's earlier (to the last
+    // snapshot before it), then on at a raised timescale to the time itself; the speed and pause are put back after.
+    // Asked for as often as every frame while the timeline is dragged; OnFrame carries it out.
     void SeekTo(std::int32_t filmTime);
 
     // Once a frame: tells core when a film starts and stops (PreDemoLoad, PostDemoLoad) and keeps its pause and the

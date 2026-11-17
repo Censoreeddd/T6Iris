@@ -49,11 +49,33 @@ namespace IWXMVM::T6::Theater
         std::filesystem::path filmFile;
         bool filmFileSearched = false;
 
-        // seeking: the latest time asked for, and when one was sent last
-        constexpr std::uint64_t SEEK_INTERVAL_MS = 120;
+        constexpr std::uintptr_t SNAPSHOT_TIME = 0x08;
+
+        // Seeking (SeekTo): demo_back restores the last snapshot at or before a time, and nothing comes of a time
+        // before the first; demo_forward with a time does nothing (seen in the game). So a seek goes back with
+        // demo_back when it has to, then plays forward at a raised timescale, slowing as it nears the time, and puts
+        // the speed and the pause back once there.
+        enum class SeekState
+        {
+            Idle,
+            Jumping,     // demo_back sent, waiting for the film to go back
+            Forwarding,  // playing on to the time
+        };
+        constexpr std::uint64_t SEEK_INTERVAL_MS = 120;   // how often a dragged timeline sends demo_back
+        constexpr std::uint64_t JUMP_TIMEOUT_MS = 1500;   // a demo_back that didn't go back
+        constexpr std::uint64_t STALL_TIMEOUT_MS = 2000;  // forwarding that doesn't move (the film's end)
+        constexpr float MAX_SEEK_SPEED = 16.0f;
+        constexpr std::int32_t SEEK_TOLERANCE_MS = 10;
+
         std::atomic<std::int32_t> pendingSeek = -1;
-        std::uint64_t lastSeekSent = 0;
-        std::int32_t lastSeekTarget = -1;
+        SeekState seekState = SeekState::Idle;
+        std::int32_t seekTarget = 0;
+        std::uint64_t seekStepStarted = 0;  // when the jump was sent, or when the film last moved while forwarding
+        std::int32_t seekLastTime = 0;
+        std::uint64_t lastJumpSent = 0;
+        // what the seek changed, put back at its end
+        float savedTimescale = 1.0f;
+        bool savedPause = false;
 
         bool wasPlaying = false;
         // demo_pause as it was last seen, to tell which side changed it
@@ -243,29 +265,145 @@ namespace IWXMVM::T6::Theater
 
     void SeekTo(std::int32_t filmTime)
     {
-        // 0 means something else to demo_back (the start, as a flag)
-        pendingSeek = std::max(filmTime, 1);
+        pendingSeek = std::max(filmTime, 0);
     }
 
     namespace
     {
-        void SendPendingSeek()
+        std::int32_t GetFirstSnapshotTime()
         {
-            const auto target = pendingSeek.load();
-            if (target < 0)
-                return;
-            const auto now = GetTickCount64();
-            if (now - lastSeekSent < SEEK_INTERVAL_MS)
-                return;
-            pendingSeek = -1;
-            if (target == lastSeekTarget && now - lastSeekSent < 1000)
-                return;
+            const auto theater = ReadGlobal<std::uintptr_t>(GetGameAddresses().theater());
+            return theater ? ReadGlobal<std::int32_t>(theater + SNAPSHOTS + SNAPSHOT_TIME) : 0;
+        }
 
+        Structures::dvar_t* FindBool(const char* name)
+        {
+            const auto dvar = Functions::FindDvar(name);
+            return dvar && dvar->type == Structures::DVAR_TYPE_BOOL ? dvar : nullptr;
+        }
+
+        Structures::dvar_t* FindFloat(const char* name)
+        {
+            const auto dvar = Functions::FindDvar(name);
+            return dvar && dvar->type == Structures::DVAR_TYPE_FLOAT ? dvar : nullptr;
+        }
+
+        void SetPause(bool paused)
+        {
+            if (const auto demo_pause = FindBool("demo_pause"); demo_pause && demo_pause->current.enabled != paused)
+            {
+                demo_pause->current.enabled = paused;
+                demo_pause->modified = true;
+            }
+        }
+
+        void SetTimescale(float value)
+        {
+            if (const auto timescale = FindFloat("timescale"); timescale && timescale->current.value != value)
+            {
+                timescale->current.value = value;
+                timescale->modified = true;
+            }
+        }
+
+        void FinishSeek(const char* why)
+        {
+            SetTimescale(savedTimescale);
+            SetPause(savedPause);
+            lastGamePause = savedPause;
+            LOG_DEBUG("T6: seek to {} ended at {} ({})", seekTarget, GetFilmTime(), why);
+            seekState = SeekState::Idle;
+        }
+
+        // Runs the seek once a frame; true while one is under way (and the pause isn't to be synced)
+        bool UpdateSeek()
+        {
+            const auto now = GetTickCount64();
             const auto time = GetFilmTime();
-            const char* command = target < time ? "demo_back" : "demo_forward";
-            Functions::Cbuf_AddText(std::format("{} {}", command, target));
-            lastSeekSent = now;
-            lastSeekTarget = target;
+
+            const auto requested = pendingSeek.load();
+            if (requested >= 0)
+            {
+                // a seek that goes back can only be sent every so often (dragging asks every frame); one that goes
+                // forward just moves the target
+                const bool back = requested < time - SEEK_TOLERANCE_MS;
+                if (!back || now - lastJumpSent >= SEEK_INTERVAL_MS)
+                {
+                    pendingSeek = -1;
+                    if (seekState == SeekState::Idle)
+                    {
+                        const auto timescale = FindFloat("timescale");
+                        savedTimescale = timescale ? timescale->current.value : 1.0f;
+                        savedPause = Components::Playback::IsPaused();
+                    }
+
+                    std::int32_t target = requested;
+                    if (const auto times = GetFilmTimes())
+                        target = std::clamp(target, times->start, times->end - 100);
+                    seekTarget = target;
+
+                    if (back)
+                    {
+                        // nothing comes of a time before the first snapshot, so that one; forwarding goes on from it
+                        const auto jumpTo = std::max(target, GetFirstSnapshotTime());
+                        Functions::Cbuf_AddText(std::format("demo_back {}", std::max(jumpTo, 1)));
+                        lastJumpSent = now;
+                        seekState = SeekState::Jumping;
+                        seekStepStarted = now;
+                        seekLastTime = time;
+                    }
+                    else if (seekState != SeekState::Jumping)
+                    {
+                        seekState = SeekState::Forwarding;
+                        seekStepStarted = now;
+                        seekLastTime = time;
+                    }
+                }
+            }
+
+            switch (seekState)
+            {
+                case SeekState::Idle:
+                    return false;
+
+                case SeekState::Jumping:
+                    // the theater went back (to the snapshot), or it didn't and the film is on from here
+                    if (time < seekLastTime - SEEK_TOLERANCE_MS || now - seekStepStarted >= JUMP_TIMEOUT_MS)
+                    {
+                        seekState = SeekState::Forwarding;
+                        seekStepStarted = now;
+                        seekLastTime = time;
+                    }
+                    SetPause(false);
+                    SetTimescale(1.0f);
+                    return true;
+
+                case SeekState::Forwarding:
+                {
+                    const auto remaining = seekTarget - time;
+                    if (remaining <= SEEK_TOLERANCE_MS)
+                    {
+                        FinishSeek("there");
+                        return false;
+                    }
+                    if (time != seekLastTime)
+                    {
+                        seekLastTime = time;
+                        seekStepStarted = now;
+                    }
+                    else if (now - seekStepStarted >= STALL_TIMEOUT_MS)
+                    {
+                        FinishSeek("the film stopped moving");
+                        return false;
+                    }
+
+                    // fast while far, then down to normal speed for the last 150 ms of film
+                    SetPause(false);
+                    SetTimescale(std::clamp(static_cast<float>(remaining) / 150.0f, 1.0f, MAX_SEEK_SPEED));
+                    return true;
+                }
+            }
+            return false;
         }
     }  // namespace
 
@@ -299,10 +437,13 @@ namespace IWXMVM::T6::Theater
         if (!playing)
         {
             pendingSeek = -1;
+            if (seekState != SeekState::Idle)
+                FinishSeek("the film stopped");
             return;
         }
 
-        SendPendingSeek();
+        if (UpdateSeek())
+            return;
 
         const auto demo_pause = Functions::FindDvar("demo_pause");
         if (!demo_pause || demo_pause->type != Structures::DVAR_TYPE_BOOL)
