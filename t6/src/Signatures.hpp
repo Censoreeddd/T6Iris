@@ -30,6 +30,18 @@ namespace IWXMVM::T6::Signatures
         Sig("83 7C 24 04 FF 74 0A 8B 44 24 08 09 05 ?? ?? ?? ?? C3", GAType::Data, 13, Lambda::DereferenceAddress)
             > keyCatchers;
 
+        // theater (see RE-NOTES.md)
+        // the demo state (0x30D3404, 2 while a film plays), as demo_forward and demo_back check it
+        Sig("83 3D ?? ?? ?? ?? 02 75 ?? 83 3D ?? ?? ?? ?? 04 7C", GAType::Data, 2, Lambda::DereferenceAddress) > demoState;
+        // the pointer to the theater's playback structure (0x3183A00), from Demo_Forward (0x675D10)
+        Sig("80 3D ?? ?? ?? ?? 00 74 17 80 3D ?? ?? ?? ?? 00 75 0E A1 ?? ?? ?? ?? 80 B8", GAType::Data, 19,
+            Lambda::DereferenceAddress) > theater;
+        // the pointer to cg (0x11C7D74), whose time (+0x58) is the film's
+        Sig("23 05 ?? ?? ?? ?? F3 0F 11 80 F4 2B 00 00 C3", GAType::Data, 2, Lambda::DereferenceAddress) > cgPointer;
+        // the loaded film's name (0x30D3380, 256 characters), which demo_play compares its argument with
+        Sig("68 ?? ?? ?? ?? 85 C0 75 24 68 ?? ?? ?? ?? 8D 44 24 34 68 00 01 00 00", GAType::Data, 1,
+            Lambda::DereferenceAddress) > filmName;
+
 #undef Sig
 #undef Lambda
     };

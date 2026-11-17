@@ -227,6 +227,13 @@ namespace IWXMVM::Components::Rewinding
             return;
         }
 
+        // nothing would carry the rewind out, which would leave it pending (and the game at 50 ms a frame) for ever
+        if (!Mod::GetGameInterface()->CanRewind())
+        {
+            LOG_DEBUG("Not rewinding {} ticks: this game can't rewind yet", ticks);
+            return;
+        }
+
         if (ticks >= SKIPPING_FORWARD)
         {
             LOG_DEBUG("Cannot rewind invalid tick value {}", ticks);

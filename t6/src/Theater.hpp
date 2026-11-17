@@ -1,0 +1,35 @@
+#pragma once
+#include "StdInclude.hpp"
+
+// BO2's theater as core sees a demo: whether a film plays, its name, file, time and length, and its pause kept in step
+// with the editor's. Addresses come from Signatures.hpp; what they hold is in RE-NOTES.md.
+namespace IWXMVM::T6::Theater
+{
+    // a film plays and has loaded (the theater's structure and cg exist)
+    bool IsFilmPlaying();
+
+    // the film's time in ms (cg's time), 0 while none plays
+    std::int32_t GetFilmTime();
+
+    // the film's name as the theater has it, without ".demo"
+    std::string GetFilmName();
+
+    // the film's file in Redacted's film folder, empty when it isn't there
+    std::filesystem::path GetFilmPath();
+
+    // when the film starts and ends (ms, film time), from its file; none when it can't be read
+    struct FilmTimes
+    {
+        std::int32_t start;
+        std::int32_t end;
+    };
+    std::optional<FilmTimes> GetFilmTimes();
+
+    // Once a frame: tells core when a film starts and stops (PreDemoLoad, PostDemoLoad) and keeps its pause and the
+    // theater's demo_pause the same, whichever of them changed
+    void OnFrame();
+
+    // Reads a film's start and end from its file: the last chunk is the metadata, which starts u32 version,
+    // u32 start, u32 end. Exposed for the probe and tests.
+    std::optional<FilmTimes> ReadFilmTimes(const std::filesystem::path& path);
+}  // namespace IWXMVM::T6::Theater

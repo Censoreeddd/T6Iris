@@ -9,6 +9,7 @@
 #include "Structures.hpp"
 #include "Events.hpp"
 #include "TheaterProbe.hpp"
+#include "Theater.hpp"
 
 // Black Ops II multiplayer (t6mp) on the Redacted LAN client.
 //
@@ -16,7 +17,8 @@
 // with Direct3D 11 (d3d9.dll never loads), so core draws the editor through its D3D11 module, which finds the game's
 // device and window from its swap chain: enough for the overlay over the main menu, with no signatures. Everything
 // else returns "nothing here" values that keep core's demo paths switched off:
-// GetGameState() never reports a demo, IsPlayingDemo() is false, and the playback addresses point at scratch memory
+// a film playing in the theater is core's demo (Theater.cpp); core's own rewinding is off (CanRewind) and the
+// playback addresses point at scratch memory
 // so a stray rewind can't write into the game.
 //
 // Each TODO(T6) names what replaces the stub, in the order of the plan's phases.
@@ -109,6 +111,9 @@ namespace IWXMVM::T6
             // diagnostic: the theater's candidate fields while a film plays (see TheaterProbe.hpp)
             Events::RegisterListener(EventType::OnFrame, TheaterProbe::OnFrame);
 
+            // the theater's film as core's demo: its start and stop, and the pause in step with the editor's
+            Events::RegisterListener(EventType::OnFrame, Theater::OnFrame);
+
             // TODO(T6) Phase 3: register PostDemoLoad and the camera's OnCameraChanged, as T5 does.
         }
 
@@ -185,8 +190,10 @@ namespace IWXMVM::T6
 
         Types::GameState GetGameState() override
         {
-            // cl_ingame is set while the client is connected to a game, as in T5.
-            // TODO(T6) Phase 3: InDemo while a theater film plays
+            if (Theater::IsFilmPlaying())
+                return Types::GameState::InDemo;
+
+            // cl_ingame is set while the client is connected to a game, as in T5
             const auto cl_ingame = Functions::FindDvar("cl_ingame");
             if (!cl_ingame || cl_ingame->type != Structures::DVAR_TYPE_BOOL || !cl_ingame->current.enabled)
                 return Types::GameState::MainMenu;
@@ -195,20 +202,46 @@ namespace IWXMVM::T6
 
         bool IsPlayingDemo() override
         {
-            // GameInterface's default is true, which would send core's playback logic into the game
-            return false;
+            return Theater::IsFilmPlaying();
         }
 
+        // The timeline runs from the film's start (0) to its end, in ms of film time. Called every frame; the file is
+        // read once per film.
         Types::DemoInfo GetDemoInfo() override
         {
-            // TODO(T6) Phase 3: the film's name, path, current tick and length
-            return {};
+            Types::DemoInfo info{};
+            if (!Theater::IsFilmPlaying())
+                return info;
+
+            info.name = Theater::GetFilmName();
+            info.path = Theater::GetFilmPath().string();
+
+            const auto time = Theater::GetFilmTime();
+            if (const auto times = Theater::GetFilmTimes())
+            {
+                info.endTick = static_cast<std::uint32_t>(times->end - times->start);
+                info.gameTick = static_cast<std::uint32_t>(std::clamp(time - times->start, 0, times->end - times->start));
+            }
+            else
+            {
+                // without the file, the furthest the film has been
+                static std::int32_t furthest = 0;
+                furthest = std::max(furthest, time);
+                info.endTick = static_cast<std::uint32_t>(std::max(furthest, 1));
+                info.gameTick = static_cast<std::uint32_t>(std::max(time, 0));
+            }
+            return info;
+        }
+
+        bool CanRewind() override
+        {
+            // TODO(T6): seek back through the theater's snapshots instead (RE-NOTES.md, seeking plan)
+            return false;
         }
 
         std::string_view GetDemoExtension() override
         {
-            // TODO(T6) Phase 3: unverified. Redacted keeps films under Plugins\OpenNetStorage\Cloud\FILM_MP; check
-            // what those files are called and set this to match.
+            // Redacted's films: Plugins\OpenNetStorage\Cloud\FILM_MP\<name>.demo
             return ".demo";
         }
 

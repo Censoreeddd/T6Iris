@@ -320,6 +320,14 @@ namespace IWXMVM
         }
         virtual constexpr std::vector<std::string> GetSupportedBoneNames() = 0;
 
+        // Whether core's rewinding (Components::Rewinding: back to the demo's first snapshot, then forward again,
+        // re-reading the file through the game's FS_Read) works in this game. A game whose demo player seeks on its
+        // own (T6's theater) says no; a rewind asked for then does nothing.
+        virtual bool CanRewind()
+        {
+            return true;
+        }
+
         // Required for working rewinding
         virtual void CL_FirstSnapshot() = 0;
         virtual void ResetClientData(int serverTime) = 0;

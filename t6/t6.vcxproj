@@ -116,6 +116,7 @@
   <ItemGroup>
     <ClCompile Include="src\Entrypoint.cpp" />
     <ClCompile Include="src\Functions.cpp" />
+    <ClCompile Include="src\Theater.cpp" />
     <ClCompile Include="src\TheaterProbe.cpp" />
     <ClCompile Include="src\StdInclude.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
@@ -129,6 +130,7 @@
     <ClInclude Include="src\Signatures.hpp" />
     <ClInclude Include="src\Structures.hpp" />
     <ClInclude Include="src\T6Interface.hpp" />
+    <ClInclude Include="src\Theater.hpp" />
     <ClInclude Include="src\TheaterProbe.hpp" />
   </ItemGroup>
   <ItemGroup>
