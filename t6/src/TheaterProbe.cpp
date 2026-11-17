@@ -198,7 +198,9 @@ namespace IWXMVM::T6::TheaterProbe
                     line += " " + Field(std::format("+{:x}", offset).c_str(), entry + offset);
             }
         }
-        if (cg && state == 2 && now - lastScan >= 3000)
+        // the scan found the refdef (cg [0x113F18C] + 0x4D8A0, Structures.hpp); off, as it stalls a frame
+        constexpr bool SCAN_FOR_REFDEF = false;
+        if (SCAN_FOR_REFDEF && cg && state == 2 && now - lastScan >= 3000)
         {
             lastScan = now;
             ScanCg(cg);

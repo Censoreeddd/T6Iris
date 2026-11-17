@@ -38,6 +38,13 @@ namespace IWXMVM::T6::Signatures
             Lambda::DereferenceAddress) > theater;
         // the pointer to cg (0x11C7D74), whose time (+0x58) is the film's
         Sig("23 05 ?? ?? ?? ?? F3 0F 11 80 F4 2B 00 00 C3", GAType::Data, 2, Lambda::DereferenceAddress) > cgPointer;
+        // CG_CalcViewValues(localClientNum) (0x7D7120): builds the view in cg's refdef (see Structures.hpp)
+        Sig("?? ?? ?? ?? ?? 08 53 8B 5C 24 10 56 8B 35 ?? ?? ?? ?? 8B 86 8C 80 04 00 F3 0F 11 86 00 D9 04 00",
+            GAType::Code, 0) > CG_CalcViewValues;
+        // the pointer to the client game's cg (0x113F18C), the one with the refdef, read at the start of
+        // CG_CalcViewValues. Not the structure at 0x11C7D74 (cgPointer), which has the film's time.
+        Sig("?? ?? ?? ?? ?? 08 53 8B 5C 24 10 56 8B 35 ?? ?? ?? ?? 8B 86 8C 80 04 00 F3 0F 11 86 00 D9 04 00",
+            GAType::Data, 14, Lambda::DereferenceAddress) > cgViewPointer;
         // the loaded film's name (0x30D3380, 256 characters), which demo_play compares its argument with
         Sig("68 ?? ?? ?? ?? 85 C0 75 24 68 ?? ?? ?? ?? 8D 44 24 34 68 00 01 00 00", GAType::Data, 1,
             Lambda::DereferenceAddress) > filmName;

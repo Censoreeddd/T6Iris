@@ -54,6 +54,32 @@ namespace IWXMVM::T6::Structures
     static_assert(offsetof(dvar_t, current) == 0x18);
     static_assert(offsetof(dvar_t, hashNext) == 0x58);
 
+    // The view CG_CalcViewValues builds (0x7D7120), in cg ([0x113F18C]) at 0x4D8A0. Like T5's refdef_t up to the
+    // fov: here it's at 0x20 (cg_fov, 65, seen in the game) and the origin follows it at 0x24. CG_CalcViewValues
+    // writes the origin at 0x24-0x2C, the view angles to cg+0x648F0 and the axis from them (AnglesToAxis, 0x571A10).
+    // tan(fov/2) for x and y were 0.8494 and 0.4778 on a 16:9 screen (cg_fov 65, which BO2 widens to ~80.7 degrees).
+    struct refdef_t
+    {
+        std::int32_t x;              // 0x00
+        std::int32_t y;              // 0x04
+        std::int32_t width;          // 0x08
+        std::int32_t height;         // 0x0C
+        float tanHalfFovX;           // 0x10
+        float tanHalfFovY;           // 0x14
+        std::uint8_t _unk18[8];      // 0x18
+        float fov;                   // 0x20
+        float vieworg[3];            // 0x24
+        std::uint8_t _unk30[4];      // 0x30
+        float viewaxis[3][3];        // 0x34
+    };
+    static_assert(offsetof(refdef_t, tanHalfFovX) == 0x10);
+    static_assert(offsetof(refdef_t, fov) == 0x20);
+    static_assert(offsetof(refdef_t, vieworg) == 0x24);
+    static_assert(offsetof(refdef_t, viewaxis) == 0x34);
+
+    constexpr std::uintptr_t CG_REFDEF = 0x4D8A0;
+    constexpr std::uintptr_t CG_REFDEF_VIEW_ANGLES = 0x648F0;
+
     // KEYCATCH_* as T5 has them; console, UI and chat are tested the same way in T6's CL_MouseEvent and key code
     constexpr std::int32_t KEYCATCH_CONSOLE = 0x1;
     constexpr std::int32_t KEYCATCH_UI = 0x10;

@@ -10,6 +10,7 @@
 #include "Events.hpp"
 #include "TheaterProbe.hpp"
 #include "Theater.hpp"
+#include "Camera.hpp"
 
 // Black Ops II multiplayer (t6mp) on the Redacted LAN client.
 //
@@ -63,6 +64,8 @@ namespace IWXMVM::T6
         {
             // the patches are made here, none applied yet (SetMouseMode applies IN_Frame's)
             Patches::GetGamePatches();
+            // the editor's cameras: CG_CalcViewValues' view replaced or followed
+            Camera::Install();
             // TODO(T6) Phase 3-4: the camera (CG_CalcViewValues equivalent), playback (timescale, pause) and
             // rendering hooks, as t5/src/Hooks does.
             LOG_INFO("T6: input patch ready; no other game hooks yet");

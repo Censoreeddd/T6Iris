@@ -88,3 +88,16 @@ The metadata chunk starts `u32 13, u32 startTime, u32 endTime` (400 and 50050 ms
 end at 50000), then the game type, map name, display name ("NUKETOWN 2025") and game type name, then a list of
 segments (start times 6600, 7100, ... each with the end 50050). The 8-byte footer is `u32 261, u32 13`. A chunk's first
 u32 is not a time (it rises unevenly: 919, 10983, 21479, ...).
+
+## View (static, the hook not yet tested)
+
+| Address | What |
+| --- | --- |
+| 0x113F18C | pointer to cg, the client game structure with the view (1328 references). Not 0x11C7D74, which has the film's time |
+| cg+0x4D8A0 | refdef: tan(fov/2) x,y at +0x10/+0x14, fov (degrees, cg_fov's 65) +0x20, origin +0x24, axis +0x34 |
+| cg+0x648F0 | the view's angles, from which the axis is made |
+| 0x7D7120 | `CG_CalcViewValues(localClientNum)`: writes the origin and calls AnglesToAxis (0x571A10) for the axis |
+| 0x42A510 | registers the camera dvars (cg_fov pointer 0x10AA23C, cg_thirdPerson 0x10A802C) |
+
+Found from a scan of memory for rotations while a film played: the axis at cg(0x11C7D74)+0x21AEF4 turned with the view,
+with tan(fov/2) 0.8494, 0.4778 (16:9) and the fov 65 beside it; the pointer at 0x113F18C is 0x4D8A0 before that refdef.
