@@ -18,6 +18,8 @@ namespace IWXMVM
                 return "IW5iris";
             case Types::Game::T5:
                 return "T5iris";
+            case Types::Game::T6:
+                return "T6iris";
             default:
                 return "Iris";
         }
