@@ -13,6 +13,9 @@ namespace IWXMVM::UI::InputRouting
         bool gameTakesKeys = false;  // the game's console or one of its menus has the keyboard, which runs no binds
         bool inDemo = false;         // the game plays a demo
         bool menuTakesKeys = false;  // of those, one of its menus (or the chat field), not the console
+        // the game's Escape in a demo opens its own demo menu instead of ending the demo (BO2's theater): then with the
+        // editor hidden it reaches the game, for that menu
+        bool escapeOpensDemoMenu = false;
     };
 
     // The keys routed apart from the others
@@ -25,7 +28,7 @@ namespace IWXMVM::UI::InputRouting
 
     // Whether a key press reaches the game: never one the editor uses (a command's key, or any while one of its text
     // fields, popups or controls has the keyboard), nor Escape in a demo unless one of the game's menus has the keys
-    // (it closes that); else always with the editor hidden, and while it is shown, when the game takes keys itself or
+    // (it closes that) or, with the editor hidden, it opens the game's demo menu; else always with the editor hidden, and while it is shown, when the game takes keys itself or
     // for the key that opens its console
     bool KeyPressReachesGame(const State& state, bool usedByEditor, Key key);
 

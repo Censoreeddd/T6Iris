@@ -33,7 +33,10 @@ namespace IWXMVM::UI
 {
     ImVec2 ClampImage(ImVec2 window)
     {
+        // the shape of the frame the game draws (its back buffer), else of the window
         float aspectRatio = ImGui::GetIO().DisplaySize.x / ImGui::GetIO().DisplaySize.y;
+        if (const auto backBuffer = Renderer::GetBackBufferSize(); backBuffer && backBuffer->x > 0 && backBuffer->y > 0)
+            aspectRatio = backBuffer->x / backBuffer->y;
 
         if (window.x / window.y > aspectRatio)
         {

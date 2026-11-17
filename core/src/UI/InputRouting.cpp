@@ -5,7 +5,8 @@ namespace IWXMVM::UI::InputRouting
 {
     bool KeyPressReachesGame(const State& state, bool usedByEditor, Key key)
     {
-        if (usedByEditor || (key == Key::Escape && state.inDemo && !state.menuTakesKeys))
+        if (usedByEditor || (key == Key::Escape && state.inDemo && !state.menuTakesKeys &&
+                             !(state.escapeOpensDemoMenu && !state.editorShown)))
             return false;
         return !state.editorShown || state.gameTakesKeys || key == Key::Console;
     }

@@ -238,7 +238,8 @@ namespace IWXMVM::UI
             const bool gameTakesKeys = game->IsGameUITakingKeys();
             const InputRouting::State state = {!UIManager::Get().IsOverlayHidden(), gameTakesKeys,
                                                game->GetGameState() == Types::GameState::InDemo,
-                                               gameTakesKeys && !game->IsConsoleOpen()};
+                                               gameTakesKeys && !game->IsConsoleOpen(),
+                                               game->DoesEscapeOpenDemoMenu()};
             // a text field, a control being dragged or a popup of the editor
             const bool editorHasKeyboard = state.editorShown && (io.WantTextInput || io.WantCaptureKeyboard ||
                                                                  ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));

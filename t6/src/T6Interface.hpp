@@ -177,6 +177,12 @@ namespace IWXMVM::T6
                     (Structures::KEYCATCH_CONSOLE | Structures::KEYCATCH_UI | Structures::KEYCATCH_MESSAGE)) != 0;
         }
 
+        // the theater's key handler (0x5F3E30) takes Escape for its own menu (0x653650), and the film plays on
+        bool DoesEscapeOpenDemoMenu() override
+        {
+            return true;
+        }
+
         void Quit() override
         {
             Functions::Cbuf_AddText("quit");

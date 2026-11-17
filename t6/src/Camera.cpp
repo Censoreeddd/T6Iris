@@ -148,11 +148,13 @@ namespace IWXMVM::T6::Camera
             for (int i = 0; i < 3; ++i)
                 viewAngles[i] = rotation[i];
 
-            if (fov > 1.0f && fov < 179.0f && refdef.width > 0 && refdef.height > 0)
+            // the FOV across, and the height as the game had it for its own view: the picture's shape stays the game's
+            // (the refdef's width and height aren't known to be what they're taken for, and gave the wrong shape)
+            if (fov > 1.0f && fov < 179.0f && refdef.tanHalfFovX > 0.0f && refdef.tanHalfFovY > 0.0f)
             {
+                const auto aspect = refdef.tanHalfFovY / refdef.tanHalfFovX;
                 refdef.tanHalfFovX = std::tan(glm::radians(fov) * 0.5f);
-                refdef.tanHalfFovY =
-                    refdef.tanHalfFovX * (static_cast<float>(refdef.height) / static_cast<float>(refdef.width));
+                refdef.tanHalfFovY = refdef.tanHalfFovX * aspect;
             }
         }
 

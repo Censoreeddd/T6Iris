@@ -110,3 +110,15 @@ TEST("a button pressed while the game has the mouse stays down for it until let 
     told = GameButtons(told, LEFT | RIGHT, RIGHT, false);
     CHECK(told == 0);
 }
+
+TEST("with the editor hidden, Escape opens a game's own demo menu where Escape does that")
+{
+    constexpr State HIDDEN_DEMO_ESCAPE_MENU = {false, false, true, false, true};
+    constexpr State SHOWN_DEMO_ESCAPE_MENU = {true, false, true, false, true};
+    CHECK(KeyPressReachesGame(HIDDEN_DEMO_ESCAPE_MENU, false, ESCAPE));
+    // not while the editor is shown, nor one the editor uses
+    CHECK(!KeyPressReachesGame(SHOWN_DEMO_ESCAPE_MENU, false, ESCAPE));
+    CHECK(!KeyPressReachesGame(HIDDEN_DEMO_ESCAPE_MENU, true, ESCAPE));
+    // and still never in a game where Escape ends the demo
+    CHECK(!KeyPressReachesGame(HIDDEN_DEMO, false, ESCAPE));
+}
