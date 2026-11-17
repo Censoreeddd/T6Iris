@@ -57,18 +57,25 @@ Commands (registered at 0x498D70): `demo_play` 0x927D60, `demo_stop` 0x928040, `
 
 | Address | What |
 | --- | --- |
-| 0x30D3404 | demo state: every theater command requires 2 (playing) |
-| 0x3183A00 | pointer to the theater's playback structure (over 0x101710 bytes); 0x3183A04 a flag that goes with it |
-| +0x60580 | keyframe table, 0x30 bytes each: +0x00 file offset (added to +0x6057C), +0x04 time, +0x14 size, +0x18 saved state |
-| +0x634A0 | current keyframe index |
-| 0x675D10 | `demo_forward` -> target keyframe (0x6C88C0) -> 0x92FB30 |
-| 0x51C0B0 | `demo_back` -> target keyframe (0x5A8F90) -> 0x92FB30 |
-| 0x92FB30 | jump to keyframe(index): restores its state and file position (writes +0x634A0) |
+| 0x30D3404 | demo state: 0 none, 1 loading, 2 playing (confirmed by the probe; every theater command requires 2) |
+| 0x3183A00 | pointer to the theater's playback structure, null until the film has loaded (~5 s after state 2); 0x3183A04 a flag |
+| +0x60580 | snapshot table, 0x30 bytes each: +0x00 offset in the unpacked stream, +0x04 offset in the .demo file (where a chunk starts), +0x08 film time (ms), +0x10 a count, +0x14 size, +0x18 saved state |
+| +0x63490 | snapshots recorded so far: grows as the film plays (one every 10 s of film), so only played parts can be jumped to |
+| +0x634A0 | snapshot last jumped to (-1 before any) |
+| 0x675D10 | `demo_forward` -> target snapshot (0x6C88C0) -> 0x92FB30 |
+| 0x51C0B0 | `demo_back` -> target snapshot (0x5A8F90) -> 0x92FB30 |
+| 0x92FB30 | jump to snapshot(index): restores its state and file position (writes +0x634A0) |
 | 0x56CDF0 | called by `demo_jumptostart` with a float |
-| 0x11C7D6C, 0x11C7D74 | read by the seek code (likely the client's server time and a snapshot base) |
+| 0x11C7D6C | number of local clients (1 in a film) |
+| 0x11C7D74 | pointer to cg (one local client) |
+| cg+0x58 | **film time, ms**: +1000 a second at timescale 1, frozen while paused, jumps with the snapshot on a skip (confirmed) |
+| cg+0x5C | the previous snapshot's time (~60 ms behind +0x58); +0x60, +0x64 snapshot numbers (time / 100) |
 
-Seeking plan: jump to the keyframe before the target with 0x92FB30, then run forward to the exact time (as T5iris
-skips forward after its own rewind).
+Seen in the probe (Nuketown film): playback starts ~0.7 s, snapshots at 658, 10601, 20601, 30601, 40602 ms; at the
+film's end (50000) the theater sets `demo_pause` itself.
+
+Seeking plan: to a time already played, jump to the snapshot before it (0x92FB30), then run forward to the exact time;
+to a time not played yet, run forward fast (timescale) until it's reached, as the theater records snapshots on the way.
 
 ## Demo files
 
@@ -76,3 +83,8 @@ Redacted keeps films in `Plugins\OpenNetStorage\Cloud\FILM_MP\<name>.demo` with 
 beside them. A `.demo` is a series of chunks, each `u32 compressedSize, u32 uncompressedSize` and then raw deflate
 (zlib with wbits -15); the last chunk has the match's metadata (game type, map), and 8 bytes end the file. The test
 film (Nuketown, 70,818 bytes) has 17 chunks, 85,468 bytes unpacked. `.summary` is one raw deflate stream (~100 KB).
+
+The metadata chunk starts `u32 13, u32 startTime, u32 endTime` (400 and 50050 ms in the test film, which the probe saw
+end at 50000), then the game type, map name, display name ("NUKETOWN 2025") and game type name, then a list of
+segments (start times 6600, 7100, ... each with the end 50050). The 8-byte footer is `u32 261, u32 13`. A chunk's first
+u32 is not a time (it rises unevenly: 919, 10983, 21479, ...).
