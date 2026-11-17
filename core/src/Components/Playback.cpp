@@ -198,9 +198,13 @@ namespace IWXMVM::Components::Playback
         const auto targetWorld = static_cast<std::int64_t>(FrozenSpans::ToWorld(*spans, target));
         SetHeld(FindHeld(*spans, target));
         const auto delta = targetWorld - world;
+        const bool back = delta < -REWIND_DEADZONE || (delta < 0 && ignoreDeadzone);
+        if ((delta > 0 || back) && Mod::GetGameInterface()->SeekDemo(static_cast<std::uint32_t>(targetWorld)))
+            return;
+
         if (delta > 0)
             SkipDemoForward(static_cast<std::int32_t>(delta));
-        else if (delta < -REWIND_DEADZONE || (delta < 0 && ignoreDeadzone))
+        else if (back)
             Rewinding::RewindBy(static_cast<std::int32_t>(delta));
     }
 

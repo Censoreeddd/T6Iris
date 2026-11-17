@@ -233,10 +233,21 @@ namespace IWXMVM::T6
             return info;
         }
 
+        // core's rewinding isn't for T6: SeekDemo hands every seek to the theater
         bool CanRewind() override
         {
-            // TODO(T6): seek back through the theater's snapshots instead (RE-NOTES.md, seeking plan)
             return false;
+        }
+
+        bool SeekDemo(std::uint32_t worldTick) override
+        {
+            if (!Theater::IsFilmPlaying())
+                return false;
+            // the timeline's ticks are ms from the film's start
+            const auto times = Theater::GetFilmTimes();
+            const std::int32_t start = times ? times->start : 0;
+            Theater::SeekTo(start + static_cast<std::int32_t>(worldTick));
+            return true;
         }
 
         std::string_view GetDemoExtension() override

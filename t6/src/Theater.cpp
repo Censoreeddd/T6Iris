@@ -49,6 +49,12 @@ namespace IWXMVM::T6::Theater
         std::filesystem::path filmFile;
         bool filmFileSearched = false;
 
+        // seeking: the latest time asked for, and when one was sent last
+        constexpr std::uint64_t SEEK_INTERVAL_MS = 120;
+        std::atomic<std::int32_t> pendingSeek = -1;
+        std::uint64_t lastSeekSent = 0;
+        std::int32_t lastSeekTarget = -1;
+
         bool wasPlaying = false;
         // demo_pause as it was last seen, to tell which side changed it
         bool lastGamePause = false;
@@ -235,6 +241,34 @@ namespace IWXMVM::T6::Theater
         return times;
     }
 
+    void SeekTo(std::int32_t filmTime)
+    {
+        // 0 means something else to demo_back (the start, as a flag)
+        pendingSeek = std::max(filmTime, 1);
+    }
+
+    namespace
+    {
+        void SendPendingSeek()
+        {
+            const auto target = pendingSeek.load();
+            if (target < 0)
+                return;
+            const auto now = GetTickCount64();
+            if (now - lastSeekSent < SEEK_INTERVAL_MS)
+                return;
+            pendingSeek = -1;
+            if (target == lastSeekTarget && now - lastSeekSent < 1000)
+                return;
+
+            const auto time = GetFilmTime();
+            const char* command = target < time ? "demo_back" : "demo_forward";
+            Functions::Cbuf_AddText(std::format("{} {}", command, target));
+            lastSeekSent = now;
+            lastSeekTarget = target;
+        }
+    }  // namespace
+
     void OnFrame()
     {
         const bool playing = IsFilmPlaying();
@@ -263,7 +297,12 @@ namespace IWXMVM::T6::Theater
             }
         }
         if (!playing)
+        {
+            pendingSeek = -1;
             return;
+        }
+
+        SendPendingSeek();
 
         const auto demo_pause = Functions::FindDvar("demo_pause");
         if (!demo_pause || demo_pause->type != Structures::DVAR_TYPE_BOOL)

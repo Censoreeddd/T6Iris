@@ -328,6 +328,14 @@ namespace IWXMVM
             return true;
         }
 
+        // Seeks the demo to a world tick itself, for a game whose demo player can (T6's theater), in place of core's
+        // skipping forward and rewinding; false when the game leaves it to core. Called as the timeline is dragged,
+        // so as often as every frame.
+        virtual bool SeekDemo(std::uint32_t worldTick)
+        {
+            return false;
+        }
+
         // Required for working rewinding
         virtual void CL_FirstSnapshot() = 0;
         virtual void ResetClientData(int serverTime) = 0;
