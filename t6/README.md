@@ -24,7 +24,7 @@ path, chosen per game by `GameInterface::GetGraphicsApi()`:
 `UIManager`, `GameView`, `UIImage` and `Mod` now go through `Renderer` instead of calling D3D9 directly. Also changed:
 `T6` in `core/src/Types/Game.hpp`, `T6iris` in `core/src/Version.hpp`, and the `t6` project in `IWXMVM.sln`.
 
-Not on D3D11 yet: the 3D drawing of campaths and gizmos, capture, the depth buffer and ReShade.
+On D3D11 the campath's line and nodes and the orbit camera's axes are drawn by ImGui over the game view (`GraphicsManager::DrawOverlay`): nodes can be clicked to select them, but there's no gizmo and no depth, so they show through walls. Not on D3D11 yet: the gizmos, the actors' rings and paths, capture, the depth buffer and ReShade.
 
 ## Step 1: the hello plugin
 

@@ -19,6 +19,7 @@
 #include "Graphics/ViewLines.hpp"
 #include "Input.hpp"
 #include "Mod.hpp"
+#include "Renderer.hpp"
 #include "Types/Vertex.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "UI/Components/GameView.hpp"
@@ -1552,6 +1553,142 @@ namespace IWXMVM::GFX
         // Restore the DX9 state
         d3d9_state_block->Apply();
         d3d9_state_block->Release();
+    }
+
+    void GraphicsManager::DrawOverlay(ImDrawList* drawList)
+    {
+        if (Renderer::GetApi() != Types::GraphicsApi::D3D11 || !drawList)
+            return;
+
+        objectHoveredThisFrame = false;
+        mouseOverView = IsMouseOverGameView();
+        gizmoShown = false;
+        heldAxis = std::nullopt;
+
+        const auto& activeCam = Components::CameraManager::Get().GetActiveCamera();
+        if (!activeCam)
+            return;
+        const auto mode = activeCam->GetMode();
+        if ((mode != Components::Camera::Mode::Free && mode != Components::Camera::Mode::Orbit) ||
+            Components::CaptureManager::Get().IsCapturing())
+            return;
+
+        const auto& preferences = PreferencesConfiguration::Get();
+        const auto gameView = UI::UIManager::Get().GetUIComponent<UI::GameView>(UI::Component::Component::GameView);
+        const auto viewPosition = gameView->GetViewportPosition(), viewSize = gameView->GetViewportSize();
+        if (viewSize.x <= 0.0f || viewSize.y <= 0.0f)
+            return;
+        const auto viewProjection = GetProjectionMatrix() * GetViewMatrix();
+        const auto toScreen = [&](const glm::vec4& clip) {
+            const auto ndc = glm::vec2(clip) / clip.w;
+            return ImVec2(viewPosition.x + (ndc.x + 1.0f) / 2.0f * viewSize.x,
+                          viewPosition.y + (1.0f - ndc.y) / 2.0f * viewSize.y);
+        };
+        // (they dim while the camera flies, as in Render)
+        const bool flying = mode == Components::Camera::Mode::Free &&
+                            UI::UIManager::Get().GetUIComponent(UI::Component::GameView)->HasFocus();
+        lineDim = ViewLines::StepTowards(lineDim, flying ? ViewLines::WHILE_FLYING : 1.0f, Input::GetDeltaTime() * 6.0f);
+        const auto strength = std::clamp(preferences.viewLineStrength * lineDim, 0.0f, 1.0f);
+        const auto width = std::max(preferences.viewLineWidth, 0.5f);
+        const auto withAlpha = [&](glm::vec3 color, float alpha) {
+            return ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, alpha));
+        };
+
+        // a line through points: what is behind the eye is cut off at the nearest distance
+        const auto drawLine = [&](std::span<const glm::vec3> points, glm::vec3 color, float lineWidth) {
+            for (const bool edge : {true, false})
+            {
+                const auto pixels = edge ? lineWidth + ViewLines::EDGE_PIXELS : lineWidth;
+                const auto lineColor = edge ? withAlpha(glm::vec3(0.0f), strength * ViewLines::EDGE_ALPHA)
+                                            : withAlpha(color, strength);
+                for (std::size_t i = 0; i + 1 < points.size(); ++i)
+                {
+                    auto a = viewProjection * glm::vec4(points[i], 1.0f);
+                    auto b = viewProjection * glm::vec4(points[i + 1], 1.0f);
+                    if (a.w < ViewLines::NEAREST && b.w < ViewLines::NEAREST)
+                        continue;
+                    if (a.w < ViewLines::NEAREST)
+                        a = glm::mix(a, b, (ViewLines::NEAREST - a.w) / (b.w - a.w));
+                    else if (b.w < ViewLines::NEAREST)
+                        b = glm::mix(b, a, (ViewLines::NEAREST - b.w) / (a.w - b.w));
+                    drawList->AddLine(toScreen(a), toScreen(b), lineColor, pixels);
+                }
+            }
+        };
+
+        constexpr float AXES_LENGTH = 3.0f;
+        if (mode == Components::Camera::Mode::Orbit)
+        {
+            const auto* orbitCam = reinterpret_cast<const Components::OrbitCamera*>(activeCam.get());
+            const auto origin = orbitCam->GetOrigin();
+            const auto length = AXES_LENGTH * glm::distance(activeCam->GetPosition(), origin) / 45.0f;
+            const std::array colors{glm::vec3(0.89f, 0.23f, 0.23f), glm::vec3(0.23f, 0.82f, 0.29f),
+                                    glm::vec3(0.23f, 0.39f, 0.89f)};
+            for (int i = 0; i < 3; ++i)
+            {
+                auto axis = glm::vec3(0.0f);
+                axis[i] = length;
+                const std::array line{origin - axis, origin + axis};
+                drawLine(line, colors[i], width);
+            }
+        }
+
+        // (View > Campath nodes and line)
+        if (!preferences.showCampath)
+            return;
+        auto& keyframeManager = Components::KeyframeManager::Get();
+        const auto& property = keyframeManager.GetProperty(Types::KeyframeablePropertyType::CampathCamera);
+        auto& nodes = keyframeManager.GetKeyframes(property);
+        if (nodes.empty())
+            return;
+
+        constexpr glm::vec3 CAMPATH_COLOR(1.0f, 0.8f, 0.0f);
+        constexpr float NODE_HIT_RADIUS = 20.0f;
+        const auto line = GetCampathLine();
+        drawLine(line, CAMPATH_COLOR, width);
+
+        const auto eye = GetEye();
+        for (auto& node : nodes)
+        {
+            const auto& position = node.value.cameraData.position;
+            const auto rotate = glm::eulerAngleZYX(glm::radians(node.value.cameraData.rotation.y),
+                                                   glm::radians(node.value.cameraData.rotation.x),
+                                                   glm::radians(node.value.cameraData.rotation.z));
+            const auto forward = glm::vec3(rotate[0]), left = glm::vec3(rotate[1]), up = glm::vec3(rotate[2]);
+            auto size = ViewLines::GetNodeSize(eye, position);
+            const bool hovered =
+                mouseOverView && MouseIntersectsSphereAt(ImGui::GetIO().MousePos, position + forward * (size / 2.0f),
+                                                         std::max(NODE_HIT_RADIUS, size * 0.75f));
+            objectHoveredThisFrame |= hovered;
+            if (hovered)
+                size *= 1.1f;
+
+            const bool selected = selectedNodeId == node.id && gizmoTarget == GizmoTarget::CampathNode;
+            const auto color = selected  ? glm::vec3(1.0f)
+                               : hovered ? glm::vec3(1.0f, 0.9f, 0.5f)
+                                         : CAMPATH_COLOR;
+            const auto shape = ViewLines::GetNodeShape(position, forward, left, up, node.value.cameraData.fov, size);
+            for (const auto& shapeLine : shape.lines)
+                drawLine(shapeLine, color, width);
+            std::array<glm::vec4, 3> mark{};
+            bool markShown = true;
+            for (int i = 0; i < 3; ++i)
+            {
+                mark[i] = viewProjection * glm::vec4(shape.mark[i], 1.0f);
+                markShown &= mark[i].w >= ViewLines::NEAREST;
+            }
+            if (markShown)
+                drawList->AddTriangleFilled(toScreen(mark[0]), toScreen(mark[1]), toScreen(mark[2]),
+                                            withAlpha(color, strength));
+
+            if (hovered && Input::KeyDown(ImGuiKey_MouseLeft) && !selected)
+            {
+                selectedNodeId = node.id;
+                gizmoTarget = GizmoTarget::CampathNode;
+                gizmoMode = GizmoMode::TranslateLocal;
+                UI::UIManager::Get().ShowPicked(UI::PanelLogic::Kind::Node);
+            }
+        }
     }
 
     void GraphicsManager::DrawShaderForPassIndex(int32_t passIndex)

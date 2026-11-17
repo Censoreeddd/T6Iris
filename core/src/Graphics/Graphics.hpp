@@ -43,6 +43,10 @@ namespace IWXMVM::GFX
         void Initialize();
         void Uninitialize();
         void Render();
+        // A D3D11 game's view lines (Render draws a D3D9 game's into its frame): the campath's line and nodes, and the
+        // orbit camera's axes, drawn by ImGui over the game view's picture, into its window's draw list. Nodes are
+        // picked by a click as in Render; there's no gizmo, and no depth (they show through walls).
+        void DrawOverlay(ImDrawList* drawList);
         void DrawShaderForPassIndex(int32_t passIndex);
 
         std::optional<int32_t> GetSelectedNodeId() const { return selectedNodeId; }

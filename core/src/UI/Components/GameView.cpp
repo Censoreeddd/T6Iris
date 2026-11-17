@@ -754,6 +754,10 @@ namespace IWXMVM::UI
 
         Events::Invoke(EventType::OnRenderGameView);
 
+        // a D3D11 game's view lines, over the picture (a D3D9 game's are in it)
+        if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo && !switchingRenderSize)
+            GFX::GraphicsManager::Get().DrawOverlay(ImGui::GetWindowDrawList());
+
         // Over the image, so in its window, which takes no mouse input: the mouse over it is this window's, so what
         // can be clicked there (the gizmo's buttons, the messages' Undo, "? all shortcuts") is hit-tested by hand
         overlay.clear();
