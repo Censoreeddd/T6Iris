@@ -13,7 +13,11 @@ namespace IWXMVM::T6::Theater
     namespace
     {
         constexpr std::int32_t DEMO_STATE_PLAYING = 2;
+        // the snapshot's time, in the structure at 0x11C7D74: it moves in steps of 100 ms (10 snapshots a second)
         constexpr std::uintptr_t CG_TIME = 0x58;
+        // cg->time in the client game's cg ([0x113F18C]): the time each frame is drawn at, between snapshots, which
+        // CG_CalcViewValues stamps on the refdef (cg+0x4D8FC)
+        constexpr std::uintptr_t CG_VIEW_TIME = 0x4808C;
         constexpr std::size_t FILM_NAME_SIZE = 256;
         // the theater's snapshot table (RE-NOTES.md): entries of 0x30 bytes, +0x04 the offset in the .demo file
         constexpr std::uintptr_t SNAPSHOTS = 0x60580;
@@ -94,11 +98,25 @@ namespace IWXMVM::T6::Theater
                ReadGlobal<std::uintptr_t>(addresses.theater()) != 0 && GetCg() != 0;
     }
 
-    std::int32_t GetFilmTime()
+    std::int32_t GetSnapshotTime()
     {
         if (!IsFilmPlaying())
             return 0;
         return ReadGlobal<std::int32_t>(GetCg() + CG_TIME);
+    }
+
+    // The frame's time, so the timeline and the dolly camera move every frame, not 10 times a second. It's taken only
+    // while it's within a second of the snapshot's, the time everything else here was seen to use.
+    std::int32_t GetFilmTime()
+    {
+        const auto snapshot = GetSnapshotTime();
+        if (!snapshot)
+            return 0;
+        const auto viewCg = ReadGlobal<std::uintptr_t>(GetGameAddresses().cgViewPointer());
+        if (!viewCg)
+            return snapshot;
+        const auto time = ReadGlobal<std::int32_t>(viewCg + CG_VIEW_TIME);
+        return std::abs(time - snapshot) <= 1000 ? time : snapshot;
     }
 
     namespace

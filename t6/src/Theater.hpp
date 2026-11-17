@@ -8,8 +8,11 @@ namespace IWXMVM::T6::Theater
     // a film plays and has loaded (the theater's structure and cg exist)
     bool IsFilmPlaying();
 
-    // the film's time in ms (cg's time), 0 while none plays
+    // the film's time in ms: the frame's (cg->time), 0 while none plays
     std::int32_t GetFilmTime();
+
+    // the time of the film's latest snapshot, which steps 10 times a second
+    std::int32_t GetSnapshotTime();
 
     // the film's title as the theater has it ("Film" unless it was named)
     std::string GetFilmTitle();

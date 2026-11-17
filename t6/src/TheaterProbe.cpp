@@ -212,6 +212,14 @@ namespace IWXMVM::T6::TheaterProbe
                 line += " " + Field(std::format("+{:x}", offset).c_str(), cg + offset);
         }
 
+        {
+            std::uint32_t viewCg = 0, viewTime = 0;
+            Read(0x113F18C, viewCg);
+            if (viewCg)
+                Read(viewCg + 0x4808C, viewTime);
+            line += std::format(" | cg.time={}", static_cast<std::int32_t>(viewTime));
+        }
+
         const auto demo_pause = Functions::FindDvar("demo_pause");
         const auto timescale = Functions::FindDvar("timescale");
         line += std::format(" | demo_pause={} timescale={}", demo_pause ? demo_pause->current.enabled : false,
