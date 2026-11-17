@@ -1,0 +1,78 @@
+# T6 reverse-engineering notes
+
+`t6mpv43.exe` as the Redacted LAN client runs it: PE timestamp 0x536E3FB4, image base 0x400000,
+SHA-256 `770318175f0161aa7a1ff0f9a5530336836a99e72900d7608a63973e56004adf`. Not packed (`.text` entropy 6.7; only the
+small `.conceal` section is encrypted). Renders with Direct3D 11. Window class `CoDBlackOps`.
+
+Addresses are virtual addresses in that image. **Confirmed** means T6iris uses it and it was seen working in the game;
+**static** means read from the disassembly only.
+
+## Redacted plugin loader (confirmed)
+
+`steam_api.dll` loads `Plugins\*.Red32n` (32-bit DLLs) and looks up nine exports: `Uninit`, `PreInit`, `PostInit`,
+`AuthorInfo`, `ExtendedInfo`, `OfficialMod`, `DependencyCount`, `GetDependency`, `SendMessageB`. Without
+`SendMessageB` it stops before calling any. It calls `DependencyCount`, `AuthorInfo`, `PreInit` (~0.5 s in, before
+any window or D3D device) and `PostInit` on the main thread, `Uninit` at exit.
+
+## Input (confirmed)
+
+| Address | What |
+| --- | --- |
+| 0x444E50 | `IN_Init`: registers `in_mouse` (dvar pointer at 0x2B69940), sets mouseInitialized (byte 0x2B69969) |
+| 0x433CB0 | `IN_Frame` (signature in Signatures.hpp). T6iris return-patches it while the editor has the mouse |
+| 0x8D8610 | `IN_MouseMove`: GetCursorPos, delta from 0x2B69960/64, `CL_MouseEvent` (0x416EB0), recentres (0x5EAF80) |
+| 0x5F5AE0 | `IN_ActivateMouse`; mouseActive is byte 0x2B69968 |
+| 0x5CE710 | `IN_DeactivateMouse` |
+| 0x507680 | `IN_MouseEvent` (buttons; old state 0x2B6995C) |
+| 0x46C650 | `MainWndProc` (core hooks the window procedure it reads from the window; same address) |
+| 0x2B6ED88 | `g_wv.hWnd` |
+
+No raw input: the mouse is read with GetCursorPos/SetCursorPos.
+
+## Console, dvars, keys (confirmed)
+
+| Address | What |
+| --- | --- |
+| 0x5C6F10 | `Cbuf_AddText(localClientNum, text)`; T5's signature matches. `0x699710()` gives the client number |
+| 0x8C8950 | `Dvar_FindVar`, name in eax: djb2 (5381, `h*33 + tolower(c)`), then `Dvar_FindMalleableVar` |
+| 0x8C88E0 | `Dvar_FindMalleableVar`, hash in esi; table at 0x2A1EC48 (1024 buckets), lock 0x2A1AC34 |
+| 0x8C97C0 | `Dvar_RegisterVariant`; 0x8C9680 re-register, 0x8C8F90 register new |
+| 0x4E0170 | `Dvar_RegisterBool` (type 1); 0x4445C0 float (2); 0x473320 vec3 (4); 0x5F24E0 int (6); 0x59ACB0 enum (7) |
+| 0x6226F0 | `Dvar_GetBool` |
+| 0x11C7844 | `keyCatchers` (Key_AddCatcher 0x4C5D00, Key_SetCatcher 0x48DC40). 1 console, 0x10 UI, 0x20 chat. 0 at the main menu |
+| 0x11C7848 | connection state (the theater commands need >= 4) |
+| 0x5B3070 | `Cmd_AddCommand(name, handler, cmd_function_t*)` |
+| 0x5EFBA0 | `Sys_GetValue(4)` gives the command arguments: argc at +0x84, argv at +0xA4 (as T5) |
+
+`dvar_t`: name 0x00, hash 0x08, flags 0x0C, type 0x10, modified 0x14, current 0x18, latched 0x28, reset 0x38, hashNext
+0x58. Types: 0 invalid, 1 bool, 2 float, 3 vec2, 4 vec3, 5 vec4, 6 int, 7 enum, 8 string, 9 color (1, 2, 4, 6, 7 seen).
+Defaults read in the game: cg_fov 65, timescale 1, com_maxfps 0.
+
+## Theater (static, not yet used)
+
+Commands (registered at 0x498D70): `demo_play` 0x927D60, `demo_stop` 0x928040, `demo_forward` 0x928080,
+`demo_back` 0x928110, `demo_jumptostart` 0x9281A0, `demo_switchplayer` 0x927560, dolly marker commands
+0x928E50-0x9295C0, clips and segments 0x928350-0x928630. `demo_pause` is a bool dvar (pointer at 0x30D0904);
+`demo_enabled`, `demo_maxTimeScale`, `demo_enableDollyCam` and others are dvars too.
+
+| Address | What |
+| --- | --- |
+| 0x30D3404 | demo state: every theater command requires 2 (playing) |
+| 0x3183A00 | pointer to the theater's playback structure (over 0x101710 bytes); 0x3183A04 a flag that goes with it |
+| +0x60580 | keyframe table, 0x30 bytes each: +0x00 file offset (added to +0x6057C), +0x04 time, +0x14 size, +0x18 saved state |
+| +0x634A0 | current keyframe index |
+| 0x675D10 | `demo_forward` -> target keyframe (0x6C88C0) -> 0x92FB30 |
+| 0x51C0B0 | `demo_back` -> target keyframe (0x5A8F90) -> 0x92FB30 |
+| 0x92FB30 | jump to keyframe(index): restores its state and file position (writes +0x634A0) |
+| 0x56CDF0 | called by `demo_jumptostart` with a float |
+| 0x11C7D6C, 0x11C7D74 | read by the seek code (likely the client's server time and a snapshot base) |
+
+Seeking plan: jump to the keyframe before the target with 0x92FB30, then run forward to the exact time (as T5iris
+skips forward after its own rewind).
+
+## Demo files
+
+Redacted keeps films in `Plugins\OpenNetStorage\Cloud\FILM_MP\<name>.demo` with `.summary`, `.tags` and `.thumbnail`
+beside them. A `.demo` is a series of chunks, each `u32 compressedSize, u32 uncompressedSize` and then raw deflate
+(zlib with wbits -15); the last chunk has the match's metadata (game type, map), and 8 bytes end the file. The test
+film (Nuketown, 70,818 bytes) has 17 chunks, 85,468 bytes unpacked. `.summary` is one raw deflate stream (~100 KB).
