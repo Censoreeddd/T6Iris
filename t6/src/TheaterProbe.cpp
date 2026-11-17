@@ -59,6 +59,85 @@ namespace IWXMVM::T6::TheaterProbe
             return std::format("{}={}", name, static_cast<std::int32_t>(value));
         }
 
+        // Finding the theater's camera mode: small whole numbers (0-16, as a mode is) in cg, the theater's structure
+        // and the theater's globals, compared four times a second; each change is logged while that field has changed
+        // at most a few times, so a value that ticks along is muted and a switch of mode stands out when it's made
+        struct Watched
+        {
+            const char* name;
+            std::vector<std::uint32_t> previous;
+            std::vector<std::uint8_t> changes;
+            std::uintptr_t base = 0;
+        };
+        std::array<Watched, 4> watched{Watched{"cg"}, Watched{"theater"}, Watched{"demo globals"}, Watched{"theater globals"}};
+        std::uint64_t lastWatch = 0;
+        constexpr std::uint8_t MAX_LOGGED_CHANGES = 4;
+
+        // whether all of [base, base + size) is committed, readable memory
+        bool IsReadable(std::uintptr_t base, std::size_t size)
+        {
+            auto address = base;
+            while (address < base + size)
+            {
+                MEMORY_BASIC_INFORMATION info{};
+                if (!VirtualQuery(reinterpret_cast<void*>(address), &info, sizeof(info)) || info.State != MEM_COMMIT ||
+                    (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+                    !(info.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+                                      PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+                    return false;
+                address = reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
+            }
+            return true;
+        }
+
+        void Watch(Watched& w, std::uintptr_t base, std::size_t size)
+        {
+            if (!base || !IsReadable(base, size))
+                return;
+            if (w.base != base || w.previous.size() != size / 4)
+            {
+                // a new structure: start over
+                w.base = base;
+                w.previous.assign(reinterpret_cast<const std::uint32_t*>(base),
+                                  reinterpret_cast<const std::uint32_t*>(base) + size / 4);
+                w.changes.assign(size / 4, 0);
+                LOG_INFO("T6 watch: watching {} at {:#x} ({:#x} bytes)", w.name, base, size);
+                return;
+            }
+            const auto now = reinterpret_cast<const std::uint32_t*>(base);
+            for (std::size_t i = 0; i < w.previous.size(); ++i)
+            {
+                const auto before = w.previous[i];
+                const auto after = now[i];
+                if (before == after)
+                    continue;
+                w.previous[i] = after;
+                if (before > 16 || after > 16 || w.changes[i] == 0xFF)
+                    continue;
+                if (++w.changes[i] <= MAX_LOGGED_CHANGES)
+                    LOG_INFO("T6 watch: {}+{:#x}: {} -> {}{}", w.name, i * 4, before, after,
+                             w.changes[i] == MAX_LOGGED_CHANGES ? " (muted from now on)" : "");
+            }
+        }
+
+        void WatchForCameraMode()
+        {
+            const auto now = GetTickCount64();
+            if (now - lastWatch < 250)
+                return;
+            lastWatch = now;
+
+            std::uint32_t cg = 0, theater = 0;
+            Read(0x113F18C, cg);
+            Read(THEATER, theater);
+            // cg up to past the fields the view code uses (0x699BC), the theater's structure, and the globals
+            // around the demo state (0x30D3404) and the theater pointer (0x3183A00)
+            Watch(watched[0], cg, 0x70000);
+            Watch(watched[1], theater, 0x64000);
+            Watch(watched[2], 0x30D0000, 0x10000);
+            Watch(watched[3], 0x3180000, 0x10000);
+        }
+
         std::uint32_t lastState = 0xFFFFFFFF;
         std::uint64_t lastLog = 0;
         std::uint64_t lastScan = 0;
@@ -166,6 +245,8 @@ namespace IWXMVM::T6::TheaterProbe
         std::uint32_t state = 0;
         if (!Read(DEMO_STATE, state))
             return;
+        if (state == 2)
+            WatchForCameraMode();
 
         const auto now = GetTickCount64();
         const bool changed = state != lastState;
