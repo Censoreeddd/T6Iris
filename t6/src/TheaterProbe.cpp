@@ -61,6 +61,56 @@ namespace IWXMVM::T6::TheaterProbe
 
         std::uint32_t lastState = 0xFFFFFFFF;
         std::uint64_t lastLog = 0;
+        std::uint64_t lastScan = 0;
+
+        // Finding the refdef: cg holds the view's axis, a 3x3 rotation (rows of length 1 at right angles, determinant
+        // +1). Every one in cg's memory is logged with what's around it: in T5's refdef the view's origin is 0x14
+        // bytes before the axis and tan(fov/2) for x and y 0x24 and 0x20 before it. Which one moves with the view says
+        // which is the refdef.
+        bool IsRotation(const float* m)
+        {
+            for (int i = 0; i < 9; ++i)
+                if (!(m[i] >= -1.001f && m[i] <= 1.001f))
+                    return false;
+            const auto dot = [&](int a, int b) { return m[a * 3] * m[b * 3] + m[a * 3 + 1] * m[b * 3 + 1] + m[a * 3 + 2] * m[b * 3 + 2]; };
+            for (int r = 0; r < 3; ++r)
+                if (std::abs(dot(r, r) - 1.0f) > 0.002f)
+                    return false;
+            if (std::abs(dot(0, 1)) > 0.002f || std::abs(dot(0, 2)) > 0.002f || std::abs(dot(1, 2)) > 0.002f)
+                return false;
+            const float det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) +
+                              m[2] * (m[3] * m[7] - m[4] * m[6]);
+            // not the identity, which unused matrices are
+            const bool identity = std::abs(m[0] - 1) < 1e-4f && std::abs(m[4] - 1) < 1e-4f && std::abs(m[8] - 1) < 1e-4f;
+            return det > 0.99f && det < 1.01f && !identity;
+        }
+
+        void ScanCg(std::uintptr_t cg)
+        {
+            // the committed memory from cg on, up to 4 MB
+            std::uintptr_t end = cg;
+            MEMORY_BASIC_INFORMATION info{};
+            while (end - cg < 0x400000 && VirtualQuery(reinterpret_cast<void*>(end), &info, sizeof(info)) &&
+                   info.State == MEM_COMMIT && !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+                end = reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
+            end = std::min(end, cg + 0x400000);
+
+            int found = 0;
+            for (std::uintptr_t at = cg + 0x40; at + 36 <= end && found < 24; at += 4)
+            {
+                const auto m = reinterpret_cast<const float*>(at);
+                if (!IsRotation(m))
+                    continue;
+                ++found;
+                const auto f = [&](std::intptr_t offset) { return *reinterpret_cast<const float*>(at + offset); };
+                LOG_INFO("T6 scan: axis at cg+{:#x} fwd=({:.3f},{:.3f},{:.3f}) up=({:.3f},{:.3f},{:.3f}) | -0x14=({:.1f},{:.1f},{:.1f}) "
+                         "-0x24/-0x20=({:.4f},{:.4f}) -0x1c={:.3f}",
+                         at - cg, m[0], m[1], m[2], m[6], m[7], m[8], f(-0x14), f(-0x10), f(-0xC), f(-0x24), f(-0x20),
+                         f(-0x1C));
+                at += 32;  // past this one
+            }
+            LOG_INFO("T6 scan: {} axes in cg's first {:#x} bytes", found, end - cg);
+        }
     }  // namespace
 
     void OnFrame()
@@ -102,6 +152,11 @@ namespace IWXMVM::T6::TheaterProbe
                 for (std::uintptr_t offset = 0; offset < 0x18; offset += 4)
                     line += " " + Field(std::format("+{:x}", offset).c_str(), entry + offset);
             }
+        }
+        if (cg && state == 2 && now - lastScan >= 3000)
+        {
+            lastScan = now;
+            ScanCg(cg);
         }
         if (cg)
         {
