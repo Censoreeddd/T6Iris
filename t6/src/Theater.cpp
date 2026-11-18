@@ -103,9 +103,10 @@ namespace IWXMVM::T6::Theater
         };
         constexpr std::uint64_t SEEK_INTERVAL_MS = 120;   // how often a dragged timeline sends demo_back
         constexpr std::uint64_t JUMP_TIMEOUT_MS = 1500;   // a demo_back that didn't go back
+        bool retriedJump = false;                         // the jump back was tried with the other command too
         constexpr std::uint64_t STALL_TIMEOUT_MS = 2000;  // forwarding that doesn't move (the film's end)
         // (the editor's game view keeps its frame while it plays on fast, Renderer.cpp)
-        constexpr float MAX_SEEK_SPEED = 32.0f;
+        constexpr float MAX_SEEK_SPEED = 16.0f;
         constexpr std::int32_t SEEK_TOLERANCE_MS = 10;
 
         std::atomic<std::int32_t> pendingSeek = -1;
@@ -861,12 +862,34 @@ namespace IWXMVM::T6::Theater
     {
         // the time of the earliest snapshot demo_back goes to (the second; entries 0 to the count are filled),
         // none before the theater has recorded it
+        // The snapshots' times, as the theater has them: a ring of 250 (0x92C680 writes the next at +0x63490, the
+        // count modulo 250, and marks the ones whose part of the film's stream was written over with the time -1),
+        // so the valid ones can be anywhere in it, in time order or not
+        constexpr std::size_t SNAPSHOT_RING = 250;
+        std::vector<std::int32_t> GetSnapshotTimes()
+        {
+            std::vector<std::int32_t> times;
+            const auto theater = ReadGlobal<std::uintptr_t>(GetGameAddresses().theater());
+            if (!theater)
+                return times;
+            for (std::size_t i = 0; i < SNAPSHOT_RING; ++i)
+            {
+                const auto time = ReadGlobal<std::int32_t>(theater + SNAPSHOTS + i * SNAPSHOT_SIZE + SNAPSHOT_TIME);
+                if (time > 0)
+                    times.push_back(time);
+            }
+            std::sort(times.begin(), times.end());
+            return times;
+        }
+
+        // the time of the earliest snapshot demo_back goes to (not the film's first: demo_back to it does nothing),
+        // none before the theater has recorded one
         std::optional<std::int32_t> GetFirstJumpableSnapshotTime()
         {
-            const auto theater = ReadGlobal<std::uintptr_t>(GetGameAddresses().theater());
-            if (!theater || ReadGlobal<std::int32_t>(theater + SNAPSHOT_COUNT) < 1)
+            const auto times = GetSnapshotTimes();
+            if (times.size() < 2)
                 return std::nullopt;
-            return ReadGlobal<std::int32_t>(theater + SNAPSHOTS + SNAPSHOT_SIZE + SNAPSHOT_TIME);
+            return times[1];
         }
 
         Structures::dvar_t* FindBool(const char* name)
@@ -942,11 +965,22 @@ namespace IWXMVM::T6::Theater
                         // before the second snapshot, the film's start; forwarding goes on from there
                         const auto second = GetFirstJumpableSnapshotTime();
                         jumpedToStart = !second || target < *second;
+                        {
+                            const auto snapshots = GetSnapshotTimes();
+                            std::string list;
+                            for (std::size_t i = 0; i < snapshots.size() && i < 24; ++i)
+                                list += std::format(" {}", snapshots[i]);
+                            const auto theater = ReadGlobal<std::uintptr_t>(GetGameAddresses().theater());
+                            LOG_DEBUG("T6: going back to {} from {} by {}; the theater's {} snapshots (next {}):{}", target,
+                                      time, jumpedToStart ? "demo_jumptostart" : "demo_back", snapshots.size(),
+                                      theater ? ReadGlobal<std::int32_t>(theater + SNAPSHOT_COUNT) : -1, list);
+                        }
                         if (jumpedToStart)
                             Functions::Cbuf_AddText("demo_jumptostart");
                         else
                             Functions::Cbuf_AddText(std::format("demo_back {}", target));
                         lastJumpSent = now;
+                        retriedJump = false;
                         seekState = SeekState::Jumping;
                         seekStepStarted = now;
                         seekLastTime = time;
@@ -986,6 +1020,23 @@ namespace IWXMVM::T6::Theater
                     {
                         FinishSeek("the film's start");
                         return false;
+                    }
+                    if (remaining < -SEEK_TOLERANCE_MS * 10 && !retriedJump)
+                    {
+                        // once more, by the other command: demo_back for a demo_jumptostart that didn't go back, and
+                        // the other way round
+                        retriedJump = true;
+                        const bool toStart = !jumpedToStart;
+                        LOG_WARN("T6: the theater didn't go back to {} (at {}); trying {}", seekTarget, time,
+                                 toStart ? "demo_jumptostart" : "demo_back");
+                        jumpedToStart = toStart;
+                        Functions::Cbuf_AddText(toStart ? std::string("demo_jumptostart")
+                                                        : std::format("demo_back {}", seekTarget));
+                        lastJumpSent = now;
+                        seekState = SeekState::Jumping;
+                        seekStepStarted = now;
+                        seekLastTime = time;
+                        return true;
                     }
                     if (remaining < -SEEK_TOLERANCE_MS * 10)
                     {
