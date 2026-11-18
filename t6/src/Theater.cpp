@@ -429,7 +429,12 @@ namespace IWXMVM::T6::Theater
             std::filesystem::path file;
             std::uint64_t since = 0;
             std::uint64_t upSince = 0;
+            // the lobby's steps sent so far: the party hosted (xstartpartyhost), the theater menu again after it
+            bool hostSent = false;
+            bool menuAgainSent = false;
         };
+        // milliseconds the lobby gets to host its party by itself before xstartpartyhost is sent
+        constexpr std::uint64_t HOST_AFTER_MS = 2000;
         std::optional<PendingFilm> pendingFilm;
         constexpr std::uint64_t LOBBY_SETTLE_MS = 1500;
         constexpr std::uint64_t LOBBY_WAIT_MS = 30000;
@@ -457,8 +462,35 @@ namespace IWXMVM::T6::Theater
                     LOG_DEBUG("T6: opening the Theater's lobby ({} ms): {}", now - pendingFilm->since, seen);
                 }
             }
-            if (!IsTheaterLobbyUp())
+            const auto lobbyAddresses = GetLobbyAddresses();
+            const bool theaterMode =
+                lobbyAddresses &&
+                (ReadGlobal<std::uint32_t>(lobbyAddresses->modeMask) & (1u << SESSION_MODE_THEATER)) != 0;
+            if (!IsTheaterLobbyUp() || !theaterMode)
             {
+                // setactivemenu theater opens the lobby's menu and its session (state 1, the theater's mode), but
+                // its party isn't hosted (+0x958C, +0x9584 stay 0) as it is from the game's Theater button: so the
+                // party is hosted as xstartpartyhost does (0x6BA0B0 on the party session), and the theater's menu
+                // asked for again if that took the theater's mode away
+                if (const auto lobby = GetLobbyAddresses())
+                {
+                    const auto session = lobby->session;
+                    const bool hosted = ReadGlobal<std::int32_t>(session + SESSION_HOSTING) != 0;
+                    const bool theater =
+                        (ReadGlobal<std::uint32_t>(lobby->modeMask) & (1u << SESSION_MODE_THEATER)) != 0;
+                    if (!hosted && !pendingFilm->hostSent && now - pendingFilm->since >= HOST_AFTER_MS)
+                    {
+                        pendingFilm->hostSent = true;
+                        LOG_INFO("T6: hosting the Theater's party");
+                        Functions::Cbuf_AddText("xstartpartyhost");
+                    }
+                    else if (hosted && !theater && pendingFilm->hostSent && !pendingFilm->menuAgainSent)
+                    {
+                        pendingFilm->menuAgainSent = true;
+                        LOG_INFO("T6: the party is hosted without the theater's mode; opening the Theater's menu again");
+                        Functions::Cbuf_AddText("setactivemenu theater");
+                    }
+                }
                 pendingFilm->upSince = 0;
                 if (now - pendingFilm->since >= LOBBY_WAIT_MS)
                 {
@@ -502,7 +534,7 @@ namespace IWXMVM::T6::Theater
                    "Rename the file in Plugins\\OpenNetStorage\\Cloud\\FILM_MP.";
         LOG_INFO("T6: opening the Theater's lobby for {}", name);
         Functions::Cbuf_AddText("setactivemenu theater");
-        pendingFilm = PendingFilm{file, GetTickCount64(), 0};
+        pendingFilm = PendingFilm{file, GetTickCount64()};
         return {};
     }
 
