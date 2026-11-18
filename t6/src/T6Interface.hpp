@@ -278,16 +278,14 @@ namespace IWXMVM::T6
             return ".demo";
         }
 
-        // Not through demo_play: the theater plays a film with demo_play <ui_demoname> only from its lobby, once the
-        // lobby has the film and has set up its session's players (0x675E90, 0x7F4840); demo_play from anywhere else
-        // crashed the game (seen in the game: "Unhandled exception" right after it). So the film is opened from the
-        // game's Theater menu for now.
+        // From the Theater's lobby, as its Start Film does (Theater::PlayFilmFromLobby): demo_play by itself, without
+        // the lobby's players, crashed the game ("Unhandled exception" right after it), so elsewhere nothing is sent
+        // and the Demo tab says to open the Theater first.
         void PlayDemo(std::filesystem::path demoPath) override
         {
-            LOG_WARN("T6: not playing {}: films open from the Theater menu", demoPath.filename().string());
-            playDemoError =
-                "In Black Ops II a film opens from the game's Theater menu: starting it from here crashes the game. "
-                "Open it there; the editor picks it up as it plays.";
+            playDemoError = Theater::PlayFilmFromLobby(demoPath);
+            if (!playDemoError.empty())
+                LOG_WARN("T6: not playing {}: {}", demoPath.filename().string(), playDemoError);
         }
 
         std::string GetPlayDemoError() override

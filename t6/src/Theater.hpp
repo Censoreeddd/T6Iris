@@ -57,6 +57,12 @@ namespace IWXMVM::T6::Theater
     // the seek's fast play works, and it's 0 once the capture ends.
     void OnFrame();
 
+    // Plays a film from the Theater's lobby the way its Start Film does: ui_demoname set to the film, then
+    // xpartyplaydemo, which sets up the lobby's players for it (0x675E90) and sends demo_play <ui_demoname>. demo_play
+    // without the lobby's players (from the main menu) crashed the game, so outside the lobby nothing is sent. Returns
+    // why it didn't play, empty when it did.
+    std::string PlayFilmFromLobby(const std::filesystem::path& file);
+
     // Reads a film's start and end from its file: the last chunk is the metadata, which starts u32 version,
     // u32 start, u32 end. Exposed for the probe and tests.
     std::optional<FilmTimes> ReadFilmTimes(const std::filesystem::path& path);

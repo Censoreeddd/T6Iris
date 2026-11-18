@@ -257,6 +257,90 @@ namespace IWXMVM::T6::Theater
         return path.empty() ? GetFilmTitle() : path.stem().string();
     }
 
+    namespace
+    {
+        // the party session (0x12A7000) and the session mode mask (0x2560890), read out of xpartyplaydemo's code:
+        // 6A 05 E8 <Com_SessionMode_IsMode> ... 68 <session>; Com_SessionMode_IsMode is 8B 4C 24 04 B8 01 00 00 00
+        // D3 E0 85 05 <mask>
+        struct LobbyAddresses
+        {
+            std::uintptr_t session = 0;
+            std::uintptr_t modeMask = 0;
+        };
+
+        std::optional<LobbyAddresses> GetLobbyAddresses()
+        {
+            static const std::optional<LobbyAddresses> lobby = []() -> std::optional<LobbyAddresses> {
+                const auto handler = GetGameAddresses().xpartyPlayDemo();
+                const auto code = reinterpret_cast<const std::uint8_t*>(handler);
+                if (code[0] != 0x6A || code[1] != 0x05 || code[2] != 0xE8 || code[14] != 0x68)
+                {
+                    LOG_ERROR("T6: xpartyplaydemo at {:#x} isn't as expected", handler);
+                    return std::nullopt;
+                }
+                const auto isMode = handler + 7 + *reinterpret_cast<const std::int32_t*>(handler + 3);
+                static constexpr std::uint8_t IS_MODE[] = {0x8B, 0x4C, 0x24, 0x04, 0xB8, 0x01, 0x00,
+                                                           0x00, 0x00, 0xD3, 0xE0, 0x85, 0x05};
+                if (std::memcmp(reinterpret_cast<const void*>(isMode), IS_MODE, sizeof(IS_MODE)) != 0)
+                {
+                    LOG_ERROR("T6: Com_SessionMode_IsMode at {:#x} isn't as expected", isMode);
+                    return std::nullopt;
+                }
+                LobbyAddresses result{*reinterpret_cast<const std::uintptr_t*>(handler + 15),
+                                      *reinterpret_cast<const std::uintptr_t*>(isMode + 13)};
+                LOG_DEBUG("T6: the party session at {:#x}, the session mode at {:#x}", result.session,
+                          result.modeMask);
+                return result;
+            }();
+            return lobby;
+        }
+
+        // the session's fields that 0x675E90 checks before it sets up the players: +0x9590 1 (running), +0x958C and
+        // +0x9584 set (0x6985E0, 0x5C8570, 0x6D2880)
+        constexpr std::uintptr_t SESSION_STATE = 0x9590;
+        constexpr std::uintptr_t SESSION_HOSTING = 0x958C;
+        constexpr std::uintptr_t SESSION_READY = 0x9584;
+        // SESSIONMODE_THEATER, the bit xpartyplaydemo tests first
+        constexpr std::uint32_t SESSION_MODE_THEATER = 5;
+    }  // namespace
+
+    std::string PlayFilmFromLobby(const std::filesystem::path& file)
+    {
+        const auto name = file.stem().string();
+        if (IsFilmPlaying())
+            return "A film is playing. Leave it for the Theater's lobby (Escape, then End Film), then play this one "
+                   "from here.";
+
+        const auto lobby = GetLobbyAddresses();
+        if (!lobby)
+            return "This game's Theater code isn't the one T6iris knows, so films open from the Theater menu.";
+
+        const auto session = lobby->session;
+        const auto state = ReadGlobal<std::int32_t>(session + SESSION_STATE);
+        const auto hosting = ReadGlobal<std::int32_t>(session + SESSION_HOSTING);
+        const auto ready = ReadGlobal<std::int32_t>(session + SESSION_READY);
+        const auto modes = ReadGlobal<std::uint32_t>(lobby->modeMask);
+        LOG_DEBUG("T6: playing {}: session state {} hosting {} ready {}, session modes {:#x}", name, state, hosting,
+                  ready, modes);
+
+        const auto cl_ingame = Functions::FindDvar("cl_ingame");
+        const bool inGame = cl_ingame && cl_ingame->type == Structures::DVAR_TYPE_BOOL && cl_ingame->current.enabled;
+        if (state != 1 || hosting == 0 || ready == 0 || inGame)
+            return "Open the Theater first (Multiplayer, then Theater). Once you're in its lobby, play the film from "
+                   "here: starting one from the main menu crashes the game.";
+        if ((modes & (1u << SESSION_MODE_THEATER)) == 0)
+            LOG_WARN("T6: the session mode isn't the theater's ({:#x}); playing {} from this lobby anyway", modes, name);
+
+        if (name.empty() || name.find_first_of(" \";") != std::string::npos)
+            return "The film's file name has a space, quote or semicolon, which the game's demo_play can't take. "
+                   "Rename the file in Plugins\\OpenNetStorage\\Cloud\\FILM_MP.";
+
+        LOG_INFO("T6: playing {} from the Theater's lobby", name);
+        Functions::Cbuf_AddText(std::format("set ui_demoname {}", name));
+        Functions::Cbuf_AddText("xpartyplaydemo");
+        return {};
+    }
+
     std::optional<FilmTimes> ReadFilmTimes(const std::filesystem::path& path)
     {
         std::ifstream file(path, std::ios::binary);

@@ -99,6 +99,12 @@ namespace IWXMVM::T6::Signatures
         // the loaded film's name (0x30D3380, 256 characters), which demo_play compares its argument with
         Sig("68 ?? ?? ?? ?? 85 C0 75 24 68 ?? ?? ?? ?? 8D 44 24 34 68 00 01 00 00", GAType::Data, 1,
             Lambda::DereferenceAddress) > filmName;
+        // xpartyplaydemo's handler (0x92AF00): with the session mode theater (Com_SessionMode_IsMode(5), 0x6F7570, a
+        // test of the mask at 0x2560890) or the party session (0x12A7000) running, sets up the session's players for
+        // the film (0x675E90) and sends demo_play <ui_demoname>. Its code holds both addresses (Theater.cpp)
+        Sig("?? ?? ?? ?? ?? ?? ?? 83 C4 04 84 C0 75 12 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 04 83 F8 01 75 0F 6A 00 68 "
+            "?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 08 C3 6A 05",
+            GAType::Code, 0) > xpartyPlayDemo;
 
 #undef Sig
 #undef Lambda

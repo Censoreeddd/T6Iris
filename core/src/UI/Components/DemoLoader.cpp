@@ -501,7 +501,12 @@ namespace IWXMVM::UI
         const auto game = Mod::GetGameInterface();
         DemoLoadLogic::Seen seen{.now = NowMs(), .state = game->GetGameState(), .reading = game->IsReadingDemo()};
         if (seen.state == Types::GameState::InDemo)
+        {
             seen.playing = game->GetDemoInfo().name;
+            // (a game that names its demos without the extension, as T6 does)
+            if (seen.playing == loading->path.stem().string())
+                seen.playing = loading->load.name;
+        }
         switch (const auto outcome = DemoLoadLogic::Advance(loading->load, seen))
         {
             case DemoLoadLogic::Outcome::Waiting:
