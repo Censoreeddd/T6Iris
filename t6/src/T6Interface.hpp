@@ -515,6 +515,7 @@ namespace IWXMVM::T6
                 blur.pointX = dof.focusPointX;
                 blur.pointY = dof.focusPointY;
                 blur.followPoint = std::round(dof.focusMode) == static_cast<float>(Types::DoF::FOCUS_FOLLOW_POINT);
+                blur.smoothing = dof.focusSmoothing;
                 blur.showFocus = dof.showFocus;
                 blur.depth = FindDepthView();
                 dof.enabled = false;  // (the game's depth of field off)

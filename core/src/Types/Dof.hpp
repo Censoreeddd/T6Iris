@@ -51,6 +51,8 @@ namespace IWXMVM::Types
         float focusMode = static_cast<float>(FOCUS_DISTANCE);
         float focusPointX = 0.5f;
         float focusPointY = 0.5f;
+        // Follow Pin: about how many seconds of the film the focus takes to get to what's under the pin (0 at once)
+        float focusSmoothing = 0.3f;
         // (not a setting: the picture shows what's in focus while the section is open with it on)
         bool showFocus = false;
     };

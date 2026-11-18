@@ -79,6 +79,8 @@ namespace IWXMVM::Types
         DepthOfFieldFocusMode,
         DepthOfFieldFocusPointX,
         DepthOfFieldFocusPointY,
+        // how slowly Follow Pin's focus follows, seconds
+        DepthOfFieldFocusSmoothing,
 
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among

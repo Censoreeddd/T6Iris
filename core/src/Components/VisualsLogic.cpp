@@ -121,6 +121,9 @@ namespace IWXMVM::Components::VisualsLogic
                         [](Settings& s) -> float& { return s.dof.focusPointX; }),
             MakeSetting("r_dof_iris_focuspointy", "Focus Point Y", Kind::Number, Property::DepthOfFieldFocusPointY,
                         [](Settings& s) -> float& { return s.dof.focusPointY; }),
+            MakeSetting("r_dof_iris_focussmoothing", "Focus Smoothing", Kind::Number,
+                        Property::DepthOfFieldFocusSmoothing,
+                        [](Settings& s) -> float& { return s.dof.focusSmoothing; }),
 
             // SUN
             MakeSetting("r_lighttweaksuncolor", "Sun Color", Kind::Color, Property::SunLightColor,
@@ -455,6 +458,7 @@ namespace IWXMVM::Components::VisualsLogic
             case Property::DepthOfFieldFocusMode:
             case Property::DepthOfFieldFocusPointX:
             case Property::DepthOfFieldFocusPointY:
+            case Property::DepthOfFieldFocusSmoothing:
                 return (features & Types::Features_ScreenBlur) && (features & Types::Features_LensBlur);
             case Property::SurfaceDepth:
             case Property::BumpStrength:

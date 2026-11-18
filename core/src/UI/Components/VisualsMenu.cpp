@@ -1026,7 +1026,16 @@ namespace IWXMVM::UI
         }
         const bool followPin = static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_FOLLOW_POINT;
 
-        if (!followPin)
+        if (followPin)
+        {
+            modified = ImGuiEx::Keyframeable::SliderFloat("Smoothing", &dof.focusSmoothing, 0, 2,
+                                                          Property::DepthOfFieldFocusSmoothing, "%.2f s",
+                                                          {.resetValue = defaults.focusSmoothing}) ||
+                       modified;
+            ImGui::SetItemTooltip("About how long the focus takes to get to something new under the pin, in the "
+                                  "film's time (0 at once)");
+        }
+        else
         {
             modified = ImGuiEx::Keyframeable::SliderFloat("Focus Distance", &dof.focusDistance, 0, 5000,
                                                           Property::DepthOfFieldFocusDistance, "%.0f",

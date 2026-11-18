@@ -226,6 +226,9 @@ namespace IWXMVM::Components
     Types::KeyframeableProperty dofFocusPointY(Types::KeyframeablePropertyType::DepthOfFieldFocusPointY,
                                                ICON_FA_CAMERA " DOF Focus Point Y",
                                                Types::KeyframeValueType::FloatingPoint, 0, 1);
+    Types::KeyframeableProperty dofFocusSmoothing(Types::KeyframeablePropertyType::DepthOfFieldFocusSmoothing,
+                                                  ICON_FA_CAMERA " DOF Focus Smoothing",
+                                                  Types::KeyframeValueType::FloatingPoint, 0, 2);
     Types::KeyframeableProperty dofBlurStrength(Types::KeyframeablePropertyType::DepthOfFieldBlurStrength,
                                                 ICON_FA_CAMERA " DOF Blur Strength",
                                                 Types::KeyframeValueType::FloatingPoint, 0, 0.3f);
@@ -301,6 +304,7 @@ namespace IWXMVM::Components
         InitializeProperty(dofFocusMode);
         InitializeProperty(dofFocusPointX);
         InitializeProperty(dofFocusPointY);
+        InitializeProperty(dofFocusSmoothing);
 
         static bool justLoadedDemo = false;
 

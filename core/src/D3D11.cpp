@@ -8,6 +8,7 @@
 #include "Mod.hpp"
 #include "ReShade.hpp"
 #include "Components/CaptureManager.hpp"
+#include "Components/Playback.hpp"
 #include "UI/UIManager.hpp"
 #include "Utilities/HookManager.hpp"
 
@@ -49,6 +50,15 @@ namespace IWXMVM::D3D11
         ID3D11VertexShader* blurVertexShader = nullptr;
         ID3D11PixelShader* blurPixelShader = nullptr;
         ID3D11PixelShader* lensPixelShader = nullptr;
+        // Follow Pin's smoothed focus: two 1 x 1 textures, each frame's step drawn from one into the other
+        ID3D11PixelShader* focusStepShader = nullptr;
+        ID3D11Texture2D* focusTextures[2]{};
+        ID3D11RenderTargetView* focusTargets[2]{};
+        ID3D11ShaderResourceView* focusViews[2]{};
+        int focusCurrent = 0;
+        bool focusValid = false;
+        std::uint32_t focusLastTick = 0;
+        std::uint64_t focusLastTime = 0;
         // the depth at the pin, read back a few frames late (GetPointDepth)
         ID3D11Texture2D* centerDepthStaging = nullptr;
         DXGI_FORMAT centerDepthFormat = DXGI_FORMAT_UNKNOWN;
@@ -134,6 +144,14 @@ namespace IWXMVM::D3D11
             SafeRelease(blurVertexShader);
             SafeRelease(blurPixelShader);
             SafeRelease(lensPixelShader);
+            SafeRelease(focusStepShader);
+            for (int i = 0; i < 2; ++i)
+            {
+                SafeRelease(focusViews[i]);
+                SafeRelease(focusTargets[i]);
+                SafeRelease(focusTextures[i]);
+            }
+            focusValid = false;
             SafeRelease(centerDepthStaging);
             centerDepthPending = false;
             SafeRelease(blurConstants);
@@ -299,10 +317,12 @@ cbuffer Blur : register(b0)
     float followPoint;
     float focalLength; // mm
     float fNumber;
-    float3 unused;
+    float follow;      // the smoothed focus's step towards what's under the pin, 0 to 1 (1 at once)
+    float2 unused;
 };
 Texture2D frame : register(t0);
 Texture2D<float> depth : register(t1);
+Texture2D<float> smoothedFocus : register(t2);  // Follow Pin's focus, 1 x 1
 SamplerState clampSampler : register(s0);
 struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 VS_OUTPUT vs(uint id : SV_VertexID)
@@ -368,10 +388,21 @@ float apertureShape(float angle)
     float a = fmod(angle + 6.28318531f, side) - side * 0.5f;
     return cos(side * 0.5f) / cos(a);
 }
+// Follow Pin's focus, a step towards the depth under the pin each frame (in 1 / depth, as a lens's focus moves); none
+// before (0) or a step of 1 takes it at once
+float focusStep(VS_OUTPUT input) : SV_Target
+{
+    float target = max(depth.SampleLevel(clampSampler, pin, 0), 0.001f);
+    float previous = smoothedFocus.Load(int3(0, 0, 0));
+    if (previous <= 0.0f || follow >= 1.0f)
+        return target;
+    return 1.0f / lerp(1.0f / previous, 1.0f / target, follow);
+}
+
 float4 lens(VS_OUTPUT input) : SV_Target
 {
     float3 sharp = frame.SampleLevel(clampSampler, input.uv, 0).rgb;
-    float s = followPoint > 0.5f ? max(depth.SampleLevel(clampSampler, pin, 0), 0.001f) : focus;
+    float s = followPoint > 0.5f ? max(smoothedFocus.Load(int3(0, 0, 0)), 0.001f) : focus;
     float scale = lensScale(s);
     float centreDepth = depth.SampleLevel(clampSampler, input.uv, 0);
     float radius = coc(centreDepth, s, scale);
@@ -434,7 +465,8 @@ float4 lens(VS_OUTPUT input) : SV_Target
             float followPoint;
             float focalLength;
             float fNumber;
-            float unused[3];
+            float follow;
+            float unused[2];
         };
 
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
@@ -463,6 +495,30 @@ float4 lens(VS_OUTPUT input) : SV_Target
                                                  &lensPixelShader)))
                 LOG_ERROR("Couldn't make the lens blur's pixel shader");
             SafeRelease(lensCode);
+            // (Follow Pin's smoothing: without it the lens focuses on its Focus Distance only)
+            ID3DBlob* stepCode = nullptr;
+            if (made && CompileBlurShader("focusStep", "ps_4_0", stepCode))
+            {
+                bool focusMade = SUCCEEDED(device->CreatePixelShader(
+                    stepCode->GetBufferPointer(), stepCode->GetBufferSize(), nullptr, &focusStepShader));
+                D3D11_TEXTURE2D_DESC focusDesc{};
+                focusDesc.Width = focusDesc.Height = 1;
+                focusDesc.MipLevels = focusDesc.ArraySize = 1;
+                focusDesc.Format = DXGI_FORMAT_R32_FLOAT;
+                focusDesc.SampleDesc.Count = 1;
+                focusDesc.Usage = D3D11_USAGE_DEFAULT;
+                focusDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                for (int i = 0; i < 2 && focusMade; ++i)
+                    focusMade = SUCCEEDED(device->CreateTexture2D(&focusDesc, nullptr, &focusTextures[i])) &&
+                                SUCCEEDED(device->CreateRenderTargetView(focusTextures[i], nullptr, &focusTargets[i])) &&
+                                SUCCEEDED(device->CreateShaderResourceView(focusTextures[i], nullptr, &focusViews[i]));
+                if (!focusMade)
+                {
+                    LOG_ERROR("Couldn't make Follow Pin's focus; the lens focuses at its distance");
+                    SafeRelease(focusStepShader);
+                }
+            }
+            SafeRelease(stepCode);
             made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
                                                                 vertexCode->GetBufferSize(), nullptr,
                                                                 &blurVertexShader));
@@ -557,7 +613,7 @@ float4 lens(VS_OUTPUT input) : SV_Target
             UINT stencilRef = 0;
             ID3D11RenderTargetView* targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
             ID3D11DepthStencilView* depthView = nullptr;
-            ID3D11ShaderResourceView* resources[2]{};
+            ID3D11ShaderResourceView* resources[3]{};
             ID3D11SamplerState* sampler = nullptr;
             ID3D11PixelShader* pixelShader = nullptr;
             ID3D11VertexShader* vertexShader = nullptr;
@@ -580,7 +636,7 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 context->OMGetBlendState(&blend, blendFactor, &sampleMask);
                 context->OMGetDepthStencilState(&depth, &stencilRef);
                 context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targets, &depthView);
-                context->PSGetShaderResources(0, 2, resources);
+                context->PSGetShaderResources(0, 3, resources);
                 context->PSGetSamplers(0, 1, &sampler);
                 context->PSGetShader(&pixelShader, pixelInstances, &pixelInstanceCount);
                 context->VSGetShader(&vertexShader, vertexInstances, &vertexInstanceCount);
@@ -600,7 +656,7 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 context->OMSetBlendState(blend, blendFactor, sampleMask);
                 context->OMSetDepthStencilState(depth, stencilRef);
                 context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targets, depthView);
-                context->PSSetShaderResources(0, 2, resources);
+                context->PSSetShaderResources(0, 3, resources);
                 context->PSSetSamplers(0, 1, &sampler);
                 context->PSSetShader(pixelShader, pixelInstances, pixelInstanceCount);
                 context->VSSetShader(vertexShader, vertexInstances, vertexInstanceCount);
@@ -820,7 +876,28 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 constants.cocScale = 0.5f / 24.0f * height * std::max(blur.amount, 0.0f);
                 constants.point[0] = std::clamp(blur.pointX, 0.0f, 1.0f);
                 constants.point[1] = std::clamp(blur.pointY, 0.0f, 1.0f);
-                constants.followPoint = blur.followPoint ? 1.0f : 0.0f;
+                constants.followPoint = blur.followPoint && focusStepShader ? 1.0f : 0.0f;
+                // the step this frame: 1 - e^(-dt / smoothing) for the film's time since the last (the wall's while it
+                // stands still, so a moved pin still gets there); at once after a jump in the film or the first time
+                const auto tick = Components::Playback::GetTimelineTick();
+                const auto now = GetTickCount64();
+                float seconds = 0.0f;
+                bool jumped = !focusValid || !blur.followPoint;
+                if (tick != focusLastTick)
+                {
+                    const auto delta = static_cast<std::int64_t>(tick) - static_cast<std::int64_t>(focusLastTick);
+                    jumped = jumped || delta < 0 || delta > 500;
+                    seconds = static_cast<float>(delta) / 1000.0f;
+                }
+                else
+                {
+                    seconds = static_cast<float>(std::min<std::uint64_t>(now - focusLastTime, 100)) / 1000.0f;
+                }
+                focusLastTick = tick;
+                focusLastTime = now;
+                constants.follow = jumped || blur.smoothing <= 0.0f
+                                       ? 1.0f
+                                       : 1.0f - std::exp(-std::max(seconds, 0.0f) / blur.smoothing);
                 constants.maxRadius = height * std::clamp(blur.maxSize, 0.001f, 0.2f);
                 constants.blades = std::round(blur.blades);
                 constants.highlights = std::max(blur.highlights, 0.0f);
@@ -851,16 +928,41 @@ float4 lens(VS_OUTPUT input) : SV_Target
             context->GSSetShader(nullptr, nullptr, 0);
             context->HSSetShader(nullptr, nullptr, 0);
             context->DSSetShader(nullptr, nullptr, 0);
+            // Follow Pin's focus stepped first, into the other of its two textures
+            ID3D11ShaderResourceView* focusView = nullptr;
+            if (blur.type == ScreenBlur::LENS && constants.followPoint > 0.5f)
+            {
+                const int next = 1 - focusCurrent;
+                D3D11_VIEWPORT focusViewport{0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+                context->RSSetViewports(1, &focusViewport);
+                context->OMSetRenderTargets(1, &focusTargets[next], nullptr);
+                ID3D11ShaderResourceView* stepViews[3] = {nullptr, depthView, focusViews[focusCurrent]};
+                context->PSSetShaderResources(0, 3, stepViews);
+                context->PSSetShader(focusStepShader, nullptr, 0);
+                context->Draw(3, 0);
+                ID3D11RenderTargetView* noTarget = nullptr;
+                context->OMSetRenderTargets(1, &noTarget, nullptr);
+                focusCurrent = next;
+                focusValid = true;
+                focusView = focusViews[focusCurrent];
+                context->RSSetViewports(1, &viewport);
+                context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            }
+            else if (blur.type == ScreenBlur::LENS)
+            {
+                focusValid = false;
+            }
+
             context->PSSetShader(blur.type == ScreenBlur::LENS ? lensPixelShader : blurPixelShader, nullptr, 0);
-            ID3D11ShaderResourceView* views[2] = {blurFrameView, depthView};
-            context->PSSetShaderResources(0, 2, views);
+            ID3D11ShaderResourceView* views[3] = {blurFrameView, depthView, focusView};
+            context->PSSetShaderResources(0, 3, views);
             context->PSSetSamplers(0, 1, &blurSampler);
             context->PSSetConstantBuffers(0, 1, &blurConstants);
             context->Draw(3, 0);
 
             // (the copy isn't left bound, which the game's next frame could otherwise find)
-            ID3D11ShaderResourceView* none[2] = {};
-            context->PSSetShaderResources(0, 2, none);
+            ID3D11ShaderResourceView* none[3] = {};
+            context->PSSetShaderResources(0, 3, none);
             state.Restore();
         }
 
