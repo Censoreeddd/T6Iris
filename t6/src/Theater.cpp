@@ -388,6 +388,29 @@ namespace IWXMVM::T6::Theater
                 }
             }
             LOG_ERROR("T6: the game's addresses on the stack:{}", stack);
+
+            // the address space left: a 32-bit game short of it fails its allocations, and goes on with null pointers
+            std::uint64_t freeBytes = 0;
+            std::uint64_t largest = 0;
+            MEMORY_BASIC_INFORMATION region{};
+            for (std::uintptr_t address = 0x10000;
+                 VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) == sizeof(region);)
+            {
+                if (region.State == MEM_FREE)
+                {
+                    freeBytes += region.RegionSize;
+                    largest = std::max<std::uint64_t>(largest, region.RegionSize);
+                }
+                const auto next = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize;
+                if (next <= address)
+                    break;
+                address = next;
+            }
+            PROCESS_MEMORY_COUNTERS_EX counters{};
+            GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+                                 sizeof(counters));
+            LOG_ERROR("T6: address space free {} MB (largest block {} MB), the game's own memory {} MB",
+                      freeBytes >> 20, largest >> 20, static_cast<std::uint64_t>(counters.PrivateUsage) >> 20);
             return EXCEPTION_CONTINUE_SEARCH;
         }
 
@@ -1115,6 +1138,8 @@ namespace IWXMVM::T6::Theater
             startPending = false;
             {
                 LOG_INFO("T6: film '{}' started (file: {})", GetFilmTitle(), GetFilmPath().string());
+                // (a crash in the film's first minute is logged too, however it was started)
+                WatchForCrash();
                 // the theater has loaded it by now, so both at once
                 Events::Invoke(EventType::PreDemoLoad);
                 Events::Invoke(EventType::PostDemoLoad);
