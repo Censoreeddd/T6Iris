@@ -148,3 +148,7 @@ with tan(fov/2) 0.8494, 0.4778 (16:9) and the fov 65 beside it; the pointer at 0
   `r_sceneents_model`, `fx_draw`, `cg_drawGun`, `r_clearColor`. There is no `r_clear`.
 - Resolution dvars for later (render size): `r_mode`, `r_fullscreen`, `r_resolution`, `r_aspectRatioWindow`, and the
   `vid_restart` command.
+- A party with fewer players than `party_minplayers` searches for more every `party_searchInterval` (0x6AA860, then
+  0x4C2440 and 0x6FD1D0), which calls the LUI's global `SetupMatchmakingQuery` (0x4D66F0). The Theater's menus have
+  none; reporting that, the game read a null string and crashed at 0x6E6A61, 12 to 16 s after a film was started from
+  the main menu. The Demo tab sets `party_minplayers` to 1, as the game's own Theater lobby has it.

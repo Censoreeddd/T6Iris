@@ -497,6 +497,7 @@ namespace IWXMVM::T6::Theater
                         (ReadGlobal<std::uint32_t>(lobby->modeMask) & (1u << SESSION_MODE_THEATER)) != 0;
                     if (!hosted && !pendingFilm->hostSent && now - pendingFilm->since >= HOST_AFTER_MS)
                     {
+                        Functions::SetDvarNumber("party_minplayers", 1.0f);
                         pendingFilm->hostSent = true;
                         LOG_INFO("T6: hosting the Theater's party");
                         Functions::Cbuf_AddText("xstartpartyhost");
@@ -550,6 +551,10 @@ namespace IWXMVM::T6::Theater
             return "The film's file name has a space, quote or semicolon, which the game's demo_play can't take. "
                    "Rename the file in Plugins\\OpenNetStorage\\Cloud\\FILM_MP.";
         LOG_INFO("T6: opening the Theater's lobby for {}", name);
+        // The party of a lobby with fewer players than party_minplayers searches for more every party_searchInterval
+        // (0x6AA860), which calls the LUI's SetupMatchmakingQuery: the Theater's menus haven't one, and the game crashed
+        // reporting it (0x6E6A61, 12 to 16 s after PLAY). The game's own Theater lobby has a minimum of 1, as here.
+        Functions::SetDvarNumber("party_minplayers", 1.0f);
         Functions::Cbuf_AddText("setactivemenu theater");
         pendingFilm = PendingFilm{file, GetTickCount64()};
         return {};
@@ -615,6 +620,8 @@ namespace IWXMVM::T6::Theater
         if (previous)
             VirtualFree(previous, 0, MEM_RELEASE);
 
+        // (see PlayFilmFromLobby: no search for more players during the film)
+        Functions::SetDvarNumber("party_minplayers", 1.0f);
         LOG_INFO("T6: playing {} from the Theater's lobby ({} bytes in the theater's film buffer at {:#x})", name,
                  bytes.size(), film);
         LogLobbyFilm();
