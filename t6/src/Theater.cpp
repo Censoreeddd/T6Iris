@@ -101,7 +101,7 @@ namespace IWXMVM::T6::Theater
             Jumping,     // demo_back sent, waiting for the film to go back
             Forwarding,  // playing on to the time
         };
-        constexpr std::uint64_t SEEK_INTERVAL_MS = 120;   // how often a dragged timeline sends demo_back
+        constexpr std::uint64_t SEEK_INTERVAL_MS = 80;    // how often a dragged timeline sends demo_back
         constexpr std::uint64_t JUMP_TIMEOUT_MS = 1500;   // a demo_back that didn't go back
         bool retriedJump = false;                         // the jump back was tried with the other command too
         constexpr std::uint64_t STALL_TIMEOUT_MS = 2000;  // forwarding that doesn't move (the film's end)
@@ -818,11 +818,33 @@ namespace IWXMVM::T6::Theater
         return times;
     }
 
+    namespace
+    {
+        // Dragging the timeline asks for one seek after another: a second one within SCRUB_GAP_MS of the last makes
+        // it a drag until SCRUB_GAP_MS after the last, during which the film is shown as it goes (IsScrubbing)
+        constexpr std::uint64_t SCRUB_GAP_MS = 400;
+        std::atomic<std::uint64_t> lastSeekAskedAt = 0;
+        std::atomic<std::int32_t> lastSeekAsked = -1;
+        std::atomic<std::uint64_t> scrubUntil = 0;
+    }  // namespace
+
     void SeekTo(std::int32_t filmTime)
     {
         if (filmTime != pendingSeek.load())
             LOG_DEBUG("T6: seek asked for {} (film at {})", filmTime, GetFilmTime());
+        const auto now = GetTickCount64();
+        if (filmTime != lastSeekAsked.exchange(filmTime))
+        {
+            if (now - lastSeekAskedAt.load() < SCRUB_GAP_MS)
+                scrubUntil = now + SCRUB_GAP_MS;
+            lastSeekAskedAt = now;
+        }
         pendingSeek = std::max(filmTime, 0);
+    }
+
+    bool IsScrubbing()
+    {
+        return IsSeeking() && GetTickCount64() < scrubUntil.load();
     }
 
     namespace

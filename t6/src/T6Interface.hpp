@@ -188,6 +188,11 @@ namespace IWXMVM::T6
         }
 
         // the theater's key handler (0x5F3E30) takes Escape for its own menu (0x653650), and the film plays on
+        bool IsDemoScrubbing() override
+        {
+            return Theater::IsScrubbing();
+        }
+
         bool IsDemoSeeking() override
         {
             return Theater::IsSeeking();

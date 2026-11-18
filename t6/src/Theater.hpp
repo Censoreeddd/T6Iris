@@ -42,6 +42,8 @@ namespace IWXMVM::T6::Theater
 
     // a seek is asked for or under way
     bool IsSeeking();
+    // the timeline is being dragged (seeks asked one after another): the film is shown as it goes, not held
+    bool IsScrubbing();
 
     // The theater's HUD (what F2 toggles: the killfeed, score and the rest) and its controls (F4: the bar with the
     // timeline and buttons), as hidden flags in its structure (theater + 0x63569 and + 0x6356A, 1 hidden; its key

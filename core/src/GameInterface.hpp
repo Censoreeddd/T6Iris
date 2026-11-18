@@ -190,6 +190,13 @@ namespace IWXMVM
             return false;
         }
 
+        // Whether the seek under way comes from the timeline being dragged: the game view then shows the film as it
+        // goes instead of keeping its frame until the seek is there (Renderer.cpp)
+        virtual bool IsDemoScrubbing()
+        {
+            return false;
+        }
+
         // The size of the sun's shadow map (each half; Black Ops' 1,024, Features_ShadowQuality), and a new one, which
         // the renderer takes as it restarts: with restart, a restart now (about 0.6 s, the demo staying where it is), else
         // at the next one (a capture's change of render size); none and false in a game without

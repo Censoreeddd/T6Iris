@@ -119,7 +119,9 @@ namespace IWXMVM::Renderer
     {
         // While a D3D11 game's theater seeks (T6 jumps back to a snapshot and plays on fast to the time), the game view
         // keeps the frame from before it, and shows the new time once it's there: a seek looks like a jump
-        if (IsD3D11() && d3d11.view && Mod::GetGameInterface()->IsDemoSeeking())
+        // (not while the timeline is dragged: then the film shows as it goes, near the time under the mouse)
+        const auto game = Mod::GetGameInterface();
+        if (IsD3D11() && d3d11.view && game->IsDemoSeeking() && !game->IsDemoScrubbing())
             return true;
         return IsD3D11() ? D3D11::CaptureBackBuffer(d3d11) : D3D9::CaptureBackBuffer(d3d9);
     }
