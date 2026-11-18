@@ -11,4 +11,12 @@ namespace IWXMVM::T6::Functions
     void Cbuf_AddText(std::string command);
 
     std::int32_t GetKeyCatchers();
+
+    // A bool, int or float dvar's value as a number (true 1), whichever of them it is; none for another type or no
+    // dvar of that name. A string dvar ("0", "1") is read and set as its number too, set only to what it already
+    // holds (it's left as it is otherwise, its string being the game's).
+    std::optional<float> GetDvarNumber(std::string_view name);
+    // its reset (default) value, the same way
+    std::optional<float> GetDvarDefault(std::string_view name);
+    bool SetDvarNumber(std::string_view name, float value);
 }  // namespace IWXMVM::T6::Functions

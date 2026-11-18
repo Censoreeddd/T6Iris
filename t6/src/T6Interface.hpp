@@ -364,9 +364,32 @@ namespace IWXMVM::T6
             return {};
         }
 
+        // The HUD as BO2's dvars have it: cg_draw2D for all of the 2D (the theater's own HUD among it), ui_hud_hardcore
+        // and the names over players for the player's HUD, cg_drawCrosshair, cg_drawShellshock and ui_hud_obituaries
+        // (the killfeed). The score, icons and blood have no dvar of their own here, so they stay shown.
         Types::HudInfo GetHudInfo() override
         {
-            return {};
+            const auto shown = [](std::string_view name, bool inverted = false) {
+                const auto value = Functions::GetDvarNumber(name);
+                return !value ? true : ((*value != 0.0f) != inverted);
+            };
+            Types::HudInfo hud{};
+            hud.show2DElements = shown("cg_draw2D");
+            hud.showPlayerHUD = shown("ui_hud_hardcore", true);
+            hud.showShellshock = shown("cg_drawShellshock");
+            hud.showCrosshair = shown("cg_drawCrosshair");
+            hud.showScore = true;
+            hud.showIconsAndText = true;
+            hud.showBloodOverlay = true;
+            hud.showKillfeed = shown("ui_hud_obituaries");
+            hud.killfeedTeam1Color = glm::vec3(0.6f, 0.8f, 1.0f);
+            hud.killfeedTeam2Color = glm::vec3(1.0f, 0.5f, 0.4f);
+            return hud;
+        }
+
+        bool AppliesHudInModCameras() override
+        {
+            return true;
         }
 
         void SetSun(Types::Sun) override
@@ -381,8 +404,19 @@ namespace IWXMVM::T6
         {
         }
 
-        void SetHudInfo(Types::HudInfo) override
+        void SetHudInfo(Types::HudInfo hud) override
         {
+            Functions::SetDvarNumber("cg_draw2D", hud.show2DElements ? 1.0f : 0.0f);
+            Functions::SetDvarNumber("ui_hud_hardcore", hud.showPlayerHUD ? 0.0f : 1.0f);
+            // the names, ranks and icons over players, as T5 does: their defaults back, or 0
+            for (const auto name : {"cg_overheadNamesSize", "cg_overheadRankSize", "cg_overheadIconSize"})
+            {
+                if (const auto standard = Functions::GetDvarDefault(name))
+                    Functions::SetDvarNumber(name, hud.showPlayerHUD ? *standard : 0.0f);
+            }
+            Functions::SetDvarNumber("cg_drawShellshock", hud.showShellshock ? 1.0f : 0.0f);
+            Functions::SetDvarNumber("cg_drawCrosshair", hud.showCrosshair ? 1.0f : 0.0f);
+            Functions::SetDvarNumber("ui_hud_obituaries", hud.showKillfeed ? 1.0f : 0.0f);
         }
 
         // ---- Entities and bones (bone camera) ----------------------------------------------------------------------

@@ -265,6 +265,12 @@ namespace IWXMVM
         virtual void SetDof(Types::DoF) = 0;
         virtual void SetFilmtweaks(Types::Filmtweaks) = 0;
         virtual void SetHudInfo(Types::HudInfo) = 0;
+        // Whether the HUD's settings are applied in the editor's own cameras too (free, orbit, dolly): a game whose HUD
+        // those cameras don't hide (T6's theater draws it whatever the camera)
+        virtual bool AppliesHudInModCameras()
+        {
+            return false;
+        }
         // What the map loaded has of them, whatever was changed since (the tab's Reset); nothing in a game that can't
         // say, whose first demo's values stay the defaults
         virtual std::optional<Types::MapVisuals> GetMapVisuals()

@@ -40,4 +40,91 @@ namespace IWXMVM::T6::Functions
     {
         return *reinterpret_cast<const volatile std::int32_t*>(GetGameAddresses().keyCatchers());
     }
+
+    namespace
+    {
+        std::optional<float> ReadNumber(const Structures::dvar_t& dvar, const Structures::DvarValue& value)
+        {
+            switch (dvar.type)
+            {
+                case Structures::DVAR_TYPE_BOOL:
+                    return value.enabled ? 1.0f : 0.0f;
+                case Structures::DVAR_TYPE_INT:
+                case Structures::DVAR_TYPE_ENUM:
+                    return static_cast<float>(value.integer);
+                case Structures::DVAR_TYPE_FLOAT:
+                    return value.value;
+                case Structures::DVAR_TYPE_STRING:
+                    if (value.string && (value.string[0] == '0' || value.string[0] == '1') && !value.string[1])
+                        return value.string[0] == '1' ? 1.0f : 0.0f;
+                    return std::nullopt;
+                default:
+                    return std::nullopt;
+            }
+        }
+    }  // namespace
+
+    std::optional<float> GetDvarNumber(std::string_view name)
+    {
+        const auto dvar = FindDvar(name);
+        return dvar ? ReadNumber(*dvar, dvar->current) : std::nullopt;
+    }
+
+    std::optional<float> GetDvarDefault(std::string_view name)
+    {
+        const auto dvar = FindDvar(name);
+        return dvar ? ReadNumber(*dvar, dvar->reset) : std::nullopt;
+    }
+
+    bool SetDvarNumber(std::string_view name, float value)
+    {
+        const auto dvar = FindDvar(name);
+        if (!dvar)
+            return false;
+        switch (dvar->type)
+        {
+            case Structures::DVAR_TYPE_BOOL:
+                if (dvar->current.enabled != (value != 0.0f))
+                {
+                    dvar->current.enabled = value != 0.0f;
+                    dvar->modified = true;
+                }
+                return true;
+            case Structures::DVAR_TYPE_INT:
+            case Structures::DVAR_TYPE_ENUM:
+                if (dvar->current.integer != static_cast<std::int32_t>(value))
+                {
+                    dvar->current.integer = static_cast<std::int32_t>(value);
+                    dvar->modified = true;
+                }
+                return true;
+            case Structures::DVAR_TYPE_FLOAT:
+                if (dvar->current.value != value)
+                {
+                    dvar->current.value = value;
+                    dvar->modified = true;
+                }
+                return true;
+            case Structures::DVAR_TYPE_STRING:
+            {
+                // through the console, which makes the game's own copy of the string
+                // (once until the game has run it: it's asked for every frame)
+                static std::map<std::string, std::pair<bool, std::uint64_t>> queued;
+                const auto now = ReadNumber(*dvar, dvar->current);
+                const bool wanted = value != 0.0f;
+                if (now && (*now != 0.0f) != wanted)
+                {
+                    auto& last = queued[std::string(name)];
+                    if (last.first != wanted || GetTickCount64() - last.second > 1000)
+                    {
+                        last = {wanted, GetTickCount64()};
+                        Cbuf_AddText(std::format("set {} {}", dvar->name, wanted ? 1 : 0));
+                    }
+                }
+                return now.has_value();
+            }
+            default:
+                return false;
+        }
+    }
 }  // namespace IWXMVM::T6::Functions

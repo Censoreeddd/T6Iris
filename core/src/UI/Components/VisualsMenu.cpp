@@ -1896,7 +1896,7 @@ namespace IWXMVM::UI
         // Do not update HUD settings when using any free-floating camera
         // We do not want to overwrite cg_draw2D for example
         auto& camera = Components::CameraManager::Get().GetActiveCamera();
-        if (camera->IsModControlledCameraMode())
+        if (camera->IsModControlledCameraMode() && !Mod::GetGameInterface()->AppliesHudInModCameras())
             return;
 
         Mod::GetGameInterface()->SetHudInfo(visuals.hudInfo);
