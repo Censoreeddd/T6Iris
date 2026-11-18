@@ -10,6 +10,7 @@
 #include "Events.hpp"
 #include "TheaterProbe.hpp"
 #include "Theater.hpp"
+#include "Cursor.hpp"
 #include "Camera.hpp"
 #include "Bones.hpp"
 
@@ -71,7 +72,8 @@ namespace IWXMVM::T6
             // the editor's cameras: CG_CalcViewValues' view replaced or followed
             Camera::Install();
             Theater::InstallHooks();
-            LOG_INFO("T6: hooks installed (input, cameras, the party's match)");
+            Cursor::Install();
+            LOG_INFO("T6: hooks installed (input, cameras, the party's match, the cursor)");
         }
 
         void SetupEventListeners() override

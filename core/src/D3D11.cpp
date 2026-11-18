@@ -164,9 +164,12 @@ namespace IWXMVM::D3D11
 
             char className[256]{};
             GetClassNameA(desc.OutputWindow, className, static_cast<int>(std::size(className)));
-            LOG_INFO("Found the game's D3D11 swap chain: {}x{}, format {}, {} sample(s), window class '{}'",
+            LOG_INFO("Found the game's D3D11 swap chain: {}x{}, format {}, {} sample(s), window class '{}', {}, "
+                     "refresh {}/{}, swap effect {}, {} buffer(s)",
                      desc.BufferDesc.Width, desc.BufferDesc.Height, static_cast<int>(desc.BufferDesc.Format),
-                     desc.SampleDesc.Count, className);
+                     desc.SampleDesc.Count, className, desc.Windowed ? "windowed" : "fullscreen",
+                     desc.BufferDesc.RefreshRate.Numerator, desc.BufferDesc.RefreshRate.Denominator,
+                     static_cast<int>(desc.SwapEffect), desc.BufferCount);
             return true;
         }
 

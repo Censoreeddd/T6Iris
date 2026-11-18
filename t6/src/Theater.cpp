@@ -217,8 +217,37 @@ namespace IWXMVM::T6::Theater
         // Redacted doesn't give the theater the file's name (its name buffer holds the film's title, "Film"), so the
         // file is the one in the film folder whose chunks start where the theater's snapshots do. With several that
         // fit, the newest.
+        // The film's bytes are in the theater's film buffer from the start (0x3205678: the lobby's download, or the
+        // Demo tab), so the file is the one in the film folder with the same bytes: at once, and exact even when
+        // several films start alike (the snapshots told them apart only as the film played on)
+        std::filesystem::path FindFilmFileByBuffer()
+        {
+            const auto film = GetGameAddresses().filmBuffer();
+            const auto data = *reinterpret_cast<const char* const*>(film);
+            const auto size = *reinterpret_cast<const std::uint32_t*>(film + 4);
+            if (!data || size < 16)
+                return {};
+
+            std::error_code error;
+            for (const auto& entry : std::filesystem::directory_iterator(GetFilmFolder(), error))
+            {
+                if (!entry.is_regular_file(error) || _stricmp(entry.path().extension().string().c_str(), ".demo") != 0)
+                    continue;
+                if (entry.file_size(error) != size)
+                    continue;
+                std::ifstream file(entry.path(), std::ios::binary);
+                std::vector<char> bytes(size);
+                if (file.read(bytes.data(), size) && std::memcmp(bytes.data(), data, size) == 0)
+                    return entry.path();
+            }
+            return {};
+        }
+
         std::filesystem::path FindFilmFile()
         {
+            if (auto byBuffer = FindFilmFileByBuffer(); !byBuffer.empty())
+                return byBuffer;
+
             const auto offsets = GetSnapshotFileOffsets();
             if (offsets.empty())
                 return {};
