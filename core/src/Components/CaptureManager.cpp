@@ -180,38 +180,8 @@ namespace IWXMVM::Components
         // neither are the frames the game built before the capture or during the rewind (see OnFrameHandedOver)
         if (reportsFrameHandOver ? drawnFrame < 0 : Rewinding::IsRewinding() || holdingStart)
             return;
-        // Passes in turn take the frames by the tick each was built at, on the capture's ticks from the start tick: the
-        // same frames in every pass, whatever the render thread's lag and however the seek back to the start went
-        std::int32_t copies = 1;
-        std::optional<std::uint32_t> inTurnTick;
-        if (PassesInTurn())
-        {
-            const auto tick = Mod::GetGameInterface()->GetPresentedTick();
-            if (!tick)
-                return;
-            const auto frameTime = std::clamp(1000 / std::max(captureSettings.framerate, 1), 1, 1000);
-            const auto offset = static_cast<std::int64_t>(*tick) - static_cast<std::int64_t>(captureSettings.startTick);
-            if (offset < 0 || offset % frameTime != 0)
-                return;
-            const auto index = static_cast<std::int32_t>(offset / frameTime);
-            if (index < framesThisRun)
-                return;
-            // (a frame that didn't come is the next one again, so the pass keeps the others' frames)
-            if (index > framesThisRun)
-            {
-                LOG_WARN("Pass {}: frames {} to {} didn't come; the frame at tick {} is written for them", runPass + 1,
-                         framesThisRun, index - 1, *tick);
-                copies += index - framesThisRun;
-            }
-            if (framesThisRun == 0)
-                LOG_INFO("Pass {} of {}: its first frame is at tick {}", runPass + 1, captureSettings.passes.size(),
-                         *tick);
-            framesThisRun = index + 1;
-            inTurnTick = tick;
-            lastInTurnFrame = GetTickCount64();
-        }
         // nor those of a game's own seek (T6's theater plays on fast to the start tick)
-        else if (Mod::GetGameInterface()->IsDemoSeeking())
+        if (Mod::GetGameInterface()->IsDemoSeeking())
             return;
 
         const auto passIndex = GetCurrentPassIndex();
@@ -223,9 +193,7 @@ namespace IWXMVM::Components
         FILE* outputPipe = pipe;
         if (MultiPassEnabled())
         {
-            // (the game draws each pass itself when they're in turn)
-            if (!PassesInTurn())
-                GFX::GraphicsManager::Get().DrawShaderForPassIndex(passIndex);
+            GFX::GraphicsManager::Get().DrawShaderForPassIndex(passIndex);
 
             outputPipe = captureSettings.passes[passIndex].pipe;
         }
@@ -235,16 +203,13 @@ namespace IWXMVM::Components
             const auto written = D3D11::ReadFrame([&](const std::uint8_t* pixels, std::uint32_t rowPitch,
                                                        std::uint32_t width, std::uint32_t height) {
                 const auto rowBytes = static_cast<std::size_t>(width) * 4;
-                for (std::int32_t copy = 0; copy < copies; ++copy)
+                if (rowPitch == rowBytes)
                 {
-                    if (rowPitch == rowBytes)
-                    {
-                        std::fwrite(pixels, rowBytes * height, 1, outputPipe);
-                        continue;
-                    }
-                    for (std::uint32_t row = 0; row < height; ++row)
-                        std::fwrite(pixels + static_cast<std::size_t>(row) * rowPitch, rowBytes, 1, outputPipe);
+                    std::fwrite(pixels, rowBytes * height, 1, outputPipe);
+                    return;
                 }
+                for (std::uint32_t row = 0; row < height; ++row)
+                    std::fwrite(pixels + static_cast<std::size_t>(row) * rowPitch, rowBytes, 1, outputPipe);
             });
             if (!written)
             {
@@ -298,24 +263,7 @@ namespace IWXMVM::Components
                           .surfaceDraws = SurfaceDepth::GetStats().mapDraws,
                           .surfaceLeft = SurfaceDepth::GetLoad().drawn};
         }
-        capturedFrameCount += copies;
-
-        // passes in turn: the first pass ends past the end tick, every other one with as many frames, then the next
-        // pass goes back to the start tick
-        if (inTurnTick)
-        {
-            const bool runDone = runPass == 0 ? *inTurnTick > captureSettings.endTick : framesThisRun >= runFrames;
-            if (runDone)
-            {
-                if (runPass == 0)
-                    runFrames = framesThisRun;
-                LOG_INFO("Pass {} of {} recorded ({} frames)", runPass + 1, captureSettings.passes.size(),
-                         framesThisRun);
-                if (!StartNextPassRun())
-                    StopCapture();
-            }
-            return;
-        }
+        capturedFrameCount++;
 
         // a multi-pass capture ends after its last pass, so that every pass gets the same frames
         const auto wroteAllPasses = !MultiPassEnabled() || passIndex == captureSettings.passes.size() - 1;
@@ -352,20 +300,8 @@ namespace IWXMVM::Components
         	return;
 
         // with a render thread the passes are set when a frame is built and handed over, see OnFrameHandedOver
-        if (MultiPassEnabled() && !reportsFrameHandOver && !PassesInTurn())
+        if (MultiPassEnabled() && !reportsFrameHandOver)
             Rendering::SetVisibleElements(captureSettings.passes[GetCurrentPassIndex()].elements);
-
-        // passes in turn: a capture that hasn't had a frame for a while (the seek back to the start didn't get there)
-        // stops, as CaptureWatch stops the others
-        if (PassesInTurn() && lastInTurnFrame && GetTickCount64() - lastInTurnFrame > PASS_FRAME_TIMEOUT_MS)
-        {
-            LOG_ERROR("Pass {}: no frame at the capture's ticks for {} s", runPass + 1, PASS_FRAME_TIMEOUT_MS / 1000);
-            StopCapture();
-            UI::Toasts::Show(std::format("The capture stopped: pass {} got no frames (the film didn't get back to the "
-                                         "start tick)",
-                                         runPass + 1));
-            return;
-        }
 
         framePrepared = true;
     }
@@ -374,40 +310,9 @@ namespace IWXMVM::Components
     {
         if (!MultiPassEnabled())
             return 0;
-        if (PassesInTurn())
-            return std::min(runPass, captureSettings.passes.size() - 1);
 
         const auto frame = reportsFrameHandOver ? std::max(drawnFrame, 0) : capturedFrameCount;
         return static_cast<std::size_t>(frame) % captureSettings.passes.size();
-    }
-
-    bool CaptureManager::PassesInTurn() const
-    {
-        return MultiPassEnabled() && Mod::GetGameInterface()->RecordsPassesInTurn();
-    }
-
-    bool CaptureManager::StartNextPassRun()
-    {
-        if (runPass + 1 >= captureSettings.passes.size())
-            return false;
-        ++runPass;
-        framesThisRun = 0;
-        lastInTurnFrame = GetTickCount64();
-        watch = {};
-        const auto& pass = captureSettings.passes[runPass];
-        if (const auto error = Mod::GetGameInterface()->SetCapturePass(
-                std::pair(static_cast<std::int32_t>(pass.type), static_cast<std::int32_t>(pass.elements)));
-            !error.empty())
-        {
-            LOG_ERROR("Pass {} can't be recorded: {}", runPass + 1, error);
-            return false;
-        }
-        LOG_INFO("Recording pass {} of {} ({} frames), from tick {} again", runPass + 1, captureSettings.passes.size(),
-                 runFrames, captureSettings.startTick);
-        // (a seek even to where the film is: it lands on the tick exactly, and time runs by the capture's frame
-        // time from there)
-        Mod::GetGameInterface()->SeekDemo(captureSettings.startTick);
-        return true;
     }
 
     void CaptureManager::OnFrameHandedOver()
@@ -869,9 +774,8 @@ namespace IWXMVM::Components
         D3DSURFACE_DESC bbDesc = {};
         if (IsD3D11())
         {
-            // passes draw each frame differently by the D3D9 shaders and the frame's pass, which a D3D11 game hasn't,
-            // unless the game draws them itself, one after another (RecordsPassesInTurn)
-            if (MultiPassEnabled() && !PassesInTurn())
+            // passes draw each frame differently by the D3D9 shaders and the frame's pass, which a D3D11 game hasn't
+            if (MultiPassEnabled())
             {
                 LOG_ERROR("Passes can't be recorded in this game yet");
                 UI::Toasts::Show("Passes can't be recorded in this game yet: remove them to record");
@@ -924,36 +828,6 @@ namespace IWXMVM::Components
 
         screenDimensions.width = static_cast<std::int32_t>(bbDesc.Width);
         screenDimensions.height = static_cast<std::int32_t>(bbDesc.Height);
-
-        // passes in turn: each one the game can draw, the first from now on
-        runPass = 0;
-        runFrames = 0;
-        framesThisRun = 0;
-        lastInTurnFrame = 0;
-        if (PassesInTurn())
-        {
-            const auto game = Mod::GetGameInterface();
-            for (std::size_t i = 0; i < captureSettings.passes.size(); ++i)
-            {
-                const auto& pass = captureSettings.passes[i];
-                const auto error = game->SetCapturePass(
-                    std::pair(static_cast<std::int32_t>(pass.type), static_cast<std::int32_t>(pass.elements)));
-                if (!error.empty())
-                {
-                    LOG_ERROR("Pass {} can't be recorded: {}", i + 1, error);
-                    UI::Toasts::Show(std::format("Pass {} can't be recorded: {}", i + 1, error));
-                    StopCapture();
-                    return;
-                }
-            }
-            const auto& first = captureSettings.passes.front();
-            game->SetCapturePass(
-                std::pair(static_cast<std::int32_t>(first.type), static_cast<std::int32_t>(first.elements)));
-            lastInTurnFrame = GetTickCount64();
-            game->SeekDemo(captureSettings.startTick);
-            LOG_INFO("Recording {} passes one after another, from tick {} to {}", captureSettings.passes.size(),
-                     captureSettings.startTick, captureSettings.endTick);
-        }
 
         if (!std::filesystem::exists(GetFFmpegPath()))
         {
@@ -1017,10 +891,6 @@ namespace IWXMVM::Components
             switchingRenderSize = false;
         }
         isCapturing.store(false);
-
-        if (PassesInTurn())
-            Mod::GetGameInterface()->SetCapturePass(std::nullopt);
-        lastInTurnFrame = 0;
 
         Rendering::ResetVisibleElements();
         framePrepared = false;

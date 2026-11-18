@@ -190,31 +190,6 @@ namespace IWXMVM
             return false;
         }
 
-        // Whether a capture's passes are recorded one after another, each a run of its own through the capture's range,
-        // with the game drawing each pass itself (SetCapturePass), instead of a frame of each pass in turn drawn by the
-        // editor's D3D9 shaders (T6: D3D11, and a render thread a frame behind the game's). Every run starts exactly at
-        // the start tick, after a seek, and has the first run's number of frames.
-        virtual bool RecordsPassesInTurn()
-        {
-            return false;
-        }
-        // A pass's look from the next frames on (type and elements as Components::PassType and VisibleElements); none:
-        // the game's own look back. Returns why the game can't draw it, empty when it does.
-        virtual std::string SetCapturePass(std::optional<std::pair<std::int32_t, std::int32_t>> pass)
-        {
-            return "This game can't draw passes";
-        }
-        // (render thread, at each Present before a frame is captured) the timeline's tick of the frame being presented,
-        // as the game's thread built it; none when the game can't tell. Passes in turn take only the frames at the
-        // capture's ticks by it, so every pass has the same frames whatever the render thread's lag.
-        virtual void OnPresent()
-        {
-        }
-        virtual std::optional<std::uint32_t> GetPresentedTick()
-        {
-            return std::nullopt;
-        }
-
         // The size of the sun's shadow map (each half; Black Ops' 1,024, Features_ShadowQuality), and a new one, which
         // the renderer takes as it restarts: with restart, a restart now (about 0.6 s, the demo staying where it is), else
         // at the next one (a capture's change of render size); none and false in a game without

@@ -4,7 +4,6 @@
 #include "Addresses.hpp"
 #include "Bones.hpp"
 #include "Lights.hpp"
-#include "Theater.hpp"
 #include "Mod.hpp"
 #include "Structures.hpp"
 #include "Functions.hpp"
@@ -187,8 +186,6 @@ namespace IWXMVM::T6::Camera
             // the scene's lights, as the effects add theirs this frame
             if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
                 Lights::AddToScene();
-            // a capture's seek stepped to its tick, and the frame's tick kept for its Present
-            Theater::OnClientFrame();
         }
 
         // The theater's camera writes the view again after CG_CalcViewValues (in its third person, free and dolly

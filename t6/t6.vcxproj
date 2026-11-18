@@ -117,7 +117,6 @@
     <ClCompile Include="src\Bones.cpp" />
     <ClCompile Include="src\Camera.cpp" />
     <ClCompile Include="src\Lights.cpp" />
-    <ClCompile Include="src\Passes.cpp" />
     <ClCompile Include="src\Entrypoint.cpp" />
     <ClCompile Include="src\Functions.cpp" />
     <ClCompile Include="src\Theater.cpp" />
@@ -132,7 +131,6 @@
     <ClInclude Include="src\Bones.hpp" />
     <ClInclude Include="src\Camera.hpp" />
     <ClInclude Include="src\Lights.hpp" />
-    <ClInclude Include="src\Passes.hpp" />
     <ClInclude Include="src\Functions.hpp" />
     <ClInclude Include="src\Patches.hpp" />
     <ClInclude Include="src\Signatures.hpp" />

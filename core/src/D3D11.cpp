@@ -6,7 +6,6 @@
 #pragma comment(lib, "d3dcompiler.lib")
 
 #include "Mod.hpp"
-#include "ReShade.hpp"
 #include "Components/CaptureManager.hpp"
 #include "UI/UIManager.hpp"
 #include "Utilities/HookManager.hpp"
@@ -45,9 +44,6 @@ namespace IWXMVM::D3D11
 
         std::atomic<bool> unloadRequested = false;
         std::atomic<bool> releasedForUnload = false;
-        // ReShade, when it's in the game (its DLL exports ReShadeRegisterAddon); looked for at the first frame
-        bool reshadeChecked = false;
-        std::atomic<bool> reshadePresent = false;
 
         template <typename T>
         void SafeRelease(T*& object)
@@ -176,9 +172,6 @@ namespace IWXMVM::D3D11
                 return false;
             if (!releasedForUnload)
             {
-                // (ReShade gets the preset's own values back, and lets go of the mod's events)
-                if (reshadePresent)
-                    ReShade::Shutdown();
                 if (UI::UIManager::Get().IsInitialized())
                     UI::UIManager::Get().ShutdownImGui();
                 ReleaseDevice();
@@ -188,163 +181,42 @@ namespace IWXMVM::D3D11
             return true;
         }
 
-        // when ReShade last presented a frame through its events (OnReShadeStage), which then do the frame's work
-        // instead of Present_Hook; and whether this frame was captured already
-        std::atomic<std::uint64_t> reshadeFrameAt = 0;
-        bool capturedThisFrame = false;
-        // when ReShade was found, and how long its events are waited for before Present_Hook does the work instead
-        std::uint64_t reshadeFoundAt = 0;
-        constexpr std::uint64_t RESHADE_EVENTS_WAIT_MS = 10000;
-        bool reshadeEventsMissed = false;
-
-        bool FindReShade()
-        {
-            HMODULE modules[1024];
-            DWORD needed = 0;
-            if (!EnumProcessModules(GetCurrentProcess(), modules, sizeof(modules), &needed))
-                return false;
-            const auto count = std::min<std::size_t>(needed / sizeof(HMODULE), std::size(modules));
-            for (std::size_t i = 0; i < count; ++i)
-            {
-                if (GetProcAddress(modules[i], "ReShadeRegisterAddon"))
-                {
-                    char path[MAX_PATH]{};
-                    GetModuleFileNameA(modules[i], path, MAX_PATH);
-                    LOG_INFO("Found ReShade: {}", path);
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        void OnReShadeStage(ReShade::PresentStage stage, void* swapChain);
-
-        void CheckForReShade()
-        {
-            if (std::exchange(reshadeChecked, true))
-                return;
-            if (!FindReShade())
-                return;
-            reshadePresent = true;
-            reshadeFoundAt = GetTickCount64();
-            ReShade::Initialize();
-            ReShade::SetPresentHandler(&OnReShadeStage);
-        }
-
-        // The frame's work, in turn: the UI made the first time, the game told of the frame, the frame captured (before
-        // the UI is drawn over it, as D3D9's EndScene does: the frame prepared last time is the one in the back buffer
-        // now), and the UI drawn
-        void BeginFrame(IDXGISwapChain* swapChain)
-        {
-            frameSwapChain = swapChain;
-            if (!UI::UIManager::Get().IsInitialized())
-                UI::UIManager::Get().Initialize(nullptr, gameWindow.load());
-            Mod::GetGameInterface()->OnPresent();
-            capturedThisFrame = false;
-        }
-
-        void CaptureThisFrame()
-        {
-            if (std::exchange(capturedThisFrame, true))
-                return;
-            auto& capture = Components::CaptureManager::Get();
-            if (capture.IsCapturing())
-            {
-                if (capture.IsFramePrepared())
-                    capture.CaptureFrame();
-                capture.PrepareFrame();
-            }
-        }
-
-        void DrawUI(IDXGISwapChain* swapChain)
-        {
-            if (!backBufferView && !CreateBackBufferView(swapChain))
-                return;
-            // the game's targets back as they were after the UI, which ImGui's backend doesn't do itself
-            ID3D11RenderTargetView* gameTargets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
-            ID3D11DepthStencilView* gameDepth = nullptr;
-            context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, gameTargets, &gameDepth);
-
-            context->OMSetRenderTargets(1, &backBufferView, nullptr);
-            UI::UIManager::Get().RunImGuiFrame();
-
-            context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, gameTargets, gameDepth);
-            for (auto& target : gameTargets)
-                SafeRelease(target);
-            SafeRelease(gameDepth);
-        }
-
-        // With ReShade the frame's work goes in its present: the frame's values before its effects; the frame captured
-        // after them (before them for a pass without ReShade, and after its overlay when they didn't draw: off or
-        // loading); the UI after its overlay, over everything
-        void OnReShadeStage(ReShade::PresentStage stage, void* swapChain)
-        {
-            if (unloadRequested)
-                return;
-            try
-            {
-                switch (stage)
-                {
-                    case ReShade::PresentStage::BeforeEffects:
-                    {
-                        const auto chain = static_cast<IDXGISwapChain*>(swapChain);
-                        if (!chain || !Adopt(chain))
-                        {
-                            frameSwapChain = nullptr;
-                            return;
-                        }
-                        reshadeFrameAt = GetTickCount64();
-                        BeginFrame(chain);
-                        ReShade::BeforePresent();
-                        auto& capture = Components::CaptureManager::Get();
-                        if (capture.IsCapturing() && capture.MultiPassEnabled() && !capture.GetCurrentPass().useReshade)
-                            CaptureThisFrame();
-                        break;
-                    }
-                    case ReShade::PresentStage::AfterEffects:
-                        if (frameSwapChain)
-                            CaptureThisFrame();
-                        break;
-                    case ReShade::PresentStage::AfterOverlay:
-                        if (!frameSwapChain)
-                            return;
-                        CaptureThisFrame();
-                        DrawUI(frameSwapChain);
-                        frameSwapChain = nullptr;
-                        break;
-                }
-            }
-            catch (const std::exception& e)
-            {
-                LOG_ERROR("Drawing the UI over the D3D11 frame in ReShade's present failed: {}", e.what());
-                frameSwapChain = nullptr;
-            }
-        }
-
         HRESULT __stdcall Present_Hook(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags)
         {
-            if (ReleaseIfUnloading() || (flags & DXGI_PRESENT_TEST))
-                return Present(swapChain, syncInterval, flags);
-            // With ReShade its present does the frame's work (OnReShadeStage), always: the swap chain this sees is
-            // ReShade's, with ReShade's device, and taking turns with the game's own in ReShade's events made the UI
-            // start again on the other device each time (and the game froze). Only when its events never come does
-            // this do it.
-            CheckForReShade();
-            if (reshadePresent)
-            {
-                if (reshadeFrameAt.load() || GetTickCount64() - reshadeFoundAt < RESHADE_EVENTS_WAIT_MS)
-                    return Present(swapChain, syncInterval, flags);
-                if (!std::exchange(reshadeEventsMissed, true))
-                    LOG_WARN("ReShade's present events didn't come: the UI is drawn in Present, under its effects");
-            }
-            if (!Adopt(swapChain))
+            if (ReleaseIfUnloading() || (flags & DXGI_PRESENT_TEST) || !Adopt(swapChain))
                 return Present(swapChain, syncInterval, flags);
 
+            frameSwapChain = swapChain;
             try
             {
-                BeginFrame(swapChain);
-                CaptureThisFrame();
-                DrawUI(swapChain);
+                if (!UI::UIManager::Get().IsInitialized())
+                    UI::UIManager::Get().Initialize(nullptr, gameWindow.load());
+
+                // A capture takes the game's frame before the UI is drawn over it, as D3D9's EndScene does: the frame
+                // prepared last time is the one in the back buffer now
+                auto& capture = Components::CaptureManager::Get();
+                if (capture.IsCapturing())
+                {
+                    if (capture.IsFramePrepared())
+                        capture.CaptureFrame();
+                    capture.PrepareFrame();
+                }
+
+                if (backBufferView || CreateBackBufferView(swapChain))
+                {
+                    // the game's targets back as they were after the UI, which ImGui's backend doesn't do itself
+                    ID3D11RenderTargetView* gameTargets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+                    ID3D11DepthStencilView* gameDepth = nullptr;
+                    context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, gameTargets, &gameDepth);
+
+                    context->OMSetRenderTargets(1, &backBufferView, nullptr);
+                    UI::UIManager::Get().RunImGuiFrame();
+
+                    context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, gameTargets, gameDepth);
+                    for (auto& target : gameTargets)
+                        SafeRelease(target);
+                    SafeRelease(gameDepth);
+                }
             }
             catch (const std::exception& e)
             {
@@ -359,8 +231,8 @@ namespace IWXMVM::D3D11
         HRESULT __stdcall ResizeBuffers_Hook(IDXGISwapChain* swapChain, UINT bufferCount, UINT width, UINT height,
                                              DXGI_FORMAT format, UINT flags)
         {
-            // (whichever it's called on: with ReShade the game's is ReShade's, and this may be either)
-            ReleaseBackBufferView();
+            if (swapChain == gameSwapChain)
+                ReleaseBackBufferView();
             return ResizeBuffers(swapChain, bufferCount, width, height, format, flags);
         }
 
@@ -730,11 +602,6 @@ float4 main(PS_INPUT input) : SV_Target
             return "bgra";
         const auto format = ViewFormat(desc.BufferDesc.Format);
         return format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? "rgba" : "bgra";
-    }
-
-    bool IsReshadePresent()
-    {
-        return reshadePresent;
     }
 
     bool ReleaseForUnload(std::chrono::milliseconds timeout)

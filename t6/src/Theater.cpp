@@ -1,7 +1,5 @@
 #include "StdInclude.hpp"
 #include "Theater.hpp"
-
-#include <deque>
 #include "Lights.hpp"
 #include "Components/CaptureManager.hpp"
 #include "UI/UIManager.hpp"
@@ -82,21 +80,6 @@ namespace IWXMVM::T6::Theater
 
         std::atomic<std::int32_t> pendingSeek = -1;
         SeekState seekState = SeekState::Idle;
-
-        // A capture's seek lands on its target exactly, so every pass recorded after one has the same frames: the last
-        // FINE_SEEK_MS of it are stepped on the game's thread (OnClientFrame), the next frame's fixedtime the time left,
-        // and then the capture's frame time from the target on. fineTarget: the target then (-1: none), fineLanded:
-        // got there, for the render thread's seek to end.
-        constexpr std::int32_t FINE_SEEK_MS = 150;
-        std::atomic<std::int32_t> fineTarget = -1;
-        std::atomic<bool> fineLanded = false;
-
-        // The ticks of the frames the game's thread built, for the render thread to take one at each Present (see
-        // GetPresentedTick): one frame is built for each one presented. At most PRESENT_QUEUE of them waiting.
-        std::mutex presentMutex;
-        std::deque<std::int32_t> builtTicks;
-        constexpr std::size_t PRESENT_QUEUE = 6;
-        std::atomic<std::int32_t> presentedTick = -1;
         std::int32_t seekTarget = 0;
         std::uint64_t seekStepStarted = 0;  // when the jump was sent, or when the film last moved while forwarding
         std::int32_t seekLastTime = 0;
@@ -768,82 +751,6 @@ namespace IWXMVM::T6::Theater
         return pendingSeek.load() >= 0 || seekState != SeekState::Idle;
     }
 
-    void OnClientFrame()
-    {
-        if (!IsFilmPlaying())
-        {
-            std::lock_guard lock(presentMutex);
-            builtTicks.clear();
-            return;
-        }
-        const auto time = GetFilmTime();
-
-        if (const auto target = fineTarget.load(); target >= 0)
-        {
-            const auto fixedtime = Functions::FindDvar("fixedtime");
-            const auto remaining = target - time;
-            if (fixedtime && fixedtime->type == Structures::DVAR_TYPE_INT)
-            {
-                if (remaining > 0)
-                {
-                    fixedtime->current.integer = std::clamp(remaining, 1, 1000);
-                }
-                else
-                {
-                    // from here on the capture's frame time: the frames are at the target and its frame times after it
-                    const auto framerate = std::max(Components::CaptureManager::Get().GetCaptureSettings().framerate, 1);
-                    fixedtime->current.integer = std::clamp(1000 / framerate, 1, 1000);
-                    fineTarget = -1;
-                    fineLanded = true;
-                    if (remaining < 0)
-                        LOG_WARN("T6: the capture's seek went {} ms past {}", -remaining, target);
-                    else
-                        LOG_DEBUG("T6: the capture's seek is at {} exactly", target);
-                }
-            }
-            else
-            {
-                fineTarget = -1;
-                fineLanded = true;
-            }
-        }
-
-        // the frame's tick on the timeline, as GetDemoInfo has it
-        const auto times = GetFilmTimes();
-        const auto tick = times ? time - times->start : time;
-        std::lock_guard lock(presentMutex);
-        builtTicks.push_back(tick);
-        while (builtTicks.size() > PRESENT_QUEUE)
-            builtTicks.pop_front();
-    }
-
-    void OnPresent()
-    {
-        std::lock_guard lock(presentMutex);
-        // (a diagnostic: how many built frames wait for a Present, which stays at a frame or two when one is built for
-        // each presented)
-        static std::uint64_t lastDepthLog = 0;
-        if (builtTicks.size() >= 3 && Components::CaptureManager::Get().IsCapturing() &&
-            GetTickCount64() - lastDepthLog > 5000)
-        {
-            lastDepthLog = GetTickCount64();
-            LOG_DEBUG("T6: {} built frames wait for a Present", builtTicks.size());
-        }
-        if (builtTicks.empty())
-        {
-            presentedTick = -1;
-            return;
-        }
-        presentedTick = builtTicks.front();
-        builtTicks.pop_front();
-    }
-
-    std::optional<std::uint32_t> GetPresentedTick()
-    {
-        const auto tick = presentedTick.load();
-        return tick >= 0 ? std::optional(static_cast<std::uint32_t>(tick)) : std::nullopt;
-    }
-
     std::optional<std::int32_t> GetSeekTarget()
     {
         const auto pending = pendingSeek.load();
@@ -901,7 +808,6 @@ namespace IWXMVM::T6::Theater
             SetPause(savedPause);
             lastGamePause = savedPause;
             LOG_DEBUG("T6: seek to {} ended at {} ({})", seekTarget, GetFilmTime(), why);
-            fineTarget = -1;
             seekState = SeekState::Idle;
             activeTarget = -1;
         }
@@ -913,18 +819,11 @@ namespace IWXMVM::T6::Theater
             const auto time = GetFilmTime();
 
             const auto requested = pendingSeek.load();
-            const bool capturing = Components::CaptureManager::Get().IsCapturing();
             if (requested >= 0)
             {
                 // a seek that goes back can only be sent every so often (dragging asks every frame); one that goes
-                // forward just moves the target. A capture's goes back for any time before where the film is, to get
-                // to it exactly.
-                const bool back = capturing ? requested < time : requested < time - SEEK_TOLERANCE_MS;
-                if (back || requested != seekTarget)
-                {
-                    fineTarget = -1;
-                    fineLanded = false;
-                }
+                // forward just moves the target
+                const bool back = requested < time - SEEK_TOLERANCE_MS;
                 if (!back || now - lastJumpSent >= SEEK_INTERVAL_MS)
                 {
                     pendingSeek = -1;
@@ -991,26 +890,6 @@ namespace IWXMVM::T6::Theater
                         FinishSeek("the film's start");
                         return false;
                     }
-                    // a capture's: stepped to the target exactly on the game's thread, see fineTarget
-                    if (capturing)
-                    {
-                        if (fineLanded.exchange(false))
-                        {
-                            FinishSeek("there exactly");
-                            return false;
-                        }
-                        if (fineTarget.load() < 0 && remaining >= 0 && remaining <= FINE_SEEK_MS)
-                        {
-                            fineTarget = seekTarget;
-                            LOG_DEBUG("T6: stepping the last {} ms to {} exactly", remaining, seekTarget);
-                        }
-                        if (fineTarget.load() >= 0)
-                        {
-                            SetPause(false);
-                            SetTimescale(1.0f);
-                            return true;
-                        }
-                    }
                     if (remaining < -SEEK_TOLERANCE_MS * 10)
                     {
                         LOG_WARN("T6: couldn't go back to {}: the film is still at {}", seekTarget, time);
@@ -1048,12 +927,6 @@ namespace IWXMVM::T6::Theater
         bool UpdateRecording(bool playing, bool seeking)
         {
             auto& capture = Components::CaptureManager::Get();
-            // (the game's thread has fixedtime while it steps a capture's seek to its target, see fineTarget)
-            if (fineTarget.load() >= 0 && seeking)
-            {
-                recordingTime = true;
-                return false;
-            }
             const bool recording = playing && !seeking && capture.IsCapturing();
             const auto fixedtime = Functions::FindDvar("fixedtime");
             if (!fixedtime || fixedtime->type != Structures::DVAR_TYPE_INT)

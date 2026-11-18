@@ -43,14 +43,6 @@ namespace IWXMVM::T6::Theater
     // a seek is asked for or under way
     bool IsSeeking();
 
-    // (the game's thread, once a frame, after CG_CalcViewValues) a capture's seek stepped to its target, and the
-    // frame's tick kept for the render thread
-    void OnClientFrame();
-    // (the render thread, at each Present) the tick of the frame presented: the game's thread built one frame for
-    // each presented, in order; none outside a film
-    void OnPresent();
-    std::optional<std::uint32_t> GetPresentedTick();
-
     // The theater's HUD (what F2 toggles: the killfeed, score and the rest) and its controls (F4: the bar with the
     // timeline and buttons), as hidden flags in its structure (theater + 0x63569 and + 0x6356A, 1 hidden; its key
     // handler 0x5F3E30 toggles them, and its screenshot sets both to 1 for a moment, 0x92B5BA). While the editor is

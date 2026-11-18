@@ -10,7 +10,6 @@
 #include "Events.hpp"
 #include "TheaterProbe.hpp"
 #include "Theater.hpp"
-#include "Passes.hpp"
 #include "Camera.hpp"
 #include "Bones.hpp"
 
@@ -282,28 +281,6 @@ namespace IWXMVM::T6
         // From the Theater's lobby, as its Start Film does (Theater::PlayFilmFromLobby): demo_play by itself, without
         // the lobby's players, crashed the game ("Unhandled exception" right after it), so elsewhere nothing is sent
         // and the Demo tab says to open the Theater first.
-        // Passes one after another, each drawn by the game's own dvars (Passes.cpp); the frames taken by the tick
-        // they were built at (Theater::OnClientFrame and OnPresent), as the render thread draws a frame behind
-        bool RecordsPassesInTurn() override
-        {
-            return true;
-        }
-
-        std::string SetCapturePass(std::optional<std::pair<std::int32_t, std::int32_t>> pass) override
-        {
-            return Passes::Set(pass);
-        }
-
-        void OnPresent() override
-        {
-            Theater::OnPresent();
-        }
-
-        std::optional<std::uint32_t> GetPresentedTick() override
-        {
-            return Theater::GetPresentedTick();
-        }
-
         void PlayDemo(std::filesystem::path demoPath) override
         {
             playDemoError = Theater::PlayFilmFromLobby(demoPath);

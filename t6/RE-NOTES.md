@@ -134,15 +134,13 @@ with tan(fov/2) 0.8494, 0.4778 (16:9) and the fov 65 beside it; the pointer at 0
 | 0x3553BFC | the scene's added lights this frame (32 at most), 0x160 bytes each from 0x3553C00; `r_dlightLimit` (0x343488C, at most 4) of them light a surface (0x73E5E0) |
 | r_lightTweakSunColor | type 11, a linear colour of three floats (registered at 0x5C5050); the sun's dvars apply when marked modified (0x712460, 0x74E910) |
 
-## Passes and frame timing
+## Frame timing, debug views (found for passes, which were taken out again) and the party
 
 - The game has a render thread of its own: the thread names at 0xD5EA60 are Main, Backend, Worker0 to 7. Present runs
-  on Backend, a frame or so behind Main, so a dvar changed at a Present shows a frame or two later. Passes are recorded
-  one after another for that reason, and each frame is matched to the tick Main built it at (CG_CalcViewValues pushes
-  it, each Present takes one).
+  on Backend, a frame or so behind Main, so a dvar changed at a Present shows a frame or two later. Passes would have to be
+  recorded one after another for that reason.
 - `fixedtime` (dvar pointer 0x2562B40) is read in Com_Frame at 0x88D017: when set, the frame's msec is fixedtime, at
-  least 1 (it can't hold time still). A capture's seek steps its last 150 ms with fixedtime = the time left, so it lands
-  on the start tick exactly.
+  least 1 (it can't hold time still).
 - Debug views: `r_debugShader` (enum at 0x1064B74: none, normal, basisTangent, basisBinormal, basisNormal, lmapDir),
   `r_zbufferDebug` (bool) with `r_zbufferDebugRange` (vec2). Draw switches: `r_add_bsp`, `r_add_staticmodel`,
   `r_sceneents_model`, `fx_draw`, `cg_drawGun`, `r_clearColor`. There is no `r_clear`.
