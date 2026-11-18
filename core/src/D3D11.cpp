@@ -192,7 +192,10 @@ namespace IWXMVM::D3D11
         // instead of Present_Hook; and whether this frame was captured already
         std::atomic<std::uint64_t> reshadeFrameAt = 0;
         bool capturedThisFrame = false;
-        constexpr std::uint64_t RESHADE_DRIVES_MS = 500;
+        // when ReShade was found, and how long its events are waited for before Present_Hook does the work instead
+        std::uint64_t reshadeFoundAt = 0;
+        constexpr std::uint64_t RESHADE_EVENTS_WAIT_MS = 10000;
+        bool reshadeEventsMissed = false;
 
         bool FindReShade()
         {
@@ -223,6 +226,7 @@ namespace IWXMVM::D3D11
             if (!FindReShade())
                 return;
             reshadePresent = true;
+            reshadeFoundAt = GetTickCount64();
             ReShade::Initialize();
             ReShade::SetPresentHandler(&OnReShadeStage);
         }
@@ -321,13 +325,21 @@ namespace IWXMVM::D3D11
         {
             if (ReleaseIfUnloading() || (flags & DXGI_PRESENT_TEST))
                 return Present(swapChain, syncInterval, flags);
-            // (ReShade's present does the frame's work, see OnReShadeStage)
-            if (reshadePresent && GetTickCount64() - reshadeFrameAt.load() < RESHADE_DRIVES_MS)
-                return Present(swapChain, syncInterval, flags);
+            // With ReShade its present does the frame's work (OnReShadeStage), always: the swap chain this sees is
+            // ReShade's, with ReShade's device, and taking turns with the game's own in ReShade's events made the UI
+            // start again on the other device each time (and the game froze). Only when its events never come does
+            // this do it.
+            CheckForReShade();
+            if (reshadePresent)
+            {
+                if (reshadeFrameAt.load() || GetTickCount64() - reshadeFoundAt < RESHADE_EVENTS_WAIT_MS)
+                    return Present(swapChain, syncInterval, flags);
+                if (!std::exchange(reshadeEventsMissed, true))
+                    LOG_WARN("ReShade's present events didn't come: the UI is drawn in Present, under its effects");
+            }
             if (!Adopt(swapChain))
                 return Present(swapChain, syncInterval, flags);
 
-            CheckForReShade();
             try
             {
                 BeginFrame(swapChain);
