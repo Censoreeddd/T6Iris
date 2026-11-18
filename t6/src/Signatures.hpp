@@ -91,6 +91,11 @@ namespace IWXMVM::T6::Signatures
         Sig("?? ?? ?? ?? ?? F8 83 EC 0C 80 3D ?? ?? ?? ?? 00 56 0F 84 ?? ?? ?? ?? 83 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? "
             "0F 57 C9 F3 0F 10 45 0C 0F 2F C8",
             GAType::Code, 0) > R_AddOmniLightToScene;
+        // R_AddSpotLightToScene(origin, axis[3][3], radius, innerFraction, startRadius, endRadius, r, g, b, intensity,
+        // def) (0x727110): a cone from origin along axis[0], half angle atan((end - start) / radius), its inner part
+        // innerFraction of that; def null takes the default light def
+        Sig("?? ?? ?? ?? ?? F8 83 EC 28 80 3D ?? ?? ?? ?? 00 56 8B 75 0C F3 0F 10 06 F3 0F 11 44 24 20", GAType::Code, 0)
+            > R_AddSpotLightToScene;
         // the loaded film's name (0x30D3380, 256 characters), which demo_play compares its argument with
         Sig("68 ?? ?? ?? ?? 85 C0 75 24 68 ?? ?? ?? ?? 8D 44 24 34 68 00 01 00 00", GAType::Data, 1,
             Lambda::DereferenceAddress) > filmName;

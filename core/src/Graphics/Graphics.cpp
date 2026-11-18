@@ -1656,6 +1656,174 @@ namespace IWXMVM::GFX
             }
         }
 
+        // The scene's lights (the Actors tab's): a marker each where it is, a spot's with its aim, clicked to select
+        // it; the selected one's gizmo moves it along the world's axes (or its own, turned by its yaw) or, for a spot,
+        // turns it: its yaw about the up axis, its pitch about the side. A light on a bone has none (its Offset moves it).
+        const auto eyeForLights = GetEye();
+        const auto mouseForLights = glm::vec2(ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y);
+        const auto timelineTick = Components::Playback::GetTimelineTick();
+        const auto selectedActor = Components::Actors::GetSelected();
+        // the handle or ring of shapes nearest the mouse, within 8 px on the screen
+        const auto pickShape = [&](const std::array<std::vector<glm::vec3>, 3>& shapes) -> std::optional<int> {
+            std::optional<int> picked;
+            float best = 8.0f;
+            for (int i = 0; i < 3; ++i)
+                for (std::size_t k = 0; k + 1 < shapes[i].size(); ++k)
+                {
+                    const auto a = WorldToScreen(shapes[i][k]);
+                    const auto b = WorldToScreen(shapes[i][k + 1]);
+                    if (!a || !b)
+                        continue;
+                    const auto ab = *b - *a;
+                    const auto t = glm::dot(ab, ab) > 0.0f
+                                       ? std::clamp(glm::dot(mouseForLights - *a, ab) / glm::dot(ab, ab), 0.0f, 1.0f)
+                                       : 0.0f;
+                    if (const auto distance = glm::distance(mouseForLights, *a + ab * t); distance < best)
+                    {
+                        best = distance;
+                        picked = i;
+                    }
+                }
+            return picked;
+        };
+        const std::array axisColors{glm::vec3(0.89f, 0.23f, 0.23f), glm::vec3(0.23f, 0.82f, 0.29f),
+                                    glm::vec3(0.23f, 0.39f, 0.89f)};
+        bool lightClicked = false;
+        for (const auto& actor : Components::Actors::GetActors())
+        {
+            if (!actor.light || actor.hidden || actor.light->follow)
+                continue;
+            const auto keyed = Components::Lights::WithKeyedPlacementNow(actor, timelineTick);
+            const auto placed = Components::LightLogic::Place(keyed);
+            const bool spot = actor.light->kind == Types::LightKind::Spot;
+            const bool selected = selectedActor == actor.id && gizmoTarget == GizmoTarget::Actor;
+            const auto size = ViewLines::GetNodeSize(eyeForLights, placed.position);
+            const auto center = WorldToScreen(placed.position);
+            const bool hovered = mouseOverView && !heldAxis && center && glm::distance(*center, mouseForLights) < 12.0f;
+            objectHoveredThisFrame |= hovered;
+
+            const auto color = selected ? glm::vec3(1.0f) : hovered ? glm::vec3(1.0f, 0.9f, 0.5f) : actor.light->color;
+            if (spot)
+            {
+                const std::array aim{placed.position, placed.position + placed.direction * size * 2.0f};
+                drawLine(aim, color, width);
+            }
+            if (center)
+            {
+                const ImVec2 at(center->x, center->y);
+                drawList->AddCircleFilled(at, 8.0f, withAlpha(glm::vec3(0.0f), 0.6f));
+                drawList->AddCircleFilled(at, 6.0f, withAlpha(actor.light->color, 1.0f));
+                drawList->AddCircle(at, 7.0f, withAlpha(color, 1.0f), 0, selected || hovered ? 2.0f : 1.0f);
+            }
+            if (hovered && !selected && Input::KeyDown(ImGuiKey_MouseLeft))
+            {
+                Components::Actors::Select(actor.id);
+                gizmoTarget = GizmoTarget::Actor;
+                gizmoMode = GizmoMode::TranslateGlobal;
+                UI::UIManager::Get().ShowPicked(UI::PanelLogic::Kind::Actor);
+                lightClicked = true;
+            }
+            if (hovered && selected && spot && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                gizmoMode = static_cast<GizmoMode>((gizmoMode + 1) % GizmoMode::Count);
+            if (!selected || lightClicked)
+                continue;
+
+            // its gizmo
+            gizmoShown = true;
+            const bool turning = gizmoMode == GizmoMode::Rotate && spot;
+            const auto yawAxes = glm::mat3(glm::eulerAngleZYX(glm::radians(keyed.yaw), 0.0f, 0.0f));
+            std::array<glm::vec3, 3> axes{};
+            for (int i = 0; i < 3; ++i)
+            {
+                axes[i] = glm::vec3(0.0f);
+                axes[i][i] = 1.0f;
+                if (gizmoMode == GizmoMode::TranslateLocal)
+                    axes[i] = yawAxes[i];
+            }
+            std::array<std::vector<glm::vec3>, 3> shapes;
+            const auto makeShapes = [&](glm::vec3 at) {
+                for (int i = 0; i < 3; ++i)
+                {
+                    shapes[i].clear();
+                    if (!turning)
+                    {
+                        shapes[i] = {at, at + axes[i] * size * 2.5f};
+                        continue;
+                    }
+                    // ring 0 turns its yaw (about up), ring 1 its pitch (about its side); no third
+                    if (i == 2)
+                        continue;
+                    const auto normal = i == 0 ? glm::vec3(0.0f, 0.0f, 1.0f) : yawAxes[1];
+                    const auto b = i == 0 ? yawAxes[0] : yawAxes[0];
+                    const auto c = glm::cross(normal, b);
+                    for (int k = 0; k <= 48; ++k)
+                    {
+                        const auto angle = glm::two_pi<float>() * static_cast<float>(k) / 48.0f;
+                        shapes[i].push_back(at + (b * std::cos(angle) + c * std::sin(angle)) * size * 1.6f);
+                    }
+                }
+            };
+            makeShapes(placed.position);
+            const auto hoveredHandle = !heldAxis && mouseOverView ? pickShape(shapes) : std::nullopt;
+            objectHoveredThisFrame |= hoveredHandle.has_value();
+            bool grabbed = false;
+            if (hoveredHandle && Input::KeyDown(ImGuiKey_MouseLeft))
+            {
+                heldAxis.emplace(TranslationGizmoData{*hoveredHandle, glm::vec3{}});
+                grabbed = true;
+            }
+            if (heldAxis)
+            {
+                objectHoveredThisFrame = true;
+                auto moved = keyed;
+                const auto i = heldAxis->axisIndex;
+                if (!turning)
+                {
+                    const auto towardsCamera = glm::normalize(GetFrameView().position - placed.position);
+                    const auto normal = std::abs(glm::dot(axes[(i + 1) % 3], towardsCamera)) >
+                                                std::abs(glm::dot(axes[(i + 2) % 3], towardsCamera))
+                                            ? axes[(i + 1) % 3]
+                                            : axes[(i + 2) % 3];
+                    if (auto at = GetMousePositionOnPlane(placed.position, normal))
+                    {
+                        if (grabbed)
+                            heldAxis->objectOffset = *at - placed.position;
+                        *at -= heldAxis->objectOffset;
+                        moved.position += axes[i] * glm::dot(*at - placed.position, axes[i]);
+                    }
+                }
+                else
+                {
+                    const auto delta = ImGui::GetIO().MouseDelta;
+                    if (i == 0)
+                        moved.yaw = std::remainder(moved.yaw - delta.x * 0.5f, 360.0f);
+                    else
+                        moved.light->pitch = std::clamp(moved.light->pitch + delta.y * 0.5f, -89.0f, 89.0f);
+                }
+                if (moved.position != keyed.position || moved.yaw != keyed.yaw ||
+                    moved.light->pitch != keyed.light->pitch)
+                {
+                    auto changed = actor;
+                    UI::ActorActions::MoveLight(changed, moved, "move " + actor.name);
+                    if (changed != actor)
+                        Components::Actors::Update(changed);
+                    makeShapes(moved.position);
+                }
+            }
+            for (int i = 0; i < 3; ++i)
+            {
+                const bool lit = (heldAxis && heldAxis->axisIndex == i) || (!heldAxis && hoveredHandle == i);
+                const auto handleColor = lit ? glm::vec3(1.0f, 0.9f, 0.3f) : axisColors[i];
+                drawLine(shapes[i], handleColor, width + 1.5f);
+                if (!turning && !shapes[i].empty())
+                    if (const auto tip = WorldToScreen(shapes[i].back()))
+                    {
+                        drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 5.0f + width, withAlpha(glm::vec3(0.0f), 0.6f));
+                        drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 3.5f + width, withAlpha(handleColor, 1.0f));
+                    }
+            }
+        }
+
         // (View > Campath nodes and line)
         if (!preferences.showCampath)
             return;

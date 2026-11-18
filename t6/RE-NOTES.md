@@ -120,3 +120,12 @@ with tan(fov/2) 0.8494, 0.4778 (16:9) and the fov 65 beside it; the pointer at 0
 | 0x6B8EB0 | `SL_FindString(text)`: the script string's number, 0 if there's none; 0x5EE820 `SL_GetString(text)` makes one |
 | 0x794DA0 | `AimTarget_GetTagPos`: how the game itself reads an entity's tag (players through 0x444350) |
 | 0x5B0F50 | a player's name (localClientNum, clientNum, out, size, bool withClan), from the snapshot's client states (cg [0x11C7D74]: +0x18 their array, 0x120 each, +0x1C its length, +0x2A7C the count, +0x2A8C the first); 1 if found. LUI's `GetFullPlayerName` (0x980B60) calls it |
+
+## Lights (static; T6iris's scene lights)
+
+| Address | What |
+| --- | --- |
+| 0x726F00 | `R_AddOmniLightToScene(origin, radius, r, g, b, intensity)`: sRGB colour, made linear and times intensity * 32 into the scene's list (type 5) |
+| 0x727110 | `R_AddSpotLightToScene(origin, axis[3][3], radius, innerFraction, startRadius, endRadius, r, g, b, intensity, def)` (type 2) |
+| 0x3553BFC | the scene's added lights this frame (32 at most), 0x160 bytes each from 0x3553C00; `r_dlightLimit` (0x343488C, at most 4) of them light a surface (0x73E5E0) |
+| r_lightTweakSunColor | type 11, a linear colour of three floats (registered at 0x5C5050); the sun's dvars apply when marked modified (0x712460, 0x74E910) |

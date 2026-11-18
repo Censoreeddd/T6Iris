@@ -42,6 +42,34 @@ namespace IWXMVM::T6::Lights
             R_AddOmniLightToScene(&position.x, state.radius, ToGamma(color.r), ToGamma(color.g), ToGamma(color.b),
                                   brightest);
         }
+        void AddSpot(const LightLogic::State& state, const LightLogic::Placed& placed)
+        {
+            typedef void(__cdecl * R_AddSpotLightToScene_t)(const float* origin, const float* axis, float radius,
+                                                            float innerFraction, float startRadius, float endRadius,
+                                                            float r, float g, float b, float intensity,
+                                                            const void* def);
+            const auto R_AddSpotLightToScene =
+                reinterpret_cast<R_AddSpotLightToScene_t>(GetGameAddresses().R_AddSpotLightToScene());
+            const auto brightest = std::max({state.color.r, state.color.g, state.color.b});
+            if (brightest <= 0.0f || state.radius <= 0.0f || glm::length(placed.direction) < 0.001f)
+                return;
+            const auto color = state.color / brightest;
+
+            // its axes: forward along its aim, then its side and up
+            const auto forward = glm::normalize(placed.direction);
+            auto side = glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), forward);
+            if (glm::length(side) < 0.001f)
+                side = glm::vec3(0.0f, 1.0f, 0.0f);
+            side = glm::normalize(side);
+            const auto up = glm::cross(forward, side);
+            const float axis[9] = {forward.x, forward.y, forward.z, side.x, side.y, side.z, up.x, up.y, up.z};
+
+            const auto halfAngle = glm::radians(std::clamp(state.cone, 2.0f, 170.0f) * 0.5f);
+            const auto endRadius = state.radius * std::tan(halfAngle);
+            const auto innerFraction = std::clamp(1.0f - state.softness, 0.0f, 0.99f);
+            R_AddSpotLightToScene(&placed.position.x, axis, state.radius, innerFraction, 0.0f, endRadius,
+                                  ToGamma(color.r), ToGamma(color.g), ToGamma(color.b), brightest, nullptr);
+        }
     }  // namespace
 
     void OnFilmStarted()
@@ -93,7 +121,10 @@ namespace IWXMVM::T6::Lights
                 LOG_DEBUG("T6: adding light {} at ({:.0f}, {:.0f}, {:.0f}), radius {:.0f}", actor.name,
                           placed.position.x, placed.position.y, placed.position.z, state->radius);
             }
-            AddOmni(*state, placed.position);
+            if (state->kind == Types::LightKind::Spot)
+                AddSpot(*state, placed);
+            else
+                AddOmni(*state, placed.position);
         }
     }
 }  // namespace IWXMVM::T6::Lights
