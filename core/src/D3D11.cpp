@@ -1393,6 +1393,12 @@ cbuffer Flare : register(b0)
     float follow;      // the lights followed: how far their brightness goes to the ones found this frame (1 at once)
     float matchRadius; // how far a light can have moved to be the same one
     float unused;
+    float lightDepth;      // the one light's distance (the sun's far)
+    float depthMode;       // the depth buffer: 2 reversed, else not
+    float zNear;
+    float maxDistance;     // lights beyond it fade out (0: none do)
+    float sizeByDistance;  // 0 to 1: how much farther lights' flares are smaller
+    float3 unused2;
 };
 Texture2D<float> depthBuffer : register(t0);
 Texture2D<float4> lights : register(t1);     // Auto: the lights found (brightness, uv)
@@ -1450,7 +1456,7 @@ float shapeDistance(float2 q, float sides)
     return r * cos(a) / cos(side * 0.5f);
 }
 // the flare of a light at lightUV, at the pixel at uv
-float3 flareAt(float2 uv, float2 lightUV)
+float3 flareAt(float2 uv, float2 lightUV, float k)
 {
     float2 scale = float2(aspect, 1.0f);
     float2 p = (uv - 0.5f) * scale;
@@ -1460,7 +1466,7 @@ float3 flareAt(float2 uv, float2 lightUV)
     float3 c = 0.0f;
 
     // the glow: a soft one and a hot core
-    float size = max(glowSize, 0.001f);
+    float size = max(glowSize * k, 0.001f);
     c += color * glow * (exp(-r * r / (size * size) * 2.0f) + 0.5f * exp(-r / (size * 0.12f)));
 
     // the rays: a star of so many, thinner as sharper
@@ -1470,14 +1476,14 @@ float3 flareAt(float2 uv, float2 lightUV)
         float sharp = lerp(4.0f, 400.0f, raySharpness * raySharpness);
         float ray = pow(abs(cos(a * rays * 0.5f)), sharp);
         // (each ray its own length)
-        float reach = rayLength * (0.6f + 0.4f * hash(floor((a / 6.28318531f + 1.0f) * rays + 0.5f)));
+        float reach = rayLength * k * (0.6f + 0.4f * hash(floor((a / 6.28318531f + 1.0f) * rays + 0.5f)));
         c += color * rayAmount * ray * exp(-r / max(reach * 0.35f, 0.001f));
     }
 
     // the anamorphic streak, across
     if (streak > 0.0f)
     {
-        float along = exp(-abs(d.x) / max(streakLength * 0.4f, 0.001f));
+        float along = exp(-abs(d.x) / max(streakLength * k * 0.4f, 0.001f));
         c += streakColor * streak * along * (exp(-abs(d.y) / 0.003f) + 0.25f * exp(-abs(d.y) / 0.02f));
     }
 
@@ -1488,7 +1494,7 @@ float3 flareAt(float2 uv, float2 lightUV)
             break;
         float along = 0.4f + i * ghostSpacing;
         float2 g = l * (1.0f - along);
-        float ghostRadius = max(ghostSize * (0.4f + 1.2f * hash(i + 3.0f)), 0.001f);
+        float ghostRadius = max(ghostSize * k * (0.4f + 1.2f * hash(i + 3.0f)), 0.001f);
         float dist = shapeDistance(p - g, ghostShape) / ghostRadius;
         float disc = smoothstep(1.0f, 0.85f, dist) * (0.65f + 0.35f * smoothstep(0.5f, 1.0f, dist));
         float3 tint = lerp(color, lerp(1.0f, hue(frac(i * 0.17f + 0.05f)), 0.65f), ghostRainbow);
@@ -1499,13 +1505,32 @@ float3 flareAt(float2 uv, float2 lightUV)
     if (halo > 0.0f)
     {
         float2 h = l * (1.0f - haloCenter);
-        float offset = (length(p - h) - haloRadius) / 0.03f;
+        float offset = (length(p - h) - haloRadius * k) / (0.03f * k);
         float ring = exp(-offset * offset);
         float3 rainbow = hue(saturate(offset * 0.35f + 0.5f) * 0.8f);
         c += lerp(color, rainbow, haloRainbow) * halo * ring;
     }
 
     return c;
+}
+
+// The distance of what's at uv, in the game's units: from the depth buffer by its near plane (reversed or not, as
+// the lens's probe found); far (a million) where nothing is drawn there, the sky
+float lightDistance(float2 uv)
+{
+    float z = depthBuffer.SampleLevel(pointSampler, saturate(uv), 0);
+    if (depthMode > 1.5f)
+        return z <= 0.0f ? 1000000.0f : zNear / max(z, 0.0000001f);
+    return z >= 1.0f ? 1000000.0f : zNear / max(1.0f - z, 0.0000001f);
+}
+
+// what a light's distance does to its flare: x how much shows (faded out beyond Max Distance), y how big it is
+// (smaller farther, as much as Size by Distance says, 500 units the flare's own size)
+float2 byDistance(float distance)
+{
+    float fade = maxDistance > 0.0f ? 1.0f - smoothstep(maxDistance * 0.7f, maxDistance, distance) : 1.0f;
+    float size = lerp(1.0f, clamp(500.0f / max(distance, 1.0f), 0.25f, 2.0f), sizeByDistance);
+    return float2(fade, size);
 }
 
 // how much a light at uv shows by where it is: faded as it leaves the picture
@@ -1526,7 +1551,8 @@ float4 flare(VS_OUTPUT input) : SV_Target
             float4 found = lights.Load(int3(i, 0, 0));
             if (found.x <= 0.0f)
                 break;
-            c += flareAt(input.uv, found.yz) * found.x * onPicture(found.yz);
+            float2 depthEffect = byDistance(lightDistance(found.yz));
+            c += flareAt(input.uv, found.yz, depthEffect.y) * found.x * onPicture(found.yz) * depthEffect.x;
         }
         return float4(c * intensity, 0.0f);
     }
@@ -1537,7 +1563,8 @@ float4 flare(VS_OUTPUT input) : SV_Target
     strength *= visibility();
     if (strength <= 0.0001f)
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
-    return float4(flareAt(input.uv, light) * strength, 0.0f);
+    float2 depthEffect = byDistance(lightDepth);
+    return float4(flareAt(input.uv, light, depthEffect.y) * strength * depthEffect.x, 0.0f);
 }
 
 // Auto's search, first: the picture in a grid of cells, each with how far over the threshold its brightest of 36
@@ -1750,6 +1777,12 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             float follow;
             float matchRadius;
             float unused;
+            float lightDepth;
+            float depthMode;
+            float zNear;
+            float maxDistance;
+            float sizeByDistance;
+            float unused2[3];
         };
         static_assert(sizeof(FlareConstants) % 16 == 0);
         constexpr UINT FLARE_GRID_WIDTH = 64, FLARE_GRID_HEIGHT = 36, FLARE_MAX_LIGHTS = 8;
@@ -1868,7 +1901,7 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             const float width = static_cast<float>(desc.BufferDesc.Width);
             const float height = static_cast<float>(std::max(desc.BufferDesc.Height, 1u));
             const auto& s = frame->settings;
-            ID3D11ShaderResourceView* depthView = s.hideBehind ? UsableDepth(frame->depth, "depth buffer") : nullptr;
+            ID3D11ShaderResourceView* depthView = UsableDepth(frame->depth, "depth buffer");
 
             FlareConstants constants{};
             constants.light[0] = frame->light->x;
@@ -1901,7 +1934,7 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             constants.haloRadius = s.haloRadius;
             constants.haloCenter = s.haloCenter;
             constants.haloRainbow = s.haloRainbow;
-            constants.hideBehind = depthView ? 1.0f : 0.0f;
+            constants.hideBehind = depthView && s.hideBehind ? 1.0f : 0.0f;
             constants.pixel[0] = 1.0f / width;
             constants.pixel[1] = 1.0f / height;
             const bool autoLights = s.source == Components::LensFlare::Source::Auto;
@@ -1913,6 +1946,12 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             constants.grid[0] = static_cast<float>(FLARE_GRID_WIDTH);
             constants.grid[1] = static_cast<float>(FLARE_GRID_HEIGHT);
             constants.separation = std::max(s.autoSeparation, 0.0f);
+            // by distance: the one light's (the sun far), the depth buffer's for the lights found
+            constants.lightDepth = frame->lightDepth;
+            constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
+            constants.zNear = std::max(Components::LensFlare::GetDepthBuffer().second, 0.001f);
+            constants.maxDistance = std::max(s.maxDistance, 0.0f);
+            constants.sizeByDistance = std::clamp(s.sizeByDistance, 0.0f, 1.0f);
             // the lights followed: their brightness eased by 1 - e^(-dt / 60 ms) for the film's time since the last frame
             // (the wall's while it stands still); at once after a jump or the first time
             if (autoLights)
@@ -2313,8 +2352,13 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             {
                 if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
                     ProbeRequestedDepth();
+                // (the flare first when the depth of field blurs it too)
+                const bool flareBlurred = Components::LensFlare::GetSettings().blurredByDepthOfField;
+                if (flareBlurred)
+                    DrawLensFlare(swapChain);
                 DrawScreenBlur(swapChain);
-                DrawLensFlare(swapChain);
+                if (!flareBlurred)
+                    DrawLensFlare(swapChain);
                 DrawShutter(swapChain);
             }
             catch (const std::exception& e)

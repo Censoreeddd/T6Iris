@@ -1035,6 +1035,14 @@ namespace IWXMVM::UI
         label("Color");
         ImGui::ColorEdit3("##lensFlareColor", glm::value_ptr(settings.color), ImGuiColorEditFlags_Float);
 
+        heading("Depth");
+        slider("Max Distance", "##flareMaxDistance", &settings.maxDistance, 0, 10000, settings.maxDistance <= 0.0f ? "No limit" : "%.0f");
+        ImGui::SetItemTooltip("Lights farther than this fade out (the sun and the sky count as far away)");
+        slider("Size by Distance", "##flareSizeByDistance", &settings.sizeByDistance, 0, 1);
+        ImGui::SetItemTooltip("How much farther lights get smaller flares, and nearer ones bigger");
+        ImGui::Checkbox("Blurred by Depth of Field##lensFlare", &settings.blurredByDepthOfField);
+        ImGui::SetItemTooltip("The Look tab's depth of field blurs the flare as it blurs what's around the light");
+
         heading("Glow");
         slider("Amount", "##flareGlow", &settings.glow, 0, 2);
         slider("Size", "##flareGlowSize", &settings.glowSize, 0.01f, 0.6f, "%.3f");

@@ -61,6 +61,13 @@ namespace IWXMVM::Components::LensFlare
         float haloRainbow = 0.7f;
 
         bool hideBehind = true;  // hidden behind what's in front of the light (the sun)
+
+        // by the light's distance (the depth buffer; the sun and the sky far): lights beyond maxDistance fade out (0:
+        // none do), and farther lights' flares are smaller as much as sizeByDistance says (0 to 1)
+        float maxDistance = 0.0f;
+        float sizeByDistance = 0.0f;
+        // drawn before the depth of field, so it blurs the flare as it does what's around the light
+        bool blurredByDepthOfField = false;
     };
     Settings GetSettings();
     void SetSettings(const Settings& settings);
@@ -81,6 +88,7 @@ namespace IWXMVM::Components::LensFlare
     {
         Settings settings;
         std::optional<glm::vec2> light;
+        float lightDepth = 1000000.0f;  // the light's distance: a spot's, the sun's far
         ID3D11ShaderResourceView* const* depth = nullptr;
     };
     std::optional<Frame> GetFrame(double tick);

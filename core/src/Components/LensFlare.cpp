@@ -54,6 +54,9 @@ namespace IWXMVM::Components::LensFlare
         look.autoLights = settings.autoLights;
         look.autoThreshold = settings.autoThreshold;
         look.autoSeparation = settings.autoSeparation;
+        look.maxDistance = settings.maxDistance;
+        look.sizeByDistance = settings.sizeByDistance;
+        look.blurredByDepthOfField = settings.blurredByDepthOfField;
         look.hideBehind = settings.hideBehind;
         switch (preset)
         {
@@ -163,6 +166,7 @@ namespace IWXMVM::Components::LensFlare
             if (!projected)
                 return std::nullopt;
             frame.light = projected->uv;
+            frame.lightDepth = projected->depth;
         }
         if (!frame.light || frame.settings.intensity <= 0.0f)
             return std::nullopt;
