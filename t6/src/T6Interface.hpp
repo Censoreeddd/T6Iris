@@ -463,6 +463,25 @@ namespace IWXMVM::T6
 
         void SetFilmtweaks(Types::Filmtweaks filmtweaks) override
         {
+            // (a diagnostic: the settings each time they change, at most once a second)
+            {
+                static std::string last;
+                static std::uint64_t lastAt = 0;
+                const auto now = std::format(
+                    "enabled {}, brightness {:.2f}, contrast {:.2f}, desaturation {:.2f}, tint dark ({:.2f} {:.2f} "
+                    "{:.2f}), tint light ({:.2f} {:.2f} {:.2f}), invert {}",
+                    filmtweaks.enabled, filmtweaks.brightness, filmtweaks.contrast, filmtweaks.desaturation,
+                    filmtweaks.tintDark.r, filmtweaks.tintDark.g, filmtweaks.tintDark.b, filmtweaks.tintLight.r,
+                    filmtweaks.tintLight.g, filmtweaks.tintLight.b, filmtweaks.invert);
+                if (now != last && GetTickCount64() - lastAt >= 1000)
+                {
+                    last = now;
+                    lastAt = GetTickCount64();
+                    LOG_DEBUG("T6: filmtweaks {} (r_filmUseTweaks found: {}, vc_SMR found: {})", now,
+                              Functions::FindDvar("r_filmUseTweaks") != nullptr,
+                              Functions::FindDvar("vc_SMR") != nullptr);
+                }
+            }
             Functions::SetDvarNumber("r_filmUseTweaks", filmtweaks.enabled ? 1.0f : 0.0f);
             Functions::SetDvarNumber("r_filmTweakEnable", filmtweaks.enabled ? 1.0f : 0.0f);
             if (!filmtweaks.enabled)
