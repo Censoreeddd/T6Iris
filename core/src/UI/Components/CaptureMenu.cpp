@@ -162,6 +162,73 @@ namespace IWXMVM::UI
         ImGui::Unindent();
     }
 
+    // Motion blur (Features_Shutter): a camera's shutter speed, the frames rendered for each one recorded, and the
+    // estimate in the editor while the film plays
+    void CaptureMenu::DrawShutter(Components::CaptureSettings& captureSettings)
+    {
+        using namespace Components;
+        if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_Shutter))
+            return;
+        auto& shutter = captureSettings.shutter;
+        auto& captureManager = CaptureManager::Get();
+        const auto fieldWidth =
+            ImGui::GetWindowWidth() * (1 - fieldLayoutPercentage) - ImGui::GetStyle().WindowPadding.x;
+        const auto row = [&](const char* label) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s", label);
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+            ImGui::SetNextItemWidth(fieldWidth);
+        };
+
+        ImGui::Dummy(ImVec2(0, 10));
+        row("Motion Blur");
+        ImGui::Checkbox("##shutterEnabled", &shutter.enabled);
+        ImGui::SetItemTooltip("Blurs what moves as a camera's shutter would: each recorded frame blends several the "
+                              "game renders while the shutter is open");
+        if (!shutter.enabled)
+            return;
+
+        // the shutter speeds, as a camera shows them, with the 180 degree rule's (half a frame) named
+        constexpr std::array SPEEDS = {1000, 500, 250, 125, 100, 60, 50, 30, 25, 15, 8, 4, 2};
+        const auto name = [&](float seconds) {
+            const auto denominator = static_cast<int>(std::lround(1.0f / seconds));
+            const bool halfFrame = captureSettings.framerate > 0 && denominator == captureSettings.framerate * 2;
+            return std::format("1/{} s{}", denominator, halfFrame ? "  (180\xC2\xB0)" : "");
+        };
+        row("Shutter Speed");
+        if (ImGui::BeginCombo("##shutterSpeed", name(shutter.seconds).c_str()))
+        {
+            for (const auto speed : SPEEDS)
+            {
+                const float seconds = 1.0f / static_cast<float>(speed);
+                if (ImGui::Selectable(name(seconds).c_str(), std::abs(shutter.seconds - seconds) < 0.00001f))
+                    shutter.seconds = seconds;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Slower (1/30, 1/8...) smears more. Longer than a frame, the frames before it blend in "
+                              "too, up to %d frames' time.",
+                              MAX_SHUTTER_FRAMES);
+
+        row("Samples");
+        ImGui::SliderInt("##shutterSamples", &shutter.samples, 2, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("Frames rendered for each one recorded: more is smoother and records slower");
+
+        row("Preview");
+        ImGui::Checkbox("##shutterPreview", &shutter.preview);
+        ImGui::SetItemTooltip("An estimate in the editor while the film plays (the recording renders it properly)");
+
+        const auto plan = captureManager.GetShutterPlan();
+        const auto frameTime = 1000 / std::max(captureSettings.framerate, 1);
+        ImGui::TextDisabled("Renders %d frames for each one recorded%s", plan.count,
+                            plan.count < shutter.samples ? " (the shutter's time in milliseconds allows no more)" : "");
+        if (shutter.seconds * 1000.0f > static_cast<float>(frameTime * MAX_SHUTTER_FRAMES))
+            ImGui::TextDisabled("(at most %d frames' time at this framerate)", MAX_SHUTTER_FRAMES);
+        if (captureManager.MultiPassEnabled())
+            ImGui::TextDisabled("(not with more than one pass)");
+    }
+
     void CaptureMenu::DrawSettings(Components::CaptureSettings& captureSettings)
     {
         using namespace Components;
@@ -325,6 +392,8 @@ namespace IWXMVM::UI
             }
             ImGui::EndCombo();
         }
+
+        DrawShutter(captureSettings);
 
         ImGui::Dummy(ImVec2(0, 10));
 

@@ -52,5 +52,9 @@ namespace IWXMVM::Types
         // With Features_ScreenBlur: the Lens blur too, which needs the game's depth (focus distance, focal length,
         // aperture and bokeh)
         Features_LensBlur = 1 << 13,
+
+        // The Record tab's Motion Blur: a capture renders several frames across the shutter's time for each frame it
+        // records and blends them (CaptureManager::ShutterSettings), on a D3D11 game with a render thread
+        Features_Shutter = 1 << 14,
     };
 }  // namespace IWXMVM::Types

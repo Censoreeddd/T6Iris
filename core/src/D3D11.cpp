@@ -72,6 +72,29 @@ namespace IWXMVM::D3D11
         std::atomic<float> centerDepth = 0.0f;
         std::atomic<std::uint64_t> centerDepthAt = 0;
         ID3D11SamplerState* pointSampler = nullptr;
+
+        // The shutter (CaptureManager::ShutterSettings): the frames of a recorded frame averaged in linear light into
+        // the accumulation (each blended in by 1 / its number), and for a shutter longer than a frame the recorded
+        // frames' averages kept in a ring, the last ones blended for the frame recorded; in the editor an estimate
+        bool shutterTried = false;
+        ID3D11VertexShader* shutterVertexShader = nullptr;
+        ID3D11PixelShader* shutterInShader = nullptr;
+        ID3D11PixelShader* shutterCopyShader = nullptr;
+        ID3D11PixelShader* shutterOutShader = nullptr;
+        ID3D11Buffer* shutterConstants = nullptr;
+        ID3D11BlendState* shutterBlend = nullptr;  // by the blend factor
+        struct ShutterTarget
+        {
+            ID3D11Texture2D* texture = nullptr;
+            ID3D11RenderTargetView* target = nullptr;
+            ID3D11ShaderResourceView* view = nullptr;
+        };
+        ShutterTarget shutterAccumulation;
+        std::array<ShutterTarget, Components::MAX_SHUTTER_FRAMES> shutterRing;
+        UINT shutterWidth = 0, shutterHeight = 0;
+        std::int32_t shutterRingNext = 0, shutterRingCount = 0;
+        std::uint32_t shutterPreviewTick = 0;
+        bool shutterPreviewValid = false;
         ID3D11Buffer* blurConstants = nullptr;
         ID3D11SamplerState* blurSampler = nullptr;
         ID3D11RasterizerState* blurRasterizer = nullptr;
@@ -175,10 +198,40 @@ namespace IWXMVM::D3D11
             blurShadersTried = false;
         }
 
+        void ReleaseShutterTarget(ShutterTarget& target)
+        {
+            SafeRelease(target.view);
+            SafeRelease(target.target);
+            SafeRelease(target.texture);
+        }
+
+        void ReleaseShutterTargets()
+        {
+            ReleaseShutterTarget(shutterAccumulation);
+            for (auto& target : shutterRing)
+                ReleaseShutterTarget(target);
+            shutterWidth = shutterHeight = 0;
+            shutterRingNext = shutterRingCount = 0;
+            shutterPreviewValid = false;
+        }
+
+        void ReleaseShutter()
+        {
+            ReleaseShutterTargets();
+            SafeRelease(shutterVertexShader);
+            SafeRelease(shutterInShader);
+            SafeRelease(shutterCopyShader);
+            SafeRelease(shutterOutShader);
+            SafeRelease(shutterConstants);
+            SafeRelease(shutterBlend);
+            shutterTried = false;
+        }
+
         void ReleaseDevice()
         {
             ReleaseBackBufferView();
             ReleaseScreenBlur();
+            ReleaseShutter();
             SafeRelease(opaqueBlendState);
             SafeRelease(gameViewShader);
             gameViewShaderTried = false;
@@ -687,7 +740,7 @@ float4 lens(VS_OUTPUT input) : SV_Target
             UINT stencilRef = 0;
             ID3D11RenderTargetView* targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
             ID3D11DepthStencilView* depthView = nullptr;
-            ID3D11ShaderResourceView* resources[4]{};
+            ID3D11ShaderResourceView* resources[16]{};
             ID3D11SamplerState* samplers[2]{};
             ID3D11PixelShader* pixelShader = nullptr;
             ID3D11VertexShader* vertexShader = nullptr;
@@ -710,7 +763,7 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 context->OMGetBlendState(&blend, blendFactor, &sampleMask);
                 context->OMGetDepthStencilState(&depth, &stencilRef);
                 context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targets, &depthView);
-                context->PSGetShaderResources(0, 4, resources);
+                context->PSGetShaderResources(0, 16, resources);
                 context->PSGetSamplers(0, 2, samplers);
                 context->PSGetShader(&pixelShader, pixelInstances, &pixelInstanceCount);
                 context->VSGetShader(&vertexShader, vertexInstances, &vertexInstanceCount);
@@ -730,7 +783,7 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 context->OMSetBlendState(blend, blendFactor, sampleMask);
                 context->OMSetDepthStencilState(depth, stencilRef);
                 context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targets, depthView);
-                context->PSSetShaderResources(0, 4, resources);
+                context->PSSetShaderResources(0, 16, resources);
                 context->PSSetSamplers(0, 2, samplers);
                 context->PSSetShader(pixelShader, pixelInstances, pixelInstanceCount);
                 context->VSSetShader(vertexShader, vertexInstances, vertexInstanceCount);
@@ -1022,6 +1075,270 @@ float4 lens(VS_OUTPUT input) : SV_Target
             state.Restore();
         }
 
+        constexpr char SHUTTER_SHADER[] = R"(
+cbuffer Shutter : register(b0)
+{
+    float4 weights[4];  // out: the ring's frames' weights, the newest first (summing to 1)
+};
+Texture2D frames[16] : register(t0);
+SamplerState pointSampler : register(s0);
+struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+VS_OUTPUT vs(uint id : SV_VertexID)
+{
+    VS_OUTPUT output;
+    output.uv = float2((id << 1) & 2, id & 2);
+    output.pos = float4(output.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return output;
+}
+// the frame in linear light, to blend in
+float4 shutterIn(VS_OUTPUT input) : SV_Target
+{
+    return float4(pow(max(frames[0].SampleLevel(pointSampler, input.uv, 0).rgb, 0.0f), 2.2f), 1.0f);
+}
+// a copy (the accumulation into the ring)
+float4 shutterCopy(VS_OUTPUT input) : SV_Target
+{
+    return frames[0].SampleLevel(pointSampler, input.uv, 0);
+}
+// the weighted frames, back from linear light
+float4 shutterOut(VS_OUTPUT input) : SV_Target
+{
+    float3 color = 0.0f;
+    [unroll] for (int i = 0; i < 16; ++i)
+    {
+        float weight = weights[i / 4][i % 4];
+        if (weight > 0.0f)
+            color += frames[i].SampleLevel(pointSampler, input.uv, 0).rgb * weight;
+    }
+    return float4(pow(max(color, 0.0f), 1.0f / 2.2f), 1.0f);
+}
+)";
+
+        bool MakeShutter()
+        {
+            if (std::exchange(shutterTried, true))
+                return shutterOutShader != nullptr;
+            const auto compile = [](const char* entry, const char* target, ID3DBlob*& code) {
+                ID3DBlob* errors = nullptr;
+                const auto result = D3DCompile(SHUTTER_SHADER, sizeof(SHUTTER_SHADER) - 1, "Shutter", nullptr, nullptr,
+                                               entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                if (FAILED(result))
+                    LOG_ERROR("Couldn't compile the shutter's {} ({})", entry,
+                              errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+                SafeRelease(errors);
+                return SUCCEEDED(result);
+            };
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* inCode = nullptr;
+            ID3DBlob* copyCode = nullptr;
+            ID3DBlob* outCode = nullptr;
+            bool made = compile("vs", "vs_4_0", vertexCode) && compile("shutterIn", "ps_4_0", inCode) &&
+                        compile("shutterCopy", "ps_4_0", copyCode) && compile("shutterOut", "ps_4_0", outCode);
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &shutterVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(inCode->GetBufferPointer(), inCode->GetBufferSize(),
+                                                               nullptr, &shutterInShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(copyCode->GetBufferPointer(), copyCode->GetBufferSize(),
+                                                               nullptr, &shutterCopyShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(outCode->GetBufferPointer(), outCode->GetBufferSize(),
+                                                               nullptr, &shutterOutShader));
+            SafeRelease(vertexCode);
+            SafeRelease(inCode);
+            SafeRelease(copyCode);
+            SafeRelease(outCode);
+
+            D3D11_BUFFER_DESC constantsDesc{};
+            constantsDesc.ByteWidth = sizeof(float) * 16;
+            constantsDesc.Usage = D3D11_USAGE_DYNAMIC;
+            constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            constantsDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &shutterConstants));
+
+            D3D11_BLEND_DESC blendDesc{};
+            blendDesc.RenderTarget[0].BlendEnable = TRUE;
+            blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_BLEND_FACTOR;
+            blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_BLEND_FACTOR;
+            blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+            blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+            blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+            blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+            made = made && SUCCEEDED(device->CreateBlendState(&blendDesc, &shutterBlend));
+
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make the shutter; motion blur isn't drawn");
+                ReleaseShutter();
+                shutterTried = true;
+            }
+            return made;
+        }
+
+        bool MakeShutterTarget(ShutterTarget& target, DXGI_FORMAT format)
+        {
+            if (target.view)
+                return true;
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = shutterWidth;
+            desc.Height = shutterHeight;
+            desc.MipLevels = desc.ArraySize = 1;
+            desc.Format = format;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            if (FAILED(device->CreateTexture2D(&desc, nullptr, &target.texture)) ||
+                FAILED(device->CreateRenderTargetView(target.texture, nullptr, &target.target)) ||
+                FAILED(device->CreateShaderResourceView(target.texture, nullptr, &target.view)))
+            {
+                ReleaseShutterTarget(target);
+                LOG_ERROR("Couldn't make a {}x{} texture for the shutter", shutterWidth, shutterHeight);
+                return false;
+            }
+            return true;
+        }
+
+        // The shutter drawn into the frame's back buffer: while a capture renders its frames, each is blended into the
+        // accumulation, and the accumulation (with the frames before it, for a shutter longer than a frame) is what
+        // the back buffer shows; in the editor, while the film plays, each frame blended in by how much of the
+        // shutter's time it moved on
+        void DrawShutter(IDXGISwapChain* swapChain)
+        {
+            auto& captureManager = Components::CaptureManager::Get();
+            const auto& shutter = captureManager.GetCaptureSettings().shutter;
+            const auto role = captureManager.GetShutterRole();
+            const bool preview = !captureManager.IsCapturing() && shutter.enabled && shutter.preview &&
+                                 (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_Shutter);
+            if (!role && !preview)
+            {
+                shutterPreviewValid = false;
+                return;
+            }
+            if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur() || !MakeShutter())
+                return;
+
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied)
+                return;
+            if (shutterWidth != blurFrameDesc.Width || shutterHeight != blurFrameDesc.Height)
+            {
+                ReleaseShutterTargets();
+                shutterWidth = blurFrameDesc.Width;
+                shutterHeight = blurFrameDesc.Height;
+            }
+            if (!MakeShutterTarget(shutterAccumulation, DXGI_FORMAT_R16G16B16A16_FLOAT))
+                return;
+
+            // how much of this frame goes into the accumulation, and the frames blended for the picture
+            float blend = 1.0f;
+            std::array<float, 16> weights{};
+            weights[0] = 1.0f;
+            std::array<ID3D11ShaderResourceView*, 16> sources{};
+            sources[0] = shutterAccumulation.view;
+            bool toRing = false;
+            if (role)
+            {
+                // (a capture's first frame starts the ring again)
+                if (role->recordedFrame == 0 && role->subframe == 0)
+                    shutterRingNext = shutterRingCount = 0;
+                blend = 1.0f / static_cast<float>(role->subframe + 1);
+                toRing = role->last && role->exposureFrames > 1.0f;
+            }
+            else
+            {
+                // the film's time since the last frame, as a part of the shutter's (none while it stands still or
+                // jumps: the frame as it is)
+                const auto tick = Components::Playback::GetTimelineTick();
+                const auto delta = static_cast<std::int64_t>(tick) - static_cast<std::int64_t>(shutterPreviewTick);
+                const float exposure = std::max(shutter.seconds * 1000.0f, 1.0f);
+                blend = !shutterPreviewValid || delta <= 0 || delta > 500
+                            ? 1.0f
+                            : std::clamp(static_cast<float>(delta) / exposure, 0.05f, 1.0f);
+                shutterPreviewTick = tick;
+                shutterPreviewValid = true;
+            }
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(shutterWidth), static_cast<float>(shutterHeight),
+                                    0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(shutterVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetSamplers(0, 1, &pointSampler);
+            std::array<ID3D11ShaderResourceView*, 16> none{};
+
+            // the frame blended into the accumulation
+            const float factor[4] = {blend, blend, blend, blend};
+            context->OMSetBlendState(shutterBlend, factor, 0xFFFFFFFF);
+            context->OMSetRenderTargets(1, &shutterAccumulation.target, nullptr);
+            context->PSSetShaderResources(0, 1, &blurFrameView);
+            context->PSSetShader(shutterInShader, nullptr, 0);
+            context->Draw(3, 0);
+            context->PSSetShaderResources(0, 16, none.data());
+
+            const float opaque[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            // a recorded frame's average kept in the ring, and the picture blended from the last ones: the newest
+            // whole, those before as far as the shutter reaches back, the oldest by the part of it that's left
+            if (toRing && MakeShutterTarget(shutterRing[static_cast<std::size_t>(shutterRingNext)],
+                                            DXGI_FORMAT_R11G11B10_FLOAT))
+            {
+                auto& slot = shutterRing[static_cast<std::size_t>(shutterRingNext)];
+                context->OMSetBlendState(opaqueBlendState, opaque, 0xFFFFFFFF);
+                context->OMSetRenderTargets(1, &slot.target, nullptr);
+                context->PSSetShaderResources(0, 1, &shutterAccumulation.view);
+                context->PSSetShader(shutterCopyShader, nullptr, 0);
+                context->Draw(3, 0);
+                context->PSSetShaderResources(0, 16, none.data());
+                shutterRingNext = (shutterRingNext + 1) % Components::MAX_SHUTTER_FRAMES;
+                shutterRingCount = std::min(shutterRingCount + 1, Components::MAX_SHUTTER_FRAMES);
+
+                const float reach = std::min(role->exposureFrames, static_cast<float>(shutterRingCount));
+                float total = 0.0f;
+                weights.fill(0.0f);
+                for (std::int32_t i = 0; i < shutterRingCount && static_cast<float>(i) < reach; ++i)
+                {
+                    const auto index = (shutterRingNext - 1 - i + Components::MAX_SHUTTER_FRAMES) %
+                                       Components::MAX_SHUTTER_FRAMES;
+                    sources[static_cast<std::size_t>(i)] = shutterRing[static_cast<std::size_t>(index)].view;
+                    weights[static_cast<std::size_t>(i)] = std::min(reach - static_cast<float>(i), 1.0f);
+                    total += weights[static_cast<std::size_t>(i)];
+                }
+                for (auto& weight : weights)
+                    weight /= std::max(total, 0.0001f);
+            }
+
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (SUCCEEDED(context->Map(shutterConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+            {
+                std::memcpy(mapped.pData, weights.data(), sizeof(float) * weights.size());
+                context->Unmap(shutterConstants, 0);
+                context->OMSetBlendState(opaqueBlendState, opaque, 0xFFFFFFFF);
+                context->OMSetRenderTargets(1, &backBufferView, nullptr);
+                context->PSSetConstantBuffers(0, 1, &shutterConstants);
+                context->PSSetShaderResources(0, 16, sources.data());
+                context->PSSetShader(shutterOutShader, nullptr, 0);
+                context->Draw(3, 0);
+                context->PSSetShaderResources(0, 16, none.data());
+            }
+            state.Restore();
+        }
+
         // The frame's work, in turn: the UI made the first time, the game told of the frame, the frame captured (before
         // the UI is drawn over it, as D3D9's EndScene does: the frame prepared last time is the one in the back buffer
         // now), and the UI drawn
@@ -1034,10 +1351,11 @@ float4 lens(VS_OUTPUT input) : SV_Target
             try
             {
                 DrawScreenBlur(swapChain);
+                DrawShutter(swapChain);
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("Drawing the screen blur failed: {}", e.what());
+                LOG_ERROR("Drawing the screen blur or the shutter failed: {}", e.what());
             }
         }
 

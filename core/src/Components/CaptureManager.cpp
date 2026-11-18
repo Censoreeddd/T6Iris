@@ -183,6 +183,9 @@ namespace IWXMVM::Components
         // nor those of a game's own seek (T6's theater plays on fast to the start tick)
         if (Mod::GetGameInterface()->IsDemoSeeking())
             return;
+        // with the shutter, only the last of a recorded frame's frames (the others are blended into it, see D3D11)
+        if (const auto role = GetShutterRole(); role && !role->last)
+            return;
 
         const auto passIndex = GetCurrentPassIndex();
         // (whether ReShade drew its effects in the frame captured now: not while it loads them, see RestartLogic)
@@ -328,6 +331,44 @@ namespace IWXMVM::Components
         if (frame >= 0 && MultiPassEnabled())
             Rendering::SetVisibleElements(
                 captureSettings.passes[static_cast<std::size_t>(frame) % captureSettings.passes.size()].elements);
+    }
+
+    CaptureManager::ShutterPlan CaptureManager::GetShutterPlan() const
+    {
+        // the game moves on in whole milliseconds: a frame's time (as OnGameFrame), the shutter's, and the part of a
+        // frame its samples step through, at least 1 ms apart
+        const auto& shutter = captureSettings.shutter;
+        const auto frameTime = std::max(1000 / std::max(captureSettings.framerate, 1), 1);
+        const auto exposure =
+            std::clamp(static_cast<std::int32_t>(std::lround(shutter.seconds * 1000.0f)), 1, frameTime * MAX_SHUTTER_FRAMES);
+        const auto window = std::min(exposure, frameTime);
+        ShutterPlan plan;
+        plan.count = std::clamp(shutter.samples, 1, window);
+        plan.step = window / plan.count;
+        plan.firstStep = frameTime - (plan.count - 1) * plan.step;
+        plan.exposureFrames = static_cast<float>(exposure) / static_cast<float>(frameTime);
+        return plan;
+    }
+
+    bool CaptureManager::IsShutterCapturing() const
+    {
+        return isCapturing && captureSettings.shutter.enabled && !MultiPassEnabled() && reportsFrameHandOver &&
+               (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_Shutter);
+    }
+
+    std::optional<CaptureManager::ShutterRole> CaptureManager::GetShutterRole() const
+    {
+        const auto frame = drawnFrame;
+        if (!IsShutterCapturing() || frame < 0)
+            return std::nullopt;
+        const auto plan = GetShutterPlan();
+        ShutterRole role;
+        role.count = plan.count;
+        role.subframe = frame % plan.count;
+        role.last = role.subframe == plan.count - 1;
+        role.recordedFrame = frame / plan.count;
+        role.exposureFrames = plan.exposureFrames;
+        return role;
     }
 
     void CaptureManager::OnFrameDrawn()
@@ -618,6 +659,13 @@ namespace IWXMVM::Components
             nextBuiltFrame = 0;
         }
         builtFrame = nextBuiltFrame++;
+        // with the shutter, a recorded frame's frames: the first moves on to the shutter's opening, the others step
+        // through it (see GetShutterPlan)
+        if (IsShutterCapturing())
+        {
+            const auto plan = GetShutterPlan();
+            return builtFrame % plan.count == 0 ? plan.firstStep : plan.step;
+        }
         if (!MultiPassEnabled())
             return frameTime;
 

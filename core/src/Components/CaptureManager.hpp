@@ -67,6 +67,18 @@ namespace IWXMVM::Components
         Count
     };
 
+    // A camera's shutter (Features_Shutter): each frame recorded is the average of samples frames the game renders
+    // across the time the shutter is open, so what moves smears as in a photo; longer than a frame, frames before it
+    // are blended in too (up to MAX_SHUTTER_FRAMES). preview: an estimate while the film plays in the editor.
+    struct ShutterSettings
+    {
+        bool enabled = false;
+        float seconds = 1.0f / 60.0f;
+        std::int32_t samples = 16;
+        bool preview = true;
+    };
+    constexpr std::int32_t MAX_SHUTTER_FRAMES = 16;
+
     struct CaptureSettings
     {
         uint32_t startTick, endTick;
@@ -81,6 +93,8 @@ namespace IWXMVM::Components
 
         // the size the game renders at while capturing, when it isn't the window's; see Features_RenderSize
         std::optional<Resolution> renderResolution;
+
+        ShutterSettings shutter;
     };
 
     // the FFmpeg captures are written with (Setup::FFmpegPlaces)
@@ -246,6 +260,30 @@ namespace IWXMVM::Components
         }
 
         int32_t OnGameFrame();
+
+        // The shutter's plan for the capture's settings: the game frames rendered for each frame recorded, the time
+        // (ms) the first of them moves on and the others, and how many recorded frames' time the shutter is open
+        struct ShutterPlan
+        {
+            std::int32_t count = 1;
+            std::int32_t firstStep = 0;
+            std::int32_t step = 0;
+            float exposureFrames = 1.0f;
+        };
+        ShutterPlan GetShutterPlan() const;
+        // whether the capture running renders the shutter's frames (it's on, one pass, a game with a render thread)
+        bool IsShutterCapturing() const;
+        // On the render thread, for the frame drawn now while the shutter captures: which of its recorded frame's
+        // frames it is (the last one is recorded, the others only blended in)
+        struct ShutterRole
+        {
+            std::int32_t subframe = 0;
+            std::int32_t count = 1;
+            bool last = true;
+            std::int32_t recordedFrame = 0;
+            float exposureFrames = 1.0f;
+        };
+        std::optional<ShutterRole> GetShutterRole() const;
 
         // For games that draw on a render thread of their own, a frame or two behind the game: called on the game's
         // thread when the render thread waits for the frame the game built, and on the render thread once it drew

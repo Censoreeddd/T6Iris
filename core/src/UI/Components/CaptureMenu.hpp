@@ -19,5 +19,6 @@ namespace IWXMVM::UI
         void DrawStreamsSection(Components::CaptureSettings& captureSettings);
         // the Capture section's rows
         void DrawSettings(Components::CaptureSettings& captureSettings);
+        void DrawShutter(Components::CaptureSettings& captureSettings);
     };
 }  // namespace IWXMVM::UI
