@@ -418,8 +418,7 @@ namespace IWXMVM::T6::Theater
             const auto session = lobby->session;
             return ReadGlobal<std::int32_t>(session + SESSION_STATE) == 1 &&
                    ReadGlobal<std::int32_t>(session + SESSION_HOSTING) != 0 &&
-                   ReadGlobal<std::int32_t>(session + SESSION_READY) != 0 &&
-                   (ReadGlobal<std::uint32_t>(lobby->modeMask) & (1u << SESSION_MODE_THEATER)) != 0;
+                   ReadGlobal<std::int32_t>(session + SESSION_READY) != 0;
         }
 
         // A film asked for from the main menu: the Theater's lobby is opened first (setactivemenu theater, 0x8A3CD0,
@@ -442,6 +441,22 @@ namespace IWXMVM::T6::Theater
             if (!pendingFilm)
                 return;
             const auto now = GetTickCount64();
+            // (what the lobby's fields are as it opens, each time they change)
+            if (const auto lobby = GetLobbyAddresses())
+            {
+                const auto session = lobby->session;
+                const auto seen = std::format("session state {} hosting {} ready {}, session modes {:#x}, in game {}",
+                                              ReadGlobal<std::int32_t>(session + SESSION_STATE),
+                                              ReadGlobal<std::int32_t>(session + SESSION_HOSTING),
+                                              ReadGlobal<std::int32_t>(session + SESSION_READY),
+                                              ReadGlobal<std::uint32_t>(lobby->modeMask), InGame());
+                static std::string lastSeen;
+                if (seen != lastSeen)
+                {
+                    lastSeen = seen;
+                    LOG_DEBUG("T6: opening the Theater's lobby ({} ms): {}", now - pendingFilm->since, seen);
+                }
+            }
             if (!IsTheaterLobbyUp())
             {
                 pendingFilm->upSince = 0;
