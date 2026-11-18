@@ -6,12 +6,12 @@ uses are found by signature and listed in [RE-NOTES.md](RE-NOTES.md).
 
 ## What works
 
-Open the game's Theater (Multiplayer, then Theater) and either start a film there or, from its lobby, press PLAY on a film in the editor's Demo tab; F1 shows or hides the editor.
+Press PLAY on a film in the editor's Demo tab (from the main menu or the Theater's lobby), or start one from the game's Theater; F1 shows or hides the editor.
 
 | Area | In T6iris |
 | --- | --- |
 | Editor | The UI over the game (D3D11), the game view (scaled with a Catmull-Rom filter), the mouse and keyboard routed between the editor and the game |
-| Demo tab | From the Theater's lobby, PLAY puts the film's file in the theater's film buffer (where the lobby's download leaves a film; the theater plays from memory) and starts it the way the lobby's Start Film does (`ui_demoname`, then `xpartyplaydemo`). From the main menu, or while a film plays, it says what to do instead (demo_play without the lobby crashes the game) |
+| Demo tab | From the Theater's lobby, PLAY puts the film's file in the theater's film buffer (where the lobby's download leaves a film; the theater plays from memory) and starts it the way the lobby's Start Film does (`ui_demoname`, then `xpartyplaydemo`). From the main menu it opens the Theater's lobby first (`setactivemenu theater`) and starts the film once the lobby is up; while a film plays it says to leave it first |
 | Films | Found by matching the theater's snapshots to the files in `Plugins\OpenNetStorage\Cloud\FILM_MP`; their name, length and keyframes kept by file |
 | Playback | Pause, speed, and seeking anywhere on the timeline: back through the theater's own snapshots (`demo_back`, `demo_jumptostart`), then on at a raised timescale to the exact time |
 | Cameras | Free, orbit and the dolly (the campath) write the view after the game's own view, the theater's camera and its free camera. While one flies, the theater's camera is put in its free mode (no gun or first-person HUD) and back afterwards. The third person camera is the theater's own, following its player from behind. The bone camera follows a player's bone (the game's tag lookup), its players listed by name |
@@ -25,7 +25,7 @@ Open the game's Theater (Multiplayer, then Theater) and either start a film ther
 - The bone camera follows players only (not other entities or the scene's actors).
 - The actors' rings and paths; anything drawn with depth.
 - Recording passes, a render size other than the window's, and ReShade.
-- Playing a film from the Demo tab outside the Theater's lobby (from the main menu or another film).
+- Playing another film from the Demo tab while one plays (leave it for the lobby first).
 
 ## Building
 

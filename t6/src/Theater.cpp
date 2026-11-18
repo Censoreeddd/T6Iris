@@ -401,7 +401,99 @@ namespace IWXMVM::T6::Theater
         }
     }  // namespace
 
+    namespace
+    {
+        bool InGame()
+        {
+            const auto cl_ingame = Functions::FindDvar("cl_ingame");
+            return cl_ingame && cl_ingame->type == Structures::DVAR_TYPE_BOOL && cl_ingame->current.enabled;
+        }
+
+        // the party session up as a theater lobby: what xpartyplaydemo and 0x675E90 check
+        bool IsTheaterLobbyUp()
+        {
+            const auto lobby = GetLobbyAddresses();
+            if (!lobby || InGame() || IsFilmPlaying())
+                return false;
+            const auto session = lobby->session;
+            return ReadGlobal<std::int32_t>(session + SESSION_STATE) == 1 &&
+                   ReadGlobal<std::int32_t>(session + SESSION_HOSTING) != 0 &&
+                   ReadGlobal<std::int32_t>(session + SESSION_READY) != 0 &&
+                   (ReadGlobal<std::uint32_t>(lobby->modeMask) & (1u << SESSION_MODE_THEATER)) != 0;
+        }
+
+        // A film asked for from the main menu: the Theater's lobby is opened first (setactivemenu theater, 0x8A3CD0,
+        // which takes the lobby to its TheaterLobby, 0x49BAA0 case 21), and the film starts once the lobby has been up
+        // for LOBBY_SETTLE_MS, or not at all after LOBBY_WAIT_MS.
+        struct PendingFilm
+        {
+            std::filesystem::path file;
+            std::uint64_t since = 0;
+            std::uint64_t upSince = 0;
+        };
+        std::optional<PendingFilm> pendingFilm;
+        constexpr std::uint64_t LOBBY_SETTLE_MS = 1500;
+        constexpr std::uint64_t LOBBY_WAIT_MS = 30000;
+
+        std::string StartFromLobby(const std::filesystem::path& file);
+
+        void UpdatePendingFilm()
+        {
+            if (!pendingFilm)
+                return;
+            const auto now = GetTickCount64();
+            if (!IsTheaterLobbyUp())
+            {
+                pendingFilm->upSince = 0;
+                if (now - pendingFilm->since >= LOBBY_WAIT_MS)
+                {
+                    LOG_WARN("T6: the Theater's lobby didn't open within {} s; not playing {}", LOBBY_WAIT_MS / 1000,
+                             pendingFilm->file.filename().string());
+                    pendingFilm.reset();
+                }
+                return;
+            }
+            if (!pendingFilm->upSince)
+            {
+                pendingFilm->upSince = now;
+                LOG_DEBUG("T6: the Theater's lobby is up, {} ms after it was opened", now - pendingFilm->since);
+            }
+            if (now - pendingFilm->upSince < LOBBY_SETTLE_MS)
+                return;
+            const auto file = std::move(pendingFilm->file);
+            pendingFilm.reset();
+            if (const auto error = StartFromLobby(file); !error.empty())
+                LOG_WARN("T6: not playing {}: {}", file.filename().string(), error);
+        }
+    }  // namespace
+
     std::string PlayFilmFromLobby(const std::filesystem::path& file)
+    {
+        if (pendingFilm)
+            return "A film is waiting for the Theater's lobby to open.";
+        if (IsFilmPlaying())
+            return "A film is playing. Leave it for the Theater's lobby (Escape, then End Film), then play this one "
+                   "from here.";
+        if (!GetLobbyAddresses())
+            return "This game's Theater code isn't the one T6iris knows, so films open from the Theater menu.";
+        if (IsTheaterLobbyUp())
+            return StartFromLobby(file);
+        if (InGame())
+            return "Leave this game first, then play the film from the main menu or the Theater's lobby.";
+
+        const auto name = file.stem().string();
+        if (name.empty() || name.find_first_of(" \";") != std::string::npos)
+            return "The film's file name has a space, quote or semicolon, which the game's demo_play can't take. "
+                   "Rename the file in Plugins\\OpenNetStorage\\Cloud\\FILM_MP.";
+        LOG_INFO("T6: opening the Theater's lobby for {}", name);
+        Functions::Cbuf_AddText("setactivemenu theater");
+        pendingFilm = PendingFilm{file, GetTickCount64(), 0};
+        return {};
+    }
+
+    namespace
+    {
+    std::string StartFromLobby(const std::filesystem::path& file)
     {
         const auto name = file.stem().string();
         if (IsFilmPlaying())
@@ -423,8 +515,7 @@ namespace IWXMVM::T6::Theater
         const auto cl_ingame = Functions::FindDvar("cl_ingame");
         const bool inGame = cl_ingame && cl_ingame->type == Structures::DVAR_TYPE_BOOL && cl_ingame->current.enabled;
         if (state != 1 || hosting == 0 || ready == 0 || inGame)
-            return "Open the Theater first (Multiplayer, then Theater). Once you're in its lobby, play the film from "
-                   "here: starting one from the main menu crashes the game.";
+            return "The Theater's lobby isn't ready yet; try again in a moment.";
         if ((modes & (1u << SESSION_MODE_THEATER)) == 0)
             LOG_WARN("T6: the session mode isn't the theater's ({:#x}); playing {} from this lobby anyway", modes, name);
 
@@ -468,6 +559,7 @@ namespace IWXMVM::T6::Theater
         Functions::Cbuf_AddText("xpartyplaydemo");
         return {};
     }
+    }  // namespace
 
     std::optional<FilmTimes> ReadFilmTimes(const std::filesystem::path& path)
     {
@@ -807,6 +899,8 @@ namespace IWXMVM::T6::Theater
                 }
             }
         }
+
+        UpdatePendingFilm();
 
         const bool playing = IsFilmPlaying();
         if (playing != wasPlaying)
