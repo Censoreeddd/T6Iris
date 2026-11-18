@@ -11,7 +11,7 @@ Open the game's Theater (Multiplayer, then Theater) and either start a film ther
 | Area | In T6iris |
 | --- | --- |
 | Editor | The UI over the game (D3D11), the game view (scaled with a Catmull-Rom filter), the mouse and keyboard routed between the editor and the game |
-| Demo tab | From the Theater's lobby, PLAY starts the film the way the lobby's Start Film does (`ui_demoname`, then `xpartyplaydemo`). From the main menu, or while a film plays, it says what to do instead (demo_play without the lobby crashes the game) |
+| Demo tab | From the Theater's lobby, PLAY puts the film's file in the theater's film buffer (where the lobby's download leaves a film; the theater plays from memory) and starts it the way the lobby's Start Film does (`ui_demoname`, then `xpartyplaydemo`). From the main menu, or while a film plays, it says what to do instead (demo_play without the lobby crashes the game) |
 | Films | Found by matching the theater's snapshots to the files in `Plugins\OpenNetStorage\Cloud\FILM_MP`; their name, length and keyframes kept by file |
 | Playback | Pause, speed, and seeking anywhere on the timeline: back through the theater's own snapshots (`demo_back`, `demo_jumptostart`), then on at a raised timescale to the exact time |
 | Cameras | Free, orbit and the dolly (the campath) write the view after the game's own view, the theater's camera and its free camera. While one flies, the theater's camera is put in its free mode (no gun or first-person HUD) and back afterwards. The third person camera is the theater's own, following its player from behind. The bone camera follows a player's bone (the game's tag lookup), its players listed by name |

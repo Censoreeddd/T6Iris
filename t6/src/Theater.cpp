@@ -432,7 +432,36 @@ namespace IWXMVM::T6::Theater
             return "The film's file name has a space, quote or semicolon, which the game's demo_play can't take. "
                    "Rename the file in Plugins\\OpenNetStorage\\Cloud\\FILM_MP.";
 
-        LOG_INFO("T6: playing {} from the Theater's lobby", name);
+        // The theater plays the film from memory (the buffer the lobby's download fills), not from the file: without
+        // a film downloaded it read from null and crashed, and after one it played that one. So the file goes in
+        // the buffer as the download would leave it: VirtualAlloc'd (the game frees it with VirtualFree), its size,
+        // the read position 0.
+        std::vector<char> bytes;
+        {
+            std::ifstream in(file, std::ios::binary);
+            if (in)
+                bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        if (bytes.empty() || bytes.size() > 0x40000000)
+            return std::format("Couldn't read {}.", file.filename().string());
+        const auto buffer = VirtualAlloc(nullptr, bytes.size(), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!buffer)
+            return "Couldn't get the memory for the film.";
+        std::memcpy(buffer, bytes.data(), bytes.size());
+
+        const auto film = GetGameAddresses().filmBuffer();
+        auto& data = *reinterpret_cast<void* volatile*>(film);
+        auto& size = *reinterpret_cast<volatile std::uint32_t*>(film + 4);
+        auto& position = *reinterpret_cast<volatile std::uint32_t*>(film + 8);
+        void* const previous = data;
+        data = buffer;
+        size = static_cast<std::uint32_t>(bytes.size());
+        position = 0;
+        if (previous)
+            VirtualFree(previous, 0, MEM_RELEASE);
+
+        LOG_INFO("T6: playing {} from the Theater's lobby ({} bytes in the theater's film buffer at {:#x})", name,
+                 bytes.size(), film);
         LogLobbyFilm();
         WatchForCrash();
         Functions::Cbuf_AddText(std::format("set ui_demoname {}", name));

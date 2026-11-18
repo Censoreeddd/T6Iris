@@ -99,6 +99,11 @@ namespace IWXMVM::T6::Signatures
         // the loaded film's name (0x30D3380, 256 characters), which demo_play compares its argument with
         Sig("68 ?? ?? ?? ?? 85 C0 75 24 68 ?? ?? ?? ?? 8D 44 24 34 68 00 01 00 00", GAType::Data, 1,
             Lambda::DereferenceAddress) > filmName;
+        // the film's bytes in memory (0x3205678, then its size and the read position): what the theater plays from,
+        // filled by the lobby's download (downloaddemofile, 0x66DA80), set up by 0x6A45B0(size) with VirtualAlloc
+        Sig("56 E8 ?? ?? ?? ?? 56 6A 00 50 A3 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 10 89 35 ?? ?? ?? ?? C7 05 ?? ?? ?? ?? "
+            "00 00 00 00 5E C3",
+            GAType::Data, 11, Lambda::DereferenceAddress) > filmBuffer;
         // xpartyplaydemo's handler (0x92AF00): with the session mode theater (Com_SessionMode_IsMode(5), 0x6F7570, a
         // test of the mask at 0x2560890) or the party session (0x12A7000) running, sets up the session's players for
         // the film (0x675E90) and sends demo_play <ui_demoname>. Its code holds both addresses (Theater.cpp)
