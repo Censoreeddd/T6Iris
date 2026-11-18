@@ -48,7 +48,7 @@ No raw input: the mouse is read with GetCursorPos/SetCursorPos.
 0x58. Types: 0 invalid, 1 bool, 2 float, 3 vec2, 4 vec3, 5 vec4, 6 int, 7 enum, 8 string, 9 color (1, 2, 4, 6, 7 seen).
 Defaults read in the game: cg_fov 65, timescale 1, com_maxfps 0.
 
-## Theater (static, not yet used)
+## Theater (confirmed)
 
 Commands (registered at 0x498D70): `demo_play` 0x927D60, `demo_stop` 0x928040, `demo_forward` 0x928080,
 `demo_back` 0x928110, `demo_jumptostart` 0x9281A0, `demo_switchplayer` 0x927560, dolly marker commands
@@ -94,7 +94,7 @@ end at 50000), then the game type, map name, display name ("NUKETOWN 2025") and 
 segments (start times 6600, 7100, ... each with the end 50050). The 8-byte footer is `u32 261, u32 13`. A chunk's first
 u32 is not a time (it rises unevenly: 919, 10983, 21479, ...).
 
-## View (static, the hook not yet tested)
+## View (confirmed)
 
 | Address | What |
 | --- | --- |

@@ -66,9 +66,7 @@ namespace IWXMVM::T6
             Patches::GetGamePatches();
             // the editor's cameras: CG_CalcViewValues' view replaced or followed
             Camera::Install();
-            // TODO(T6) Phase 3-4: the camera (CG_CalcViewValues equivalent), playback (timescale, pause) and
-            // rendering hooks, as t5/src/Hooks does.
-            LOG_INFO("T6: input patch ready; no other game hooks yet");
+            LOG_INFO("T6: hooks installed (input, cameras)");
         }
 
         void SetupEventListeners() override
@@ -111,13 +109,17 @@ namespace IWXMVM::T6
                 LOG_INFO("T6: keyCatchers = {:#x}", Functions::GetKeyCatchers());
             });
 
-            // diagnostic: the theater's candidate fields while a film plays (see TheaterProbe.hpp)
-            Events::RegisterListener(EventType::OnFrame, TheaterProbe::OnFrame);
+            // diagnostic: the theater's candidate fields while a film plays (see TheaterProbe.hpp), logged once a
+            // second; only with the environment variable T6IRIS_PROBE set, as the fields it was for are found
+            if (GetEnvironmentVariableA("T6IRIS_PROBE", nullptr, 0) != 0)
+            {
+                LOG_INFO("T6: T6IRIS_PROBE is set, so the theater probe logs once a second");
+                Events::RegisterListener(EventType::OnFrame, TheaterProbe::OnFrame);
+            }
 
             // the theater's film as core's demo: its start and stop, and the pause in step with the editor's
             Events::RegisterListener(EventType::OnFrame, Theater::OnFrame);
 
-            // TODO(T6) Phase 3: register PostDemoLoad and the camera's OnCameraChanged, as T5 does.
         }
 
         std::string_view GetClientName() override
@@ -289,14 +291,14 @@ namespace IWXMVM::T6
 
         void ExecuteNewServerCommands() override
         {
-            // TODO(T6) Phase 3: only needed if rewinding replays network snapshots as T5 does
+            // (core's rewinding isn't used: CanRewind is false, the theater seeks itself, SeekDemo)
         }
 
         // ---- Rewinding ---------------------------------------------------------------------------------------------
 
         void CL_FirstSnapshot() override
         {
-            // TODO(T6) Phase 3: or seek through the theater's own timeline instead of core's rewinding
+            // (core's rewinding isn't used: the theater seeks itself, SeekDemo)
         }
 
         void ResetClientData(int serverTime) override
@@ -305,8 +307,8 @@ namespace IWXMVM::T6
 
         Types::PlaybackData GetPlaybackDataAddresses() const override
         {
-            // Scratch memory, never the game's: core's rewinding and skipping write through these addresses, and
-            // with the game state never InDemo they shouldn't run at all. TODO(T6) Phase 3: the real fields.
+            // Scratch memory, never the game's: core's rewinding and skipping write through these addresses, which T6
+            // doesn't use (CanRewind is false; the theater seeks itself, SeekDemo)
             static std::int32_t scratch[16]{};
             const auto at = [](std::size_t i) { return reinterpret_cast<uintptr_t>(&scratch[i]); };
 

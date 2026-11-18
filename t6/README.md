@@ -1,47 +1,35 @@
 # T6iris (Black Ops II multiplayer, Redacted)
 
 The Black Ops II binding of Iris Studio, built as a plugin for the Redacted LAN client: `T6iris.Red32n`, which
-Redacted loads from the game's `Plugins` folder. Status: **Phase 2, overlay only.** The editor should open over the
-main menu with F1. Nothing reads or changes the game yet, demos don't play, and the cameras do nothing.
+Redacted loads from the game's `Plugins` folder. It runs in `t6mpv43.exe` (PE timestamp 0x536E8FB4); the addresses it
+uses are found by signature and listed in [RE-NOTES.md](RE-NOTES.md).
 
-## What's in here
+## What works
 
-| File | What it does |
+Open a film from the game's Theater menu; F1 shows or hides the editor.
+
+| Area | In T6iris |
 | --- | --- |
-| `src/Entrypoint.cpp`, `src/T6iris.def` | The plugin functions Redacted calls (`PreInit`, `PostInit`, ...). `PreInit` starts the mod's thread in `t6mp*.exe` only. |
-| `src/T6Interface.hpp` | Every method core requires, as stubs. Each `TODO(T6)` says what replaces it and in which phase. |
-| `hello/` | A standalone plugin that only logs. Run it first. |
+| Editor | The UI over the game (D3D11), the game view (scaled with a Catmull-Rom filter), the mouse and keyboard routed between the editor and the game |
+| Films | Found by matching the theater's snapshots to the files in `Plugins\OpenNetStorage\Cloud\FILM_MP`; their name, length and keyframes kept by file |
+| Playback | Pause, speed, and seeking anywhere on the timeline: back through the theater's own snapshots (`demo_back`, `demo_jumptostart`), then on at a raised timescale to the exact time |
+| Cameras | Free, orbit and the dolly (the campath) write the view after the game's own view, the theater's camera and its free camera. While one flies, the theater's camera is put in its free mode (no gun or first-person HUD) and back afterwards |
+| Campath on screen | The line, the nodes (which can be clicked to select them) and the orbit camera's axes, drawn by ImGui over the game view; no depth (they show through walls) and no gizmo |
+| Recording | Video or image sequences through ffmpeg: the frame read back before the UI is drawn over it, each frame the capture's frame time of the film (`fixedtime`) |
+| HUD | While the editor is shown or records, the theater's controls bar is hidden and its HUD (the killfeed, score and the rest) follows the Look tab's 2D Elements, off by default; with the editor hidden its own F2 and F4 work as in the game. Crosshair, shellshock, player HUD and killfeed switches from the Look tab |
+| Escape | With the editor hidden, Escape opens the theater's menu |
 
-BO2 renders with **Direct3D 11**, not 9 (the hello plugin showed `d3d9.dll` never loads), so core gained a D3D11
-path, chosen per game by `GameInterface::GetGraphicsApi()`:
+## Not yet
 
-| In core | What it does |
-| --- | --- |
-| `src/D3D11.cpp/.hpp` | Hooks `IDXGISwapChain::Present` and `ResizeBuffers`, found through a swap chain of its own made for a moment. The game's device, context and window come from its swap chain at its first frame. Draws the UI, copies the frame for the game view, loads images. |
-| `src/Renderer.cpp/.hpp` | What the UI needs from the graphics API, for D3D9 and D3D11. The D3D9 side calls exactly what the UI called before, so T5iris is unchanged. |
-| `src/Types/GraphicsApi.hpp` | `D3D9` or `D3D11`; T6 says `D3D11`. |
+- The bone camera and the editor's third-person camera (the players' entities and bones aren't read yet).
+- Moving nodes with a gizmo in the view; the actors' rings and paths; anything drawn with depth.
+- Recording passes, a render size other than the window's, and ReShade.
+- Playing a film from the editor's Demo tab (open it from the Theater menu).
 
-`UIManager`, `GameView`, `UIImage` and `Mod` now go through `Renderer` instead of calling D3D9 directly. Also changed:
-`T6` in `core/src/Types/Game.hpp`, `T6iris` in `core/src/Version.hpp`, and the `t6` project in `IWXMVM.sln`.
+## Building
 
-On D3D11 the campath's line and nodes and the orbit camera's axes are drawn by ImGui over the game view (`GraphicsManager::DrawOverlay`): nodes can be clicked to select them, but there's no gizmo and no depth, so they show through walls. Not on D3D11 yet: the gizmos, the actors' rings and paths, capture, the depth buffer and ReShade.
-
-## Step 1: the hello plugin
-
-1. Close the game. Copy `hello/IrisT6Hello.Red32n` (prebuilt with MinGW, or build it with `hello/build-msvc.bat`) into
-   `<game folder>\Plugins\`.
-2. Start the game the way you normally start Redacted and wait for the main menu. Then close it.
-3. Open `IrisT6Hello.log` next to the game's executable. It shows:
-   - which exports Redacted's loader (`steam_api.dll`) looks up; it requires `SendMessageB`;
-   - whether Redacted loaded the plugin at all (no log file means it didn't);
-   - which executable runs (`t6mp.exe` or `t6mpv43.exe`);
-   - the order of `PreInit`, `PostInit` and the info calls, and their threads;
-   - when `d3d9.dll` and the game window appear, and the window's class name.
-4. Delete `IrisT6Hello.Red32n` from `Plugins` afterwards.
-
-## Step 2: T6iris
-
-Build from an x86 Native Tools prompt, with the DirectX SDK (June 2010) and `DXSDK_DIR` set, as for T5iris:
+Run `BUILD-T6IRIS.bat` (which runs `build-t6.ps1`), or from an x86 Native Tools prompt with the DirectX SDK (June 2010)
+and `DXSDK_DIR` set:
 
 ```
 MSBuild IWXMVM.sln /t:t6 /p:Configuration=Debug /p:Platform=x86 /p:BO2Dir="F:\Games\bo2_game_files_test"
@@ -49,38 +37,21 @@ MSBuild IWXMVM.sln /t:t6 /p:Configuration=Debug /p:Platform=x86 /p:BO2Dir="F:\Ga
 
 `/p:BO2Dir` copies `T6iris.Red32n` into that game's `Plugins` folder after the build (close the game first).
 
-Start the game. A console window opens with the mod's log. You should see, in order:
+The D3D11 path needs `d3dx11_43.dll` from the DirectX June 2010 runtime and `d3dcompiler_47.dll` (part of Windows 10
+and later). Recording needs `ffmpeg.exe` where the Iris Studio launcher keeps it (`%LOCALAPPDATA%\IrisStudio`).
 
-```
-Loading T6iris 1.0
-Hooked D3D11 (Present at ..., ResizeBuffers at ...)
-T6: no game hooks yet (overlay only)
-Initialized T6iris!
-Found the game's D3D11 swap chain: 1920x1080, format ..., 1 sample(s), window class '...'
-Initializing ImGui_ImplDX11 with D3D11 Device ...
-Initialized UI
-```
+## Files
 
-Press F1 at the main menu for the editor.
+| File | What it does |
+| --- | --- |
+| `src/Entrypoint.cpp`, `src/T6iris.def` | The nine functions Redacted's loader (`steam_api.dll`) looks up; `PreInit` starts the mod in `t6mp*.exe` only |
+| `src/T6Interface.hpp` | Core's game interface for T6 |
+| `src/Signatures.hpp`, `src/Addresses.hpp` | The game's functions and globals, by signature |
+| `src/Theater.cpp` | The film: its file and length, seeking, the pause, recording's frame time, the theater's HUD flags |
+| `src/Camera.cpp` | The editor's cameras and the theater's camera mode |
+| `src/Functions.cpp`, `src/Patches.hpp`, `src/Structures.hpp` | Dvars, the console, keys; the input patch; the game's structures |
+| `src/TheaterProbe.cpp` | A diagnostic that logs the theater's fields once a second, only with the environment variable `T6IRIS_PROBE` set |
+| `hello/` | A standalone plugin that only logs Redacted's loader calls |
 
-**If it stops early:**
-- No "Found the game's D3D11 swap chain" line: the game's frames don't reach the hooked `Present`. Send the log.
-- The editor draws but the game view is black or see-through: send the swap chain line (its format and sample
-  count decide how the frame is copied).
-- ReShade or another D3D11 wrapper: not supported yet; remove it if anything looks wrong.
-- The overlay draws but the mouse also turns the game: expected, `SetMouseMode` is still a stub.
-- A crash: send the console log and `IrisT6Hello.log`.
-
-## Unverified
-
-Confirmed by the hello plugin's log: Redacted's loader (`steam_api.dll`) looks up nine exports (`Uninit`, `PreInit`,
-`PostInit`, `AuthorInfo`, `ExtendedInfo`, `OfficialMod`, `DependencyCount`, `GetDependency`, `SendMessageB`) and stops
-without `SendMessageB`. It calls `DependencyCount`, `AuthorInfo`, `PreInit` (about 0.5 s in, before any window or
-device) and `PostInit` on the main thread, and `Uninit` at exit. Still inferred: what `SendMessageB` is passed, and
-that `OfficialMod` returning 0 is fine (it isn't called with `AllowUnofficial = 1`).
-
-Also unverified until it runs in the game: the D3D11 overlay as a whole (it was syntax-checked with MinGW, not built
-with MSVC or run), and the film file extension (`GetDemoExtension`).
-
-The D3D11 path needs `d3dx11_43.dll` and `d3dcompiler_43.dll` from the DirectX June 2010 runtime, the same runtime
-T5iris already needs for `d3dx9_43.dll`.
+Core gained a D3D11 path for T6 (`core/src/D3D11.cpp`, `Renderer.cpp`), chosen per game by
+`GameInterface::GetGraphicsApi()`; the D3D9 games are unchanged.
