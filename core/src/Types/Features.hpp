@@ -59,5 +59,9 @@ namespace IWXMVM::Types
 
         // The Camera tab's Camera Shake: the game adds Components::CameraShake's offset to the view
         Features_CameraShake = 1 << 15,
+
+        // The Camera tab's Lens Flare: the game says where the sun is on the picture and gives its depth buffer
+        // (Components::LensFlare), the mod draws the flare over the frame (D3D11)
+        Features_LensFlare = 1 << 16,
     };
 }  // namespace IWXMVM::Types

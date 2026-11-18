@@ -1,0 +1,81 @@
+#pragma once
+#include "StdInclude.hpp"
+
+// A lens flare of the editor's (Features_LensFlare): drawn over the game's frame from a light, the sun (the game says
+// where it is on the picture each frame) or a pin placed on the picture, made of a glow, rays (a starburst), an
+// anamorphic streak, ghosts along the line through the picture's centre and a halo, each its own size, amount and
+// colour. Intensity and the pin are keyed on the timeline. Hidden behind what's in front of the sun (the depth
+// buffer).
+namespace IWXMVM::Components::LensFlare
+{
+    enum class Source
+    {
+        Sun,
+        Pin,
+    };
+
+    enum class GhostShape
+    {
+        Round,
+        Hexagon,
+        Octagon,
+    };
+
+    struct Settings
+    {
+        bool enabled = false;
+        Source source = Source::Sun;
+        float pinX = 0.5f, pinY = 0.3f;
+        float intensity = 1.0f;
+        glm::vec3 color{1.0f, 0.85f, 0.65f};
+
+        float glow = 0.6f;       // amount
+        float glowSize = 0.12f;  // as a part of the picture's height
+
+        std::int32_t rays = 8;  // 0 none
+        float rayAmount = 0.6f;
+        float rayLength = 0.35f;
+        float rayRotation = 0.0f;  // degrees
+        float raySharpness = 0.6f;  // 0 to 1: thin
+
+        float streak = 0.0f;  // the anamorphic streak, across
+        float streakLength = 0.6f;
+        glm::vec3 streakColor{0.45f, 0.65f, 1.0f};
+
+        std::int32_t ghosts = 6;  // 0 none
+        float ghostAmount = 0.35f;
+        float ghostSize = 0.06f;
+        float ghostSpacing = 0.3f;
+        GhostShape ghostShape = GhostShape::Hexagon;
+        float ghostRainbow = 0.5f;  // 0 the flare's colour, 1 each its own hue
+
+        float halo = 0.0f;
+        float haloRadius = 0.35f;
+        float haloCenter = 0.5f;  // where its centre is: 0 the light, 1 the picture's centre
+        float haloRainbow = 0.7f;
+
+        bool hideBehind = true;  // hidden behind what's in front of the light (the sun)
+    };
+    Settings GetSettings();
+    void SetSettings(const Settings& settings);
+    // the settings of a look ("Anamorphic", ...), keeping whether it's on, its source and the pin
+    std::span<const char* const> GetPresetNames();
+    Settings ApplyPreset(Settings settings, std::size_t preset);
+
+    // From the game, each frame as it writes the view: where the sun is on the picture (0 to 1 across and down), none
+    // while it's behind the camera; and the depth buffer's view (for what's in front of the sun)
+    void SetSunPosition(std::optional<glm::vec2> position);
+    void SetDepthBuffer(ID3D11ShaderResourceView* const* depth);
+
+    // What the frame draws: the settings with their keys at the tick, where the light is (none: no flare) and the
+    // depth buffer's view
+    struct Frame
+    {
+        Settings settings;
+        std::optional<glm::vec2> light;
+        ID3D11ShaderResourceView* const* depth = nullptr;
+    };
+    std::optional<Frame> GetFrame(double tick);
+
+    void Initialize();
+}  // namespace IWXMVM::Components::LensFlare

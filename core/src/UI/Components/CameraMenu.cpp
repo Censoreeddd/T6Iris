@@ -8,6 +8,10 @@
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "Components/CameraManager.hpp"
 #include "Components/CameraShake.hpp"
+#include "Components/LensFlare.hpp"
+#include "Components/KeyframeManager.hpp"
+#include "UI/Components/GameView.hpp"
+#include "Events.hpp"
 #include "Components/KillFinder.hpp"
 #include "Components/Playback.hpp"
 #include "Components/UndoHistory.hpp"
@@ -26,8 +30,72 @@ namespace IWXMVM::UI
 {
     float fov = 90;
 
+    namespace
+    {
+        // the Lens Flare section: drawn this frame (its pin shows over the picture then), and a pick waited for
+        int flareRowsShownAt = -100;
+        bool pickingFlare = false;
+
+        // The flare's pin over the game view while the section is open with the Pin source, and a pick there
+        void DrawFlarePin()
+        {
+            auto settings = Components::LensFlare::GetSettings();
+            const bool shown = ImGui::GetFrameCount() - flareRowsShownAt <= 2;
+            if (!settings.enabled || settings.source != Components::LensFlare::Source::Pin || !shown ||
+                Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+            {
+                pickingFlare = false;
+                return;
+            }
+            const auto gameView = UIManager::Get().GetUIComponent<GameView>(Component::Component::GameView);
+            const auto position = gameView->GetViewportPosition();
+            const auto size = gameView->GetViewportSize();
+            if (size.x <= 0 || size.y <= 0)
+                return;
+            auto* drawList = ImGui::GetWindowDrawList();
+            if (pickingFlare)
+            {
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+                {
+                    pickingFlare = false;
+                    return;
+                }
+                const auto mouse = ImGui::GetIO().MousePos;
+                if (mouse.x >= position.x && mouse.y >= position.y && mouse.x < position.x + size.x &&
+                    mouse.y < position.y + size.y && !gameView->IsMouseOverOverlay())
+                {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+                    const auto color = IM_COL32(255, 255, 255, 230);
+                    drawList->AddLine(mouse - ImVec2(14, 0), mouse + ImVec2(15, 0), color, 1.5f);
+                    drawList->AddLine(mouse - ImVec2(0, 14), mouse + ImVec2(0, 15), color, 1.5f);
+                    drawList->AddText(mouse + ImVec2(12, 10), color, "click where the light is");
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                    {
+                        pickingFlare = false;
+                        settings.pinX = std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f);
+                        settings.pinY = std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f);
+                        auto& keyframes = Components::KeyframeManager::Get();
+                        ImGuiEx::Keyframeable::KeyValueHere(
+                            keyframes.GetProperty(Types::KeyframeablePropertyType::LensFlarePinX),
+                            Types::KeyframeValue(settings.pinX), "Pick Flare");
+                        ImGuiEx::Keyframeable::KeyValueHere(
+                            keyframes.GetProperty(Types::KeyframeablePropertyType::LensFlarePinY),
+                            Types::KeyframeValue(settings.pinY), "Pick Flare");
+                        Components::LensFlare::SetSettings(settings);
+                    }
+                    return;
+                }
+            }
+            const ImVec2 pin(position.x + settings.pinX * size.x, position.y + settings.pinY * size.y);
+            drawList->AddCircle(pin, 9.0f, IM_COL32(0, 0, 0, 160), 0, 3.5f);
+            drawList->AddCircle(pin, 9.0f, IM_COL32(120, 200, 255, 255), 0, 2.0f);
+            drawList->AddCircleFilled(pin, 2.0f, IM_COL32(120, 200, 255, 255));
+        }
+    }  // namespace
+
     void CameraMenu::Initialize()
     {
+        Events::RegisterListener(EventType::OnRenderGameView, []() { DrawFlarePin(); });
     }
 
     void DrawFirstPersonSettings()
@@ -877,6 +945,117 @@ namespace IWXMVM::UI
         CameraShake::SetSettings(settings);
     }
 
+    // The Lens Flare section (Features_LensFlare): where its light is (the sun, or a pin picked on the picture), a
+    // look to start from, and each part's amount, size and colour; Intensity and the pin are keyed on the timeline
+    void DrawLensFlare()
+    {
+        if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare))
+            return;
+        if (!ImGuiEx::Keyframeable::PanelSection(ICON_FA_SUN "  Lens Flare", "lensflare"))
+            return;
+        using namespace Components;
+        using Type = Types::KeyframeablePropertyType;
+        flareRowsShownAt = ImGui::GetFrameCount();
+        auto settings = LensFlare::GetSettings();
+
+        const auto label = [](const char* text) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s", text);
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+        };
+        const auto slider = [&](const char* text, const char* id, float* value, float min, float max,
+                                const char* format = "%.2f") {
+            label(text);
+            ImGui::SliderFloat(id, value, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+        };
+        const auto heading = [](const char* text) {
+            ImGui::Dummy(ImVec2(0, 4));
+            ImGui::TextDisabled("%s", text);
+        };
+
+        ImGui::Checkbox("Enable##lensFlare", &settings.enabled);
+        ImGui::BeginDisabled(!settings.enabled);
+
+        label("Light");
+        constexpr std::array SOURCES = {"The sun", "A pin on the picture"};
+        int source = static_cast<int>(settings.source);
+        if (ImGui::Combo("##lensFlareSource", &source, SOURCES.data(), static_cast<int>(SOURCES.size())))
+            settings.source = static_cast<LensFlare::Source>(source);
+        if (settings.source == LensFlare::Source::Pin)
+        {
+            if (ImGui::Button(pickingFlare ? ICON_FA_CROSSHAIRS " Click the Picture..." : ICON_FA_CROSSHAIRS " Pick on Picture"))
+                pickingFlare = !pickingFlare;
+            ImGuiEx::Keyframeable::SliderFloat("Pin X", &settings.pinX, 0, 1, Type::LensFlarePinX, "%.3f",
+                                               {.resetValue = 0.5f});
+            ImGuiEx::Keyframeable::SliderFloat("Pin Y", &settings.pinY, 0, 1, Type::LensFlarePinY, "%.3f",
+                                               {.resetValue = 0.3f});
+        }
+        else
+        {
+            ImGui::Checkbox("Hide behind things##lensFlare", &settings.hideBehind);
+            ImGui::SetItemTooltip("Fades out as walls, players and the like come in front of the sun");
+        }
+
+        label("Look");
+        if (ImGui::BeginCombo("##lensFlarePreset", "Start from..."))
+        {
+            const auto presets = LensFlare::GetPresetNames();
+            for (std::size_t i = 0; i < presets.size(); ++i)
+                if (ImGui::Selectable(presets[i]))
+                    settings = LensFlare::ApplyPreset(settings, i);
+            ImGui::EndCombo();
+        }
+
+        ImGuiEx::Keyframeable::SliderFloat("Intensity", &settings.intensity, 0, 3, Type::LensFlareIntensity, "%.2f",
+                                           {.resetValue = 1.0f});
+        label("Color");
+        ImGui::ColorEdit3("##lensFlareColor", glm::value_ptr(settings.color), ImGuiColorEditFlags_Float);
+
+        heading("Glow");
+        slider("Amount", "##flareGlow", &settings.glow, 0, 2);
+        slider("Size", "##flareGlowSize", &settings.glowSize, 0.01f, 0.6f, "%.3f");
+
+        heading("Rays");
+        label("Count");
+        ImGui::SliderInt("##flareRays", &settings.rays, 0, 16, settings.rays == 0 ? "None" : "%d",
+                         ImGuiSliderFlags_AlwaysClamp);
+        slider("Amount", "##flareRayAmount", &settings.rayAmount, 0, 2);
+        slider("Length", "##flareRayLength", &settings.rayLength, 0.05f, 1.5f);
+        slider("Thinness", "##flareRaySharp", &settings.raySharpness, 0, 1);
+        slider("Rotation", "##flareRayRotation", &settings.rayRotation, -180, 180, "%.0f\xC2\xB0");
+
+        heading("Streak");
+        slider("Amount", "##flareStreak", &settings.streak, 0, 2);
+        slider("Length", "##flareStreakLength", &settings.streakLength, 0.1f, 2.5f);
+        label("Color");
+        ImGui::ColorEdit3("##flareStreakColor", glm::value_ptr(settings.streakColor), ImGuiColorEditFlags_Float);
+
+        heading("Ghosts");
+        label("Count");
+        ImGui::SliderInt("##flareGhosts", &settings.ghosts, 0, 16, settings.ghosts == 0 ? "None" : "%d",
+                         ImGuiSliderFlags_AlwaysClamp);
+        label("Shape");
+        constexpr std::array SHAPES = {"Round", "Hexagon", "Octagon"};
+        int shape = static_cast<int>(settings.ghostShape);
+        if (ImGui::Combo("##flareGhostShape", &shape, SHAPES.data(), static_cast<int>(SHAPES.size())))
+            settings.ghostShape = static_cast<LensFlare::GhostShape>(shape);
+        slider("Amount", "##flareGhostAmount", &settings.ghostAmount, 0, 1.5f);
+        slider("Size", "##flareGhostSize", &settings.ghostSize, 0.01f, 0.25f, "%.3f");
+        slider("Spacing", "##flareGhostSpacing", &settings.ghostSpacing, 0.05f, 0.6f);
+        slider("Rainbow", "##flareGhostRainbow", &settings.ghostRainbow, 0, 1);
+
+        heading("Halo");
+        slider("Amount", "##flareHalo", &settings.halo, 0, 1.5f);
+        slider("Radius", "##flareHaloRadius", &settings.haloRadius, 0.05f, 0.8f);
+        slider("Centre", "##flareHaloCentre", &settings.haloCenter, 0, 1);
+        ImGui::SetItemTooltip("Where the ring is centred: 0 on the light, 1 on the picture's centre");
+        slider("Rainbow", "##flareHaloRainbow", &settings.haloRainbow, 0, 1);
+
+        ImGui::EndDisabled();
+        LensFlare::SetSettings(settings);
+    }
+
     void CameraMenu::Render()
     {
         // (scrolls: the node list can make it longer than the panel)
@@ -927,6 +1106,7 @@ namespace IWXMVM::UI
         DrawCampath();
         DrawAutoEase();
         DrawCameraShake();
+        DrawLensFlare();
 
         ImGui::End();
     }

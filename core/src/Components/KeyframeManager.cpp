@@ -255,6 +255,16 @@ namespace IWXMVM::Components
                                                     ICON_FA_CAMERA " Camera Shake Position",
                                                     Types::KeyframeValueType::FloatingPoint, 0, 3);
 
+    Types::KeyframeableProperty lensFlareIntensity(Types::KeyframeablePropertyType::LensFlareIntensity,
+                                                   ICON_FA_SUN " Lens Flare Intensity",
+                                                   Types::KeyframeValueType::FloatingPoint, 0, 3);
+    Types::KeyframeableProperty lensFlarePinX(Types::KeyframeablePropertyType::LensFlarePinX,
+                                              ICON_FA_SUN " Lens Flare Pin X", Types::KeyframeValueType::FloatingPoint,
+                                              0, 1);
+    Types::KeyframeableProperty lensFlarePinY(Types::KeyframeablePropertyType::LensFlarePinY,
+                                              ICON_FA_SUN " Lens Flare Pin Y", Types::KeyframeValueType::FloatingPoint,
+                                              0, 1);
+
     void KeyframeManager::Initialize()
     {
         auto InitializeProperty = [&](auto property) {
@@ -318,6 +328,9 @@ namespace IWXMVM::Components
         InitializeProperty(cameraShakeIntensity);
         InitializeProperty(cameraShakeRotation);
         InitializeProperty(cameraShakePosition);
+        InitializeProperty(lensFlareIntensity);
+        InitializeProperty(lensFlarePinX);
+        InitializeProperty(lensFlarePinY);
 
         static bool justLoadedDemo = false;
 

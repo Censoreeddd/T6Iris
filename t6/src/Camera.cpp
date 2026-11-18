@@ -9,6 +9,8 @@
 #include "Functions.hpp"
 #include "Components/CameraManager.hpp"
 #include "Components/CameraShake.hpp"
+#include "Components/LensFlare.hpp"
+#include "Functions.hpp"
 #include "Components/KeyframeManager.hpp"
 #include "Components/Playback.hpp"
 #include "Utilities/HookManager.hpp"
@@ -144,7 +146,44 @@ namespace IWXMVM::T6::Camera
                 viewAngles[i] = rotation[i];
         }
 
-        void UpdateRefdef()
+        // For the lens flare, as the view is written: where the sun is on the picture (its direction from
+        // r_lightTweakSunDirection's angles, towards the sky: the sun is taken to be above the horizon), and the depth
+        // buffer's view ($scene_depth, the 12th render target image) for what's in front of it
+        void ReportSun(const Structures::refdef_t& refdef)
+        {
+            if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare))
+                return;
+            static ID3D11ShaderResourceView* const* depth = [] {
+                const auto image = GetGameAddresses().renderTargetImages() + 11 * 0x50;
+                const auto name = *reinterpret_cast<const char* const*>(image + 0x48);
+                const bool found = name && !IsBadReadPtr(name, 16) && std::strcmp(name, "$scene_depth") == 0;
+                return found ? reinterpret_cast<ID3D11ShaderResourceView* const*>(image) : nullptr;
+            }();
+            Components::LensFlare::SetDepthBuffer(depth);
+
+            const auto angles = Functions::GetDvarVec3("r_lightTweakSunDirection");
+            if (!angles || refdef.tanHalfFovX <= 0.0f || refdef.tanHalfFovY <= 0.0f)
+            {
+                Components::LensFlare::SetSunPosition(std::nullopt);
+                return;
+            }
+            auto toSun = MathUtils::AnglesToAxis(*angles)[0];
+            if (toSun.z < 0.0f)
+                toSun = -toSun;
+            const auto axis = glm::make_mat3x3(&refdef.viewaxis[0][0]);
+            const float forward = glm::dot(toSun, axis[0]);
+            if (forward <= 0.01f)
+            {
+                Components::LensFlare::SetSunPosition(std::nullopt);
+                return;
+            }
+            // (the view's axes: forward, left, up)
+            const float x = -glm::dot(toSun, axis[1]) / forward / refdef.tanHalfFovX;
+            const float y = glm::dot(toSun, axis[2]) / forward / refdef.tanHalfFovY;
+            Components::LensFlare::SetSunPosition(glm::vec2(0.5f + 0.5f * x, 0.5f - 0.5f * y));
+        }
+
+        void WriteRefdef()
         {
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
@@ -196,6 +235,16 @@ namespace IWXMVM::T6::Camera
                 refdef.tanHalfFovX = std::tan(glm::radians(fov) * 0.5f);
                 refdef.tanHalfFovY = refdef.tanHalfFovX * aspect;
             }
+        }
+
+        // the editor's view written, then where the sun is in it (each write, the last one of the frame counting)
+        void UpdateRefdef()
+        {
+            WriteRefdef();
+            if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            if (const auto cg = GetCg())
+                ReportSun(*reinterpret_cast<const Structures::refdef_t*>(cg + Structures::CG_REFDEF));
         }
 
         void __cdecl CG_CalcViewValues_Hook(int localClientNum)

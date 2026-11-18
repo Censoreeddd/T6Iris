@@ -87,6 +87,11 @@ namespace IWXMVM::Types
         CameraShakeRotation,
         CameraShakePosition,
 
+        // the Camera tab's Lens Flare (Components::LensFlare): its intensity, and its pin (0 to 1 across and down)
+        LensFlareIntensity,
+        LensFlarePinX,
+        LensFlarePinY,
+
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among
         // its values; keyframe files name them by their id.

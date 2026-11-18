@@ -9,6 +9,7 @@
 #include "ReShade.hpp"
 #include "Components/CaptureManager.hpp"
 #include "Components/Playback.hpp"
+#include "Components/LensFlare.hpp"
 #include "UI/UIManager.hpp"
 #include "Utilities/HookManager.hpp"
 
@@ -72,6 +73,13 @@ namespace IWXMVM::D3D11
         std::atomic<float> centerDepth = 0.0f;
         std::atomic<std::uint64_t> centerDepthAt = 0;
         ID3D11SamplerState* pointSampler = nullptr;
+
+        // The lens flare (Components::LensFlare): drawn added to the frame
+        bool flareTried = false;
+        ID3D11VertexShader* flareVertexShader = nullptr;
+        ID3D11PixelShader* flarePixelShader = nullptr;
+        ID3D11Buffer* flareConstants = nullptr;
+        ID3D11BlendState* flareBlend = nullptr;  // added
 
         // The shutter (CaptureManager::ShutterSettings): the frames of a recorded frame averaged in linear light into
         // the accumulation (each blended in by 1 / its number), and for a shutter longer than a frame the recorded
@@ -227,11 +235,21 @@ namespace IWXMVM::D3D11
             shutterTried = false;
         }
 
+        void ReleaseFlare()
+        {
+            SafeRelease(flareVertexShader);
+            SafeRelease(flarePixelShader);
+            SafeRelease(flareConstants);
+            SafeRelease(flareBlend);
+            flareTried = false;
+        }
+
         void ReleaseDevice()
         {
             ReleaseBackBufferView();
             ReleaseScreenBlur();
             ReleaseShutter();
+            ReleaseFlare();
             SafeRelease(opaqueBlendState);
             SafeRelease(gameViewShader);
             gameViewShaderTried = false;
@@ -1075,6 +1093,325 @@ float4 lens(VS_OUTPUT input) : SV_Target
             state.Restore();
         }
 
+        // The lens flare, everything of it worked out for each pixel from where the light is: in the picture's height
+        // units, from its centre (x across times the aspect)
+        constexpr char FLARE_SHADER[] = R"(
+cbuffer Flare : register(b0)
+{
+    float2 light;  // uv
+    float aspect;
+    float intensity;
+    float3 color;
+    float glow;
+    float glowSize;
+    float rays;
+    float rayAmount;
+    float rayLength;
+    float rayRotation;  // radians
+    float raySharpness;
+    float streak;
+    float streakLength;
+    float3 streakColor;
+    float ghosts;
+    float ghostAmount;
+    float ghostSize;
+    float ghostSpacing;
+    float ghostShape;  // 0 round, else its sides
+    float ghostRainbow;
+    float halo;
+    float haloRadius;
+    float haloCenter;
+    float haloRainbow;
+    float hideBehind;
+    float2 pixel;
+};
+Texture2D<float> depthBuffer : register(t0);
+SamplerState pointSampler : register(s0);
+struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+VS_OUTPUT vs(uint id : SV_VertexID)
+{
+    VS_OUTPUT output;
+    output.uv = float2((id << 1) & 2, id & 2);
+    output.pos = float4(output.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return output;
+}
+float3 hue(float h)
+{
+    return saturate(abs(frac(h + float3(0.0f, 2.0f / 3.0f, 1.0f / 3.0f)) * 6.0f - 3.0f) - 1.0f);
+}
+float hash(float n)
+{
+    return frac(sin(n * 12.9898f) * 43758.5453f);
+}
+// how much of the light shows: the part of a few taps around it where the depth buffer has nothing (the sky: its far
+// value, 1, or 0 when reversed); off the picture, all of it
+float visibility()
+{
+    if (hideBehind < 0.5f)
+        return 1.0f;
+    float seen = 0.0f;
+    [unroll] for (int y = -2; y <= 2; ++y)
+    {
+        [unroll] for (int x = -2; x <= 2; ++x)
+        {
+            float2 uv = light + float2(x, y) * pixel * 4.0f;
+            if (any(uv < 0.0f) || any(uv > 1.0f))
+            {
+                seen += 1.0f;
+                continue;
+            }
+            float z = depthBuffer.SampleLevel(pointSampler, uv, 0);
+            seen += (z >= 1.0f || z <= 0.0f) ? 1.0f : 0.0f;
+        }
+    }
+    return seen / 25.0f;
+}
+// how far from a shape's centre, as a part of its size (round, or a polygon of so many sides)
+float shapeDistance(float2 q, float sides)
+{
+    float r = length(q);
+    if (sides < 2.5f)
+        return r;
+    float side = 6.28318531f / sides;
+    float a = fmod(atan2(q.y, q.x) + 6.28318531f + side * 0.25f, side) - side * 0.5f;
+    return r * cos(a) / cos(side * 0.5f);
+}
+float4 flare(VS_OUTPUT input) : SV_Target
+{
+    float2 edge = abs(light - 0.5f);
+    float strength = intensity * saturate((0.75f - max(edge.x, edge.y)) / 0.25f);
+    if (strength <= 0.0001f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    strength *= visibility();
+    if (strength <= 0.0001f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float2 scale = float2(aspect, 1.0f);
+    float2 p = (input.uv - 0.5f) * scale;
+    float2 l = (light - 0.5f) * scale;
+    float2 d = p - l;
+    float r = length(d);
+    float3 c = 0.0f;
+
+    // the glow: a soft one and a hot core
+    float size = max(glowSize, 0.001f);
+    c += color * glow * (exp(-r * r / (size * size) * 2.0f) + 0.5f * exp(-r / (size * 0.12f)));
+
+    // the rays: a star of so many, thinner as sharper
+    if (rays >= 1.0f)
+    {
+        float a = atan2(d.y, d.x) + rayRotation;
+        float sharp = lerp(4.0f, 400.0f, raySharpness * raySharpness);
+        float ray = pow(abs(cos(a * rays * 0.5f)), sharp);
+        // (each ray its own length)
+        float reach = rayLength * (0.6f + 0.4f * hash(floor((a / 6.28318531f + 1.0f) * rays + 0.5f)));
+        c += color * rayAmount * ray * exp(-r / max(reach * 0.35f, 0.001f));
+    }
+
+    // the anamorphic streak, across
+    if (streak > 0.0f)
+    {
+        float along = exp(-abs(d.x) / max(streakLength * 0.4f, 0.001f));
+        c += streakColor * streak * along * (exp(-abs(d.y) / 0.003f) + 0.25f * exp(-abs(d.y) / 0.02f));
+    }
+
+    // the ghosts, along the line from the light through the picture's centre
+    [loop] for (int i = 0; i < 16; ++i)
+    {
+        if (i >= (int)ghosts)
+            break;
+        float along = 0.4f + i * ghostSpacing;
+        float2 g = l * (1.0f - along);
+        float ghostRadius = max(ghostSize * (0.4f + 1.2f * hash(i + 3.0f)), 0.001f);
+        float dist = shapeDistance(p - g, ghostShape) / ghostRadius;
+        float disc = smoothstep(1.0f, 0.85f, dist) * (0.65f + 0.35f * smoothstep(0.5f, 1.0f, dist));
+        float3 tint = lerp(color, lerp(1.0f, hue(frac(i * 0.17f + 0.05f)), 0.65f), ghostRainbow);
+        c += tint * ghostAmount * disc * (0.4f + 0.6f * hash(i + 11.0f));
+    }
+
+    // the halo: a ring, rainbow coloured across its width
+    if (halo > 0.0f)
+    {
+        float2 h = l * (1.0f - haloCenter);
+        float offset = (length(p - h) - haloRadius) / 0.03f;
+        float ring = exp(-offset * offset);
+        float3 rainbow = hue(saturate(offset * 0.35f + 0.5f) * 0.8f);
+        c += lerp(color, rainbow, haloRainbow) * halo * ring;
+    }
+
+    return float4(c * strength, 0.0f);
+}
+)";
+
+        struct FlareConstants
+        {
+            float light[2];
+            float aspect;
+            float intensity;
+            float color[3];
+            float glow;
+            float glowSize;
+            float rays;
+            float rayAmount;
+            float rayLength;
+            float rayRotation;
+            float raySharpness;
+            float streak;
+            float streakLength;
+            float streakColor[3];
+            float ghosts;
+            float ghostAmount;
+            float ghostSize;
+            float ghostSpacing;
+            float ghostShape;
+            float ghostRainbow;
+            float halo;
+            float haloRadius;
+            float haloCenter;
+            float haloRainbow;
+            float hideBehind;
+            float pixel[2];
+        };
+        static_assert(sizeof(FlareConstants) % 16 == 0);
+
+        bool MakeFlare()
+        {
+            if (std::exchange(flareTried, true))
+                return flarePixelShader != nullptr;
+            const auto compile = [](const char* entry, const char* target, ID3DBlob*& code) {
+                ID3DBlob* errors = nullptr;
+                const auto result = D3DCompile(FLARE_SHADER, sizeof(FLARE_SHADER) - 1, "LensFlare", nullptr, nullptr,
+                                               entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                if (FAILED(result))
+                    LOG_ERROR("Couldn't compile the lens flare's {} ({})", entry,
+                              errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+                SafeRelease(errors);
+                return SUCCEEDED(result);
+            };
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* pixelCode = nullptr;
+            bool made = compile("vs", "vs_4_0", vertexCode) && compile("flare", "ps_4_0", pixelCode);
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &flareVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(),
+                                                               nullptr, &flarePixelShader));
+            SafeRelease(vertexCode);
+            SafeRelease(pixelCode);
+            D3D11_BUFFER_DESC constantsDesc{};
+            constantsDesc.ByteWidth = sizeof(FlareConstants);
+            constantsDesc.Usage = D3D11_USAGE_DYNAMIC;
+            constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            constantsDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &flareConstants));
+            D3D11_BLEND_DESC blendDesc{};
+            blendDesc.RenderTarget[0].BlendEnable = TRUE;
+            blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+            blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+            blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+            blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+            blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+            blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            blendDesc.RenderTarget[0].RenderTargetWriteMask =
+                D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+            made = made && SUCCEEDED(device->CreateBlendState(&blendDesc, &flareBlend));
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make the lens flare; it isn't drawn");
+                ReleaseFlare();
+                flareTried = true;
+            }
+            return made;
+        }
+
+        ID3D11ShaderResourceView* UsableDepth(ID3D11ShaderResourceView* const* where, const char* kind);
+
+        // The lens flare added to the frame's back buffer, while it's on and its light is known
+        void DrawLensFlare(IDXGISwapChain* swapChain)
+        {
+            if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare) ||
+                Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            const auto frame = Components::LensFlare::GetFrame(Components::Playback::GetTimelineTick());
+            if (!frame)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur() || !MakeFlare())
+                return;
+            DXGI_SWAP_CHAIN_DESC desc{};
+            if (FAILED(swapChain->GetDesc(&desc)))
+                return;
+            const float width = static_cast<float>(desc.BufferDesc.Width);
+            const float height = static_cast<float>(std::max(desc.BufferDesc.Height, 1u));
+            const auto& s = frame->settings;
+            ID3D11ShaderResourceView* depthView = s.hideBehind ? UsableDepth(frame->depth, "depth buffer") : nullptr;
+
+            FlareConstants constants{};
+            constants.light[0] = frame->light->x;
+            constants.light[1] = frame->light->y;
+            constants.aspect = width / height;
+            constants.intensity = std::max(s.intensity, 0.0f);
+            for (int i = 0; i < 3; ++i)
+            {
+                constants.color[i] = s.color[i];
+                constants.streakColor[i] = s.streakColor[i];
+            }
+            constants.glow = s.glow;
+            constants.glowSize = s.glowSize;
+            constants.rays = static_cast<float>(std::clamp(s.rays, 0, 32));
+            constants.rayAmount = s.rayAmount;
+            constants.rayLength = s.rayLength;
+            constants.rayRotation = s.rayRotation * 3.14159265f / 180.0f;
+            constants.raySharpness = std::clamp(s.raySharpness, 0.0f, 1.0f);
+            constants.streak = s.streak;
+            constants.streakLength = s.streakLength;
+            constants.ghosts = static_cast<float>(std::clamp(s.ghosts, 0, 16));
+            constants.ghostAmount = s.ghostAmount;
+            constants.ghostSize = s.ghostSize;
+            constants.ghostSpacing = s.ghostSpacing;
+            constants.ghostShape = s.ghostShape == Components::LensFlare::GhostShape::Hexagon   ? 6.0f
+                                   : s.ghostShape == Components::LensFlare::GhostShape::Octagon ? 8.0f
+                                                                                                : 0.0f;
+            constants.ghostRainbow = s.ghostRainbow;
+            constants.halo = s.halo;
+            constants.haloRadius = s.haloRadius;
+            constants.haloCenter = s.haloCenter;
+            constants.haloRainbow = s.haloRainbow;
+            constants.hideBehind = depthView ? 1.0f : 0.0f;
+            constants.pixel[0] = 1.0f / width;
+            constants.pixel[1] = 1.0f / height;
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(flareConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(flareConstants, 0);
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            const float factor[4]{};
+            context->OMSetBlendState(flareBlend, factor, 0xFFFFFFFF);
+            context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(flareVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetShader(flarePixelShader, nullptr, 0);
+            context->PSSetShaderResources(0, 1, &depthView);
+            context->PSSetSamplers(0, 1, &pointSampler);
+            context->PSSetConstantBuffers(0, 1, &flareConstants);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none = nullptr;
+            context->PSSetShaderResources(0, 1, &none);
+            state.Restore();
+        }
+
         constexpr char SHUTTER_SHADER[] = R"(
 cbuffer Shutter : register(b0)
 {
@@ -1351,6 +1688,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             try
             {
                 DrawScreenBlur(swapChain);
+                DrawLensFlare(swapChain);
                 DrawShutter(swapChain);
             }
             catch (const std::exception& e)

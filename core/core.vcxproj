@@ -119,6 +119,7 @@
     <ClCompile Include="src\Beta\BetaKey.cpp" />
     <ClCompile Include="src\Components\BoneCameraLogic.cpp" />
     <ClCompile Include="src\Components\CameraShake.cpp" />
+    <ClCompile Include="src\Components\LensFlare.cpp" />
     <ClCompile Include="src\Components\BulletTime.cpp" />
     <ClCompile Include="src\Components\Camera.cpp" />
     <ClCompile Include="src\Components\CameraManager.cpp" />
@@ -261,6 +262,7 @@
     <ClInclude Include="src\Components\BoneCamera.hpp" />
     <ClInclude Include="src\Components\BoneCameraLogic.hpp" />
     <ClInclude Include="src\Components\CameraShake.hpp" />
+    <ClInclude Include="src\Components\LensFlare.hpp" />
     <ClInclude Include="src\Components\BulletTime.hpp" />
     <ClInclude Include="src\Components\CameraManager.hpp" />
     <ClInclude Include="src\Components\CampaignMapLogic.hpp" />
