@@ -90,6 +90,10 @@ namespace IWXMVM::D3D11
         // where the game keeps the view of its linear depth (each pixel's distance from the camera, in its units),
         // read each frame (the game makes it again with its renderer)
         ID3D11ShaderResourceView* const* depth = nullptr;
+        // and of its depth buffer, read when the linear depth has nothing (as zNear / (1 - z), or zNear / z when
+        // reversed, found from where most of the picture is)
+        ID3D11ShaderResourceView* const* hardwareDepth = nullptr;
+        float zNear = 4.0f;
     };
     void SetScreenBlur(const ScreenBlur& blur);
     // the depth at the pin while the lens blur is on, a few frames old; none otherwise

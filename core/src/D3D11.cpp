@@ -59,13 +59,19 @@ namespace IWXMVM::D3D11
         bool focusValid = false;
         std::uint32_t focusLastTick = 0;
         std::uint64_t focusLastTime = 0;
-        // the depth at the pin, read back a few frames late (GetPointDepth)
-        ID3D11Texture2D* centerDepthStaging = nullptr;
-        DXGI_FORMAT centerDepthFormat = DXGI_FORMAT_UNKNOWN;
-        bool centerDepthPending = false;
+        // the depth at the pin (GetPointDepth), the centre and a grid, drawn by the probe shader into an 18 x 1 target and
+        // read back a few frames late; which depth the lens reads (BlurConstants::depthMode), decided from it
+        constexpr UINT DEPTH_SAMPLES = 18;
+        ID3D11PixelShader* probeShader = nullptr;
+        ID3D11Texture2D* probeTexture = nullptr;
+        ID3D11RenderTargetView* probeTarget = nullptr;
+        ID3D11Texture2D* probeStaging = nullptr;
+        bool probePending = false;
+        int depthMode = -1;  // none decided
+        std::uint64_t depthLoggedAt = 0;
         std::atomic<float> centerDepth = 0.0f;
         std::atomic<std::uint64_t> centerDepthAt = 0;
-        bool loggedDepth = false;
+        ID3D11SamplerState* pointSampler = nullptr;
         ID3D11Buffer* blurConstants = nullptr;
         ID3D11SamplerState* blurSampler = nullptr;
         ID3D11RasterizerState* blurRasterizer = nullptr;
@@ -152,8 +158,13 @@ namespace IWXMVM::D3D11
                 SafeRelease(focusTextures[i]);
             }
             focusValid = false;
-            SafeRelease(centerDepthStaging);
-            centerDepthPending = false;
+            SafeRelease(probeShader);
+            SafeRelease(probeTexture);
+            SafeRelease(probeTarget);
+            SafeRelease(probeStaging);
+            SafeRelease(pointSampler);
+            probePending = false;
+            depthMode = -1;
             SafeRelease(blurConstants);
             SafeRelease(blurSampler);
             SafeRelease(blurRasterizer);
@@ -318,12 +329,27 @@ cbuffer Blur : register(b0)
     float focalLength; // mm
     float fNumber;
     float follow;      // the smoothed focus's step towards what's under the pin, 0 to 1 (1 at once)
-    float2 unused;
+    float depthMode;   // 0 the game's linear depth, 1 its depth buffer (1 far), 2 its depth buffer reversed (0 far)
+    float zNear;       // the near plane, for the depth buffer's
 };
 Texture2D frame : register(t0);
-Texture2D<float> depth : register(t1);
+Texture2D<float> depth : register(t1);          // linear: each pixel's distance from the camera
 Texture2D<float> smoothedFocus : register(t2);  // Follow Pin's focus, 1 x 1
+Texture2D<float> hardwareDepth : register(t3);  // the depth buffer
 SamplerState clampSampler : register(s0);
+SamplerState pointSampler : register(s1);
+
+// the distance from the camera at uv, in the game's units; far (a million) where nothing's drawn in the depth buffer,
+// 0 where the linear depth has nothing
+float sceneDepth(float2 uv)
+{
+    if (depthMode < 0.5f)
+        return depth.SampleLevel(pointSampler, uv, 0);
+    float z = hardwareDepth.SampleLevel(pointSampler, uv, 0);
+    if (depthMode < 1.5f)
+        return z >= 1.0f ? 1000000.0f : zNear / max(1.0f - z, 0.0000001f);
+    return z <= 0.0f ? 1000000.0f : zNear / max(z, 0.0000001f);
+}
 struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 VS_OUTPUT vs(uint id : SV_VertexID)
 {
@@ -392,10 +418,8 @@ float apertureShape(float angle)
 // before (0) or a step of 1 takes it at once
 float focusStep(VS_OUTPUT input) : SV_Target
 {
-    // (point sampled: a blend across an edge is neither thing; nothing drawn there, 0, keeps the focus)
-    float2 size;
-    depth.GetDimensions(size.x, size.y);
-    float target = depth.Load(int3(int2(min(pin * size, size - 1.0f)), 0));
+    // (point sampled: a blend across an edge is neither thing; nothing there, 0, keeps the focus)
+    float target = sceneDepth(pin);
     float previous = smoothedFocus.Load(int3(0, 0, 0));
     if (target <= 0.0f)
         return previous > 0.0f ? previous : 100000.0f;
@@ -404,12 +428,23 @@ float focusStep(VS_OUTPUT input) : SV_Target
     return 1.0f / lerp(1.0f / previous, 1.0f / target, follow);
 }
 
+// The depth read at the pin (pixel 0), the centre (1) and a 4 x 4 grid (2 to 17), for the editor and the log: the
+// linear depth's raw value, the depth buffer's, and the distance as the lens takes it
+float4 probe(VS_OUTPUT input) : SV_Target
+{
+    int index = (int)input.pos.x;
+    float2 uv = index == 0 ? pin : (index == 1 ? float2(0.5f, 0.5f)
+                                               : float2(0.125f + 0.25f * ((index - 2) % 4), 0.125f + 0.25f * ((index - 2) / 4)));
+    return float4(depth.SampleLevel(pointSampler, uv, 0), hardwareDepth.SampleLevel(pointSampler, uv, 0), sceneDepth(uv),
+                  0.0f);
+}
+
 float4 lens(VS_OUTPUT input) : SV_Target
 {
     float3 sharp = frame.SampleLevel(clampSampler, input.uv, 0).rgb;
     float s = followPoint > 0.5f ? max(smoothedFocus.Load(int3(0, 0, 0)), 0.001f) : focus;
     float scale = lensScale(s);
-    float centreDepth = depth.SampleLevel(clampSampler, input.uv, 0);
+    float centreDepth = sceneDepth(input.uv);
     float radius = coc(centreDepth, s, scale);
     if (showFocus > 0.5f)
     {
@@ -437,7 +472,7 @@ float4 lens(VS_OUTPUT input) : SV_Target
             float angle = (i + 0.5f * (ring & 1)) * 6.28318531f / count + jitter;
             float distance = ringRadius * apertureShape(angle);
             float2 uv = input.uv + float2(cos(angle), sin(angle)) * distance * pixel;
-            float tapDepth = depth.SampleLevel(clampSampler, uv, 0);
+            float tapDepth = sceneDepth(uv);
             float tapRadius = coc(tapDepth, s, scale);
             float reach = (tapRadius >= distance - 0.5f || tapDepth >= centreDepth) ? 1.0f : 0.0f;
             float3 tap = frame.SampleLevel(clampSampler, uv, 0).rgb;
@@ -471,7 +506,8 @@ float4 lens(VS_OUTPUT input) : SV_Target
             float focalLength;
             float fNumber;
             float follow;
-            float unused[2];
+            float depthMode;
+            float zNear;
         };
 
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
@@ -524,6 +560,39 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 }
             }
             SafeRelease(stepCode);
+            // the probe of the depth, and a sampler for depth (a blend of two depths is neither)
+            ID3DBlob* probeCode = nullptr;
+            if (made && CompileBlurShader("probe", "ps_4_0", probeCode))
+            {
+                D3D11_TEXTURE2D_DESC probeDesc{};
+                probeDesc.Width = DEPTH_SAMPLES;
+                probeDesc.Height = 1;
+                probeDesc.MipLevels = probeDesc.ArraySize = 1;
+                probeDesc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+                probeDesc.SampleDesc.Count = 1;
+                probeDesc.Usage = D3D11_USAGE_DEFAULT;
+                probeDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                D3D11_TEXTURE2D_DESC stagingDesc = probeDesc;
+                stagingDesc.Usage = D3D11_USAGE_STAGING;
+                stagingDesc.BindFlags = 0;
+                stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                if (FAILED(device->CreatePixelShader(probeCode->GetBufferPointer(), probeCode->GetBufferSize(), nullptr,
+                                                     &probeShader)) ||
+                    FAILED(device->CreateTexture2D(&probeDesc, nullptr, &probeTexture)) ||
+                    FAILED(device->CreateRenderTargetView(probeTexture, nullptr, &probeTarget)) ||
+                    FAILED(device->CreateTexture2D(&stagingDesc, nullptr, &probeStaging)))
+                {
+                    LOG_ERROR("Couldn't make the lens's depth probe");
+                    SafeRelease(probeShader);
+                }
+            }
+            SafeRelease(probeCode);
+            D3D11_SAMPLER_DESC pointDesc{};
+            pointDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+            pointDesc.AddressU = pointDesc.AddressV = pointDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+            pointDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+            pointDesc.MaxLOD = D3D11_FLOAT32_MAX;
+            made = made && SUCCEEDED(device->CreateSamplerState(&pointDesc, &pointSampler));
             made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
                                                                 vertexCode->GetBufferSize(), nullptr,
                                                                 &blurVertexShader));
@@ -618,8 +687,8 @@ float4 lens(VS_OUTPUT input) : SV_Target
             UINT stencilRef = 0;
             ID3D11RenderTargetView* targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
             ID3D11DepthStencilView* depthView = nullptr;
-            ID3D11ShaderResourceView* resources[3]{};
-            ID3D11SamplerState* sampler = nullptr;
+            ID3D11ShaderResourceView* resources[4]{};
+            ID3D11SamplerState* samplers[2]{};
             ID3D11PixelShader* pixelShader = nullptr;
             ID3D11VertexShader* vertexShader = nullptr;
             ID3D11GeometryShader* geometryShader = nullptr;
@@ -641,8 +710,8 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 context->OMGetBlendState(&blend, blendFactor, &sampleMask);
                 context->OMGetDepthStencilState(&depth, &stencilRef);
                 context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targets, &depthView);
-                context->PSGetShaderResources(0, 3, resources);
-                context->PSGetSamplers(0, 1, &sampler);
+                context->PSGetShaderResources(0, 4, resources);
+                context->PSGetSamplers(0, 2, samplers);
                 context->PSGetShader(&pixelShader, pixelInstances, &pixelInstanceCount);
                 context->VSGetShader(&vertexShader, vertexInstances, &vertexInstanceCount);
                 context->GSGetShader(&geometryShader, geometryInstances, &geometryInstanceCount);
@@ -661,8 +730,8 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 context->OMSetBlendState(blend, blendFactor, sampleMask);
                 context->OMSetDepthStencilState(depth, stencilRef);
                 context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targets, depthView);
-                context->PSSetShaderResources(0, 3, resources);
-                context->PSSetSamplers(0, 1, &sampler);
+                context->PSSetShaderResources(0, 4, resources);
+                context->PSSetSamplers(0, 2, samplers);
                 context->PSSetShader(pixelShader, pixelInstances, pixelInstanceCount);
                 context->VSSetShader(vertexShader, vertexInstances, vertexInstanceCount);
                 context->GSSetShader(geometryShader, geometryInstances, geometryInstanceCount);
@@ -680,7 +749,8 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 SafeRelease(depthView);
                 for (auto& resource : resources)
                     SafeRelease(resource);
-                SafeRelease(sampler);
+                for (auto& sampler : samplers)
+                    SafeRelease(sampler);
                 SafeRelease(pixelShader);
                 SafeRelease(vertexShader);
                 SafeRelease(geometryShader);
@@ -699,156 +769,65 @@ float4 lens(VS_OUTPUT input) : SV_Target
 
         void SetOpaqueBlending(const ImDrawList*, const ImDrawCmd*);
 
-        // The depth view's texel at the centre copied to a staging texture, and read the next time (without waiting)
-        float HalfToFloat(std::uint16_t half)
+        // The probe read back (without waiting): the pin's distance for the editor, which depth the lens reads (the
+        // linear depth while it has anything, else the depth buffer, reversed or not by where most of the picture is),
+        // and the log every 2 seconds
+        void ReadProbe(bool hasLinear, bool hasHardware, float pointX, float pointY)
         {
-            const std::uint32_t sign = (half & 0x8000u) << 16;
-            std::uint32_t exponent = (half >> 10) & 0x1F;
-            std::uint32_t mantissa = half & 0x3FF;
-            std::uint32_t bits;
-            if (exponent == 0)
-                bits = sign;  // (subnormals as 0)
-            else if (exponent == 31)
-                bits = sign | 0x7F800000u | (mantissa << 13);
-            else
-                bits = sign | ((exponent + 112) << 23) | (mantissa << 13);
-            float value;
-            std::memcpy(&value, &bits, sizeof(value));
-            return value;
-        }
-
-        // The depth texels read back: the pin's first, then the centre's and a 4 x 4 grid's (for the log)
-        constexpr UINT DEPTH_SAMPLES = 18;
-        std::uint64_t depthLoggedAt = 0;
-
-        bool DecodeDepth(const std::uint8_t* texel, float& value)
-        {
-            switch (centerDepthFormat)
-            {
-                case DXGI_FORMAT_R32_FLOAT:
-                case DXGI_FORMAT_R32_TYPELESS:
-                case DXGI_FORMAT_R32G32_FLOAT:
-                case DXGI_FORMAT_R32G32B32A32_FLOAT:
-                    std::memcpy(&value, texel, sizeof(value));
-                    return std::isfinite(value);
-                case DXGI_FORMAT_R16_FLOAT:
-                case DXGI_FORMAT_R16G16_FLOAT:
-                case DXGI_FORMAT_R16G16B16A16_FLOAT:
-                {
-                    std::uint16_t half;
-                    std::memcpy(&half, texel, sizeof(half));
-                    value = HalfToFloat(half);
-                    return std::isfinite(value);
-                }
-                default:
-                    return false;
-            }
-        }
-
-        UINT TexelBytes(DXGI_FORMAT format)
-        {
-            switch (format)
-            {
-                case DXGI_FORMAT_R16_FLOAT:
-                    return 2;
-                case DXGI_FORMAT_R32_FLOAT:
-                case DXGI_FORMAT_R32_TYPELESS:
-                case DXGI_FORMAT_R16G16_FLOAT:
-                    return 4;
-                case DXGI_FORMAT_R32G32_FLOAT:
-                case DXGI_FORMAT_R16G16B16A16_FLOAT:
-                    return 8;
-                case DXGI_FORMAT_R32G32B32A32_FLOAT:
-                    return 16;
-                default:
-                    return 0;
-            }
-        }
-
-        void ReadPointDepth(ID3D11ShaderResourceView* view, float pointX, float pointY)
-        {
-            static D3D11_TEXTURE2D_DESC lastDesc{};
-            if (centerDepthPending && centerDepthStaging)
-            {
-                D3D11_MAPPED_SUBRESOURCE mapped{};
-                if (FAILED(context->Map(centerDepthStaging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped)))
-                    return;  // (not there yet)
-                const auto bytes = TexelBytes(centerDepthFormat);
-                std::array<float, DEPTH_SAMPLES> values{};
-                std::array<bool, DEPTH_SAMPLES> known{};
-                for (UINT i = 0; i < DEPTH_SAMPLES && bytes; ++i)
-                    known[i] = DecodeDepth(static_cast<const std::uint8_t*>(mapped.pData) + i * bytes, values[i]);
-                context->Unmap(centerDepthStaging, 0);
-                centerDepthPending = false;
-                // (nothing drawn there, as the sky may be, reads 0: no distance)
-                if (known[0] && values[0] > 0.0f)
-                {
-                    centerDepth = values[0];
-                    centerDepthAt = GetTickCount64();
-                }
-                if (GetTickCount64() - depthLoggedAt >= 2000)
-                {
-                    depthLoggedAt = GetTickCount64();
-                    std::string grid;
-                    for (UINT i = 2; i < DEPTH_SAMPLES; ++i)
-                        grid += known[i] ? std::format(" {:.0f}", values[i]) : " ?";
-                    LOG_DEBUG("Lens depth ({}x{}, format {}): at the pin ({:.2f} {:.2f}) {}, centre {}, grid{}",
-                              lastDesc.Width, lastDesc.Height, static_cast<int>(lastDesc.Format), pointX, pointY,
-                              known[0] ? std::format("{:.1f}", values[0]) : "?",
-                              known[1] ? std::format("{:.1f}", values[1]) : "?", grid);
-                }
-            }
-
-            ID3D11Resource* resource = nullptr;
-            view->GetResource(&resource);
-            ID3D11Texture2D* texture = nullptr;
-            if (resource)
-                resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&texture));
-            SafeRelease(resource);
-            if (!texture)
+            if (!probePending)
                 return;
-            D3D11_TEXTURE2D_DESC desc{};
-            texture->GetDesc(&desc);
-            lastDesc = desc;
-            if (desc.SampleDesc.Count == 1 && TexelBytes(desc.Format))
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(probeStaging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped)))
+                return;  // (not there yet)
+            std::array<std::array<float, 4>, DEPTH_SAMPLES> samples{};
+            std::memcpy(samples.data(), mapped.pData, sizeof(samples));
+            context->Unmap(probeStaging, 0);
+            probePending = false;
+
+            const auto previousMode = depthMode;
+            const bool linearHasDepth =
+                hasLinear && std::ranges::any_of(samples, [](const auto& sample) { return sample[0] > 0.0f; });
+            if (linearHasDepth || !hasHardware)
             {
-                if (!centerDepthStaging || centerDepthFormat != desc.Format)
-                {
-                    SafeRelease(centerDepthStaging);
-                    D3D11_TEXTURE2D_DESC stagingDesc{};
-                    stagingDesc.Width = DEPTH_SAMPLES;
-                    stagingDesc.Height = 1;
-                    stagingDesc.MipLevels = 1;
-                    stagingDesc.ArraySize = 1;
-                    stagingDesc.Format = desc.Format;
-                    stagingDesc.SampleDesc.Count = 1;
-                    stagingDesc.Usage = D3D11_USAGE_STAGING;
-                    stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-                    centerDepthFormat = desc.Format;
-                    if (FAILED(device->CreateTexture2D(&stagingDesc, nullptr, &centerDepthStaging)))
-                        centerDepthStaging = nullptr;
-                }
-                if (centerDepthStaging)
-                {
-                    const auto copy = [&](UINT index, float u, float v) {
-                        const auto x = std::min(static_cast<UINT>(std::clamp(u, 0.0f, 1.0f) * desc.Width), desc.Width - 1);
-                        const auto y =
-                            std::min(static_cast<UINT>(std::clamp(v, 0.0f, 1.0f) * desc.Height), desc.Height - 1);
-                        const D3D11_BOX box{x, y, 0, x + 1, y + 1, 1};
-                        context->CopySubresourceRegion(centerDepthStaging, 0, index, 0, 0, texture, 0, &box);
-                    };
-                    copy(0, pointX, pointY);
-                    copy(1, 0.5f, 0.5f);
-                    for (UINT i = 0; i < 16; ++i)
-                        copy(2 + i, 0.125f + 0.25f * static_cast<float>(i % 4), 0.125f + 0.25f * static_cast<float>(i / 4));
-                    centerDepthPending = true;
-                }
+                depthMode = 0;
             }
-            texture->Release();
+            else
+            {
+                std::array<float, DEPTH_SAMPLES> raw{};
+                for (std::size_t i = 0; i < raw.size(); ++i)
+                    raw[i] = samples[i][1];
+                std::ranges::nth_element(raw, raw.begin() + raw.size() / 2);
+                depthMode = raw[raw.size() / 2] > 0.5f ? 1 : 2;
+            }
+            if (depthMode != previousMode && previousMode != -1)
+                LOG_INFO("The lens blur now reads {}", depthMode == 0   ? "the game's linear depth"
+                                                       : depthMode == 1 ? "the depth buffer"
+                                                                        : "the depth buffer (reversed)");
+
+            // (the pin's distance once the mode it was read with is the one decided)
+            const float pinDistance = samples[0][2];
+            if (depthMode == previousMode && pinDistance > 0.0f && pinDistance < 900000.0f && std::isfinite(pinDistance))
+            {
+                centerDepth = pinDistance;
+                centerDepthAt = GetTickCount64();
+            }
+
+            if (GetTickCount64() - depthLoggedAt >= 2000)
+            {
+                depthLoggedAt = GetTickCount64();
+                std::string grid;
+                for (UINT i = 2; i < DEPTH_SAMPLES; ++i)
+                    grid += std::format(" {:.0f}", samples[i][2]);
+                LOG_DEBUG("Lens depth (mode {}): at the pin ({:.2f} {:.2f}) {:.1f} (linear {:.1f}, buffer {:.6f}), centre "
+                          "{:.1f} (linear {:.1f}, buffer {:.6f}), grid{}",
+                          depthMode, pointX, pointY, samples[0][2], samples[0][0], samples[0][1], samples[1][2],
+                          samples[1][0], samples[1][1], grid);
+            }
         }
 
-        // The game's depth view for the lens, when it's one the blur can read: a 2D texture's on this device
-        ID3D11ShaderResourceView* UsableDepth(ID3D11ShaderResourceView* const* where)
+        // The game's depth view for the lens, when it's one the blur can read: a 2D texture's on this device (each kind
+        // logged once)
+        ID3D11ShaderResourceView* UsableDepth(ID3D11ShaderResourceView* const* where, const char* kind)
         {
             if (!where || !*where)
                 return nullptr;
@@ -860,9 +839,10 @@ float4 lens(VS_OUTPUT input) : SV_Target
             const bool sameDevice = viewDevice == device;
             SafeRelease(viewDevice);
             const bool usable = sameDevice && desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D;
-            if (!std::exchange(loggedDepth, true))
-                LOG_INFO("The game's depth for the lens blur: format {}, dimension {}, {}", static_cast<int>(desc.Format),
-                         static_cast<int>(desc.ViewDimension),
+            static std::set<std::string> logged;
+            if (logged.insert(kind).second)
+                LOG_INFO("The game's {} for the lens blur: format {}, dimension {}, {}", kind,
+                         static_cast<int>(desc.Format), static_cast<int>(desc.ViewDimension),
                          usable ? "used" : (sameDevice ? "not a 2D texture: not used" : "another device's: not used"));
             return usable ? view : nullptr;
         }
@@ -885,12 +865,16 @@ float4 lens(VS_OUTPUT input) : SV_Target
             if (!MakeScreenBlur())
                 return;
             ID3D11ShaderResourceView* depthView = nullptr;
+            ID3D11ShaderResourceView* hardwareView = nullptr;
             if (blur.type == ScreenBlur::LENS)
             {
-                depthView = UsableDepth(blur.depth);
-                if (!depthView || !lensPixelShader)
+                depthView = UsableDepth(blur.depth, "linear depth");
+                hardwareView = UsableDepth(blur.hardwareDepth, "depth buffer");
+                if ((!depthView && !hardwareView) || !lensPixelShader)
                     return;
-                ReadPointDepth(depthView, blur.pointX, blur.pointY);
+                ReadProbe(depthView != nullptr, hardwareView != nullptr, blur.pointX, blur.pointY);
+                if (depthMode == -1)
+                    depthMode = depthView ? 0 : 1;
                 // (a recording never has the focus tint)
                 if (Components::CaptureManager::Get().IsCapturing())
                     blur.showFocus = false;
@@ -955,6 +939,8 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 constants.showFocus = blur.showFocus ? 1.0f : 0.0f;
                 constants.pixel[0] = 1.0f / width;
                 constants.pixel[1] = 1.0f / std::max(height, 1.0f);
+                constants.depthMode = static_cast<float>(std::max(depthMode, 0));
+                constants.zNear = std::max(blur.zNear, 0.001f);
             }
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
@@ -979,6 +965,9 @@ float4 lens(VS_OUTPUT input) : SV_Target
             context->GSSetShader(nullptr, nullptr, 0);
             context->HSSetShader(nullptr, nullptr, 0);
             context->DSSetShader(nullptr, nullptr, 0);
+            ID3D11SamplerState* samplers[2] = {blurSampler, pointSampler};
+            context->PSSetSamplers(0, 2, samplers);
+            context->PSSetConstantBuffers(0, 1, &blurConstants);
             // Follow Pin's focus stepped first, into the other of its two textures
             ID3D11ShaderResourceView* focusView = nullptr;
             if (blur.type == ScreenBlur::LENS && constants.followPoint > 0.5f)
@@ -987,8 +976,8 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 D3D11_VIEWPORT focusViewport{0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
                 context->RSSetViewports(1, &focusViewport);
                 context->OMSetRenderTargets(1, &focusTargets[next], nullptr);
-                ID3D11ShaderResourceView* stepViews[3] = {nullptr, depthView, focusViews[focusCurrent]};
-                context->PSSetShaderResources(0, 3, stepViews);
+                ID3D11ShaderResourceView* stepViews[4] = {nullptr, depthView, focusViews[focusCurrent], hardwareView};
+                context->PSSetShaderResources(0, 4, stepViews);
                 context->PSSetShader(focusStepShader, nullptr, 0);
                 context->Draw(3, 0);
                 ID3D11RenderTargetView* noTarget = nullptr;
@@ -1004,16 +993,32 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 focusValid = false;
             }
 
+            // the depth probe: the pin's, the centre's and a grid's, read back a few frames later (ReadProbe)
+            if (blur.type == ScreenBlur::LENS && probeShader && !probePending)
+            {
+                D3D11_VIEWPORT probeViewport{0.0f, 0.0f, static_cast<float>(DEPTH_SAMPLES), 1.0f, 0.0f, 1.0f};
+                context->RSSetViewports(1, &probeViewport);
+                context->OMSetRenderTargets(1, &probeTarget, nullptr);
+                ID3D11ShaderResourceView* probeViews[4] = {nullptr, depthView, nullptr, hardwareView};
+                context->PSSetShaderResources(0, 4, probeViews);
+                context->PSSetShader(probeShader, nullptr, 0);
+                context->Draw(3, 0);
+                ID3D11RenderTargetView* noTarget = nullptr;
+                context->OMSetRenderTargets(1, &noTarget, nullptr);
+                context->CopyResource(probeStaging, probeTexture);
+                probePending = true;
+                context->RSSetViewports(1, &viewport);
+                context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            }
+
             context->PSSetShader(blur.type == ScreenBlur::LENS ? lensPixelShader : blurPixelShader, nullptr, 0);
-            ID3D11ShaderResourceView* views[3] = {blurFrameView, depthView, focusView};
-            context->PSSetShaderResources(0, 3, views);
-            context->PSSetSamplers(0, 1, &blurSampler);
-            context->PSSetConstantBuffers(0, 1, &blurConstants);
+            ID3D11ShaderResourceView* views[4] = {blurFrameView, depthView, focusView, hardwareView};
+            context->PSSetShaderResources(0, 4, views);
             context->Draw(3, 0);
 
             // (the copy isn't left bound, which the game's next frame could otherwise find)
-            ID3D11ShaderResourceView* none[3] = {};
-            context->PSSetShaderResources(0, 3, none);
+            ID3D11ShaderResourceView* none[4] = {};
+            context->PSSetShaderResources(0, 4, none);
             state.Restore();
         }
 

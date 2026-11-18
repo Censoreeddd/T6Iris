@@ -478,20 +478,19 @@ namespace IWXMVM::T6
             Functions::SetDvarNumber("r_skyRotation", sun.skyRotation);
         }
 
-        // Where the game keeps the shader resource view of $floatz, its linear depth (the third render target image):
-        // checked by the image's name, none if it isn't there
-        static ID3D11ShaderResourceView* const* FindDepthView()
+        // Where the game keeps the shader resource view of a render target image (at its +0), checked by the image's
+        // name: $floatz (2), its linear depth, which it fills only for its own effects that need it, and $scene_depth
+        // (11), the depth buffer as a texture (0x75D880 makes its view)
+        static ID3D11ShaderResourceView* const* FindImageView(std::uintptr_t index, const char* expected)
         {
             constexpr std::uintptr_t IMAGE_SIZE = 0x50;
             constexpr std::uintptr_t IMAGE_NAME = 0x48;
-            constexpr std::uintptr_t FLOATZ = 2;
-            const auto image = GetGameAddresses().renderTargetImages() + FLOATZ * IMAGE_SIZE;
+            const auto image = GetGameAddresses().renderTargetImages() + index * IMAGE_SIZE;
             const auto name = *reinterpret_cast<const char* const*>(image + IMAGE_NAME);
-            static bool logged = false;
-            const bool found = name && !IsBadReadPtr(name, 8) && std::strcmp(name, "$floatz") == 0;
-            if (!std::exchange(logged, true))
-                LOG_DEBUG("T6: the depth image at {:#x}: {}", image,
-                          found ? "$floatz" : "not found (the lens blur won't draw)");
+            const bool found = name && !IsBadReadPtr(name, 16) && std::strcmp(name, expected) == 0;
+            static std::set<std::uintptr_t> logged;
+            if (logged.insert(index).second)
+                LOG_DEBUG("T6: the image at {:#x}: {}", image, found ? expected : "not the one looked for");
             return found ? reinterpret_cast<ID3D11ShaderResourceView* const*>(image) : nullptr;
         }
 
@@ -517,7 +516,9 @@ namespace IWXMVM::T6
                 blur.followPoint = std::round(dof.focusMode) == static_cast<float>(Types::DoF::FOCUS_FOLLOW_POINT);
                 blur.smoothing = dof.focusSmoothing;
                 blur.showFocus = dof.showFocus;
-                blur.depth = FindDepthView();
+                blur.depth = FindImageView(2, "$floatz");
+                blur.hardwareDepth = FindImageView(11, "$scene_depth");
+                blur.zNear = Functions::GetDvarNumber("r_znear").value_or(4.0f);
                 dof.enabled = false;  // (the game's depth of field off)
             }
             else if (dof.enabled && (type == Types::DoF::BLUR_DIRECTIONAL || type == Types::DoF::BLUR_RADIAL))
