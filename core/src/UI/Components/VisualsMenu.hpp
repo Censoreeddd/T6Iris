@@ -66,6 +66,12 @@ namespace IWXMVM::UI
         void SetHiddenMapEffects(const std::string& level, const std::set<std::string>& hidden);
         void RenderDOF();
         bool RenderLens();
+        // the Lens's focus pin over the game view, and picking it there (OnRenderGameView)
+        void DrawFocusPin();
+        int lensRowsShownAt = -100;  // the frame the Lens rows were drawn last
+        bool pickingFocus = false;
+        bool applyPickedDistance = false;
+        int pickedAtFrame = 0;
         void RenderSun();
         // The Quality section (Features_ShadowQuality): Shadow distance, a setting of
         // the tab (keyed and in presets), the same while working and while Record runs; Shadow quality this PC's, with

@@ -379,7 +379,8 @@ namespace IWXMVM::KeyframeLogic
         if (const auto runtime = Components::RuntimeProperties::Find(type))
             return runtime->steps != Components::RuntimeProperties::Steps::None;
         return type == Type::FilmtweakEnabled || type == Type::FilmtweakInvert || type == Type::DepthOfFieldEnabled ||
-               type == Type::DepthOfFieldBlurType || type == Type::DepthOfFieldBokehBlades;
+               type == Type::DepthOfFieldBlurType || type == Type::DepthOfFieldBokehBlades ||
+               type == Type::DepthOfFieldFocusMode;
     }
 
     float GetStepValue(float value)

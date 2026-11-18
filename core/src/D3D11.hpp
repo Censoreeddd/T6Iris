@@ -80,14 +80,19 @@ namespace IWXMVM::D3D11
         float highlights = 1.0f;
         float amount = 1.0f;     // times the lens's blur
         float maxSize = 0.04f;   // the largest blur radius, as a part of the frame's height
+        // the pin (0 to 1 across and down), where the depth is read back (GetPointDepth); with followPoint the focus
+        // is the depth there each frame instead of focusDistance
+        float pointX = 0.5f;
+        float pointY = 0.5f;
+        bool followPoint = false;
         bool showFocus = false;
         // where the game keeps the view of its linear depth (each pixel's distance from the camera, in its units),
         // read each frame (the game makes it again with its renderer)
         ID3D11ShaderResourceView* const* depth = nullptr;
     };
     void SetScreenBlur(const ScreenBlur& blur);
-    // the depth at the centre of the frame while the lens blur is on, a few frames old; none otherwise
-    std::optional<float> GetCenterDepth();
+    // the depth at the pin while the lens blur is on, a few frames old; none otherwise
+    std::optional<float> GetPointDepth();
 
     // As D3D9::ReleaseForUnload: the render thread lets go of the UI at its next Present, after which the hooks only
     // pass through

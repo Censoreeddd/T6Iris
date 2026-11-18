@@ -115,6 +115,12 @@ namespace IWXMVM::Components::VisualsLogic
                         [](Settings& s) -> float& { return s.dof.blurAmount; }),
             MakeSetting("r_dof_iris_bokehsize", "Bokeh Size", Kind::Number, Property::DepthOfFieldBokehSize,
                         [](Settings& s) -> float& { return s.dof.bokehSize; }),
+            MakeSetting("r_dof_iris_focusmode", "Focus Mode", Kind::Number, Property::DepthOfFieldFocusMode,
+                        [](Settings& s) -> float& { return s.dof.focusMode; }),
+            MakeSetting("r_dof_iris_focuspointx", "Focus Point X", Kind::Number, Property::DepthOfFieldFocusPointX,
+                        [](Settings& s) -> float& { return s.dof.focusPointX; }),
+            MakeSetting("r_dof_iris_focuspointy", "Focus Point Y", Kind::Number, Property::DepthOfFieldFocusPointY,
+                        [](Settings& s) -> float& { return s.dof.focusPointY; }),
 
             // SUN
             MakeSetting("r_lighttweaksuncolor", "Sun Color", Kind::Color, Property::SunLightColor,
@@ -446,6 +452,9 @@ namespace IWXMVM::Components::VisualsLogic
             case Property::DepthOfFieldBokehHighlights:
             case Property::DepthOfFieldBlurAmount:
             case Property::DepthOfFieldBokehSize:
+            case Property::DepthOfFieldFocusMode:
+            case Property::DepthOfFieldFocusPointX:
+            case Property::DepthOfFieldFocusPointY:
                 return (features & Types::Features_ScreenBlur) && (features & Types::Features_LensBlur);
             case Property::SurfaceDepth:
             case Property::BumpStrength:

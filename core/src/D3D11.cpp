@@ -49,7 +49,7 @@ namespace IWXMVM::D3D11
         ID3D11VertexShader* blurVertexShader = nullptr;
         ID3D11PixelShader* blurPixelShader = nullptr;
         ID3D11PixelShader* lensPixelShader = nullptr;
-        // the depth at the frame's centre, read back a few frames late (GetCenterDepth)
+        // the depth at the pin, read back a few frames late (GetPointDepth)
         ID3D11Texture2D* centerDepthStaging = nullptr;
         DXGI_FORMAT centerDepthFormat = DXGI_FORMAT_UNKNOWN;
         bool centerDepthPending = false;
@@ -288,13 +288,18 @@ cbuffer Blur : register(b0)
     float clearRadius;
     float type;        // 1 directional, 2 radial
     float aspect;      // width / height
-    float focus;       // lens: the focus distance
-    float cocScale;    // the blur's radius in pixels is cocScale * |depth - focus| / depth
+    float focus;       // lens: the focus distance (with followPoint, the depth at the point instead)
+    float cocScale;    // pixels a millimetre of blur on the 24 mm tall sensor makes, times the amount
     float maxRadius;   // in pixels
     float blades;      // under 3 round
     float highlights;
     float showFocus;
     float2 pixel;      // a pixel's size in uv
+    float2 pin;        // the pin, in uv
+    float followPoint;
+    float focalLength; // mm
+    float fNumber;
+    float3 unused;
 };
 Texture2D frame : register(t0);
 Texture2D<float> depth : register(t1);
@@ -343,10 +348,17 @@ float4 ps(VS_OUTPUT input) : SV_Target
 // The lens: each pixel's blur from its depth (a circle of confusion), gathered from rings of taps shaped as the
 // aperture; a tap counts when its own blur reaches this pixel or it's farther, so a sharp thing in front doesn't
 // smear over what's behind it. Bright taps weigh more, so highlights spread into discs.
-float coc(float d)
+// the radius in pixels of a thin lens's circle of confusion at depth d focused at s: f^2 / (N (S - f)) on the sensor
+// (S in mm, the game's units taken as inches) times |d - s| / d
+float lensScale(float s)
+{
+    float focusMm = max(s * 25.4f, focalLength + 1.0f);
+    return cocScale * focalLength * focalLength / (fNumber * (focusMm - focalLength));
+}
+float coc(float d, float s, float scale)
 {
     d = max(d, 0.001f);
-    return min(cocScale * abs(d - focus) / d, maxRadius);
+    return min(scale * abs(d - s) / d, maxRadius);
 }
 float apertureShape(float angle)
 {
@@ -359,14 +371,16 @@ float apertureShape(float angle)
 float4 lens(VS_OUTPUT input) : SV_Target
 {
     float3 sharp = frame.SampleLevel(clampSampler, input.uv, 0).rgb;
+    float s = followPoint > 0.5f ? max(depth.SampleLevel(clampSampler, pin, 0), 0.001f) : focus;
+    float scale = lensScale(s);
     float centreDepth = depth.SampleLevel(clampSampler, input.uv, 0);
-    float radius = coc(centreDepth);
+    float radius = coc(centreDepth, s, scale);
     if (showFocus > 0.5f)
     {
         // green sharp, blue nearer, red farther, by how blurred
         float amount = saturate(radius / 6.0f);
         float3 tint = amount < 0.15f ? float3(0.2f, 1.0f, 0.2f)
-                                     : (centreDepth < focus ? float3(0.25f, 0.45f, 1.0f) : float3(1.0f, 0.3f, 0.2f));
+                                     : (centreDepth < s ? float3(0.25f, 0.45f, 1.0f) : float3(1.0f, 0.3f, 0.2f));
         float grey = dot(sharp, float3(0.2126f, 0.7152f, 0.0722f));
         return float4(lerp(grey.xxx, tint * (0.35f + grey), 0.65f), 1.0f);
     }
@@ -388,7 +402,7 @@ float4 lens(VS_OUTPUT input) : SV_Target
             float distance = ringRadius * apertureShape(angle);
             float2 uv = input.uv + float2(cos(angle), sin(angle)) * distance * pixel;
             float tapDepth = depth.SampleLevel(clampSampler, uv, 0);
-            float tapRadius = coc(tapDepth);
+            float tapRadius = coc(tapDepth, s, scale);
             float reach = (tapRadius >= distance - 0.5f || tapDepth >= centreDepth) ? 1.0f : 0.0f;
             float3 tap = frame.SampleLevel(clampSampler, uv, 0).rgb;
             float bright = saturate((dot(tap, float3(0.2126f, 0.7152f, 0.0722f)) - 0.6f) / 0.4f);
@@ -416,6 +430,11 @@ float4 lens(VS_OUTPUT input) : SV_Target
             float highlights;
             float showFocus;
             float pixel[2];
+            float point[2];
+            float followPoint;
+            float focalLength;
+            float fNumber;
+            float unused[3];
         };
 
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
@@ -637,7 +656,7 @@ float4 lens(VS_OUTPUT input) : SV_Target
             return value;
         }
 
-        void ReadCenterDepth(ID3D11ShaderResourceView* view)
+        void ReadPointDepth(ID3D11ShaderResourceView* view, float pointX, float pointY)
         {
             if (centerDepthPending && centerDepthStaging)
             {
@@ -710,7 +729,10 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 }
                 if (centerDepthStaging)
                 {
-                    const D3D11_BOX box{desc.Width / 2, desc.Height / 2, 0, desc.Width / 2 + 1, desc.Height / 2 + 1, 1};
+                    const auto x = std::min(static_cast<UINT>(std::clamp(pointX, 0.0f, 1.0f) * desc.Width), desc.Width - 1);
+                    const auto y =
+                        std::min(static_cast<UINT>(std::clamp(pointY, 0.0f, 1.0f) * desc.Height), desc.Height - 1);
+                    const D3D11_BOX box{x, y, 0, x + 1, y + 1, 1};
                     context->CopySubresourceRegion(centerDepthStaging, 0, 0, 0, 0, texture, 0, &box);
                     centerDepthPending = true;
                 }
@@ -761,7 +783,7 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 depthView = UsableDepth(blur.depth);
                 if (!depthView || !lensPixelShader)
                     return;
-                ReadCenterDepth(depthView);
+                ReadPointDepth(depthView, blur.pointX, blur.pointY);
                 // (a recording never has the focus tint)
                 if (Components::CaptureManager::Get().IsCapturing())
                     blur.showFocus = false;
@@ -789,15 +811,16 @@ float4 lens(VS_OUTPUT input) : SV_Target
             constants.clearRadius = blur.clearRadius;
             constants.type = static_cast<float>(blur.type);
             constants.aspect = aspect;
-            // the lens's circle of confusion: f^2 / (N (S - f)) on the sensor (mm, the focus in mm taken as the game's
-            // units in inches) times |d - S| / d, as a radius in pixels of a 24 mm tall full frame
+            // the lens's circle of confusion (the shader's lensScale and coc), as a radius in pixels of a 24 mm tall
+            // full frame
             {
-                const float focal = std::clamp(blur.focalLength, 1.0f, 2000.0f);
-                const float fNumber = std::max(blur.aperture, 0.5f);
-                const float focusMm = std::max(blur.focusDistance * 25.4f, focal + 1.0f);
-                const float sensorCoc = focal * focal / (fNumber * (focusMm - focal));
+                constants.focalLength = std::clamp(blur.focalLength, 1.0f, 2000.0f);
+                constants.fNumber = std::max(blur.aperture, 0.5f);
                 constants.focus = std::max(blur.focusDistance, 0.001f);
-                constants.cocScale = 0.5f * sensorCoc / 24.0f * height * std::max(blur.amount, 0.0f);
+                constants.cocScale = 0.5f / 24.0f * height * std::max(blur.amount, 0.0f);
+                constants.point[0] = std::clamp(blur.pointX, 0.0f, 1.0f);
+                constants.point[1] = std::clamp(blur.pointY, 0.0f, 1.0f);
+                constants.followPoint = blur.followPoint ? 1.0f : 0.0f;
                 constants.maxRadius = height * std::clamp(blur.maxSize, 0.001f, 0.2f);
                 constants.blades = std::round(blur.blades);
                 constants.highlights = std::max(blur.highlights, 0.0f);
@@ -1138,7 +1161,7 @@ float4 main(PS_INPUT input) : SV_Target
         screenBlur = blur;
     }
 
-    std::optional<float> GetCenterDepth()
+    std::optional<float> GetPointDepth()
     {
         {
             std::lock_guard lock(screenBlurMutex);

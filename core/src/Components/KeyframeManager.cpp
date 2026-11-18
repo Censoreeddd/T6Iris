@@ -217,6 +217,15 @@ namespace IWXMVM::Components
     Types::KeyframeableProperty dofBokehSize(Types::KeyframeablePropertyType::DepthOfFieldBokehSize,
                                              ICON_FA_CAMERA " DOF Bokeh Size", Types::KeyframeValueType::FloatingPoint,
                                              0.01f, 0.1f);
+    Types::KeyframeableProperty dofFocusMode(Types::KeyframeablePropertyType::DepthOfFieldFocusMode,
+                                             ICON_FA_CAMERA " DOF Focus Mode", Types::KeyframeValueType::FloatingPoint,
+                                             0, 1);
+    Types::KeyframeableProperty dofFocusPointX(Types::KeyframeablePropertyType::DepthOfFieldFocusPointX,
+                                               ICON_FA_CAMERA " DOF Focus Point X",
+                                               Types::KeyframeValueType::FloatingPoint, 0, 1);
+    Types::KeyframeableProperty dofFocusPointY(Types::KeyframeablePropertyType::DepthOfFieldFocusPointY,
+                                               ICON_FA_CAMERA " DOF Focus Point Y",
+                                               Types::KeyframeValueType::FloatingPoint, 0, 1);
     Types::KeyframeableProperty dofBlurStrength(Types::KeyframeablePropertyType::DepthOfFieldBlurStrength,
                                                 ICON_FA_CAMERA " DOF Blur Strength",
                                                 Types::KeyframeValueType::FloatingPoint, 0, 0.3f);
@@ -289,6 +298,9 @@ namespace IWXMVM::Components
         InitializeProperty(dofBokehHighlights);
         InitializeProperty(dofBlurAmount);
         InitializeProperty(dofBokehSize);
+        InitializeProperty(dofFocusMode);
+        InitializeProperty(dofFocusPointX);
+        InitializeProperty(dofFocusPointY);
 
         static bool justLoadedDemo = false;
 

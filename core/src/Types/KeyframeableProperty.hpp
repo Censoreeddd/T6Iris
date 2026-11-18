@@ -74,6 +74,11 @@ namespace IWXMVM::Types
         // and how much it blurs (times the lens's) and how big the bokeh may grow
         DepthOfFieldBlurAmount,
         DepthOfFieldBokehSize,
+        // where the lens focuses: by distance or on the pin (held from key to key, 0 distance, 1 the pin), and the
+        // pin, 0 to 1 across and down
+        DepthOfFieldFocusMode,
+        DepthOfFieldFocusPointX,
+        DepthOfFieldFocusPointY,
 
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among

@@ -4,6 +4,7 @@
 #include "D3D11.hpp"
 
 #include "UI/UIManager.hpp"
+#include "UI/Components/GameView.hpp"
 #include "UI/ImGuiEx/KeyframeableControls.hpp"
 #include "UI/Toasts.hpp"
 #include "Components/KeyframeManager.hpp"
@@ -54,6 +55,8 @@ namespace IWXMVM::UI
                 std::ranges::find(recentPresets, path, &Preset::path) == recentPresets.end())
                 recentPresets.push_back({path.filename().string(), path});
         }
+
+        Events::RegisterListener(EventType::OnRenderGameView, [this]() { DrawFocusPin(); });
 
         quality = Components::QualityLogic::FromJson(PreferencesConfiguration::Get().quality);
         Components::TexturePack::SetOn(quality.texturePack);
@@ -929,6 +932,67 @@ namespace IWXMVM::UI
         return modified || midStartChanged || midEndChanged;
     }
 
+    // The pin over the game view while the Lens rows are shown, and a pick there while Pick Focus waits for one
+    void VisualsMenu::DrawFocusPin()
+    {
+        auto& dof = visuals.dof;
+        const bool lensOn = dof.enabled && static_cast<int>(std::round(dof.blurType)) == Types::DoF::BLUR_LENS;
+        const bool shown = ImGui::GetFrameCount() - lensRowsShownAt <= 2;
+        if (!lensOn || !shown || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+        {
+            pickingFocus = false;
+            return;
+        }
+        const auto gameView = UIManager::Get().GetUIComponent<GameView>(Component::Component::GameView);
+        const auto position = gameView->GetViewportPosition();
+        const auto size = gameView->GetViewportSize();
+        if (size.x <= 0 || size.y <= 0)
+            return;
+        auto* drawList = ImGui::GetWindowDrawList();
+
+        if (pickingFocus)
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+            {
+                pickingFocus = false;
+                return;
+            }
+            const auto mouse = ImGui::GetIO().MousePos;
+            const bool over = mouse.x >= position.x && mouse.y >= position.y && mouse.x < position.x + size.x &&
+                              mouse.y < position.y + size.y && !gameView->IsMouseOverOverlay();
+            if (over)
+            {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+                const auto color = IM_COL32(255, 255, 255, 230);
+                drawList->AddLine(mouse - ImVec2(14, 0), mouse + ImVec2(15, 0), color, 1.5f);
+                drawList->AddLine(mouse - ImVec2(0, 14), mouse + ImVec2(0, 15), color, 1.5f);
+                drawList->AddText(mouse + ImVec2(12, 10), color, "click where it should be sharp");
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                {
+                    pickingFocus = false;
+                    dof.focusPointX = std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f);
+                    dof.focusPointY = std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f);
+                    auto& keyframes = Components::KeyframeManager::Get();
+                    ImGuiEx::Keyframeable::KeyValueHere(keyframes.GetProperty(Property::DepthOfFieldFocusPointX),
+                                                        Types::KeyframeValue(dof.focusPointX), "Pick Focus");
+                    ImGuiEx::Keyframeable::KeyValueHere(keyframes.GetProperty(Property::DepthOfFieldFocusPointY),
+                                                        Types::KeyframeValue(dof.focusPointY), "Pick Focus");
+                    applyPickedDistance = static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_DISTANCE;
+                    pickedAtFrame = ImGui::GetFrameCount();
+                    NameChange("pick the focus", "Focus picked");
+                    UpdateDof();
+                }
+                return;
+            }
+        }
+
+        // the pin: a ring with a dot
+        const ImVec2 pin(position.x + dof.focusPointX * size.x, position.y + dof.focusPointY * size.y);
+        drawList->AddCircle(pin, 9.0f, IM_COL32(0, 0, 0, 160), 0, 3.5f);
+        drawList->AddCircle(pin, 9.0f, IM_COL32(255, 210, 60, 255), 0, 2.0f);
+        drawList->AddCircleFilled(pin, 2.0f, IM_COL32(255, 210, 60, 255));
+    }
+
     // The Lens blur's rows: where it's sharp (with the distance at the picture's centre to focus on), the lens, and
     // the bokeh. Says whether a setting changed.
     bool VisualsMenu::RenderLens()
@@ -937,30 +1001,85 @@ namespace IWXMVM::UI
         const auto& defaults = defaultVisuals.dof;
         bool modified = false;
 
+        lensRowsShownAt = ImGui::GetFrameCount();
         ImGui::Dummy(ImVec2(0.0f, 5.0f));
-        modified = ImGuiEx::Keyframeable::SliderFloat("Focus Distance", &dof.focusDistance, 0, 5000,
-                                                      Property::DepthOfFieldFocusDistance, "%.0f",
-                                                      {.resetValue = defaults.focusDistance}) ||
-                   modified;
-        ImGui::SetItemTooltip("How far away is sharp, in the game's units (about an inch each)");
 
-        // the distance at the centre of the picture, and a button to focus there (keyed when it has keys)
-        if (const auto centre = D3D11::GetCenterDepth())
+        // where it focuses: a distance, or whatever is under the pin each frame
         {
-            ImGui::TextDisabled("Centre of the picture: %.0f", *centre);
+            constexpr std::array MODES = {"Distance", "Follow Pin"};
+            Types::KeyframeValue value(dof.focusMode);
+            modified = ImGuiEx::Keyframeable::Row(
+                           "Focus", Property::DepthOfFieldFocusMode, value,
+                           [&](const char* id, Types::KeyframeValue& edited) {
+                               int mode = std::clamp(static_cast<int>(std::round(edited.floatingPoint)), 0, 1);
+                               const bool changed =
+                                   ImGui::Combo(id, &mode, MODES.data(), static_cast<int>(MODES.size()));
+                               if (changed)
+                                   edited.floatingPoint = static_cast<float>(mode);
+                               return changed;
+                           },
+                           "Focus Mode") ||
+                       modified;
+            dof.focusMode = std::clamp(std::round(value.floatingPoint), 0.0f, 1.0f);
+            ImGui::SetItemTooltip("Distance: sharp at the Focus Distance. Follow Pin: sharp at whatever is under the "
+                                  "pin, as it moves.");
+        }
+        const bool followPin = static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_FOLLOW_POINT;
+
+        if (!followPin)
+        {
+            modified = ImGuiEx::Keyframeable::SliderFloat("Focus Distance", &dof.focusDistance, 0, 5000,
+                                                          Property::DepthOfFieldFocusDistance, "%.0f",
+                                                          {.resetValue = defaults.focusDistance}) ||
+                       modified;
+            ImGui::SetItemTooltip("How far away is sharp, in the game's units (about an inch each)");
+        }
+
+        // the pin: picked on the picture, or moved with its rows
+        if (ImGui::Button(pickingFocus ? ICON_FA_CROSSHAIRS " Click the Picture..." : ICON_FA_CROSSHAIRS " Pick Focus"))
+            pickingFocus = !pickingFocus;
+        ImGui::SetItemTooltip("Then click on the picture where it should be sharp (Escape cancels)");
+        if (const auto distance = D3D11::GetPointDepth())
+        {
             ImGui::SameLine();
-            if (ImGui::SmallButton("Focus Here"))
+            ImGui::TextDisabled("at the pin: %.0f", *distance);
+            if (!followPin)
             {
-                dof.focusDistance = std::clamp(*centre, 0.0f, 100000.0f);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Focus Here"))
+                {
+                    dof.focusDistance = std::clamp(*distance, 0.0f, 100000.0f);
+                    ImGuiEx::Keyframeable::KeyValueHere(
+                        Components::KeyframeManager::Get().GetProperty(Property::DepthOfFieldFocusDistance),
+                        Types::KeyframeValue(dof.focusDistance), "Focus Distance");
+                    modified = true;
+                }
+            }
+        }
+        modified = ImGuiEx::Keyframeable::SliderFloat("Pin X", &dof.focusPointX, 0, 1, Property::DepthOfFieldFocusPointX,
+                                                      "%.3f", {.resetValue = defaults.focusPointX}) ||
+                   modified;
+        modified = ImGuiEx::Keyframeable::SliderFloat("Pin Y", &dof.focusPointY, 0, 1, Property::DepthOfFieldFocusPointY,
+                                                      "%.3f", {.resetValue = defaults.focusPointY}) ||
+                   modified;
+
+        // a pick in Distance mode sets the distance once the depth there is read (a few frames later)
+        if (applyPickedDistance && !followPin)
+        {
+            if (const auto distance = D3D11::GetPointDepth();
+                distance && ImGui::GetFrameCount() - pickedAtFrame > 6)
+            {
+                applyPickedDistance = false;
+                dof.focusDistance = std::clamp(*distance, 0.0f, 100000.0f);
                 ImGuiEx::Keyframeable::KeyValueHere(
                     Components::KeyframeManager::Get().GetProperty(Property::DepthOfFieldFocusDistance),
                     Types::KeyframeValue(dof.focusDistance), "Focus Distance");
                 modified = true;
             }
-        }
-        else
-        {
-            ImGui::TextDisabled("(the distance at the centre shows while a film plays)");
+            else if (ImGui::GetFrameCount() - pickedAtFrame > 120)
+            {
+                applyPickedDistance = false;
+            }
         }
 
         ImGui::Dummy(ImVec2(0.0f, 5.0f));

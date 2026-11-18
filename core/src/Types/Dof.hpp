@@ -41,6 +41,16 @@ namespace IWXMVM::Types
         // picture's height
         float blurAmount = 1.0f;
         float bokehSize = 0.04f;
+        // the pin on the picture (0 to 1 across and down): with Follow Point the focus is whatever is under it each
+        // frame, else a pick there sets the Focus Distance once
+        enum FocusMode
+        {
+            FOCUS_DISTANCE = 0,
+            FOCUS_FOLLOW_POINT = 1,
+        };
+        float focusMode = static_cast<float>(FOCUS_DISTANCE);
+        float focusPointX = 0.5f;
+        float focusPointY = 0.5f;
         // (not a setting: the picture shows what's in focus while the section is open with it on)
         bool showFocus = false;
     };
