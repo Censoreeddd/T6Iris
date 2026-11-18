@@ -304,6 +304,103 @@ namespace IWXMVM::T6::Theater
         constexpr std::uint32_t SESSION_MODE_THEATER = 5;
     }  // namespace
 
+    namespace
+    {
+        // A diagnostic for films started from the Demo tab: for a minute after one, the first few crashing exceptions
+        // are logged (where, the registers, the game's return addresses on the stack) before the game's own handler
+        // sees them. Nothing is handled here.
+        std::atomic<std::uint64_t> crashWatchUntil = 0;
+        std::atomic<int> crashesLogged = 0;
+
+        bool IsGameCode(std::uintptr_t address)
+        {
+            static const auto range = []() {
+                const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleA(nullptr));
+                const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+                const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+                return std::pair(base, base + nt->OptionalHeader.SizeOfImage);
+            }();
+            return address >= range.first && address < range.second;
+        }
+
+        std::string DescribeAddress(std::uintptr_t address)
+        {
+            HMODULE module = nullptr;
+            char name[MAX_PATH]{};
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   reinterpret_cast<LPCSTR>(address), &module) &&
+                GetModuleFileNameA(module, name, MAX_PATH))
+                return std::format("{:#x} ({}+{:#x})", address, std::filesystem::path(name).filename().string(),
+                                   address - reinterpret_cast<std::uintptr_t>(module));
+            return std::format("{:#x}", address);
+        }
+
+        LONG CALLBACK LogCrash(EXCEPTION_POINTERS* info)
+        {
+            const auto code = info->ExceptionRecord->ExceptionCode;
+            const bool crash = code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION ||
+                               code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_STACK_OVERFLOW ||
+                               code == EXCEPTION_PRIV_INSTRUCTION || code == 0xC0000374;  // STATUS_HEAP_CORRUPTION
+            if (!crash || GetTickCount64() > crashWatchUntil || crashesLogged.fetch_add(1) >= 4)
+                return EXCEPTION_CONTINUE_SEARCH;
+
+            const auto* c = info->ContextRecord;
+            std::string line = std::format("T6: exception {:#x} at {}", static_cast<std::uint32_t>(code),
+                                           DescribeAddress(reinterpret_cast<std::uintptr_t>(
+                                               info->ExceptionRecord->ExceptionAddress)));
+            if (code == EXCEPTION_ACCESS_VIOLATION && info->ExceptionRecord->NumberParameters >= 2)
+                line += std::format(" ({} {:#x})", info->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading",
+                                    info->ExceptionRecord->ExceptionInformation[1]);
+            line += std::format("; eax={:#x} ebx={:#x} ecx={:#x} edx={:#x} esi={:#x} edi={:#x} ebp={:#x} esp={:#x}",
+                                c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
+            LOG_ERROR("{}", line);
+
+            // the game's code addresses on the stack, most of them return addresses
+            std::string stack;
+            int found = 0;
+            for (std::uintptr_t p = c->Esp; p < c->Esp + 0x1000 && found < 24; p += 4)
+            {
+                std::uintptr_t value = 0;
+                if (IsBadReadPtr(reinterpret_cast<const void*>(p), 4))
+                    break;
+                value = *reinterpret_cast<const std::uintptr_t*>(p);
+                if (IsGameCode(value))
+                {
+                    stack += std::format(" {:#x}", value);
+                    ++found;
+                }
+            }
+            LOG_ERROR("T6: the game's addresses on the stack:{}", stack);
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+
+        void WatchForCrash()
+        {
+            static const auto handler = AddVectoredExceptionHandler(1, LogCrash);
+            (void)handler;
+            crashesLogged = 0;
+            crashWatchUntil = GetTickCount64() + 60000;
+        }
+
+        // the lobby's chosen film (SetTheaterFileInfo, 0x977330, copies it to 0x3208198 through 0x585130)
+        void LogLobbyFilm()
+        {
+            const auto text = [](std::uintptr_t address, std::size_t size) {
+                const auto chars = reinterpret_cast<const char*>(address);
+                return std::string(chars, strnlen(chars, size));
+            };
+            LOG_DEBUG("T6: the lobby's film: name '{}', description '{}', category '{}', duration {}, pooled {}, "
+                      "match {:#x}, file {:#x}; ui_demoname was '{}'",
+                      text(0x3208198, 0x40), text(0x32081D8, 0x40), text(0x3208218, 0x20),
+                      ReadGlobal<std::int32_t>(0x3208238), ReadGlobal<std::uint8_t>(0x320823C),
+                      ReadGlobal<std::uint64_t>(0x3208240), ReadGlobal<std::uint64_t>(0x3208248),
+                      [] {
+                          const auto dvar = Functions::FindDvar("ui_demoname");
+                          return dvar && dvar->current.string ? std::string(dvar->current.string) : std::string();
+                      }());
+        }
+    }  // namespace
+
     std::string PlayFilmFromLobby(const std::filesystem::path& file)
     {
         const auto name = file.stem().string();
@@ -336,6 +433,8 @@ namespace IWXMVM::T6::Theater
                    "Rename the file in Plugins\\OpenNetStorage\\Cloud\\FILM_MP.";
 
         LOG_INFO("T6: playing {} from the Theater's lobby", name);
+        LogLobbyFilm();
+        WatchForCrash();
         Functions::Cbuf_AddText(std::format("set ui_demoname {}", name));
         Functions::Cbuf_AddText("xpartyplaydemo");
         return {};
@@ -662,6 +761,24 @@ namespace IWXMVM::T6::Theater
 
     void OnFrame()
     {
+        // (a diagnostic: the lobby's film each time ui_demoname changes, as the Theater's Select Film sets it)
+        {
+            static std::string lastDemoName;
+            static std::uint64_t lastCheck = 0;
+            if (const auto now = GetTickCount64(); now - lastCheck >= 500)
+            {
+                lastCheck = now;
+                const auto dvar = Functions::FindDvar("ui_demoname");
+                const std::string value = dvar && dvar->current.string ? dvar->current.string : "";
+                if (value != lastDemoName)
+                {
+                    lastDemoName = value;
+                    LOG_DEBUG("T6: ui_demoname is '{}'", value);
+                    LogLobbyFilm();
+                }
+            }
+        }
+
         const bool playing = IsFilmPlaying();
         if (playing != wasPlaying)
         {
