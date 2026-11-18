@@ -30,6 +30,9 @@ namespace IWXMVM::T6::Structures
         DVAR_TYPE_ENUM = 7,
         DVAR_TYPE_STRING = 8,
         DVAR_TYPE_COLOR = 9,
+        // (10 int64); three floats of a colour in linear light, as the renderer takes it: r_lightTweakSunColor is one,
+        // registered at 0x5C5050 as type 11
+        DVAR_TYPE_LINEAR_COLOR_RGB = 11,
     };
 
     // As T5's up to the values; the hash chain's link moved (Dvar_FindMalleableVar, 0x8C88E0). Dvar_GetBool reads

@@ -128,6 +128,22 @@ namespace IWXMVM::T6::Functions
         }
     }
 
+    namespace
+    {
+        // sRGB and linear light, both ways (above 1 too: a map's sun can be brighter than white)
+        float ToLinear(float gamma)
+        {
+            gamma = std::max(gamma, 0.0f);
+            return gamma <= 0.04045f ? gamma / 12.92f : std::pow((gamma + 0.055f) / 1.055f, 2.4f);
+        }
+
+        float ToGamma(float linear)
+        {
+            linear = std::max(linear, 0.0f);
+            return linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+        }
+    }  // namespace
+
     std::optional<glm::vec3> GetDvarVec3(std::string_view name, bool reset)
     {
         const auto dvar = FindDvar(name);
@@ -141,6 +157,9 @@ namespace IWXMVM::T6::Functions
                 return glm::vec3(value.vector[0], value.vector[1], value.vector[2]);
             case Structures::DVAR_TYPE_COLOR:
                 return glm::vec3(value.color[0], value.color[1], value.color[2]) / 255.0f;
+            case Structures::DVAR_TYPE_LINEAR_COLOR_RGB:
+                // (as a colour row has it, sRGB)
+                return glm::vec3(ToGamma(value.vector[0]), ToGamma(value.vector[1]), ToGamma(value.vector[2]));
             default:
                 return std::nullopt;
         }
@@ -168,6 +187,14 @@ namespace IWXMVM::T6::Functions
                     const auto byte = static_cast<std::uint8_t>(std::clamp(value[i], 0.0f, 1.0f) * 255.0f + 0.5f);
                     changed |= dvar->current.color[i] != byte;
                     dvar->current.color[i] = byte;
+                }
+                break;
+            case Structures::DVAR_TYPE_LINEAR_COLOR_RGB:
+                for (int i = 0; i < 3; ++i)
+                {
+                    const auto linear = ToLinear(value[i]);
+                    changed |= dvar->current.vector[i] != linear;
+                    dvar->current.vector[i] = linear;
                 }
                 break;
             default:
