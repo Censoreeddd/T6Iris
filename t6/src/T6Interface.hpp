@@ -70,7 +70,8 @@ namespace IWXMVM::T6
             Patches::GetGamePatches();
             // the editor's cameras: CG_CalcViewValues' view replaced or followed
             Camera::Install();
-            LOG_INFO("T6: hooks installed (input, cameras)");
+            Theater::InstallHooks();
+            LOG_INFO("T6: hooks installed (input, cameras, the party's match)");
         }
 
         void SetupEventListeners() override

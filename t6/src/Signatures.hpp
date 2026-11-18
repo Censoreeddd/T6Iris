@@ -104,6 +104,11 @@ namespace IWXMVM::T6::Signatures
         Sig("56 E8 ?? ?? ?? ?? 56 6A 00 50 A3 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 10 89 35 ?? ?? ?? ?? C7 05 ?? ?? ?? ?? "
             "00 00 00 00 5E C3",
             GAType::Data, 11, Lambda::DereferenceAddress) > filmBuffer;
+        // xpartygo's handler (0x5CD780): starts the party's match (0x66AEE0, which loads the party's map). The lobby
+        // the Demo tab opens has it sent by its start timer once it has party_minplayers (see Theater.cpp)
+        Sig("?? ?? ?? ?? ?? 84 C0 74 12 68 ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 04 83 F8 01 75 0F 6A 00 68 ?? ?? ?? ?? "
+            "E8 ?? ?? ?? ?? 83 C4 08 C3",
+            GAType::Code, 0) > xpartyGo;
         // xpartyplaydemo's handler (0x92AF00): with the session mode theater (Com_SessionMode_IsMode(5), 0x6F7570, a
         // test of the mask at 0x2560890) or the party session (0x12A7000) running, sets up the session's players for
         // the film (0x675E90) and sends demo_play <ui_demoname>. Its code holds both addresses (Theater.cpp)

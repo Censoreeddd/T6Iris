@@ -62,6 +62,8 @@ namespace IWXMVM::T6::Theater
     // without the lobby's players (from the main menu) crashed the game, so outside the lobby nothing is sent. Returns
     // why it didn't play, empty when it did.
     std::string PlayFilmFromLobby(const std::filesystem::path& file);
+    // the hook that keeps the party of the lobby the Demo tab opened from starting a match (xpartygo)
+    void InstallHooks();
 
     // Reads a film's start and end from its file: the last chunk is the metadata, which starts u32 version,
     // u32 start, u32 end. Exposed for the probe and tests.

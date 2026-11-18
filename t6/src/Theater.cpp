@@ -10,6 +10,7 @@
 #include "Structures.hpp"
 #include "Components/Playback.hpp"
 #include "Utilities/Inflate.hpp"
+#include "Utilities/HookManager.hpp"
 
 namespace IWXMVM::T6::Theater
 {
@@ -426,6 +427,20 @@ namespace IWXMVM::T6::Theater
 
     namespace
     {
+        // The party of a lobby searches for players (0x6AA860, every party_searchInterval) while it has fewer than
+        // party_minplayers, and merges with others once it has party_dedicatedMergeMinPlayers (party_minplayers when
+        // that's 0). The lobby the Demo tab opens did both: the search crashed in the LUI's missing
+        // SetupMatchmakingQuery (0x6E6A61), and with party_minplayers 1 the merge restarted the client game, which
+        // crashed as it began again (0x626C88, 9 s into the film). So neither: a minimum of 1 and a merge at 32.
+        // a film the Demo tab started, whose party is kept from searching while it plays (see OnFrame)
+        std::atomic<bool> editorFilm = false;
+
+        void KeepPartyFromSearching()
+        {
+            Functions::SetDvarNumber("party_minplayers", 1.0f);
+            Functions::SetDvarNumber("party_dedicatedMergeMinPlayers", 32.0f);
+        }
+
         bool InGame()
         {
             const auto cl_ingame = Functions::FindDvar("cl_ingame");
@@ -459,6 +474,21 @@ namespace IWXMVM::T6::Theater
         // milliseconds the lobby gets to host its party by itself before xstartpartyhost is sent
         constexpr std::uint64_t HOST_AFTER_MS = 2000;
         std::optional<PendingFilm> pendingFilm;
+
+        // xpartygo, but not for the lobby the Demo tab opened: its party started a match there (the map loaded over
+        // the film and the game crashed, 0x626C88, 9 s into it)
+        typedef void(__cdecl* XPartyGo_t)();
+        XPartyGo_t XPartyGo_Trampoline = nullptr;
+        void __cdecl XPartyGo_Hook()
+        {
+            if (editorFilm || pendingFilm)
+            {
+                LOG_INFO("T6: not starting the party's match (xpartygo) in the Theater's lobby the editor opened");
+                return;
+            }
+            XPartyGo_Trampoline();
+        }
+
         constexpr std::uint64_t LOBBY_SETTLE_MS = 1500;
         constexpr std::uint64_t LOBBY_WAIT_MS = 30000;
 
@@ -503,7 +533,7 @@ namespace IWXMVM::T6::Theater
                         (ReadGlobal<std::uint32_t>(lobby->modeMask) & (1u << SESSION_MODE_THEATER)) != 0;
                     if (!hosted && !pendingFilm->hostSent && now - pendingFilm->since >= HOST_AFTER_MS)
                     {
-                        Functions::SetDvarNumber("party_minplayers", 1.0f);
+                        KeepPartyFromSearching();
                         pendingFilm->hostSent = true;
                         LOG_INFO("T6: hosting the Theater's party");
                         Functions::Cbuf_AddText("xstartpartyhost");
@@ -538,6 +568,12 @@ namespace IWXMVM::T6::Theater
         }
     }  // namespace
 
+    void InstallHooks()
+    {
+        HookManager::CreateHook(GetGameAddresses().xpartyGo(), reinterpret_cast<std::uintptr_t>(XPartyGo_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&XPartyGo_Trampoline));
+    }
+
     std::string PlayFilmFromLobby(const std::filesystem::path& file)
     {
         if (pendingFilm)
@@ -560,7 +596,7 @@ namespace IWXMVM::T6::Theater
         // The party of a lobby with fewer players than party_minplayers searches for more every party_searchInterval
         // (0x6AA860), which calls the LUI's SetupMatchmakingQuery: the Theater's menus haven't one, and the game crashed
         // reporting it (0x6E6A61, 12 to 16 s after PLAY). The game's own Theater lobby has a minimum of 1, as here.
-        Functions::SetDvarNumber("party_minplayers", 1.0f);
+        KeepPartyFromSearching();
         Functions::Cbuf_AddText("setactivemenu theater");
         pendingFilm = PendingFilm{file, GetTickCount64()};
         return {};
@@ -627,7 +663,8 @@ namespace IWXMVM::T6::Theater
             VirtualFree(previous, 0, MEM_RELEASE);
 
         // (see PlayFilmFromLobby: no search for more players during the film)
-        Functions::SetDvarNumber("party_minplayers", 1.0f);
+        KeepPartyFromSearching();
+        editorFilm = true;
         LOG_INFO("T6: playing {} from the Theater's lobby ({} bytes in the theater's film buffer at {:#x})", name,
                  bytes.size(), film);
         LogLobbyFilm();
@@ -980,6 +1017,32 @@ namespace IWXMVM::T6::Theater
         UpdatePendingFilm();
 
         const bool playing = IsFilmPlaying();
+        // (the lobby's menus can set the party's minimum again; once a second while the Demo tab's film plays)
+        if (editorFilm)
+        {
+            static std::uint64_t lastKept = 0;
+            if (GetTickCount64() - lastKept >= 1000)
+            {
+                lastKept = GetTickCount64();
+                KeepPartyFromSearching();
+            }
+            // (until the lobby is left: its party could start a match after the film too)
+            static std::uint64_t goneSince = 0;
+            if (!playing && !pendingFilm && !IsTheaterLobbyUp())
+            {
+                if (!goneSince)
+                    goneSince = GetTickCount64();
+                else if (GetTickCount64() - goneSince > 5000)
+                {
+                    editorFilm = false;
+                    goneSince = 0;
+                }
+            }
+            else
+            {
+                goneSince = 0;
+            }
+        }
         if (playing != wasPlaying)
         {
             wasPlaying = playing;

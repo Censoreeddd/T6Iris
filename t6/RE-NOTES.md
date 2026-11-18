@@ -150,3 +150,7 @@ with tan(fov/2) 0.8494, 0.4778 (16:9) and the fov 65 beside it; the pointer at 0
   0x4C2440 and 0x6FD1D0), which calls the LUI's global `SetupMatchmakingQuery` (0x4D66F0). The Theater's menus have
   none; reporting that, the game read a null string and crashed at 0x6E6A61, 12 to 16 s after a film was started from
   the main menu. The Demo tab sets `party_minplayers` to 1, as the game's own Theater lobby has it.
+- With `party_minplayers` 1 the party of that lobby had enough players to start a match: `xpartygo` (0x5CD780) came
+  and loaded the party's map (0x66AEE0, 0x7F5DC0), the client game began again under the film and the game crashed at
+  0x626C88 (cg + 0x699D4 not set yet). The Demo tab now also sets `party_dedicatedMergeMinPlayers` to 32 and lets no
+  `xpartygo` through in the lobby it opened.
