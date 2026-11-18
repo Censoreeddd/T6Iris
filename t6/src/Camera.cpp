@@ -8,6 +8,7 @@
 #include "Structures.hpp"
 #include "Functions.hpp"
 #include "Components/CameraManager.hpp"
+#include "Components/CameraShake.hpp"
 #include "Components/KeyframeManager.hpp"
 #include "Components/Playback.hpp"
 #include "Utilities/HookManager.hpp"
@@ -115,6 +116,34 @@ namespace IWXMVM::T6::Camera
             }
         }
 
+        // the view moved by a camera shake: turned, and moved along its own axes (forward, right, up)
+        std::pair<glm::vec3, glm::vec3> ShakeView(glm::vec3 position, glm::vec3 rotation,
+                                                  const Components::CameraShake::Offset& shake)
+        {
+            rotation += shake.rotation;
+            const auto axis = MathUtils::AnglesToAxis(rotation);
+            position += axis[0] * shake.position.x - axis[1] * shake.position.y + axis[2] * shake.position.z;
+            return {position, rotation};
+        }
+
+        // where the game's view was shaken this frame, so the second write of the frame doesn't shake it again
+        std::optional<glm::vec3> shakenView;
+
+        void WriteView(Structures::refdef_t& refdef, std::uintptr_t cg, glm::vec3 position, glm::vec3 rotation)
+        {
+            for (int i = 0; i < 3; ++i)
+                refdef.vieworg[i] = position[i];
+
+            const auto axis = MathUtils::AnglesToAxis(rotation);
+            for (int x = 0; x < 3; ++x)
+                for (int y = 0; y < 3; ++y)
+                    refdef.viewaxis[x][y] = axis[x][y];
+
+            auto viewAngles = reinterpret_cast<float*>(cg + Structures::CG_REFDEF_VIEW_ANGLES);
+            for (int i = 0; i < 3; ++i)
+                viewAngles[i] = rotation[i];
+        }
+
         void UpdateRefdef()
         {
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
@@ -134,27 +163,30 @@ namespace IWXMVM::T6::Camera
                 // the game's view: the editor's camera follows it (unless the UI switched to a flown one meanwhile)
                 if (camera->IsModControlledCameraMode())
                     return;
+                // (the view this frame already shaken: the theater's camera didn't write it again since)
+                if (shakenView && glm::make_vec3(refdef.vieworg) == *shakenView)
+                    return;
                 camera->GetPosition() = glm::make_vec3(refdef.vieworg);
                 camera->GetRotation() = MathUtils::AxisToAngles(glm::make_mat3x3(&refdef.viewaxis[0][0]));
                 camera->GetFov() = glm::degrees(std::atan(refdef.tanHalfFovX) * 2.0f);
+
+                // the camera shake over the game's view too
+                const auto shake = Components::CameraShake::Evaluate(Components::Playback::GetTimelineTick());
+                if (shake.rotation != glm::vec3(0.0f) || shake.position != glm::vec3(0.0f))
+                {
+                    const auto shaken = ShakeView(camera->GetPosition(), camera->GetRotation(), shake);
+                    WriteView(refdef, cg, shaken.first, shaken.second);
+                    shakenView = shaken.first;
+                }
                 return;
             }
 
-            const auto position = state.position;
-            const auto rotation = state.rotation;
+            // the camera shake, by the film's time (Components::CameraShake)
+            const auto shake = Components::CameraShake::Evaluate(Components::Playback::GetTimelineTick());
+            const auto [position, rotation] = ShakeView(state.position, state.rotation, shake);
             const auto fov = state.fov;
 
-            for (int i = 0; i < 3; ++i)
-                refdef.vieworg[i] = position[i];
-
-            const auto axis = MathUtils::AnglesToAxis(rotation);
-            for (int x = 0; x < 3; ++x)
-                for (int y = 0; y < 3; ++y)
-                    refdef.viewaxis[x][y] = axis[x][y];
-
-            auto viewAngles = reinterpret_cast<float*>(cg + Structures::CG_REFDEF_VIEW_ANGLES);
-            for (int i = 0; i < 3; ++i)
-                viewAngles[i] = rotation[i];
+            WriteView(refdef, cg, position, rotation);
 
             // the FOV across, and the height as the game had it for its own view: the picture's shape stays the game's
             // (the refdef's width and height aren't known to be what they're taken for, and gave the wrong shape)
@@ -173,6 +205,7 @@ namespace IWXMVM::T6::Camera
                 // the bones the UI asked for, looked up here on the client's thread
                 Bones::Update();
                 frameState = GetCameraState();
+                shakenView.reset();
                 UpdateTheaterCameraMode(localClientNum);
             }
             else

@@ -82,6 +82,11 @@ namespace IWXMVM::Types
         // how slowly Follow Pin's focus follows, seconds
         DepthOfFieldFocusSmoothing,
 
+        // the Camera tab's Camera Shake (Components::CameraShake): its intensity, and how much it turns and moves
+        CameraShakeIntensity,
+        CameraShakeRotation,
+        CameraShakePosition,
+
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among
         // its values; keyframe files name them by their id.

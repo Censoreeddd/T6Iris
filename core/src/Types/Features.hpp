@@ -56,5 +56,8 @@ namespace IWXMVM::Types
         // The Record tab's Motion Blur: a capture renders several frames across the shutter's time for each frame it
         // records and blends them (CaptureManager::ShutterSettings), on a D3D11 game with a render thread
         Features_Shutter = 1 << 14,
+
+        // The Camera tab's Camera Shake: the game adds Components::CameraShake's offset to the view
+        Features_CameraShake = 1 << 15,
     };
 }  // namespace IWXMVM::Types

@@ -147,7 +147,8 @@ namespace IWXMVM::T6
             return static_cast<Types::Features>(Types::Features_SkyRotation | Types::Features_Actors |
                                                 Types::Features_FilmtweakRanges |
                                                 Types::Features_FilmtweakBrightness | Types::Features_ScreenBlur |
-                                                Types::Features_LensBlur | Types::Features_Shutter);
+                                                Types::Features_LensBlur | Types::Features_Shutter |
+                                                Types::Features_CameraShake);
         }
 
         // ---- Window, device, input ---------------------------------------------------------------------------------

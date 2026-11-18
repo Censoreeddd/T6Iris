@@ -13,6 +13,7 @@
 #include "Configuration/Configuration.hpp"
 #include "Graphics/Graphics.hpp"
 #include "Components/PlayerAnimation.hpp"
+#include "Components/CameraShake.hpp"
 #include "Components/Loadouts.hpp"
 #include "Components/Actors.hpp"
 #include "Components/Lights.hpp"
@@ -67,6 +68,7 @@ namespace IWXMVM
             Components::CampathManager::Get().Initialize();
             Components::KeyframeManager::Get().Initialize();
             Components::ReShadeKeys::Initialize();
+            Components::CameraShake::Initialize();
             Components::Rewinding::Initialize();
             Components::Rendering::Initialize();
             Components::PlayerAnimation::Initialize();

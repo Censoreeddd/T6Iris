@@ -7,6 +7,7 @@
 #include "UI/UIManager.hpp"
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "Components/CameraManager.hpp"
+#include "Components/CameraShake.hpp"
 #include "Components/KillFinder.hpp"
 #include "Components/Playback.hpp"
 #include "Components/UndoHistory.hpp"
@@ -822,6 +823,60 @@ namespace IWXMVM::UI
         ImGui::PopTextWrapPos();
     }
 
+    // The Camera Shake section (Features_CameraShake): its style, how strong and fast, and how much it turns and moves;
+    // Intensity, Rotation and Position are keyed on the timeline
+    void DrawCameraShake()
+    {
+        if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_CameraShake))
+            return;
+        if (!ImGuiEx::Keyframeable::PanelSection(ICON_FA_WAVE_SQUARE "  Camera Shake", "camerashake"))
+            return;
+        using namespace Components;
+        auto settings = CameraShake::GetSettings();
+
+        ImGui::Checkbox("Enable##cameraShake", &settings.enabled);
+        ImGui::SetItemTooltip("Shakes whichever camera is used, by the film's time: a recording shakes the same each "
+                              "time");
+        ImGui::BeginDisabled(!settings.enabled);
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("Style");
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##cameraShakeStyle", CameraShake::GetStyleName(settings.style)))
+        {
+            for (int style = 0; style < static_cast<int>(CameraShake::Style::Count); ++style)
+            {
+                const auto value = static_cast<CameraShake::Style>(style);
+                if (ImGui::Selectable(CameraShake::GetStyleName(value), value == settings.style))
+                    settings.style = value;
+            }
+            ImGui::EndCombo();
+        }
+
+        ImGuiEx::Keyframeable::SliderFloat("Intensity", &settings.intensity, 0, 3,
+                                           Types::KeyframeablePropertyType::CameraShakeIntensity, "%.2f",
+                                           {.resetValue = 1.0f});
+        ImGui::SetItemTooltip("Key it from 0 up and back for a hit");
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("Speed");
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SliderFloat("##cameraShakeSpeed", &settings.speed, 0.1f, 4.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("How fast it shakes, times the style's");
+        ImGuiEx::Keyframeable::SliderFloat("Rotation", &settings.rotation, 0, 3,
+                                           Types::KeyframeablePropertyType::CameraShakeRotation, "%.2f",
+                                           {.resetValue = 1.0f});
+        ImGui::SetItemTooltip("How much it turns, times the style's");
+        ImGuiEx::Keyframeable::SliderFloat("Position", &settings.position, 0, 3,
+                                           Types::KeyframeablePropertyType::CameraShakePosition, "%.2f",
+                                           {.resetValue = 1.0f});
+        ImGui::SetItemTooltip("How much it moves, times the style's");
+
+        ImGui::EndDisabled();
+        CameraShake::SetSettings(settings);
+    }
+
     void CameraMenu::Render()
     {
         // (scrolls: the node list can make it longer than the panel)
@@ -871,6 +926,7 @@ namespace IWXMVM::UI
 
         DrawCampath();
         DrawAutoEase();
+        DrawCameraShake();
 
         ImGui::End();
     }

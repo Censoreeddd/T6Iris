@@ -245,6 +245,16 @@ namespace IWXMVM::Components
                                                    ICON_FA_CAMERA " DOF Blur Clear Radius",
                                                    Types::KeyframeValueType::FloatingPoint, 0, 1);
 
+    Types::KeyframeableProperty cameraShakeIntensity(Types::KeyframeablePropertyType::CameraShakeIntensity,
+                                                     ICON_FA_CAMERA " Camera Shake Intensity",
+                                                     Types::KeyframeValueType::FloatingPoint, 0, 3);
+    Types::KeyframeableProperty cameraShakeRotation(Types::KeyframeablePropertyType::CameraShakeRotation,
+                                                    ICON_FA_CAMERA " Camera Shake Rotation",
+                                                    Types::KeyframeValueType::FloatingPoint, 0, 3);
+    Types::KeyframeableProperty cameraShakePosition(Types::KeyframeablePropertyType::CameraShakePosition,
+                                                    ICON_FA_CAMERA " Camera Shake Position",
+                                                    Types::KeyframeValueType::FloatingPoint, 0, 3);
+
     void KeyframeManager::Initialize()
     {
         auto InitializeProperty = [&](auto property) {
@@ -305,6 +315,9 @@ namespace IWXMVM::Components
         InitializeProperty(dofFocusPointX);
         InitializeProperty(dofFocusPointY);
         InitializeProperty(dofFocusSmoothing);
+        InitializeProperty(cameraShakeIntensity);
+        InitializeProperty(cameraShakeRotation);
+        InitializeProperty(cameraShakePosition);
 
         static bool justLoadedDemo = false;
 
