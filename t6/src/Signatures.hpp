@@ -87,6 +87,10 @@ namespace IWXMVM::T6::Signatures
         Sig("68 00 80 18 00 53 E8 ?? ?? ?? ?? 89 04 BD ?? ?? ?? ?? 33 C0 89 06", GAType::Data, 14,
             Lambda::DereferenceAddress)
             > cgEntities;
+        // R_AddOmniLightToScene(origin, radius, r, g, b, intensity) (0x726F00): what the effects add their lights with
+        Sig("?? ?? ?? ?? ?? F8 83 EC 0C 80 3D ?? ?? ?? ?? 00 56 0F 84 ?? ?? ?? ?? 83 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? "
+            "0F 57 C9 F3 0F 10 45 0C 0F 2F C8",
+            GAType::Code, 0) > R_AddOmniLightToScene;
         // the loaded film's name (0x30D3380, 256 characters), which demo_play compares its argument with
         Sig("68 ?? ?? ?? ?? 85 C0 75 24 68 ?? ?? ?? ?? 8D 44 24 34 68 00 01 00 00", GAType::Data, 1,
             Lambda::DereferenceAddress) > filmName;

@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "Theater.hpp"
+#include "Lights.hpp"
 #include "Components/CaptureManager.hpp"
 #include "UI/UIManager.hpp"
 
@@ -612,6 +613,7 @@ namespace IWXMVM::T6::Theater
                 // the theater has loaded it by now, so both at once
                 Events::Invoke(EventType::PreDemoLoad);
                 Events::Invoke(EventType::PostDemoLoad);
+                Lights::OnFilmStarted();
                 // The timeline sets its view (what a click's x is a tick of) and the capture range their default from
                 // the demo's length, on this event; T5's demo parser raises it. Without it the view stays 0 to 0 and
                 // every click on the timeline is tick 0. The length is read from the file first.

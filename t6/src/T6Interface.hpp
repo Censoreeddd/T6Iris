@@ -138,7 +138,8 @@ namespace IWXMVM::T6
 
         Types::Features GetSupportedFeatures() override
         {
-            return Types::Features_SkyRotation;
+            // (actors are the Actors tab's lights alone: see Lights.hpp)
+            return static_cast<Types::Features>(Types::Features_SkyRotation | Types::Features_Actors);
         }
 
         // ---- Window, device, input ---------------------------------------------------------------------------------
