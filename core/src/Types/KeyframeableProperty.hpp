@@ -71,6 +71,9 @@ namespace IWXMVM::Types
         DepthOfFieldAperture,
         DepthOfFieldBokehBlades,
         DepthOfFieldBokehHighlights,
+        // and how much it blurs (times the lens's) and how big the bokeh may grow
+        DepthOfFieldBlurAmount,
+        DepthOfFieldBokehSize,
 
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among

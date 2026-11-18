@@ -974,14 +974,42 @@ namespace IWXMVM::UI
                    modified;
         ImGui::SetItemTooltip("A lower f-number blurs more");
 
-        ImGui::Dummy(ImVec2(0.0f, 5.0f));
-        modified = ImGuiEx::Keyframeable::SliderFloat("Bokeh Blades", &dof.bokehBlades, 0, 9,
-                                                      Property::DepthOfFieldBokehBlades,
-                                                      dof.bokehBlades < 2.5f ? "Round" : "%.0f",
-                                                      {.resetValue = defaults.bokehBlades}) ||
+        modified = ImGuiEx::Keyframeable::SliderFloat("Blur Amount", &dof.blurAmount, 0, 4,
+                                                      Property::DepthOfFieldBlurAmount, "%.2fx",
+                                                      {.origin = 1.0f, .resetValue = defaults.blurAmount}) ||
                    modified;
-        ImGui::SetItemTooltip("The bokeh's shape: round, or the number of the aperture's blades (6 is a hexagon)");
-        dof.bokehBlades = std::round(dof.bokehBlades);
+        ImGui::SetItemTooltip("How much it blurs, times what the lens would");
+
+        ImGui::Dummy(ImVec2(0.0f, 5.0f));
+        // the bokeh's shape, kept as the number of the aperture's blades (0 round)
+        {
+            constexpr std::array SHAPES = {"Round", "Triangle", "Square", "Pentagon", "Hexagon", "Heptagon", "Octagon",
+                                           "Nonagon"};
+            constexpr std::array BLADES = {0, 3, 4, 5, 6, 7, 8, 9};
+            Types::KeyframeValue value(dof.bokehBlades);
+            modified = ImGuiEx::Keyframeable::Row(
+                           "Bokeh Shape", Property::DepthOfFieldBokehBlades, value,
+                           [&](const char* id, Types::KeyframeValue& edited) {
+                               const auto blades = static_cast<int>(std::round(edited.floatingPoint));
+                               int shape = 0;
+                               for (std::size_t i = 0; i < BLADES.size(); ++i)
+                                   if (BLADES[i] == blades)
+                                       shape = static_cast<int>(i);
+                               const bool changed =
+                                   ImGui::Combo(id, &shape, SHAPES.data(), static_cast<int>(SHAPES.size()));
+                               if (changed)
+                                   edited.floatingPoint = static_cast<float>(BLADES[static_cast<std::size_t>(shape)]);
+                               return changed;
+                           },
+                           "Bokeh Shape") ||
+                       modified;
+            dof.bokehBlades = std::round(value.floatingPoint);
+        }
+        modified = ImGuiEx::Keyframeable::SliderFloat("Bokeh Size", &dof.bokehSize, 0.01f, 0.1f,
+                                                      Property::DepthOfFieldBokehSize, "%.3f",
+                                                      {.resetValue = defaults.bokehSize}) ||
+                   modified;
+        ImGui::SetItemTooltip("How big the blur and its discs may grow, as a part of the picture's height");
         modified = ImGuiEx::Keyframeable::SliderFloat("Highlights", &dof.bokehHighlights, 0, 4,
                                                       Property::DepthOfFieldBokehHighlights, "%.2f",
                                                       {.resetValue = defaults.bokehHighlights}) ||

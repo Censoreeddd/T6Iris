@@ -111,6 +111,10 @@ namespace IWXMVM::Components::VisualsLogic
             MakeSetting("r_dof_iris_bokehhighlights", "Bokeh Highlights", Kind::Number,
                         Property::DepthOfFieldBokehHighlights,
                         [](Settings& s) -> float& { return s.dof.bokehHighlights; }),
+            MakeSetting("r_dof_iris_bluramount", "Blur Amount", Kind::Number, Property::DepthOfFieldBlurAmount,
+                        [](Settings& s) -> float& { return s.dof.blurAmount; }),
+            MakeSetting("r_dof_iris_bokehsize", "Bokeh Size", Kind::Number, Property::DepthOfFieldBokehSize,
+                        [](Settings& s) -> float& { return s.dof.bokehSize; }),
 
             // SUN
             MakeSetting("r_lighttweaksuncolor", "Sun Color", Kind::Color, Property::SunLightColor,
@@ -440,6 +444,8 @@ namespace IWXMVM::Components::VisualsLogic
             case Property::DepthOfFieldAperture:
             case Property::DepthOfFieldBokehBlades:
             case Property::DepthOfFieldBokehHighlights:
+            case Property::DepthOfFieldBlurAmount:
+            case Property::DepthOfFieldBokehSize:
                 return (features & Types::Features_ScreenBlur) && (features & Types::Features_LensBlur);
             case Property::SurfaceDepth:
             case Property::BumpStrength:

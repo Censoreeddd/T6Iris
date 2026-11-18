@@ -211,6 +211,12 @@ namespace IWXMVM::Components
     Types::KeyframeableProperty dofBokehHighlights(Types::KeyframeablePropertyType::DepthOfFieldBokehHighlights,
                                                    ICON_FA_CAMERA " DOF Bokeh Highlights",
                                                    Types::KeyframeValueType::FloatingPoint, 0, 4);
+    Types::KeyframeableProperty dofBlurAmount(Types::KeyframeablePropertyType::DepthOfFieldBlurAmount,
+                                              ICON_FA_CAMERA " DOF Blur Amount", Types::KeyframeValueType::FloatingPoint,
+                                              0, 4);
+    Types::KeyframeableProperty dofBokehSize(Types::KeyframeablePropertyType::DepthOfFieldBokehSize,
+                                             ICON_FA_CAMERA " DOF Bokeh Size", Types::KeyframeValueType::FloatingPoint,
+                                             0.01f, 0.1f);
     Types::KeyframeableProperty dofBlurStrength(Types::KeyframeablePropertyType::DepthOfFieldBlurStrength,
                                                 ICON_FA_CAMERA " DOF Blur Strength",
                                                 Types::KeyframeValueType::FloatingPoint, 0, 0.3f);
@@ -281,6 +287,8 @@ namespace IWXMVM::Components
         InitializeProperty(dofAperture);
         InitializeProperty(dofBokehBlades);
         InitializeProperty(dofBokehHighlights);
+        InitializeProperty(dofBlurAmount);
+        InitializeProperty(dofBokehSize);
 
         static bool justLoadedDemo = false;
 

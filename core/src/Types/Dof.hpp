@@ -37,6 +37,10 @@ namespace IWXMVM::Types
         float aperture = 2.8f;
         float bokehBlades = 0.0f;
         float bokehHighlights = 1.0f;
+        // how much it blurs (times the lens's own) and how big the blur and its discs may grow, as a part of the
+        // picture's height
+        float blurAmount = 1.0f;
+        float bokehSize = 0.04f;
         // (not a setting: the picture shows what's in focus while the section is open with it on)
         bool showFocus = false;
     };

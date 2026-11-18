@@ -78,6 +78,8 @@ namespace IWXMVM::D3D11
         float aperture = 2.8f;
         float blades = 0.0f;
         float highlights = 1.0f;
+        float amount = 1.0f;     // times the lens's blur
+        float maxSize = 0.04f;   // the largest blur radius, as a part of the frame's height
         bool showFocus = false;
         // where the game keeps the view of its linear depth (each pixel's distance from the camera, in its units),
         // read each frame (the game makes it again with its renderer)

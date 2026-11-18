@@ -510,6 +510,8 @@ namespace IWXMVM::T6
                 blur.aperture = dof.aperture;
                 blur.blades = dof.bokehBlades;
                 blur.highlights = dof.bokehHighlights;
+                blur.amount = dof.blurAmount;
+                blur.maxSize = dof.bokehSize;
                 blur.showFocus = dof.showFocus;
                 blur.depth = FindDepthView();
                 dof.enabled = false;  // (the game's depth of field off)
@@ -542,10 +544,11 @@ namespace IWXMVM::T6
             const auto now = std::format(
                 "game's {}, far blur {:.2f} from {:.0f} to {:.0f}, near blur {:.2f} from {:.0f} to {:.0f}, bias {:.2f}; "
                 "screen blur {} strength {:.3f} angle {:.0f} centre ({:.2f} {:.2f}) clear {:.2f}; lens focus {:.0f} "
-                "{:.0f} mm f/{:.1f} blades {:.0f} highlights {:.2f}",
+                "{:.0f} mm f/{:.1f} blades {:.0f} highlights {:.2f} amount {:.2f} size {:.3f}",
                 dof.enabled, dof.farBlur, dof.farStart, dof.farEnd, dof.nearBlur, dof.nearStart, dof.nearEnd, dof.bias,
                 static_cast<int>(blur.type), blur.strength, blur.angle, blur.centerX, blur.centerY, blur.clearRadius,
-                blur.focusDistance, blur.focalLength, blur.aperture, blur.blades, blur.highlights);
+                blur.focusDistance, blur.focalLength, blur.aperture, blur.blades, blur.highlights, blur.amount,
+                blur.maxSize);
             if (now != last && GetTickCount64() - lastAt >= 1000)
             {
                 last = now;

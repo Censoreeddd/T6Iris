@@ -373,7 +373,8 @@ float4 lens(VS_OUTPUT input) : SV_Target
     if (radius < 0.5f)
         return float4(sharp, 1.0f);
 
-    static const int RINGS = 6;
+    // (more rings for a bigger blur, so its taps stay a few pixels apart)
+    int RINGS = (int)clamp(ceil(radius / 4.0f), 3.0f, 10.0f);
     float jitter = noise(input.pos.xy) * 6.28318531f;
     float3 color = sharp;
     float total = 1.0f;
@@ -796,8 +797,8 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 const float focusMm = std::max(blur.focusDistance * 25.4f, focal + 1.0f);
                 const float sensorCoc = focal * focal / (fNumber * (focusMm - focal));
                 constants.focus = std::max(blur.focusDistance, 0.001f);
-                constants.cocScale = 0.5f * sensorCoc / 24.0f * height;
-                constants.maxRadius = height * 0.04f;
+                constants.cocScale = 0.5f * sensorCoc / 24.0f * height * std::max(blur.amount, 0.0f);
+                constants.maxRadius = height * std::clamp(blur.maxSize, 0.001f, 0.2f);
                 constants.blades = std::round(blur.blades);
                 constants.highlights = std::max(blur.highlights, 0.0f);
                 constants.showFocus = blur.showFocus ? 1.0f : 0.0f;
