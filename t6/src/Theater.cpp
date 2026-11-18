@@ -1,6 +1,7 @@
 #include "StdInclude.hpp"
 #include "Theater.hpp"
 #include "Components/CaptureManager.hpp"
+#include "UI/UIManager.hpp"
 
 #include "Addresses.hpp"
 #include "Events.hpp"
@@ -315,6 +316,54 @@ namespace IWXMVM::T6::Theater
         pendingSeek = std::max(filmTime, 0);
     }
 
+    namespace
+    {
+        constexpr std::uintptr_t THEATER_HUD_HIDDEN = 0x63569;
+        constexpr std::uintptr_t THEATER_CONTROLS_HIDDEN = 0x6356A;
+
+        std::atomic<bool> hudShown = false;
+        // the theater's own flags from before the editor took them, with the structure they're in
+        struct SavedHud
+        {
+            std::uintptr_t theater;
+            std::uint8_t hud;
+            std::uint8_t controls;
+        };
+        std::optional<SavedHud> savedHud;
+
+        void UpdateHud(bool playing)
+        {
+            const auto theater = playing ? ReadGlobal<std::uintptr_t>(GetGameAddresses().theater()) : 0;
+            if (savedHud && savedHud->theater != theater)
+                savedHud.reset();
+            if (!theater)
+                return;
+
+            auto& hud = *reinterpret_cast<volatile std::uint8_t*>(theater + THEATER_HUD_HIDDEN);
+            auto& controls = *reinterpret_cast<volatile std::uint8_t*>(theater + THEATER_CONTROLS_HIDDEN);
+            const bool editorHasIt =
+                !UI::UIManager::Get().IsOverlayHidden() || Components::CaptureManager::Get().IsCapturing();
+            if (editorHasIt)
+            {
+                if (!savedHud)
+                    savedHud = SavedHud{theater, hud, controls};
+                hud = hudShown ? 0 : 1;
+                controls = 1;
+            }
+            else if (savedHud)
+            {
+                hud = savedHud->hud;
+                controls = savedHud->controls;
+                savedHud.reset();
+            }
+        }
+    }  // namespace
+
+    void SetHudShown(bool shown)
+    {
+        hudShown = shown;
+    }
+
     bool IsSeeking()
     {
         return pendingSeek.load() >= 0 || seekState != SeekState::Idle;
@@ -577,6 +626,8 @@ namespace IWXMVM::T6::Theater
                     Components::Playback::TogglePaused();
             }
         }
+        UpdateHud(playing);
+
         // (the file found after the wait: the length is told then)
         if (playing && !boundsTold && GetFilmTimes())
         {

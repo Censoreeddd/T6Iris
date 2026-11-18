@@ -43,6 +43,13 @@ namespace IWXMVM::T6::Theater
     // a seek is asked for or under way
     bool IsSeeking();
 
+    // The theater's HUD (what F2 toggles: the killfeed, score and the rest) and its controls (F4: the bar with the
+    // timeline and buttons), as hidden flags in its structure (theater + 0x63569 and + 0x6356A, 1 hidden; its key
+    // handler 0x5F3E30 toggles them, and its screenshot sets both to 1 for a moment, 0x92B5BA). While the editor is
+    // shown or a recording runs, OnFrame keeps the controls hidden and the HUD as the Look tab's 2D Elements says;
+    // otherwise (F1) the theater's own settings are back, so F2 and F4 work as in the game.
+    void SetHudShown(bool shown);
+
     // Once a frame: tells core when a film starts and stops (PreDemoLoad, PostDemoLoad) and keeps its pause and the
     // theater's demo_pause the same, whichever of them changed. While core records (CaptureManager), the film plays
     // (demo_pause off) and each frame is the capture's frame time with fixedtime (0x2562B40; Com_Frame, 0x88CBC0, then

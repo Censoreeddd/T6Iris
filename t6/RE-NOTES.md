@@ -69,6 +69,7 @@ Commands (registered at 0x498D70): `demo_play` 0x927D60, `demo_stop` 0x928040, `
 | +0xD4C00 | **the theater's camera mode**: 0 first person, 1 third person, 2 free (the change-camera key 0x48E770 cycles 0, 1, 2). Read by the menus' `demoisanyfreemovecamera` (0x6D7B20) |
 | +0xD4C04 | the free camera's kind: 2 the dolly camera (`demoisdollycamera`, 0x63D6A0), 1 tested by 0x560040; written at 0x41C4FA |
 | 0x430BC0 | the theater's free camera's view (localClientNum): run by the frame (0x51DCD0) after `CG_CalcViewValues` and the theater's camera (0x6DB530) when `demoisanyfreemovecamera`; writes the refdef's origin and axis. 0x6D8EF0 is another view run there (when cg+0x6496C & 1). T6iris writes its camera after both |
+| +0x63569 / +0x6356A | the theater's HUD and its controls hidden (bytes, 1 hidden): F2 and F4 toggle them in its key handler 0x5F3E30, whose jump table (0x5F4520, by key - 1 at 0x5F454C) has F2 0xA8, F3 0xA9 (change camera, 0x48E770), F4 0xAA, Space 0x20; its screenshot (0x92B5BA) sets both to 1 for a moment |
 | 0x405DE0 | `Demo_SetCameraMode(localClientNum, mode)`: going into the free camera starts it (from the third person where that view was, saved at +0xEE734); leaving it ends it (0x6FB410). T6iris calls it while the editor flies the camera (confirmed by static reading only) |
 | 0x11C7D6C | number of local clients (1 in a film) |
 | 0x11C7D74 | pointer to cg (one local client) |

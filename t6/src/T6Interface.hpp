@@ -364,9 +364,10 @@ namespace IWXMVM::T6
             return {};
         }
 
-        // The HUD as BO2's dvars have it: cg_draw2D for all of the 2D (the theater's own HUD among it), ui_hud_hardcore
-        // and the names over players for the player's HUD, cg_drawCrosshair, cg_drawShellshock and ui_hud_obituaries
-        // (the killfeed). The score, icons and blood have no dvar of their own here, so they stay shown.
+        // The HUD: 2D Elements is the theater's own HUD (the killfeed, score and the rest, F2 in the theater), hidden by
+        // default while the editor is up or records (Theater::SetHudShown); ui_hud_hardcore and the names over players
+        // for the player's HUD, cg_drawCrosshair, cg_drawShellshock and ui_hud_obituaries (the killfeed). The score,
+        // icons and blood have no switch of their own here, so they stay shown.
         Types::HudInfo GetHudInfo() override
         {
             const auto shown = [](std::string_view name, bool inverted = false) {
@@ -374,7 +375,7 @@ namespace IWXMVM::T6
                 return !value ? true : ((*value != 0.0f) != inverted);
             };
             Types::HudInfo hud{};
-            hud.show2DElements = shown("cg_draw2D");
+            hud.show2DElements = false;
             hud.showPlayerHUD = shown("ui_hud_hardcore", true);
             hud.showShellshock = shown("cg_drawShellshock");
             hud.showCrosshair = shown("cg_drawCrosshair");
@@ -406,7 +407,7 @@ namespace IWXMVM::T6
 
         void SetHudInfo(Types::HudInfo hud) override
         {
-            Functions::SetDvarNumber("cg_draw2D", hud.show2DElements ? 1.0f : 0.0f);
+            Theater::SetHudShown(hud.show2DElements);
             Functions::SetDvarNumber("ui_hud_hardcore", hud.showPlayerHUD ? 0.0f : 1.0f);
             // the names, ranks and icons over players, as T5 does: their defaults back, or 0
             for (const auto name : {"cg_overheadNamesSize", "cg_overheadRankSize", "cg_overheadIconSize"})
