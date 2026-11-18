@@ -13,7 +13,7 @@ Open a film from the game's Theater menu; F1 shows or hides the editor.
 | Editor | The UI over the game (D3D11), the game view (scaled with a Catmull-Rom filter), the mouse and keyboard routed between the editor and the game |
 | Films | Found by matching the theater's snapshots to the files in `Plugins\OpenNetStorage\Cloud\FILM_MP`; their name, length and keyframes kept by file |
 | Playback | Pause, speed, and seeking anywhere on the timeline: back through the theater's own snapshots (`demo_back`, `demo_jumptostart`), then on at a raised timescale to the exact time |
-| Cameras | Free, orbit and the dolly (the campath) write the view after the game's own view, the theater's camera and its free camera. While one flies, the theater's camera is put in its free mode (no gun or first-person HUD) and back afterwards |
+| Cameras | Free, orbit and the dolly (the campath) write the view after the game's own view, the theater's camera and its free camera. While one flies, the theater's camera is put in its free mode (no gun or first-person HUD) and back afterwards. The third person camera is the theater's own, following its player from behind. The bone camera follows a player's bone (the game's tag lookup), its players listed by name |
 | Campath on screen | The line, the nodes (which can be clicked to select them) and the orbit camera's axes, drawn by ImGui over the game view; no depth (they show through walls) and no gizmo |
 | Recording | Video or image sequences through ffmpeg: the frame read back before the UI is drawn over it, each frame the capture's frame time of the film (`fixedtime`) |
 | HUD | While the editor is shown or records, the theater's controls bar is hidden and its HUD (the killfeed, score and the rest) follows the Look tab's 2D Elements, off by default; with the editor hidden its own F2 and F4 work as in the game. Crosshair, shellshock, player HUD and killfeed switches from the Look tab |
@@ -21,7 +21,7 @@ Open a film from the game's Theater menu; F1 shows or hides the editor.
 
 ## Not yet
 
-- The bone camera and the editor's third-person camera (the players' entities and bones aren't read yet).
+- The bone camera follows players only (not other entities or the scene's actors).
 - Moving nodes with a gizmo in the view; the actors' rings and paths; anything drawn with depth.
 - Recording passes, a render size other than the window's, and ReShade.
 - Playing a film from the editor's Demo tab (open it from the Theater menu).

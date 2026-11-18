@@ -31,6 +31,7 @@ namespace IWXMVM::T6::Camera
         struct CameraState
         {
             bool isModControlled = false;
+            Components::Camera::Mode mode = Components::Camera::Mode::FirstPerson;
             glm::vec3 position{};
             glm::vec3 rotation{};
             float fov = 0.0f;
@@ -62,8 +63,8 @@ namespace IWXMVM::T6::Camera
             auto& camera = Components::CameraManager::Get().GetActiveCamera();
             if (!camera)
                 return state;
-            state = {camera->IsModControlledCameraMode(), camera->GetPosition(), camera->GetRotation(),
-                     camera->GetFov()};
+            state = {camera->IsModControlledCameraMode(), camera->GetMode(), camera->GetPosition(),
+                     camera->GetRotation(), camera->GetFov()};
             if (camera->GetMode() == Components::Camera::Mode::Dolly)
                 ApplyDollyCamera(state);
             return state;
@@ -86,15 +87,20 @@ namespace IWXMVM::T6::Camera
             typedef void(__cdecl * Demo_SetCameraMode_t)(int localClientNum, std::int32_t mode);
             const auto Demo_SetCameraMode = reinterpret_cast<Demo_SetCameraMode_t>(GetGameAddresses().Demo_SetCameraMode());
 
-            if (frameState.isModControlled)
+            // the editor's third person camera is the theater's, which follows its player from behind
+            const auto wanted = frameState.isModControlled ? std::optional(Structures::THEATER_CAMERA_FREE)
+                                : frameState.mode == Components::Camera::Mode::ThirdPerson
+                                    ? std::optional(Structures::THEATER_CAMERA_THIRD_PERSON)
+                                    : std::nullopt;
+            if (wanted)
             {
                 if (!savedTheaterMode)
                 {
                     savedTheaterMode = mode;
-                    LOG_DEBUG("T6: the editor flies the camera; the theater's camera was mode {}", mode);
+                    LOG_DEBUG("T6: the editor has the camera; the theater's camera was mode {}", mode);
                 }
-                if (mode != Structures::THEATER_CAMERA_FREE)
-                    Demo_SetCameraMode(localClientNum, Structures::THEATER_CAMERA_FREE);
+                if (mode != *wanted)
+                    Demo_SetCameraMode(localClientNum, *wanted);
                 return;
             }
 
