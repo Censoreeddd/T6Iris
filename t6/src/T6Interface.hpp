@@ -144,7 +144,9 @@ namespace IWXMVM::T6
         Types::Features GetSupportedFeatures() override
         {
             // (actors are the Actors tab's lights alone: see Lights.hpp)
-            return static_cast<Types::Features>(Types::Features_SkyRotation | Types::Features_Actors);
+            return static_cast<Types::Features>(Types::Features_SkyRotation | Types::Features_Actors |
+                                                Types::Features_FilmtweakRanges |
+                                                Types::Features_FilmtweakBrightness);
         }
 
         // ---- Window, device, input ---------------------------------------------------------------------------------
@@ -463,12 +465,18 @@ namespace IWXMVM::T6
             {
                 static std::string last;
                 static std::uint64_t lastAt = 0;
+                const auto Ranges = [](glm::vec3 v) { return std::format("{:.2f}/{:.2f}/{:.2f}", v.x, v.y, v.z); };
                 const auto now = std::format(
                     "enabled {}, brightness {:.2f}, contrast {:.2f}, desaturation {:.2f}, tint dark ({:.2f} {:.2f} "
-                    "{:.2f}), tint light ({:.2f} {:.2f} {:.2f}), invert {}",
+                    "{:.2f}), tint light ({:.2f} {:.2f} {:.2f}), invert {}; shadows/mids/highlights: contrast {}, "
+                    "saturation {}, hue {}, temperature {}, bleach {}, tint mid ({:.2f} {:.2f} {:.2f})",
                     filmtweaks.enabled, filmtweaks.brightness, filmtweaks.contrast, filmtweaks.desaturation,
                     filmtweaks.tintDark.r, filmtweaks.tintDark.g, filmtweaks.tintDark.b, filmtweaks.tintLight.r,
-                    filmtweaks.tintLight.g, filmtweaks.tintLight.b, filmtweaks.invert);
+                    filmtweaks.tintLight.g, filmtweaks.tintLight.b, filmtweaks.invert,
+                    Ranges(filmtweaks.contrastRanges), Ranges(filmtweaks.saturationRanges),
+                    Ranges(filmtweaks.hueRanges), Ranges(filmtweaks.colorTemperatureRanges),
+                    Ranges(filmtweaks.bleachRanges), filmtweaks.tintMid.r, filmtweaks.tintMid.g,
+                    filmtweaks.tintMid.b);
                 if (now != last && GetTickCount64() - lastAt >= 1000)
                 {
                     last = now;

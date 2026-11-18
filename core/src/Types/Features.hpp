@@ -38,5 +38,11 @@ namespace IWXMVM::Types
 
         // the sun's settings take the sky's rotation too (Types::Sun::skyRotation), shown on the Look tab's Sun
         Features_SkyRotation = 1 << 9,
+
+        // With Features_FilmtweakRanges: where the ranges meet can be moved (Mid Start, Mid End and the feathers)
+        Features_FilmtweakRangeEdges = 1 << 10,
+
+        // With Features_FilmtweakRanges: Brightness and Invert are offered too, over all ranges
+        Features_FilmtweakBrightness = 1 << 11,
     };
 }  // namespace IWXMVM::Types

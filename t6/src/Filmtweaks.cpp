@@ -34,42 +34,131 @@ namespace IWXMVM::T6::Filmtweaks
             return reinterpret_cast<glm::vec4*>(film + FILM_VECTORS);
         }
 
-        // the editor's matrix for a range: desaturated towards the luma, contrast about the middle grey, brightness
-        // added, tinted by row, inverted last
-        std::array<glm::vec4, 3> EditorMatrix(const Types::Filmtweaks& f, glm::vec3 tint)
+        using Rows = std::array<glm::vec4, 3>;  // three rows of (weights, offset): out[row] = dot(w, c) + offset
+
+        // the luma the map's grade uses (its final saturation's weights)
+        constexpr glm::vec3 LUMA(0.2126f, 0.7152f, 0.0722f);
+
+        Rows Identity()
         {
-            constexpr glm::vec3 luma(0.299f, 0.587f, 0.114f);
-            std::array<glm::vec4, 3> rows{};
+            Rows rows{};
+            for (int row = 0; row < 3; ++row)
+                rows[row][row] = 1.0f;
+            return rows;
+        }
+
+        // a then b: out = b(a(c))
+        Rows Then(const Rows& a, const Rows& b)
+        {
+            Rows result{};
+            for (int j = 0; j < 3; ++j)
+            {
+                glm::vec4 row(0.0f, 0.0f, 0.0f, b[j].w);
+                for (int i = 0; i < 3; ++i)
+                    row += b[j][i] * a[i];
+                result[j] = row;
+            }
+            return result;
+        }
+
+        // towards the luma (0) or away from it (above 1)
+        Rows Saturation(float saturation)
+        {
+            Rows rows{};
             for (int row = 0; row < 3; ++row)
             {
-                glm::vec3 weights = luma * f.desaturation;
-                weights[row] += 1.0f - f.desaturation;
-                weights *= f.contrast;
-                float offset = 0.5f * (1.0f - f.contrast) + f.brightness;
-                weights *= tint[row];
-                offset *= tint[row];
-                if (f.invert)
-                {
-                    weights = -weights;
-                    offset = 1.0f - offset;
-                }
-                rows[row] = glm::vec4(weights, offset);
+                glm::vec3 weights = LUMA * (1.0f - saturation);
+                weights[row] += saturation;
+                rows[row] = glm::vec4(weights, 0.0f);
             }
             return rows;
         }
 
-        // ours after the map's: out = T(M(c)), both rows of (weights, offset)
-        void Compose(glm::vec4* mapRows, const std::array<glm::vec4, 3>& editor)
+        // the colours turned about the grey axis, keeping their luma
+        Rows Hue(float degrees)
         {
-            std::array<glm::vec4, 3> result{};
-            for (int j = 0; j < 3; ++j)
+            const float c = std::cos(glm::radians(degrees));
+            const float s = std::sin(glm::radians(degrees));
+            const float r = LUMA.r, g = LUMA.g, b = LUMA.b;
+            return {
+                glm::vec4(r + c * (1 - r) - s * r, g - c * g - s * g, b - c * b + s * (1 - b), 0.0f),
+                glm::vec4(r - c * r + s * 0.143f, g + c * (1 - g) + s * 0.140f, b - c * b - s * 0.283f, 0.0f),
+                glm::vec4(r - c * r - s * (1 - r), g - c * g + s * g, b + c * (1 - b) + s * b, 0.0f),
+            };
+        }
+
+        // a black body's colour (Tanner Helland's fit), 0 to 1 per channel
+        glm::vec3 Kelvin(float kelvin)
+        {
+            const float t = std::clamp(kelvin, 1000.0f, 40000.0f) / 100.0f;
+            glm::vec3 color;
+            color.r = t <= 66 ? 255.0f : 329.698727446f * std::pow(t - 60, -0.1332047592f);
+            color.g = t <= 66 ? 99.4708025861f * std::log(t) - 161.1195681661f
+                              : 288.1221695283f * std::pow(t - 60, -0.0755148492f);
+            color.b = t >= 66 ? 255.0f : (t <= 19 ? 0.0f : 138.5177312231f * std::log(t - 10) - 305.0447927307f);
+            return glm::clamp(color / 255.0f, 0.0f, 1.0f);
+        }
+
+        // white balanced for 6500 K: lower is warmer, higher cooler; the luma kept
+        Rows Temperature(float kelvin)
+        {
+            glm::vec3 gain = Kelvin(kelvin) / glm::max(Kelvin(6500.0f), glm::vec3(0.001f));
+            gain /= std::max(glm::dot(gain, LUMA), 0.001f);
+            Rows rows{};
+            for (int row = 0; row < 3; ++row)
+                rows[row][row] = gain[row];
+            return rows;
+        }
+
+        // about the middle grey
+        Rows Contrast(float contrast)
+        {
+            Rows rows{};
+            for (int row = 0; row < 3; ++row)
             {
-                glm::vec4 row(0.0f, 0.0f, 0.0f, editor[j].w);
-                for (int i = 0; i < 3; ++i)
-                    row += editor[j][i] * mapRows[i];
-                // (the map's offset goes through the editor's weights too, the editor's offset added once)
-                result[j] = row;
+                rows[row][row] = contrast;
+                rows[row].w = 0.5f * (1.0f - contrast);
             }
+            return rows;
+        }
+
+        Rows Gain(glm::vec3 gain)
+        {
+            Rows rows{};
+            for (int row = 0; row < 3; ++row)
+                rows[row][row] = gain[row];
+            return rows;
+        }
+
+        // the editor's grade of a range (0 shadows, 1 midtones, 2 highlights): saturation (with the bleach's, a bleach
+        // bypass: less colour, more contrast), hue, temperature, contrast, the range's tint, then the brightness and
+        // invert of all ranges
+        Rows EditorMatrix(const Types::Filmtweaks& f, int range)
+        {
+            const std::array tints = {f.tintDark, f.tintMid, f.tintLight};
+            const float bleach = std::clamp(f.bleachRanges[range], 0.0f, 1.0f);
+            Rows rows = Saturation(f.saturationRanges[range] * (1.0f - 0.7f * bleach));
+            rows = Then(rows, Hue(f.hueRanges[range]));
+            rows = Then(rows, Temperature(f.colorTemperatureRanges[range]));
+            rows = Then(rows, Contrast(f.contrastRanges[range] * (1.0f + 0.5f * bleach)));
+            rows = Then(rows, Gain(tints[range]));
+            for (auto& row : rows)
+                row.w += f.brightness;
+            if (f.invert)
+            {
+                for (auto& row : rows)
+                {
+                    row = -row;
+                    row.w += 1.0f;
+                }
+            }
+            return rows;
+        }
+
+        // ours after the map's
+        void Compose(glm::vec4* mapRows, const Rows& editor)
+        {
+            const Rows result = Then({mapRows[0], mapRows[1], mapRows[2]}, editor);
             for (int j = 0; j < 3; ++j)
                 mapRows[j] = result[j];
         }
@@ -112,9 +201,10 @@ namespace IWXMVM::T6::Filmtweaks
                 vectors[FINAL_BLEND] = glm::vec4(0.0f);
                 film[FILM_ENABLE] = 1;
             }
-            Compose(&vectors[SHADOWS], EditorMatrix(f, f.tintDark));
-            Compose(&vectors[MIDTONES], EditorMatrix(f, (f.tintDark + f.tintLight) * 0.5f));
-            Compose(&vectors[HIGHLIGHTS], EditorMatrix(f, f.tintLight));
+            // each range graded on its own; where the ranges meet stays the map's
+            Compose(&vectors[SHADOWS], EditorMatrix(f, 0));
+            Compose(&vectors[MIDTONES], EditorMatrix(f, 1));
+            Compose(&vectors[HIGHLIGHTS], EditorMatrix(f, 2));
         }
 
         typedef void(__cdecl* SetupFilm_t)(void* frame, std::uint8_t* refdef, void* other);

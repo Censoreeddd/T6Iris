@@ -167,7 +167,11 @@ TEST("Black Ops' per range filmtweaks have controls only in games that report th
     constexpr auto NONE = Types::Features_None;
     CHECK(VisualsLogic::IsUsed(Property::FilmtweakTemperatureRanges, RANGES));
     CHECK(!VisualsLogic::IsUsed(Property::FilmtweakTemperatureRanges, NONE));
-    CHECK(VisualsLogic::IsUsed(Property::FilmtweakDarkFeather, RANGES));
+    // where the ranges meet only in a game that can move it
+    CHECK(!VisualsLogic::IsUsed(Property::FilmtweakDarkFeather, RANGES));
+    CHECK(VisualsLogic::IsUsed(Property::FilmtweakDarkFeather,
+                               static_cast<Types::Features>(RANGES | Types::Features_FilmtweakRangeEdges)));
+    CHECK(!VisualsLogic::IsUsed(Property::FilmtweakMidStart, NONE));
     CHECK(!VisualsLogic::IsUsed(Property::FilmtweakTintMid, NONE));
     CHECK(!VisualsLogic::IsUsed(Property::FilmtweakContrast, RANGES));
     CHECK(VisualsLogic::IsUsed(Property::FilmtweakContrast, NONE));
@@ -178,6 +182,11 @@ TEST("Black Ops' per range filmtweaks have controls only in games that report th
         CHECK(!VisualsLogic::IsUsed(property, RANGES));
         CHECK(VisualsLogic::IsUsed(property, NONE));
     }
+    // (Black Ops II grades the ranges in the mod, which offers Brightness and Invert over them)
+    constexpr auto RANGES_BRIGHTNESS = static_cast<Types::Features>(RANGES | Types::Features_FilmtweakBrightness);
+    CHECK(VisualsLogic::IsUsed(Property::FilmtweakBrightness, RANGES_BRIGHTNESS));
+    CHECK(VisualsLogic::IsUsed(Property::FilmtweakInvert, RANGES_BRIGHTNESS));
+    CHECK(!VisualsLogic::IsUsed(Property::FilmtweakDesaturation, RANGES_BRIGHTNESS));
     for (const auto property : {Property::FilmtweakTintLight, Property::FilmtweakTintDark, Property::FilmtweakEnabled,
                                 Property::DepthOfFieldEnabled, Property::SunLightColor})
     {

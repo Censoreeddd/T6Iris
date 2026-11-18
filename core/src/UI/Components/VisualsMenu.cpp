@@ -585,8 +585,20 @@ namespace IWXMVM::UI
         // the game ignores the other settings while filmtweaks are off
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (filmtweaks.enabled ? 1.0f : 0.5f));
 
-        if (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_FilmtweakRanges)
+        const auto features = Mod::GetGameInterface()->GetSupportedFeatures();
+        if (features & Types::Features_FilmtweakRanges)
         {
+            // (Brightness and Invert over all ranges, for a game that offers them)
+            if (features & Types::Features_FilmtweakBrightness)
+            {
+                modified = ImGuiEx::Keyframeable::SliderFloat("Brightness", &filmtweaks.brightness, -1, 1,
+                                                              Types::KeyframeablePropertyType::FilmtweakBrightness,
+                                                              "%.2f", {.resetValue = defaults.brightness}) ||
+                           modified;
+                modified = ImGuiEx::Keyframeable::Checkbox("Invert", &filmtweaks.invert, Property::FilmtweakInvert,
+                                                           "Invert") ||
+                           modified;
+            }
             modified = RenderFilmtweakRanges() || modified;
         }
         else
@@ -866,7 +878,13 @@ namespace IWXMVM::UI
 
         bool midStartChanged = false;
         bool midEndChanged = false;
-        if (range == DARK_RANGE)
+        // (only a game that can move where the ranges meet shows their edges)
+        const bool edges = Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_FilmtweakRangeEdges;
+        if (!edges)
+        {
+            // (the map's own edges)
+        }
+        else if (range == DARK_RANGE)
         {
             midStartChanged =
                 edgeRow("Ends At", "Mid Start", Property::FilmtweakMidStart, filmtweaks.midStart, defaults.midStart,

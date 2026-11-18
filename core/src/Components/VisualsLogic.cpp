@@ -383,21 +383,24 @@ namespace IWXMVM::Components::VisualsLogic
             // (Black Ops registers r_filmTweakBrightness, r_filmTweakDesaturation and r_filmTweakInvert but never
             // reads them)
             case Property::FilmtweakContrast:
-            case Property::FilmtweakBrightness:
             case Property::FilmtweakDesaturation:
-            case Property::FilmtweakInvert:
                 return !filmtweakRanges;
+            // (a game grading the ranges itself may offer Brightness and Invert over them)
+            case Property::FilmtweakBrightness:
+            case Property::FilmtweakInvert:
+                return !filmtweakRanges || (features & Types::Features_FilmtweakBrightness);
             case Property::FilmtweakContrastRanges:
             case Property::FilmtweakSaturationRanges:
             case Property::FilmtweakHueRanges:
             case Property::FilmtweakTemperatureRanges:
             case Property::FilmtweakBleachRanges:
             case Property::FilmtweakTintMid:
+                return filmtweakRanges;
             case Property::FilmtweakMidStart:
             case Property::FilmtweakMidEnd:
             case Property::FilmtweakDarkFeather:
             case Property::FilmtweakLightFeather:
-                return filmtweakRanges;
+                return filmtweakRanges && (features & Types::Features_FilmtweakRangeEdges);
             case Property::ShadowDistance:
                 return features & Types::Features_ShadowQuality;
             case Property::SurfaceDepth:

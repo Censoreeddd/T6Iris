@@ -888,7 +888,8 @@ namespace IWXMVM::T5
 
         Types::Features GetSupportedFeatures() final
         {
-            return static_cast<Types::Features>(Types::Features_FilmtweakRanges | Types::Features_ChangeAnimations |
+            return static_cast<Types::Features>(Types::Features_FilmtweakRanges | Types::Features_FilmtweakRangeEdges |
+                                                Types::Features_ChangeAnimations |
                                                 Types::Features_DemoEvents | Types::Features_RenderSize |
                                                 Types::Features_ChangeLoadouts | Types::Features_Actors |
                                                 Types::Features_ShadowQuality | Types::Features_SurfaceDepth |
