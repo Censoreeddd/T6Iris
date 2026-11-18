@@ -44,7 +44,7 @@ namespace IWXMVM::UI
         {
             auto settings = Components::LensFlare::GetSettings();
             const bool shown = ImGui::GetFrameCount() - flareRowsShownAt <= 2;
-            if (!settings.enabled || settings.source == Components::LensFlare::Source::Sun || !shown ||
+            if (!settings.enabled || settings.source != Components::LensFlare::Source::Tracked || !shown ||
                 Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
             {
                 pickingFlare = false;
@@ -72,40 +72,22 @@ namespace IWXMVM::UI
                     drawList->AddLine(mouse - ImVec2(14, 0), mouse + ImVec2(15, 0), color, 1.5f);
                     drawList->AddLine(mouse - ImVec2(0, 14), mouse + ImVec2(0, 15), color, 1.5f);
                     drawList->AddText(mouse + ImVec2(12, 10), color, "click where the light is");
-                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-                        settings.source == Components::LensFlare::Source::Tracked)
+                    // the spot of the map clicked followed (DrawLensFlare takes the pick)
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                     {
-                        // what's clicked followed (DrawLensFlare takes the pick)
                         pickingFlare = false;
                         flarePicker.Begin(glm::vec2(std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f),
                                                     std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f)),
                                           settings.track.bone, true);
                     }
-                    else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-                    {
-                        pickingFlare = false;
-                        settings.pinX = std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f);
-                        settings.pinY = std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f);
-                        auto& keyframes = Components::KeyframeManager::Get();
-                        ImGuiEx::Keyframeable::KeyValueHere(
-                            keyframes.GetProperty(Types::KeyframeablePropertyType::LensFlarePinX),
-                            Types::KeyframeValue(settings.pinX), "Pick Flare");
-                        ImGuiEx::Keyframeable::KeyValueHere(
-                            keyframes.GetProperty(Types::KeyframeablePropertyType::LensFlarePinY),
-                            Types::KeyframeValue(settings.pinY), "Pick Flare");
-                        Components::LensFlare::SetSettings(settings);
-                    }
                     return;
                 }
             }
-            auto pinAt = glm::vec2(settings.pinX, settings.pinY);
-            if (settings.source == Components::LensFlare::Source::Tracked)
-            {
-                const auto projected = Components::Tracking::Project(settings.track);
-                if (!projected)
-                    return;
-                pinAt = projected->uv;
-            }
+            // the spot on the picture, where it is now
+            const auto projected = Components::Tracking::Project(settings.track);
+            if (!projected)
+                return;
+            const auto pinAt = projected->uv;
             const ImVec2 pin(position.x + pinAt.x * size.x, position.y + pinAt.y * size.y);
             drawList->AddCircle(pin, 9.0f, IM_COL32(0, 0, 0, 160), 0, 3.5f);
             drawList->AddCircle(pin, 9.0f, IM_COL32(120, 200, 255, 255), 0, 2.0f);
@@ -998,7 +980,7 @@ namespace IWXMVM::UI
         ImGui::BeginDisabled(!settings.enabled);
 
         label("Light");
-        constexpr std::array SOURCES = {"The sun", "A pin on the picture", "A spot of the map", "Bright lights (auto)"};
+        constexpr std::array SOURCES = {"The sun", "A spot of the map", "Bright lights (auto)"};
         int source = static_cast<int>(settings.source);
         if (ImGui::Combo("##lensFlareSource", &source, SOURCES.data(), static_cast<int>(SOURCES.size())))
             settings.source = static_cast<LensFlare::Source>(source);
@@ -1031,15 +1013,6 @@ namespace IWXMVM::UI
                 ImGui::TextDisabled("(none picked yet)");
             else if (!Components::Tracking::Project(settings.track))
                 ImGui::TextDisabled("(not in view)");
-        }
-        else if (settings.source == LensFlare::Source::Pin)
-        {
-            if (ImGui::Button(pickingFlare ? ICON_FA_CROSSHAIRS " Click the Picture..." : ICON_FA_CROSSHAIRS " Pick on Picture"))
-                pickingFlare = !pickingFlare;
-            ImGuiEx::Keyframeable::SliderFloat("Pin X", &settings.pinX, 0, 1, Type::LensFlarePinX, "%.3f",
-                                               {.resetValue = 0.5f});
-            ImGuiEx::Keyframeable::SliderFloat("Pin Y", &settings.pinY, 0, 1, Type::LensFlarePinY, "%.3f",
-                                               {.resetValue = 0.3f});
         }
         else
         {

@@ -50,8 +50,6 @@ namespace IWXMVM::Components::LensFlare
         Settings look;
         look.enabled = settings.enabled;
         look.source = settings.source;
-        look.pinX = settings.pinX;
-        look.pinY = settings.pinY;
         look.track = settings.track;
         look.autoLights = settings.autoLights;
         look.autoThreshold = settings.autoThreshold;
@@ -143,14 +141,14 @@ namespace IWXMVM::Components::LensFlare
         {
             std::lock_guard lock(mutex);
             frame.settings = current;
-            frame.light = current.source == Source::Sun ? sunPosition : std::optional(glm::vec2(current.pinX, current.pinY));
+            frame.light = sunPosition;
             frame.depth = depthBuffer;
         }
         if (!frame.settings.enabled)
             return std::nullopt;
         using Type = Types::KeyframeablePropertyType;
         frame.settings.intensity = Keyed(Type::LensFlareIntensity, frame.settings.intensity, tick);
-        // (a pin is where the user put the light, and what it follows is there: nothing hides them)
+        // (a spot picked is where the user put the light, and the lights found are there: nothing hides them)
         if (frame.settings.source != Source::Sun)
             frame.settings.hideBehind = false;
         // (Auto's lights are found on the picture as it's drawn)
@@ -166,9 +164,6 @@ namespace IWXMVM::Components::LensFlare
                 return std::nullopt;
             frame.light = projected->uv;
         }
-        if (frame.settings.source == Source::Pin)
-            frame.light = glm::vec2(Keyed(Type::LensFlarePinX, frame.settings.pinX, tick),
-                                    Keyed(Type::LensFlarePinY, frame.settings.pinY, tick));
         if (!frame.light || frame.settings.intensity <= 0.0f)
             return std::nullopt;
         return frame;
@@ -183,10 +178,6 @@ namespace IWXMVM::Components::LensFlare
                 {
                     case Types::KeyframeablePropertyType::LensFlareIntensity:
                         return Types::KeyframeValue(settings.intensity);
-                    case Types::KeyframeablePropertyType::LensFlarePinX:
-                        return Types::KeyframeValue(settings.pinX);
-                    case Types::KeyframeablePropertyType::LensFlarePinY:
-                        return Types::KeyframeValue(settings.pinY);
                     default:
                         return std::nullopt;
                 }

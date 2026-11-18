@@ -3,16 +3,15 @@
 #include "Types/ScreenTrack.hpp"
 
 // A lens flare of the editor's (Features_LensFlare): drawn over the game's frame from a light, the sun (the game says
-// where it is on the picture each frame) or a pin placed on the picture, made of a glow, rays (a starburst), an
+// where it is on the picture each frame), a spot of the map picked on the picture or the brightest lights found, made of a glow, rays (a starburst), an
 // anamorphic streak, ghosts along the line through the picture's centre and a halo, each its own size, amount and
-// colour. Intensity and the pin are keyed on the timeline. Hidden behind what's in front of the sun (the depth
+// colour. Intensity is keyed on the timeline. Hidden behind what's in front of the sun (the depth
 // buffer).
 namespace IWXMVM::Components::LensFlare
 {
     enum class Source
     {
         Sun,
-        Pin,
         Tracked,  // a spot of the map picked on the picture (Types::ScreenTrack's point)
         Auto,     // the brightest lights of each frame, found on the picture (as many as autoLights)
     };
@@ -28,7 +27,6 @@ namespace IWXMVM::Components::LensFlare
     {
         bool enabled = false;
         Source source = Source::Sun;
-        float pinX = 0.5f, pinY = 0.3f;
         Types::ScreenTrack track;
         // Auto: how many lights at most, how bright a light is (0 to 1), how far apart two are (the picture's height)
         std::int32_t autoLights = 3;
@@ -66,7 +64,7 @@ namespace IWXMVM::Components::LensFlare
     };
     Settings GetSettings();
     void SetSettings(const Settings& settings);
-    // the settings of a look ("Anamorphic", ...), keeping whether it's on, its source, the pin and what it follows
+    // the settings of a look ("Anamorphic", ...), keeping whether it's on, its source and what it follows
     std::span<const char* const> GetPresetNames();
     Settings ApplyPreset(Settings settings, std::size_t preset);
 
