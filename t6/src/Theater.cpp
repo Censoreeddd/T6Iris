@@ -53,6 +53,9 @@ namespace IWXMVM::T6::Theater
         std::mutex fileMutex;
         std::filesystem::path filmFile;
         bool filmFileSearched = false;
+        // when the film's file was last looked for without being found, and whether that was said
+        std::uint64_t filmFileSearchedAt = 0;
+        bool filmFileMissLogged = false;
 
         constexpr std::uintptr_t SNAPSHOT_TIME = 0x08;
 
@@ -88,6 +91,12 @@ namespace IWXMVM::T6::Theater
         bool savedPause = false;
 
         bool wasPlaying = false;
+        // a film that started and isn't told to core yet, while its file is looked for (as long as FILM_START_WAIT_MS)
+        bool startPending = false;
+        std::uint64_t startPendingSince = 0;
+        constexpr std::uint64_t FILM_START_WAIT_MS = 5000;
+        // whether core was given the film's length (OnDemoBoundsDetermined)
+        bool boundsTold = false;
         // demo_pause as it was last seen, to tell which side changed it
         bool lastGamePause = false;
     }  // namespace
@@ -133,8 +142,13 @@ namespace IWXMVM::T6::Theater
             const auto count = ReadGlobal<std::int32_t>(theater + SNAPSHOT_COUNT);
             // the first is there from the start, before the count says so
             for (std::int32_t i = 0; i < std::clamp(count, 1, 64); ++i)
-                offsets.push_back(
-                    ReadGlobal<std::uint32_t>(theater + SNAPSHOTS + i * SNAPSHOT_SIZE + SNAPSHOT_FILE_OFFSET));
+            {
+                // (an entry not filled yet, or cleared as the film starts again, has 0)
+                const auto offset =
+                    ReadGlobal<std::uint32_t>(theater + SNAPSHOTS + i * SNAPSHOT_SIZE + SNAPSHOT_FILE_OFFSET);
+                if (offset != 0)
+                    offsets.push_back(offset);
+            }
             return offsets;
         }
 
@@ -174,7 +188,7 @@ namespace IWXMVM::T6::Theater
         std::filesystem::path FindFilmFile()
         {
             const auto offsets = GetSnapshotFileOffsets();
-            if (offsets.empty() || offsets.front() == 0)
+            if (offsets.empty())
                 return {};
 
             std::error_code error;
@@ -216,14 +230,21 @@ namespace IWXMVM::T6::Theater
         if (!IsFilmPlaying())
             return {};
         std::lock_guard lock(fileMutex);
-        if (!filmFileSearched)
+        // Looked for again twice a second until it's found: as the film starts, the theater's snapshots can still be
+        // the last film's or half cleared, which no file fits
+        const auto now = GetTickCount64();
+        if (!filmFileSearched || (filmFile.empty() && now - filmFileSearchedAt >= 500))
         {
             filmFileSearched = true;
+            filmFileSearchedAt = now;
             filmFile = FindFilmFile();
-            if (filmFile.empty())
-                LOG_WARN("T6: no film in {} fits the theater's snapshots", GetFilmFolder().string());
-            else
+            if (!filmFile.empty())
                 LOG_INFO("T6: the film's file is {}", filmFile.filename().string());
+            else if (!filmFileMissLogged)
+            {
+                filmFileMissLogged = true;
+                LOG_WARN("T6: no film in {} fits the theater's snapshots (yet)", GetFilmFolder().string());
+            }
         }
         return filmFile;
     }
@@ -516,8 +537,28 @@ namespace IWXMVM::T6::Theater
                 {
                     std::lock_guard lock(fileMutex);
                     filmFileSearched = false;
+                    filmFileMissLogged = false;
                     filmFile.clear();
                 }
+                startPending = true;
+                startPendingSince = GetTickCount64();
+            }
+            else
+            {
+                startPending = false;
+                LOG_INFO("T6: film stopped");
+            }
+        }
+
+        // Core is told of the film once its file is known (the keyframes are kept by its name, and the timeline's view
+        // and the capture range come from its length), or after FILM_START_WAIT_MS without it
+        if (playing && startPending)
+        {
+            const bool found = !GetFilmPath().empty();
+            if (!found && GetTickCount64() - startPendingSince < FILM_START_WAIT_MS)
+                return;
+            startPending = false;
+            {
                 LOG_INFO("T6: film '{}' started (file: {})", GetFilmTitle(), GetFilmPath().string());
                 // the theater has loaded it by now, so both at once
                 Events::Invoke(EventType::PreDemoLoad);
@@ -525,19 +566,23 @@ namespace IWXMVM::T6::Theater
                 // The timeline sets its view (what a click's x is a tick of) and the capture range their default from
                 // the demo's length, on this event; T5's demo parser raises it. Without it the view stays 0 to 0 and
                 // every click on the timeline is tick 0. The length is read from the file first.
-                if (GetFilmTimes())
+                boundsTold = GetFilmTimes().has_value();
+                if (boundsTold)
                     Events::Invoke(EventType::OnDemoBoundsDetermined);
                 else
-                    LOG_WARN("T6: the film's length isn't known, so the timeline has no view to click in");
+                    LOG_WARN("T6: the film's length isn't known yet, so the timeline has no view to click in");
                 const auto demo_pause = Functions::FindDvar("demo_pause");
                 lastGamePause = demo_pause && demo_pause->current.enabled;
                 if (Components::Playback::IsPaused() != lastGamePause)
                     Components::Playback::TogglePaused();
             }
-            else
-            {
-                LOG_INFO("T6: film stopped");
-            }
+        }
+        // (the file found after the wait: the length is told then)
+        if (playing && !boundsTold && GetFilmTimes())
+        {
+            boundsTold = true;
+            LOG_INFO("T6: the film's length is known now");
+            Events::Invoke(EventType::OnDemoBoundsDetermined);
         }
         if (!playing)
         {
