@@ -63,6 +63,22 @@ namespace IWXMVM::T6::Signatures
         // out of the free camera, starts or ends it (from the third person it starts where that view was)
         Sig("?? ?? ?? ?? ?? 53 55 8B 6C 24 0C 33 DB 3B 2D ?? ?? ?? ?? 56 8B 74 24 14 0F 9D C3 57 8B B8 00 4C 0D 00",
             GAType::Code, 0) > Demo_SetCameraMode;
+        // bone camera (see RE-NOTES.md)
+        // Com_GetClientDObj(handle, localClientNum) (0x4DA190): an entity's model and skeleton, null when it has none
+        Sig("?? ?? ?? ?? ?? 44 24 04 69 C9 01 07 00 00 03 C1 0F B7 04 45 ?? ?? ?? ?? 66 85 C0 74", GAType::Code, 0)
+            > Com_GetClientDObj;
+        // CG_DObjGetWorldTagMatrix(pose, obj, tagName, axis[3][3], origin[3]) (0x4FC740): a bone's place in the world,
+        // 0 when the model hasn't it; T5's signature without its first bytes. Its twin at 0x4A1210 gives the origin only.
+        Sig("?? ?? ?? ?? ?? 24 20 56 57 8B 7C 24 24 6A FF 8D 44 24 0F 50 51 57 C6 44 24 1B FE E8", GAType::Code, 0)
+            > CG_DObjGetWorldTagMatrix;
+        // SL_FindString(text) (0x6B8EB0): a script string's number, 0 when there's none (it makes none)
+        Sig("?? ?? ?? ?? ?? C2 56 8D 70 01 8D 9B 00 00 00 00 8A 08 40 84 C9 75 F9 2B C6 40 50 52 E8", GAType::Code, 0)
+            > SL_FindString;
+        // the pointers to each local client's cg_entities (0x1140878), set where the array is allocated (0x46B630,
+        // "cg_entitiesArray", 0x188000 bytes: 1,792 of 0x380)
+        Sig("68 00 80 18 00 53 E8 ?? ?? ?? ?? 89 04 BD ?? ?? ?? ?? 33 C0 89 06", GAType::Data, 14,
+            Lambda::DereferenceAddress)
+            > cgEntities;
         // the loaded film's name (0x30D3380, 256 characters), which demo_play compares its argument with
         Sig("68 ?? ?? ?? ?? 85 C0 75 24 68 ?? ?? ?? ?? 8D 44 24 34 68 00 01 00 00", GAType::Data, 1,
             Lambda::DereferenceAddress) > filmName;

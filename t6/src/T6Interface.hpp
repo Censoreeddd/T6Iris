@@ -11,6 +11,7 @@
 #include "TheaterProbe.hpp"
 #include "Theater.hpp"
 #include "Camera.hpp"
+#include "Bones.hpp"
 
 // Black Ops II multiplayer (t6mp) on the Redacted LAN client.
 //
@@ -426,21 +427,23 @@ namespace IWXMVM::T6
 
         std::vector<Types::Entity> GetEntities() override
         {
-            // TODO(T6) Phase 4: cg_entities
-            return {};
+            return Bones::GetEntities();
         }
 
         Types::BoneData GetBoneData(int32_t entityId, const std::string& name) override
         {
-            Types::BoneData bone{};
-            bone.id = -1;  // "no such bone", which core checks for
-            return bone;
+            return Bones::GetBoneData(entityId, name);
         }
 
         constexpr std::vector<std::string> GetSupportedBoneNames() override
         {
-            // TODO(T6) Phase 4: the same tags as T5 once GetBoneData works (j_head, tag_weapon, ...)
-            return {};
+            // T5's, with the eye (BO2's player models have them all)
+            return {
+                "tag_eye",       "j_head",          "tag_weapon",       "tag_weapon_left", "tag_weapon_right",
+                "tag_flash",     "tag_clip",        "tag_brass",        "j_mainroot",      "j_wrist_le",
+                "j_wrist_ri",    "j_shoulder_le",   "j_shoulder_ri",    "j_ankle_le",      "j_ankle_ri",
+                "tag_origin",
+            };
         }
     };
 }  // namespace IWXMVM::T6

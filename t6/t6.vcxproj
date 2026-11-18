@@ -114,6 +114,7 @@
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\Bones.cpp" />
     <ClCompile Include="src\Camera.cpp" />
     <ClCompile Include="src\Entrypoint.cpp" />
     <ClCompile Include="src\Functions.cpp" />
@@ -126,6 +127,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\Addresses.hpp" />
+    <ClInclude Include="src\Bones.hpp" />
     <ClInclude Include="src\Camera.hpp" />
     <ClInclude Include="src\Functions.hpp" />
     <ClInclude Include="src\Patches.hpp" />

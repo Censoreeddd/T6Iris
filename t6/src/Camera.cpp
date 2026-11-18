@@ -2,6 +2,7 @@
 #include "Camera.hpp"
 
 #include "Addresses.hpp"
+#include "Bones.hpp"
 #include "Mod.hpp"
 #include "Structures.hpp"
 #include "Functions.hpp"
@@ -162,6 +163,8 @@ namespace IWXMVM::T6::Camera
         {
             if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
             {
+                // the bones the UI asked for, looked up here on the client's thread
+                Bones::Update();
                 frameState = GetCameraState();
                 UpdateTheaterCameraMode(localClientNum);
             }

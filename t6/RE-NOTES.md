@@ -106,3 +106,15 @@ u32 is not a time (it rises unevenly: 919, 10983, 21479, ...).
 
 Found from a scan of memory for rotations while a film played: the axis at cg(0x11C7D74)+0x21AEF4 turned with the view,
 with tan(fov/2) 0.8494, 0.4778 (16:9) and the fov 65 beside it; the pointer at 0x113F18C is 0x4D8A0 before that refdef.
+
+## Bones (static; T6iris's bone camera)
+
+| Address | What |
+| --- | --- |
+| 0x1140878 | pointers to each local client's cg_entities, allocated at 0x46B630 ("cg_entitiesArray", 0x188000 bytes, 1,792 of 0x380) |
+| centity +0x2C | its place; +0x1DC its number (the DObj handle); +0x1E0 flags (4 crouched, 8 prone, as AimTarget_GetTagPos reads them); +0x2B4 its type (word, 1 a player) |
+| 0x4DA190 | `Com_GetClientDObj(handle, localClientNum)`: 0x701 handles a client, table at 0x262D1C0, DObjs of 0x7C at 0x25EF1B8 |
+| 0x4FC740 | `CG_DObjGetWorldTagMatrix(pose, obj, tagName, axis[3][3], origin)`; 0x4A1210 the same for the origin only (`CG_DObjGetWorldTagPos`) |
+| 0x46B2E0 | `DObjGetBoneIndex`, as T5's |
+| 0x6B8EB0 | `SL_FindString(text)`: the script string's number, 0 if there's none; 0x5EE820 `SL_GetString(text)` makes one |
+| 0x794DA0 | `AimTarget_GetTagPos`: how the game itself reads an entity's tag (players through 0x444350) |

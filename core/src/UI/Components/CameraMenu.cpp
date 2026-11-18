@@ -67,10 +67,19 @@ namespace IWXMVM::UI
     std::vector<Types::BoneCameraTarget> GetBoneCameraTargets()
     {
         std::vector<Types::BoneCameraTarget> targets;
-        if (const auto events = Components::KillFinder::GetEvents())
+        if (const auto events = Components::KillFinder::GetEvents(); events && !events->players.empty())
         {
             for (const auto& [client, player] : events->players)
                 targets.push_back({Types::BoneCameraTargetKind::Player, client});
+        }
+        else
+        {
+            // a game whose demos aren't read for their events (T6): the players there now
+            for (const auto& entity : Mod::GetGameInterface()->GetEntities())
+            {
+                if (entity.type == Types::EntityType::Player && entity.isValid && entity.clientNum >= 0)
+                    targets.push_back({Types::BoneCameraTargetKind::Player, entity.clientNum});
+            }
         }
         for (const auto& actor : Components::Actors::GetActors())
             targets.push_back({Types::BoneCameraTargetKind::Actor, static_cast<std::int32_t>(actor.id)});
