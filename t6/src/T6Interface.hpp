@@ -396,12 +396,34 @@ namespace IWXMVM::T6
 
         std::optional<Types::MapVisuals> GetMapVisuals() override
         {
-            return Types::MapVisuals{ReadSun(true), GetDof(), GetFilmtweaks()};
+            return Types::MapVisuals{ReadSun(true), ReadDof(true), GetFilmtweaks()};
+        }
+
+        // Depth of field from the r_dof_ dvars: with r_dof_tweak the renderer takes the frame's DoF from them
+        // (0x729D90: view model start and end, near start and end, far start and end, near and far blur) whatever
+        // r_dof_enable says; without it from the refdef (the game's own, aiming down sights) when r_dof_enable is on.
+        // r_dof_bias is read by the renderer itself (0x76C1A2). The defaults are the dvars' reset values.
+        Types::DoF ReadDof(bool reset)
+        {
+            const auto number = [&](std::string_view name, float otherwise) {
+                const auto value = reset ? Functions::GetDvarDefault(name) : Functions::GetDvarNumber(name);
+                return value.value_or(otherwise);
+            };
+            Types::DoF dof{};
+            dof.enabled = number("r_dof_tweak", 0.0f) != 0.0f;
+            dof.farBlur = number("r_dof_farBlur", 1.8f);
+            dof.farStart = number("r_dof_farStart", 1000.0f);
+            dof.farEnd = number("r_dof_farEnd", 7000.0f);
+            dof.nearBlur = number("r_dof_nearBlur", 6.0f);
+            dof.nearStart = number("r_dof_nearStart", 0.0f);
+            dof.nearEnd = number("r_dof_nearEnd", 60.0f);
+            dof.bias = number("r_dof_bias", 0.5f);
+            return dof;
         }
 
         Types::DoF GetDof() override
         {
-            return {};
+            return ReadDof(false);
         }
 
         // Filmtweaks on the map's own colour grade (Filmtweaks.cpp); the defaults change nothing
@@ -455,8 +477,32 @@ namespace IWXMVM::T6
             Functions::SetDvarNumber("r_skyRotation", sun.skyRotation);
         }
 
-        void SetDof(Types::DoF) override
+        // r_dof_tweak on with the editor's values, off for the game's own DoF (r_dof_enable, the player's setting, is
+        // left as it is)
+        void SetDof(Types::DoF dof) override
         {
+            Functions::SetDvarNumber("r_dof_farBlur", dof.farBlur);
+            Functions::SetDvarNumber("r_dof_farStart", dof.farStart);
+            Functions::SetDvarNumber("r_dof_farEnd", dof.farEnd);
+            Functions::SetDvarNumber("r_dof_nearBlur", dof.nearBlur);
+            Functions::SetDvarNumber("r_dof_nearStart", dof.nearStart);
+            Functions::SetDvarNumber("r_dof_nearEnd", dof.nearEnd);
+            Functions::SetDvarNumber("r_dof_bias", dof.bias);
+            Functions::SetDvarNumber("r_dof_tweak", dof.enabled ? 1.0f : 0.0f);
+
+            // (a diagnostic: the settings each time they change, at most once a second)
+            static std::string last;
+            static std::uint64_t lastAt = 0;
+            const auto now = std::format(
+                "enabled {}, far blur {:.2f} from {:.0f} to {:.0f}, near blur {:.2f} from {:.0f} to {:.0f}, bias {:.2f}",
+                dof.enabled, dof.farBlur, dof.farStart, dof.farEnd, dof.nearBlur, dof.nearStart, dof.nearEnd,
+                dof.bias);
+            if (now != last && GetTickCount64() - lastAt >= 1000)
+            {
+                last = now;
+                lastAt = GetTickCount64();
+                LOG_DEBUG("T6: depth of field {}", now);
+            }
         }
 
         void SetFilmtweaks(Types::Filmtweaks filmtweaks) override
