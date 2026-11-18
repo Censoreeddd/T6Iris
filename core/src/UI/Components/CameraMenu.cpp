@@ -1035,6 +1035,15 @@ namespace IWXMVM::UI
         label("Color");
         ImGui::ColorEdit3("##lensFlareColor", glm::value_ptr(settings.color), ImGuiColorEditFlags_Float);
 
+        heading("Motion");
+        slider("Rotation", "##flareRotation", &settings.rotation, -180, 180, "%.0f\xC2\xB0");
+        ImGui::SetItemTooltip("Turns the whole flare about its light: the rays, the streak and the line of ghosts");
+        slider("Spin", "##flareSpin", &settings.spin, -90, 90, "%.0f\xC2\xB0/s");
+        ImGui::SetItemTooltip("Keeps turning it as the film plays (degrees a second)");
+        slider("Flicker", "##flareFlicker", &settings.flicker, 0, 1);
+        ImGui::SetItemTooltip("How much its brightness flickers (each auto light its own)");
+        slider("Flicker Speed", "##flareFlickerSpeed", &settings.flickerSpeed, 0.5f, 30, "%.1f Hz");
+
         heading("Depth");
         slider("Max Distance", "##flareMaxDistance", &settings.maxDistance, 0, 10000, settings.maxDistance <= 0.0f ? "No limit" : "%.0f");
         ImGui::SetItemTooltip("Lights farther than this fade out (the sun and the sky count as far away)");
@@ -1055,6 +1064,8 @@ namespace IWXMVM::UI
         slider("Length", "##flareRayLength", &settings.rayLength, 0.05f, 1.5f);
         slider("Thinness", "##flareRaySharp", &settings.raySharpness, 0, 1);
         slider("Rotation", "##flareRayRotation", &settings.rayRotation, -180, 180, "%.0f\xC2\xB0");
+        slider("Rainbow", "##flareRayRainbow", &settings.rayRainbow, 0, 1);
+        ImGui::SetItemTooltip("Each ray its own colour");
 
         heading("Streak");
         slider("Amount", "##flareStreak", &settings.streak, 0, 2);
@@ -1075,6 +1086,16 @@ namespace IWXMVM::UI
         slider("Size", "##flareGhostSize", &settings.ghostSize, 0.01f, 0.25f, "%.3f");
         slider("Spacing", "##flareGhostSpacing", &settings.ghostSpacing, 0.05f, 0.6f);
         slider("Rainbow", "##flareGhostRainbow", &settings.ghostRainbow, 0, 1);
+        slider("Rings", "##flareGhostRing", &settings.ghostRing, 0, 1);
+        ImGui::SetItemTooltip("0 filled discs, 1 only their rims (rings)");
+
+        heading("Arcs");
+        label("Count");
+        ImGui::SliderInt("##flareArcs", &settings.arcs, 0, 6, settings.arcs == 0 ? "None" : "%d",
+                         ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("Crescents of big rings beyond the picture's centre, as an old lens's");
+        slider("Amount", "##flareArcAmount", &settings.arcAmount, 0, 1.5f);
+        slider("Size", "##flareArcSize", &settings.arcSize, 0.1f, 0.8f);
 
         heading("Halo");
         slider("Amount", "##flareHalo", &settings.halo, 0, 1.5f);

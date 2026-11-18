@@ -24,8 +24,9 @@ namespace IWXMVM::Components::LensFlare
             return keyframeManager.Interpolate(property, keys, static_cast<float>(tick)).floatingPoint;
         }
 
-        constexpr std::array<const char*, 6> PRESETS = {"Classic", "Sun Star", "Anamorphic", "Rainbow Halo",
-                                                        "Hexagon Ghosts", "Soft Glow"};
+        constexpr std::array<const char*, 10> PRESETS = {"Classic",     "Sun Star",     "Anamorphic",   "Rainbow Halo",
+                                                         "Hexagon Ghosts", "Soft Glow",  "Golden Hour",  "Vintage Rings",
+                                                         "Arcs",        "Prism"};
     }  // namespace
 
     Settings GetSettings()
@@ -57,6 +58,11 @@ namespace IWXMVM::Components::LensFlare
         look.maxDistance = settings.maxDistance;
         look.sizeByDistance = settings.sizeByDistance;
         look.blurredByDepthOfField = settings.blurredByDepthOfField;
+        // (the rotation, spin and flicker are how it moves, not its look)
+        look.rotation = settings.rotation;
+        look.spin = settings.spin;
+        look.flicker = settings.flicker;
+        look.flickerSpeed = settings.flickerSpeed;
         look.hideBehind = settings.hideBehind;
         switch (preset)
         {
@@ -109,11 +115,75 @@ namespace IWXMVM::Components::LensFlare
                 look.ghostShape = GhostShape::Hexagon;
                 look.ghostRainbow = 0.9f;
                 break;
-            default:  // Soft Glow: only a wide glow
+            case 5:  // Soft Glow: only a wide glow
                 look.glow = 1.0f;
                 look.glowSize = 0.3f;
                 look.rays = 0;
                 look.ghosts = 0;
+                break;
+            case 6:  // Golden Hour: a warm sun, a red ghost and a green-gold ring around the picture's middle
+                look.color = {1.0f, 0.72f, 0.38f};
+                look.glow = 1.0f;
+                look.glowSize = 0.14f;
+                look.rays = 0;
+                look.ghosts = 4;
+                look.ghostAmount = 0.45f;
+                look.ghostSize = 0.05f;
+                look.ghostSpacing = 0.35f;
+                look.ghostShape = GhostShape::Round;
+                look.ghostRainbow = 0.6f;
+                look.halo = 0.45f;
+                look.haloRadius = 0.18f;
+                look.haloCenter = 1.0f;
+                look.haloRainbow = 0.6f;
+                break;
+            case 7:  // Vintage Rings: a reddish light in a ring, rings and discs along the line
+                look.color = {1.0f, 0.55f, 0.55f};
+                look.glow = 0.9f;
+                look.glowSize = 0.18f;
+                look.rays = 0;
+                look.ghosts = 7;
+                look.ghostAmount = 0.35f;
+                look.ghostSize = 0.09f;
+                look.ghostSpacing = 0.28f;
+                look.ghostShape = GhostShape::Round;
+                look.ghostRainbow = 0.7f;
+                look.ghostRing = 0.5f;
+                look.halo = 0.6f;
+                look.haloRadius = 0.07f;
+                look.haloCenter = 0.0f;
+                look.haloRainbow = 0.2f;
+                break;
+            case 8:  // Arcs: a starburst and crescents beyond the centre
+                look.color = {0.95f, 0.88f, 1.0f};
+                look.glow = 0.8f;
+                look.glowSize = 0.1f;
+                look.rays = 12;
+                look.rayAmount = 0.5f;
+                look.rayLength = 0.45f;
+                look.raySharpness = 0.45f;
+                look.ghosts = 5;
+                look.ghostAmount = 0.2f;
+                look.ghostShape = GhostShape::Round;
+                look.ghostRainbow = 0.3f;
+                look.arcs = 3;
+                look.arcAmount = 0.6f;
+                look.arcSize = 0.3f;
+                break;
+            default:  // Prism: a rainbow ring around the light and rainbow rays
+                look.color = {1.0f, 0.82f, 0.6f};
+                look.glow = 0.9f;
+                look.glowSize = 0.12f;
+                look.rays = 14;
+                look.rayAmount = 0.45f;
+                look.rayLength = 0.9f;
+                look.raySharpness = 0.55f;
+                look.rayRainbow = 0.8f;
+                look.ghosts = 0;
+                look.halo = 0.7f;
+                look.haloRadius = 0.22f;
+                look.haloCenter = 0.0f;
+                look.haloRainbow = 1.0f;
                 break;
         }
         return look;

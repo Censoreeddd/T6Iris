@@ -1398,7 +1398,16 @@ cbuffer Flare : register(b0)
     float zNear;
     float maxDistance;     // lights beyond it fade out (0: none do)
     float sizeByDistance;  // 0 to 1: how much farther lights' flares are smaller
-    float3 unused2;
+    float rotation;        // radians: the whole flare turned about its light (with the spin by now)
+    float flicker;         // 0 to 1: how much it flickers
+    float flickerSpeed;    // Hz
+    float time;            // the film's, seconds
+    float rayRainbow;      // 0 to 1: each ray its own hue
+    float ghostRing;       // 0 a ghost filled, 1 only its rim
+    float arcs;            // how many arcs (crescents beyond the centre)
+    float arcAmount;
+    float arcSize;
+    float2 unused3;
 };
 Texture2D<float> depthBuffer : register(t0);
 Texture2D<float4> lights : register(t1);     // Auto: the lights found (brightness, uv)
@@ -1456,6 +1465,12 @@ float shapeDistance(float2 q, float sides)
     return r * cos(a) / cos(side * 0.5f);
 }
 // the flare of a light at lightUV, at the pixel at uv
+float2 turn(float2 v, float angle)
+{
+    float c = cos(angle), s = sin(angle);
+    return float2(v.x * c - v.y * s, v.x * s + v.y * c);
+}
+
 float3 flareAt(float2 uv, float2 lightUV, float k)
 {
     float2 scale = float2(aspect, 1.0f);
@@ -1464,6 +1479,8 @@ float3 flareAt(float2 uv, float2 lightUV, float k)
     float2 d = p - l;
     float r = length(d);
     float3 c = 0.0f;
+    // (the line the ghosts, halo and arcs are on: from the light through the picture's centre, turned by the rotation)
+    float2 toCentre = turn(-l, rotation);
 
     // the glow: a soft one and a hot core
     float size = max(glowSize * k, 0.001f);
@@ -1472,19 +1489,22 @@ float3 flareAt(float2 uv, float2 lightUV, float k)
     // the rays: a star of so many, thinner as sharper
     if (rays >= 1.0f)
     {
-        float a = atan2(d.y, d.x) + rayRotation;
+        float a = atan2(d.y, d.x) + rayRotation + rotation;
         float sharp = lerp(4.0f, 400.0f, raySharpness * raySharpness);
         float ray = pow(abs(cos(a * rays * 0.5f)), sharp);
-        // (each ray its own length)
-        float reach = rayLength * k * (0.6f + 0.4f * hash(floor((a / 6.28318531f + 1.0f) * rays + 0.5f)));
-        c += color * rayAmount * ray * exp(-r / max(reach * 0.35f, 0.001f));
+        // (each ray its own length, and with Ray Rainbow its own hue)
+        float which = floor((a / 6.28318531f + 1.0f) * rays + 0.5f);
+        float reach = rayLength * k * (0.6f + 0.4f * hash(which));
+        float3 rayColor = lerp(color, lerp(1.0f, hue(frac(which * 0.137f + a * 0.08f)), 0.8f), rayRainbow);
+        c += rayColor * rayAmount * ray * exp(-r / max(reach * 0.35f, 0.001f));
     }
 
     // the anamorphic streak, across
     if (streak > 0.0f)
     {
-        float along = exp(-abs(d.x) / max(streakLength * k * 0.4f, 0.001f));
-        c += streakColor * streak * along * (exp(-abs(d.y) / 0.003f) + 0.25f * exp(-abs(d.y) / 0.02f));
+        float2 across = turn(d, -rotation);
+        float along = exp(-abs(across.x) / max(streakLength * k * 0.4f, 0.001f));
+        c += streakColor * streak * along * (exp(-abs(across.y) / 0.003f) + 0.25f * exp(-abs(across.y) / 0.02f));
     }
 
     // the ghosts, along the line from the light through the picture's centre
@@ -1493,10 +1513,13 @@ float3 flareAt(float2 uv, float2 lightUV, float k)
         if (i >= (int)ghosts)
             break;
         float along = 0.4f + i * ghostSpacing;
-        float2 g = l * (1.0f - along);
+        float2 g = l + toCentre * along;
         float ghostRadius = max(ghostSize * k * (0.4f + 1.2f * hash(i + 3.0f)), 0.001f);
         float dist = shapeDistance(p - g, ghostShape) / ghostRadius;
-        float disc = smoothstep(1.0f, 0.85f, dist) * (0.65f + 0.35f * smoothstep(0.5f, 1.0f, dist));
+        float filled = smoothstep(1.0f, 0.85f, dist) * (0.65f + 0.35f * smoothstep(0.5f, 1.0f, dist));
+        // (Ghost Rings: only the rim, as a thin ring)
+        float rim = exp(-pow((dist - 0.93f) / 0.06f, 2.0f));
+        float disc = lerp(filled, rim * 1.3f, ghostRing);
         float3 tint = lerp(color, lerp(1.0f, hue(frac(i * 0.17f + 0.05f)), 0.65f), ghostRainbow);
         c += tint * ghostAmount * disc * (0.4f + 0.6f * hash(i + 11.0f));
     }
@@ -1504,14 +1527,42 @@ float3 flareAt(float2 uv, float2 lightUV, float k)
     // the halo: a ring, rainbow coloured across its width
     if (halo > 0.0f)
     {
-        float2 h = l * (1.0f - haloCenter);
+        float2 h = l + toCentre * haloCenter;
         float offset = (length(p - h) - haloRadius * k) / (0.03f * k);
         float ring = exp(-offset * offset);
         float3 rainbow = hue(saturate(offset * 0.35f + 0.5f) * 0.8f);
         c += lerp(color, rainbow, haloRainbow) * halo * ring;
     }
 
+    // the arcs: crescents of big rings beyond the picture's centre, the side away from the light lit
+    [loop] for (int j = 0; j < 6; ++j)
+    {
+        if (j >= (int)arcs)
+            break;
+        float2 centre = l + toCentre * (1.05f + 0.22f * j);
+        float radius = arcSize * k * (0.8f + 0.45f * hash(j + 31.0f));
+        float2 fromCentre = p - centre;
+        float offset = (length(fromCentre) - radius) / (0.012f * k);
+        float side = dot(normalize(fromCentre + 0.0001f), normalize(toCentre + 0.0001f));
+        float crescent = exp(-offset * offset) * smoothstep(0.1f, 0.8f, side);
+        float3 tint = lerp(color, lerp(1.0f, hue(frac(j * 0.23f + 0.6f)), 0.5f), 0.5f);
+        c += tint * arcAmount * crescent * (0.6f + 0.4f * hash(j + 41.0f));
+    }
+
     return c;
+}
+
+// how much a light shows by the flicker now: smooth noise of the film's time (each light its own)
+float flickerNow(float seed)
+{
+    if (flicker <= 0.0f)
+        return 1.0f;
+    float t = time * flickerSpeed + seed * 17.31f;
+    float i = floor(t);
+    float f = t - i;
+    float n = lerp(hash(i + seed * 3.7f), hash(i + 1.0f + seed * 3.7f), f * f * (3.0f - 2.0f * f));
+    float fast = hash(floor(t * 3.0f) + seed * 5.1f);
+    return 1.0f - flicker * saturate(0.7f * n + 0.3f * fast);
 }
 
 // The distance of what's at uv, in the game's units: from the depth buffer by its near plane (reversed or not, as
@@ -1552,7 +1603,8 @@ float4 flare(VS_OUTPUT input) : SV_Target
             if (found.x <= 0.0f)
                 break;
             float2 depthEffect = byDistance(lightDistance(found.yz));
-            c += flareAt(input.uv, found.yz, depthEffect.y) * found.x * onPicture(found.yz) * depthEffect.x;
+            c += flareAt(input.uv, found.yz, depthEffect.y) * found.x * onPicture(found.yz) * depthEffect.x *
+                 flickerNow(i + 1.0f);
         }
         return float4(c * intensity, 0.0f);
     }
@@ -1564,7 +1616,7 @@ float4 flare(VS_OUTPUT input) : SV_Target
     if (strength <= 0.0001f)
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
     float2 depthEffect = byDistance(lightDepth);
-    return float4(flareAt(input.uv, light, depthEffect.y) * strength * depthEffect.x, 0.0f);
+    return float4(flareAt(input.uv, light, depthEffect.y) * strength * depthEffect.x * flickerNow(0.0f), 0.0f);
 }
 
 // Auto's search, first: the picture in a grid of cells, each with how far over the threshold its brightest of 36
@@ -1782,7 +1834,16 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             float zNear;
             float maxDistance;
             float sizeByDistance;
-            float unused2[3];
+            float rotation;
+            float flicker;
+            float flickerSpeed;
+            float time;
+            float rayRainbow;
+            float ghostRing;
+            float arcs;
+            float arcAmount;
+            float arcSize;
+            float unused3[2];
         };
         static_assert(sizeof(FlareConstants) % 16 == 0);
         constexpr UINT FLARE_GRID_WIDTH = 64, FLARE_GRID_HEIGHT = 36, FLARE_MAX_LIGHTS = 8;
@@ -1952,6 +2013,17 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             constants.zNear = std::max(Components::LensFlare::GetDepthBuffer().second, 0.001f);
             constants.maxDistance = std::max(s.maxDistance, 0.0f);
             constants.sizeByDistance = std::clamp(s.sizeByDistance, 0.0f, 1.0f);
+            // the look's newer parts: the rotation (with the spin by the film's time), flicker, rainbow rays, rings
+            // and arcs
+            constants.time = static_cast<float>(Components::Playback::GetTimelineTick()) / 1000.0f;
+            constants.rotation = (s.rotation + s.spin * constants.time) * 3.14159265f / 180.0f;
+            constants.flicker = std::clamp(s.flicker, 0.0f, 1.0f);
+            constants.flickerSpeed = std::max(s.flickerSpeed, 0.0f);
+            constants.rayRainbow = std::clamp(s.rayRainbow, 0.0f, 1.0f);
+            constants.ghostRing = std::clamp(s.ghostRing, 0.0f, 1.0f);
+            constants.arcs = static_cast<float>(std::clamp(s.arcs, 0, 6));
+            constants.arcAmount = s.arcAmount;
+            constants.arcSize = s.arcSize;
             // the lights followed: their brightness eased by 1 - e^(-dt / 60 ms) for the film's time since the last frame
             // (the wall's while it stands still); at once after a jump or the first time
             if (autoLights)

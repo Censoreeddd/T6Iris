@@ -55,6 +55,22 @@ namespace IWXMVM::Components::LensFlare
         GhostShape ghostShape = GhostShape::Hexagon;
         float ghostRainbow = 0.5f;  // 0 the flare's colour, 1 each its own hue
 
+        float ghostRing = 0.0f;  // 0 a ghost filled, 1 only its rim (a ring)
+
+        // arcs: crescents of big rings beyond the picture's centre (as an old lens's)
+        std::int32_t arcs = 0;
+        float arcAmount = 0.4f;
+        float arcSize = 0.35f;
+
+        float rayRainbow = 0.0f;  // 0 to 1: each ray its own hue
+
+        // the whole flare turned about its light (degrees), and turning on as the film plays (degrees a second)
+        float rotation = 0.0f;
+        float spin = 0.0f;
+        // a flicker: how much (0 to 1) and how fast (Hz), by the film's time (each auto light its own)
+        float flicker = 0.0f;
+        float flickerSpeed = 8.0f;
+
         float halo = 0.0f;
         float haloRadius = 0.35f;
         float haloCenter = 0.5f;  // where its centre is: 0 the light, 1 the picture's centre
