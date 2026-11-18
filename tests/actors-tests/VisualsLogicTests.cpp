@@ -314,7 +314,11 @@ TEST("an edit's step undoes and redoes only what it changed, and joins a key's e
 TEST("every setting of the tab is in presets, as before: names, values and the colors' fourth value")
 {
     const auto& settings = VisualsLogic::GetSettings();
-    CHECK(settings.size() == 42);
+    CHECK(settings.size() == 43);
+    // (the sky's rotation, Features_SkyRotation, keyed with the sun)
+    CHECK(VisualsLogic::FindSetting("r_skyrotation")->valueCount == 1);
+    CHECK(VisualsLogic::FindSetting(Types::KeyframeablePropertyType::SunSkyRotation) ==
+          VisualsLogic::FindSetting("r_skyrotation"));
     // (the Quality section's Shadow Distance in units, and Surface depth's three rows, under names of the mod's: not
     // the game's dvars)
     CHECK(VisualsLogic::FindSetting("iris_shadowdistance")->valueCount == 1);

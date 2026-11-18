@@ -28,6 +28,9 @@ namespace IWXMVM::T6
 {
     class T6Interface : public GameInterface
     {
+        // why the last PlayDemo sent nothing, empty when it sent demo_play
+        std::string playDemoError;
+
        public:
         T6Interface() : GameInterface(Types::Game::T6)
         {
@@ -135,7 +138,7 @@ namespace IWXMVM::T6
 
         Types::Features GetSupportedFeatures() override
         {
-            return Types::Features_None;
+            return Types::Features_SkyRotation;
         }
 
         // ---- Window, device, input ---------------------------------------------------------------------------------
@@ -274,15 +277,25 @@ namespace IWXMVM::T6
             return ".demo";
         }
 
+        // The theater's demo_play <name> (0x927D60): it takes the name without ".demo" into the film's name
+        // (0x30D3380), stops a film playing under another name, and starts it. A film from Redacted's film folder is
+        // asked for by its file's name; where the theater then reads it from is the game's (and Redacted's) business.
         void PlayDemo(std::filesystem::path demoPath) override
         {
-            // TODO(T6) Phase 3: start the film through the theater, or a demo command if T6 still has one
-            LOG_WARN("T6: playing demos isn't implemented yet ({})", demoPath.string());
+            playDemoError.clear();
+            auto name = demoPath.stem().string();
+            if (name.empty() || name.find('"') != std::string::npos)
+            {
+                playDemoError = "This film's name can't be passed to the theater.";
+                return;
+            }
+            LOG_INFO("T6: playing {} through the theater", name);
+            Functions::Cbuf_AddText(std::format("demo_play \"{}\"", name));
         }
 
         std::string GetPlayDemoError() override
         {
-            return "Playing demos isn't implemented in T6iris yet. Open the film from the game's Theater menu.";
+            return playDemoError;
         }
 
         void Disconnect() override
@@ -352,9 +365,31 @@ namespace IWXMVM::T6
             }
         }
 
+        // The sun as its tweak dvars have it (r_lightTweakSunColor, Direction and Light), and the sky's rotation
+        // (r_skyRotation). The renderer takes them up when they're marked modified (0x712460, 0x74E910); each map's
+        // own are their reset values.
+        Types::Sun ReadSun(bool reset)
+        {
+            Types::Sun sun{};
+            sun.color = Functions::GetDvarVec3("r_lightTweakSunColor", reset).value_or(glm::vec3(1.0f));
+            sun.direction = Functions::GetDvarVec3("r_lightTweakSunDirection", reset).value_or(glm::vec3(0.0f));
+            const auto number = [&](std::string_view name, float otherwise) {
+                const auto value = reset ? Functions::GetDvarDefault(name) : Functions::GetDvarNumber(name);
+                return value.value_or(otherwise);
+            };
+            sun.brightness = number("r_lightTweakSunLight", 1.0f);
+            sun.skyRotation = number("r_skyRotation", 0.0f);
+            return sun;
+        }
+
         Types::Sun GetSun() override
         {
-            return {};
+            return ReadSun(false);
+        }
+
+        std::optional<Types::MapVisuals> GetMapVisuals() override
+        {
+            return Types::MapVisuals{ReadSun(true), GetDof(), GetFilmtweaks()};
         }
 
         Types::DoF GetDof() override
@@ -396,8 +431,12 @@ namespace IWXMVM::T6
             return true;
         }
 
-        void SetSun(Types::Sun) override
+        void SetSun(Types::Sun sun) override
         {
+            Functions::SetDvarVec3("r_lightTweakSunColor", sun.color);
+            Functions::SetDvarVec3("r_lightTweakSunDirection", sun.direction);
+            Functions::SetDvarNumber("r_lightTweakSunLight", sun.brightness);
+            Functions::SetDvarNumber("r_skyRotation", sun.skyRotation);
         }
 
         void SetDof(Types::DoF) override

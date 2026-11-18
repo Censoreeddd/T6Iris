@@ -127,4 +127,55 @@ namespace IWXMVM::T6::Functions
                 return false;
         }
     }
+
+    std::optional<glm::vec3> GetDvarVec3(std::string_view name, bool reset)
+    {
+        const auto dvar = FindDvar(name);
+        if (!dvar)
+            return std::nullopt;
+        const auto& value = reset ? dvar->reset : dvar->current;
+        switch (dvar->type)
+        {
+            case Structures::DVAR_TYPE_FLOAT_3:
+            case Structures::DVAR_TYPE_FLOAT_4:
+                return glm::vec3(value.vector[0], value.vector[1], value.vector[2]);
+            case Structures::DVAR_TYPE_COLOR:
+                return glm::vec3(value.color[0], value.color[1], value.color[2]) / 255.0f;
+            default:
+                return std::nullopt;
+        }
+    }
+
+    bool SetDvarVec3(std::string_view name, glm::vec3 value)
+    {
+        const auto dvar = FindDvar(name);
+        if (!dvar)
+            return false;
+        bool changed = false;
+        switch (dvar->type)
+        {
+            case Structures::DVAR_TYPE_FLOAT_3:
+            case Structures::DVAR_TYPE_FLOAT_4:
+                for (int i = 0; i < 3; ++i)
+                {
+                    changed |= dvar->current.vector[i] != value[i];
+                    dvar->current.vector[i] = value[i];
+                }
+                break;
+            case Structures::DVAR_TYPE_COLOR:
+                for (int i = 0; i < 3; ++i)
+                {
+                    const auto byte = static_cast<std::uint8_t>(std::clamp(value[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+                    changed |= dvar->current.color[i] != byte;
+                    dvar->current.color[i] = byte;
+                }
+                break;
+            default:
+                return false;
+        }
+        // (the renderer takes a changed sun from its dvars when they're marked modified, 0x712460)
+        if (changed)
+            dvar->modified = true;
+        return true;
+    }
 }  // namespace IWXMVM::T6::Functions

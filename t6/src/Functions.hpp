@@ -19,4 +19,7 @@ namespace IWXMVM::T6::Functions
     // its reset (default) value, the same way
     std::optional<float> GetDvarDefault(std::string_view name);
     bool SetDvarNumber(std::string_view name, float value);
+    // a vec3, vec4 or color dvar's first three values (a color's 0 to 255 as 0 to 1), current or reset; and set
+    std::optional<glm::vec3> GetDvarVec3(std::string_view name, bool reset = false);
+    bool SetDvarVec3(std::string_view name, glm::vec3 value);
 }  // namespace IWXMVM::T6::Functions

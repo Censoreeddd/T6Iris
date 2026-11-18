@@ -39,6 +39,7 @@ namespace IWXMVM::UI
             settings.sunColor = map.sun.color;
             settings.sunDirection = map.sun.direction;
             settings.sunBrightness = map.sun.brightness;
+            settings.skyRotation = map.sun.skyRotation;
             settings.filmtweaks = map.filmtweaks;
         }
     }  // namespace
@@ -95,6 +96,7 @@ namespace IWXMVM::UI
                 auto hudInfo = Mod::GetGameInterface()->GetHudInfo();
 
                 visuals = {dof, sun.color, sun.direction, sun.brightness, filmtweaks, hudInfo};
+                visuals.skyRotation = sun.skyRotation;
                 // (the demo's own reach, as the map is now)
                 const auto& game = Mod::GetGameInterface();
                 const auto size = game->GetSunShadowMapSize();
@@ -989,6 +991,7 @@ namespace IWXMVM::UI
             visuals.sunBrightness = defaultVisuals.sunBrightness;
             visuals.sunColor = defaultVisuals.sunColor;
             visuals.sunDirection = defaultVisuals.sunDirection;
+            visuals.skyRotation = defaultVisuals.skyRotation;
             NameChange("reset the Sun", "The Sun back to the map's");
         }
         if (!open)
@@ -1014,6 +1017,13 @@ namespace IWXMVM::UI
                                                        360.0f, Types::KeyframeablePropertyType::SunLightDirection,
                                                        "%.1f", defaultVisuals.sunDirection, "Sun Direction") ||
                    modified;
+
+        // (a game whose sky turns: the sky with the sun, as its picture of the sun's place)
+        if (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_SkyRotation)
+            modified = ImGuiEx::Keyframeable::SliderFloat("Sky Rotation", &visuals.skyRotation, 0.0f, 360.0f,
+                                                          Types::KeyframeablePropertyType::SunSkyRotation, "%.1f",
+                                                          {.resetValue = defaultVisuals.skyRotation}, "Sky Rotation") ||
+                       modified;
 
         if (modified)
         {
@@ -1882,7 +1892,7 @@ namespace IWXMVM::UI
     void VisualsMenu::UpdateSun()
     {
         IWXMVM::Types::Sun sunSettings = {glm::make_vec3(visuals.sunColor), glm::make_vec3(visuals.sunDirection),
-                                          visuals.sunBrightness};
+                                          visuals.sunBrightness, visuals.skyRotation};
         Mod::GetGameInterface()->SetSun(sunSettings);
     }
 

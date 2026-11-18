@@ -94,6 +94,8 @@ namespace IWXMVM::Components::VisualsLogic
                         [](Settings& s) -> glm::vec3& { return s.sunDirection; }),
             MakeSetting("r_lighttweaksunlight", "Sun Brightness", Kind::Number, Property::SunLightBrightness,
                         [](Settings& s) -> float& { return s.sunBrightness; }),
+            MakeSetting("r_skyrotation", "Sky Rotation", Kind::Number, Property::SunSkyRotation,
+                        [](Settings& s) -> float& { return s.skyRotation; }),
 
             // FILMTWEAKS
             MakeSetting("r_filmtweakenable", "Filmtweaks", Kind::Switch, Property::FilmtweakEnabled,

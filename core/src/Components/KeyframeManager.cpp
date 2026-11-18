@@ -188,6 +188,10 @@ namespace IWXMVM::Components
                                                       ICON_FA_BONE " Bone Camera FOV",
                                                       Types::KeyframeValueType::FloatingPoint, 1, 160);
 
+    Types::KeyframeableProperty sunSkyRotationProperty(Types::KeyframeablePropertyType::SunSkyRotation,
+                                                       ICON_FA_SUN " Sky Rotation", Types::KeyframeValueType::FloatingPoint,
+                                                       0, 360);
+
     void KeyframeManager::Initialize()
     {
         auto InitializeProperty = [&](auto property) {
@@ -230,6 +234,7 @@ namespace IWXMVM::Components
         InitializeProperty(boneCameraOffsetProperty);
         InitializeProperty(boneCameraRotationProperty);
         InitializeProperty(boneCameraFovProperty);
+        InitializeProperty(sunSkyRotationProperty);
 
         static bool justLoadedDemo = false;
 

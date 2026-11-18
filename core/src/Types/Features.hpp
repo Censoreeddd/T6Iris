@@ -35,5 +35,8 @@ namespace IWXMVM::Types
         // GetPackImages gives the images the game has registered with the groups of what uses them, for texture packs
         // (Components::TexturePack and the Look tab's Textures)
         Features_TexturePack = 1 << 8,
+
+        // the sun's settings take the sky's rotation too (Types::Sun::skyRotation), shown on the Look tab's Sun
+        Features_SkyRotation = 1 << 9,
     };
 }  // namespace IWXMVM::Types

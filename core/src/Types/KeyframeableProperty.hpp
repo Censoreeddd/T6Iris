@@ -53,6 +53,9 @@ namespace IWXMVM::Types
         BoneCameraRotation,
         BoneCameraFov,
 
+        // the sky's rotation about the up axis, degrees (Features_SkyRotation)
+        SunSkyRotation,
+
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among
         // its values; keyframe files name them by their id.

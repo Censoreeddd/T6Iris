@@ -32,6 +32,9 @@ namespace IWXMVM::Components
             bool surfaceDepth = false;
             float surfaceDepthAmount = 1.0f;
             float bumpStrength = 1.0f;
+
+            // the sky's rotation, degrees (Features_SkyRotation)
+            float skyRotation = 0.0f;
         };
 
         static bool Load(std::filesystem::path file, Settings& visuals);
