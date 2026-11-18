@@ -1014,9 +1014,6 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip("How bright something must be to get a flare: higher, only the brightest lights");
             slider("Spread", "##flareAutoSeparation", &settings.autoSeparation, 0.02f, 0.5f);
             ImGui::SetItemTooltip("How far apart two lights are at least (so one big light gets one flare)");
-            slider("Smoothing", "##flareAutoSmoothing", &settings.autoSmoothing, 0.0f, 1.0f, "%.2f s");
-            ImGui::SetItemTooltip("How smoothly a flare follows its light as the camera moves, and fades in and out "
-                                  "(0 at once)");
         }
         else if (settings.source == LensFlare::Source::Tracked)
         {

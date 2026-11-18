@@ -1262,7 +1262,7 @@ cbuffer Flare : register(b0)
     float threshold;   // how bright a light is (0 to 1)
     float2 grid;       // the search's cells across and down
     float separation;  // how far apart two lights are at least (the picture's height)
-    float follow;      // the lights followed: how far they move to the ones found this frame (1 at once)
+    float follow;      // the lights followed: how far their brightness goes to the ones found this frame (1 at once)
     float matchRadius; // how far a light can have moved to be the same one
     float unused;
 };
@@ -1271,6 +1271,7 @@ Texture2D<float4> lights : register(t1);     // Auto: the lights found (brightne
 Texture2D frame : register(t2);              // Auto's search: the frame
 Texture2D<float4> gridCells : register(t3);  // and its cells
 SamplerState pointSampler : register(s0);
+SamplerState linearSampler : register(s1);
 struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 VS_OUTPUT vs(uint id : SV_VertexID)
 {
@@ -1436,6 +1437,36 @@ float4 detect(VS_OUTPUT input) : SV_Target
     return weight > 0.0f ? float4(brightest, centre / weight, weight) : 0.0f;
 }
 
+// A light's place, exactly: the brightness over the threshold in a box of 2 cells around where it was found, its
+// weighted centre, twice (the second box on the first's centre), from the frame's own pixels; so a flare moves as its
+// light does, not in the grid's steps
+float2 refine(float2 uv)
+{
+    float2 box = 2.0f / grid;
+    [loop] for (int iteration = 0; iteration < 2; ++iteration)
+    {
+        float weight = 0.0f;
+        float2 centre = 0.0f;
+        [loop] for (int y = 0; y < 12; ++y)
+        {
+            [loop] for (int x = 0; x < 12; ++x)
+            {
+                float2 at = uv + ((float2(x, y) + 0.5f) / 12.0f - 0.5f) * box;
+                float3 color = frame.SampleLevel(linearSampler, at, 0).rgb;
+                float bright =
+                    max(color.r, max(color.g, color.b)) * 0.7f + dot(color, float3(0.2126f, 0.7152f, 0.0722f)) * 0.3f;
+                float over = saturate((bright - threshold) / max(1.0f - threshold, 0.02f));
+                weight += over * over;
+                centre += at * over * over;
+            }
+        }
+        if (weight <= 0.0f)
+            break;
+        uv = centre / weight;
+    }
+    return uv;
+}
+
 // then the lights: pixel k the k-th brightest cell, apart from the ones before it (so one light isn't found twice)
 float4 pickLights(VS_OUTPUT input) : SV_Target
 {
@@ -1483,6 +1514,7 @@ float4 pickLights(VS_OUTPUT input) : SV_Target
             }
         }
         best.yz = weight > 0.0f ? centre / weight : best.yz;
+        best.yz = refine(best.yz);
         found[j] = best.yz;
         result = float4(best.x, best.yz, 0.0f);
     }
@@ -1490,8 +1522,9 @@ float4 pickLights(VS_OUTPUT input) : SV_Target
 }
 
 // Last, the lights followed from frame to frame (pixel k the k-th): each light of the last frame takes the nearest
-// light found now, if one is near, and eases towards it (and its brightness); one with none fades out; a light found
-// that none took fades in where a light has gone. Every pixel works all of it out alike and keeps its own.
+// light found now, if one is near, and is where it is (its brightness eased a little, so it doesn't flicker); one
+// with none fades out; a light found that none took fades in where a light has gone. Every pixel works all of it out
+// alike and keeps its own.
 // (the lights found, at t3 where the search's cells are while it searches)
 float4 trackLights(VS_OUTPUT input) : SV_Target
 {
@@ -1527,7 +1560,7 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
         {
             taken[match] = true;
             float4 candidate = gridCells.Load(int3(match, 0, 0));
-            tracked[i].yz = lerp(tracked[i].yz, candidate.yz, follow);
+            tracked[i].yz = candidate.yz;
             tracked[i].x = lerp(tracked[i].x, candidate.x, follow);
         }
         else
@@ -1752,8 +1785,8 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             constants.grid[0] = static_cast<float>(FLARE_GRID_WIDTH);
             constants.grid[1] = static_cast<float>(FLARE_GRID_HEIGHT);
             constants.separation = std::max(s.autoSeparation, 0.0f);
-            // the lights followed: 1 - e^(-dt / smoothing) for the film's time since the last frame (the wall's while
-            // it stands still, so a camera moved then still gets there); at once after a jump or the first time
+            // the lights followed: their brightness eased by 1 - e^(-dt / 60 ms) for the film's time since the last frame
+            // (the wall's while it stands still); at once after a jump or the first time
             if (autoLights)
             {
                 const auto tick = Components::Playback::GetTimelineTick();
@@ -1772,9 +1805,9 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
                 }
                 flareTrackedTick = tick;
                 flareTrackedTime = now;
-                constants.follow = jumped || s.autoSmoothing <= 0.0f
-                                       ? 1.0f
-                                       : 1.0f - std::exp(-std::max(seconds, 0.0f) / s.autoSmoothing);
+                // (only a light's brightness is eased, over about 60 ms: where it is follows it at once)
+                constexpr float FADE_SECONDS = 0.06f;
+                constants.follow = jumped ? 1.0f : 1.0f - std::exp(-std::max(seconds, 0.0f) / FADE_SECONDS);
                 constants.matchRadius = std::max(0.15f, s.autoSeparation);
             }
             else
@@ -1809,7 +1842,8 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             context->GSSetShader(nullptr, nullptr, 0);
             context->HSSetShader(nullptr, nullptr, 0);
             context->DSSetShader(nullptr, nullptr, 0);
-            context->PSSetSamplers(0, 1, &pointSampler);
+            ID3D11SamplerState* flareSamplers[2] = {pointSampler, blurSampler};
+            context->PSSetSamplers(0, 2, flareSamplers);
             context->PSSetConstantBuffers(0, 1, &flareConstants);
             std::array<ID3D11ShaderResourceView*, 4> unbound{};
 
@@ -1831,7 +1865,7 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
                 D3D11_VIEWPORT lightsViewport{0.0f, 0.0f, constants.autoLights, 1.0f, 0.0f, 1.0f};
                 context->RSSetViewports(1, &lightsViewport);
                 context->OMSetRenderTargets(1, &flareLightsTarget, nullptr);
-                ID3D11ShaderResourceView* pickViews[4] = {nullptr, nullptr, nullptr, flareGridView};
+                ID3D11ShaderResourceView* pickViews[4] = {nullptr, nullptr, blurFrameView, flareGridView};
                 context->PSSetShaderResources(0, 4, pickViews);
                 context->PSSetShader(flarePickShader, nullptr, 0);
                 context->Draw(3, 0);

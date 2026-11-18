@@ -56,7 +56,6 @@ namespace IWXMVM::Components::LensFlare
         look.autoLights = settings.autoLights;
         look.autoThreshold = settings.autoThreshold;
         look.autoSeparation = settings.autoSeparation;
-        look.autoSmoothing = settings.autoSmoothing;
         look.hideBehind = settings.hideBehind;
         switch (preset)
         {
