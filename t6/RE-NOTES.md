@@ -174,3 +174,14 @@ count is off by. Core's ShowCursor(TRUE) on every window message (for the D3D9 g
 of those loops ran that long: the mouse lagged and flickered over the editor. For a D3D11 game core only shows the
 cursor again when it's hidden.
 
+## Snapshots
+
+- The snapshots are a ring of 250 at theater + 0x60580 (0x30 each), the next written at +0x63490 (the count modulo
+  250, -1 before the first); 0x92C680 writes them and marks with the time -1 those whose part of the film's stream (a
+  0x500000 ring) was written over.
+- They're written only while 0x92C5D0 says one is due, which needs 0x591C10: a match may be recorded, i.e. not
+  (0x2366AA4's int >= 2), the session's modes (0x2562AC4) with the online game (bit 2, the LUI's
+  SessionModeSetOnlineGame; 0 offline, 1 system link, 3 private), and `demo_enabled` (with `demo_recordPrivateMatch`
+  too when the party's mode has bit 1). Films started from the Demo tab's lobby (opened from the main menu) had no
+  snapshots at all: 0 of them, the next -1. T6iris sets bit 2 and `demo_enabled` for them.
+

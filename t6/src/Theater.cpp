@@ -494,6 +494,23 @@ namespace IWXMVM::T6::Theater
         // a film the Demo tab started, whose party is kept from searching while it plays (see OnFrame)
         std::atomic<bool> editorFilm = false;
 
+        // The theater records its snapshots (the points a film can go back to, 0x92C680) only while a match may be
+        // recorded too (0x591C10): the session's modes with the online game (bit 2 of 0x2562AC4) and demo_enabled.
+        // The game's own Theater button has them; the lobby the Demo tab opened from the main menu hadn't the online
+        // game, so its films couldn't go back at all. So the Demo tab sets them, as the LUI's SessionModeSetOnlineGame
+        // does.
+        constexpr std::uint32_t SESSION_MODE_ONLINE = 2;
+        void AllowSnapshots()
+        {
+            const auto modes = reinterpret_cast<volatile std::uint32_t*>(GetGameAddresses().sessionModes());
+            const auto before = *modes;
+            *modes = before | (1u << SESSION_MODE_ONLINE);
+            Functions::SetDvarNumber("demo_enabled", 1.0f);
+            if (before != *modes)
+                LOG_INFO("T6: the session's modes {:#x} -> {:#x} (the online game), so the theater records snapshots",
+                         before, static_cast<std::uint32_t>(*modes));
+        }
+
         void KeepPartyFromSearching()
         {
             Functions::SetDvarNumber("party_minplayers", 1.0f);
@@ -593,6 +610,7 @@ namespace IWXMVM::T6::Theater
                     if (!hosted && !pendingFilm->hostSent && now - pendingFilm->since >= HOST_AFTER_MS)
                     {
                         KeepPartyFromSearching();
+                        AllowSnapshots();
                         pendingFilm->hostSent = true;
                         LOG_INFO("T6: hosting the Theater's party");
                         Functions::Cbuf_AddText("xstartpartyhost");
@@ -658,6 +676,7 @@ namespace IWXMVM::T6::Theater
         // (0x6AA860), which calls the LUI's SetupMatchmakingQuery: the Theater's menus haven't one, and the game crashed
         // reporting it (0x6E6A61, 12 to 16 s after PLAY). The game's own Theater lobby has a minimum of 1, as here.
         KeepPartyFromSearching();
+        AllowSnapshots();
         Functions::Cbuf_AddText("setactivemenu theater");
         pendingFilm = PendingFilm{file, GetTickCount64()};
         return {};
@@ -725,6 +744,7 @@ namespace IWXMVM::T6::Theater
 
         // (see PlayFilmFromLobby: no search for more players during the film)
         KeepPartyFromSearching();
+        AllowSnapshots();
         editorFilm = true;
         LOG_INFO("T6: playing {} from the Theater's lobby ({} bytes in the theater's film buffer at {:#x})", name,
                  bytes.size(), film);
@@ -1146,6 +1166,7 @@ namespace IWXMVM::T6::Theater
             {
                 lastKept = GetTickCount64();
                 KeepPartyFromSearching();
+                AllowSnapshots();
             }
             // (until the lobby is left: its party could start a match after the film too)
             static std::uint64_t goneSince = 0;
@@ -1194,7 +1215,8 @@ namespace IWXMVM::T6::Theater
                 return;
             startPending = false;
             {
-                LOG_INFO("T6: film '{}' started (file: {})", GetFilmTitle(), GetFilmPath().string());
+                LOG_INFO("T6: film '{}' started (file: {}; the session's modes {:#x})", GetFilmTitle(),
+                         GetFilmPath().string(), ReadGlobal<std::uint32_t>(GetGameAddresses().sessionModes()));
                 // (a crash in the film's first minute is logged too, however it was started)
                 WatchForCrash();
                 // the theater has loaded it by now, so both at once

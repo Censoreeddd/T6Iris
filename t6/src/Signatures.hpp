@@ -114,6 +114,9 @@ namespace IWXMVM::T6::Signatures
         Sig("?? ?? ?? ?? ?? F0 E8 ?? ?? ?? ?? 56 8B E8 E8 ?? ?? ?? ?? 56 8B F8 E8 ?? ?? ?? ?? 83 C4 08 3B F8 8B C6 0F 95 "
             "C3 E8",
             GAType::Code, 0) > partyAutoStart;
+        // the session's modes (0x2562AC4; the LUI's SessionModeSet* set its bits, 2 the online game), read by the
+        // test of bit 2 at 0x510930
+        Sig("A0 ?? ?? ?? ?? C0 E8 02 24 01 C3", GAType::Data, 1, Lambda::DereferenceAddress) > sessionModes;
         // xpartyplaydemo's handler (0x92AF00): with the session mode theater (Com_SessionMode_IsMode(5), 0x6F7570, a
         // test of the mask at 0x2560890) or the party session (0x12A7000) running, sets up the session's players for
         // the film (0x675E90) and sends demo_play <ui_demoname>. Its code holds both addresses (Theater.cpp)
