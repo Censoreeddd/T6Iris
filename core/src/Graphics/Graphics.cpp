@@ -1562,8 +1562,31 @@ namespace IWXMVM::GFX
 
         objectHoveredThisFrame = false;
         mouseOverView = IsMouseOverGameView();
+        // the button let go ends a drag (and counts as on something, so the release doesn't put the gizmo away)
+        if (heldAxis && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        {
+            heldAxis = std::nullopt;
+            objectHoveredThisFrame = true;
+        }
+        const bool wasShown = gizmoShown;
         gizmoShown = false;
-        heldAxis = std::nullopt;
+        // the selected node as it was before this frame, while its gizmo is held; the drag ends (with its undo step)
+        // as the function returns, also when it returns early
+        std::optional<Types::Keyframe> heldNode;
+        struct AtEnd
+        {
+            std::function<void()> run;
+            ~AtEnd()
+            {
+                run();
+            }
+        } atEnd{[&] {
+            if (!gizmoShown)
+                heldAxis = std::nullopt;
+            if (const auto drag = nodeDrag.Frame(heldNode ? &*heldNode : nullptr))
+                Components::KeyframeManager::Get().EndNodeDrag(*drag);
+        }};
+        (void)wasShown;
 
         const auto& activeCam = Components::CameraManager::Get().GetActiveCamera();
         if (!activeCam)
@@ -1648,6 +1671,128 @@ namespace IWXMVM::GFX
         drawLine(line, CAMPATH_COLOR, width);
 
         const auto eye = GetEye();
+
+        // The selected node's gizmo: three handles that move it along its own axes (or the world's), or three rings
+        // that turn it about its own, picked and dragged with the left button. Worked out before the nodes, so a
+        // click on it isn't a click on a node under it, and drawn after them, over them.
+        std::array<std::vector<glm::vec3>, 3> gizmoShapes;
+        std::optional<int> hoveredHandle;
+        const auto selectedIt = gizmoTarget == GizmoTarget::CampathNode && selectedNodeId
+                                    ? std::ranges::find(nodes, *selectedNodeId, &Types::Keyframe::id)
+                                    : nodes.end();
+        if (selectedIt != nodes.end())
+        {
+            gizmoShown = true;
+            auto& node = *selectedIt;
+            const auto before = node;
+            auto& position = node.value.cameraData.position;
+            auto& rotation = node.value.cameraData.rotation;
+            const auto rotate = glm::eulerAngleZYX(glm::radians(rotation.y), glm::radians(rotation.x),
+                                                   glm::radians(rotation.z));
+            const auto size = ViewLines::GetNodeSize(eye, position);
+            const bool turning = gizmoMode == GizmoMode::Rotate;
+            std::array<glm::vec3, 3> axes{};
+            for (int i = 0; i < 3; ++i)
+            {
+                axes[i] = glm::vec3(0.0f);
+                axes[i][i] = 1.0f;
+                if (gizmoMode != GizmoMode::TranslateGlobal)
+                    axes[i] = glm::normalize(glm::vec3(rotate[i]));
+            }
+            const auto shapesFor = [&] {
+                for (int i = 0; i < 3; ++i)
+                {
+                    gizmoShapes[i].clear();
+                    if (!turning)
+                    {
+                        gizmoShapes[i] = {position, position + axes[i] * size * 2.5f};
+                        continue;
+                    }
+                    const auto b = axes[(i + 1) % 3], c = axes[(i + 2) % 3];
+                    constexpr int RING_POINTS = 48;
+                    for (int k = 0; k <= RING_POINTS; ++k)
+                    {
+                        const auto angle = glm::two_pi<float>() * static_cast<float>(k) / RING_POINTS;
+                        gizmoShapes[i].push_back(position + (b * std::cos(angle) + c * std::sin(angle)) * size * 1.6f);
+                    }
+                }
+            };
+            shapesFor();
+
+            // what's under the mouse: the handle or ring nearest it, within 8 px on the screen
+            if (!heldAxis && mouseOverView)
+            {
+                const auto mouse = glm::vec2(ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y);
+                float best = 8.0f;
+                for (int i = 0; i < 3; ++i)
+                {
+                    for (std::size_t k = 0; k + 1 < gizmoShapes[i].size(); ++k)
+                    {
+                        const auto a = WorldToScreen(gizmoShapes[i][k]);
+                        const auto b = WorldToScreen(gizmoShapes[i][k + 1]);
+                        if (!a || !b)
+                            continue;
+                        const auto ab = *b - *a;
+                        const auto t = glm::dot(ab, ab) > 0.0f
+                                           ? std::clamp(glm::dot(mouse - *a, ab) / glm::dot(ab, ab), 0.0f, 1.0f)
+                                           : 0.0f;
+                        const auto distance = glm::distance(mouse, *a + ab * t);
+                        if (distance < best)
+                        {
+                            best = distance;
+                            hoveredHandle = i;
+                        }
+                    }
+                }
+            }
+            objectHoveredThisFrame |= hoveredHandle.has_value();
+
+            bool grabbed = false;
+            if (hoveredHandle && Input::KeyDown(ImGuiKey_MouseLeft))
+            {
+                heldAxis.emplace(TranslationGizmoData{*hoveredHandle, glm::vec3{}});
+                grabbed = true;
+            }
+            if (heldAxis)
+            {
+                objectHoveredThisFrame = true;
+                const auto i = heldAxis->axisIndex;
+                if (!turning)
+                {
+                    // along the axis, on the plane through it that faces the camera most
+                    const auto towardsCamera = glm::normalize(GetFrameView().position - position);
+                    const auto normal = std::abs(glm::dot(axes[(i + 1) % 3], towardsCamera)) >
+                                                std::abs(glm::dot(axes[(i + 2) % 3], towardsCamera))
+                                            ? axes[(i + 1) % 3]
+                                            : axes[(i + 2) % 3];
+                    if (auto at = GetMousePositionOnPlane(position, normal))
+                    {
+                        if (grabbed)
+                            heldAxis->objectOffset = *at - position;
+                        *at -= heldAxis->objectOffset;
+                        position += axes[i] * glm::dot(*at - position, axes[i]);
+                    }
+                }
+                else
+                {
+                    // about the node's own axis, by the mouse's movement, as Render's rotation gizmo turns it
+                    const auto amount = (ImGui::GetIO().MouseDelta.x + ImGui::GetIO().MouseDelta.y) * 0.008f;
+                    if (amount != 0.0f)
+                    {
+                        auto axis = glm::vec3(0.0f);
+                        axis[i] = 1.0f;
+                        const auto quat = glm::toQuat(rotate) * glm::angleAxis(amount, axis);
+                        const auto turned = glm::degrees(glm::eulerAngles(quat));
+                        rotation[0] = turned[1];
+                        rotation[1] = turned[2];
+                        rotation[2] = turned[0];
+                    }
+                }
+                heldNode = before;
+                shapesFor();
+            }
+        }
+
         for (auto& node : nodes)
         {
             const auto& position = node.value.cameraData.position;
@@ -1681,12 +1826,37 @@ namespace IWXMVM::GFX
                 drawList->AddTriangleFilled(toScreen(mark[0]), toScreen(mark[1]), toScreen(mark[2]),
                                             withAlpha(color, strength));
 
-            if (hovered && Input::KeyDown(ImGuiKey_MouseLeft) && !selected)
+            if (hovered && Input::KeyDown(ImGuiKey_MouseLeft) && !selected && !heldAxis && !hoveredHandle)
             {
                 selectedNodeId = node.id;
                 gizmoTarget = GizmoTarget::CampathNode;
                 gizmoMode = GizmoMode::TranslateLocal;
                 UI::UIManager::Get().ShowPicked(UI::PanelLogic::Kind::Node);
+            }
+            // (a double click on the selected node goes to the gizmo's next mode, as in Render)
+            if (hovered && selected && !hoveredHandle && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                gizmoMode = static_cast<GizmoMode>((gizmoMode + 1) % GizmoMode::Count);
+        }
+
+        // the gizmo over the nodes: red, green and blue for its axes, yellow the one under the mouse or held
+        if (gizmoShown)
+        {
+            const std::array colors{glm::vec3(0.89f, 0.23f, 0.23f), glm::vec3(0.23f, 0.82f, 0.29f),
+                                    glm::vec3(0.23f, 0.39f, 0.89f)};
+            for (int i = 0; i < 3; ++i)
+            {
+                const bool lit = (heldAxis && heldAxis->axisIndex == i) || (!heldAxis && hoveredHandle == i);
+                const auto color = lit ? glm::vec3(1.0f, 0.9f, 0.3f) : colors[i];
+                drawLine(gizmoShapes[i], color, width + 1.5f);
+                // a handle's end: a dot to grab
+                if (gizmoMode != GizmoMode::Rotate && !gizmoShapes[i].empty())
+                {
+                    if (const auto tip = WorldToScreen(gizmoShapes[i].back()))
+                    {
+                        drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 5.0f + width, withAlpha(glm::vec3(0.0f), 0.6f));
+                        drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 3.5f + width, withAlpha(color, 1.0f));
+                    }
+                }
             }
         }
     }
