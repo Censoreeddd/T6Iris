@@ -392,8 +392,13 @@ float apertureShape(float angle)
 // before (0) or a step of 1 takes it at once
 float focusStep(VS_OUTPUT input) : SV_Target
 {
-    float target = max(depth.SampleLevel(clampSampler, pin, 0), 0.001f);
+    // (point sampled: a blend across an edge is neither thing; nothing drawn there, 0, keeps the focus)
+    float2 size;
+    depth.GetDimensions(size.x, size.y);
+    float target = depth.Load(int3(int2(min(pin * size, size - 1.0f)), 0));
     float previous = smoothedFocus.Load(int3(0, 0, 0));
+    if (target <= 0.0f)
+        return previous > 0.0f ? previous : 100000.0f;
     if (previous <= 0.0f || follow >= 1.0f)
         return target;
     return 1.0f / lerp(1.0f / previous, 1.0f / target, follow);
@@ -712,46 +717,85 @@ float4 lens(VS_OUTPUT input) : SV_Target
             return value;
         }
 
+        // The depth texels read back: the pin's first, then the centre's and a 4 x 4 grid's (for the log)
+        constexpr UINT DEPTH_SAMPLES = 18;
+        std::uint64_t depthLoggedAt = 0;
+
+        bool DecodeDepth(const std::uint8_t* texel, float& value)
+        {
+            switch (centerDepthFormat)
+            {
+                case DXGI_FORMAT_R32_FLOAT:
+                case DXGI_FORMAT_R32_TYPELESS:
+                case DXGI_FORMAT_R32G32_FLOAT:
+                case DXGI_FORMAT_R32G32B32A32_FLOAT:
+                    std::memcpy(&value, texel, sizeof(value));
+                    return std::isfinite(value);
+                case DXGI_FORMAT_R16_FLOAT:
+                case DXGI_FORMAT_R16G16_FLOAT:
+                case DXGI_FORMAT_R16G16B16A16_FLOAT:
+                {
+                    std::uint16_t half;
+                    std::memcpy(&half, texel, sizeof(half));
+                    value = HalfToFloat(half);
+                    return std::isfinite(value);
+                }
+                default:
+                    return false;
+            }
+        }
+
+        UINT TexelBytes(DXGI_FORMAT format)
+        {
+            switch (format)
+            {
+                case DXGI_FORMAT_R16_FLOAT:
+                    return 2;
+                case DXGI_FORMAT_R32_FLOAT:
+                case DXGI_FORMAT_R32_TYPELESS:
+                case DXGI_FORMAT_R16G16_FLOAT:
+                    return 4;
+                case DXGI_FORMAT_R32G32_FLOAT:
+                case DXGI_FORMAT_R16G16B16A16_FLOAT:
+                    return 8;
+                case DXGI_FORMAT_R32G32B32A32_FLOAT:
+                    return 16;
+                default:
+                    return 0;
+            }
+        }
+
         void ReadPointDepth(ID3D11ShaderResourceView* view, float pointX, float pointY)
         {
+            static D3D11_TEXTURE2D_DESC lastDesc{};
             if (centerDepthPending && centerDepthStaging)
             {
                 D3D11_MAPPED_SUBRESOURCE mapped{};
-                if (SUCCEEDED(context->Map(centerDepthStaging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped)))
-                {
-                    float value = 0.0f;
-                    bool known = true;
-                    switch (centerDepthFormat)
-                    {
-                        case DXGI_FORMAT_R32_FLOAT:
-                        case DXGI_FORMAT_R32_TYPELESS:
-                        case DXGI_FORMAT_R32G32_FLOAT:
-                        case DXGI_FORMAT_R32G32B32A32_FLOAT:
-                            std::memcpy(&value, mapped.pData, sizeof(value));
-                            break;
-                        case DXGI_FORMAT_R16_FLOAT:
-                        case DXGI_FORMAT_R16G16_FLOAT:
-                        case DXGI_FORMAT_R16G16B16A16_FLOAT:
-                        {
-                            std::uint16_t half;
-                            std::memcpy(&half, mapped.pData, sizeof(half));
-                            value = HalfToFloat(half);
-                            break;
-                        }
-                        default:
-                            known = false;
-                    }
-                    context->Unmap(centerDepthStaging, 0);
-                    centerDepthPending = false;
-                    if (known && std::isfinite(value))
-                    {
-                        centerDepth = value;
-                        centerDepthAt = GetTickCount64();
-                    }
-                }
-                else
-                {
+                if (FAILED(context->Map(centerDepthStaging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped)))
                     return;  // (not there yet)
+                const auto bytes = TexelBytes(centerDepthFormat);
+                std::array<float, DEPTH_SAMPLES> values{};
+                std::array<bool, DEPTH_SAMPLES> known{};
+                for (UINT i = 0; i < DEPTH_SAMPLES && bytes; ++i)
+                    known[i] = DecodeDepth(static_cast<const std::uint8_t*>(mapped.pData) + i * bytes, values[i]);
+                context->Unmap(centerDepthStaging, 0);
+                centerDepthPending = false;
+                // (nothing drawn there, as the sky may be, reads 0: no distance)
+                if (known[0] && values[0] > 0.0f)
+                {
+                    centerDepth = values[0];
+                    centerDepthAt = GetTickCount64();
+                }
+                if (GetTickCount64() - depthLoggedAt >= 2000)
+                {
+                    depthLoggedAt = GetTickCount64();
+                    std::string grid;
+                    for (UINT i = 2; i < DEPTH_SAMPLES; ++i)
+                        grid += known[i] ? std::format(" {:.0f}", values[i]) : " ?";
+                    LOG_DEBUG("Lens depth ({}x{}, format {}): at the pin ({:.2f} {:.2f}) {}, centre {}, grid{}",
+                              lastDesc.Width, lastDesc.Height, static_cast<int>(lastDesc.Format), pointX, pointY,
+                              known[0] ? std::format("{:.1f}", values[0]) : "?",
+                              known[1] ? std::format("{:.1f}", values[1]) : "?", grid);
                 }
             }
 
@@ -765,13 +809,14 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 return;
             D3D11_TEXTURE2D_DESC desc{};
             texture->GetDesc(&desc);
-            if (desc.SampleDesc.Count == 1)
+            lastDesc = desc;
+            if (desc.SampleDesc.Count == 1 && TexelBytes(desc.Format))
             {
                 if (!centerDepthStaging || centerDepthFormat != desc.Format)
                 {
                     SafeRelease(centerDepthStaging);
                     D3D11_TEXTURE2D_DESC stagingDesc{};
-                    stagingDesc.Width = 1;
+                    stagingDesc.Width = DEPTH_SAMPLES;
                     stagingDesc.Height = 1;
                     stagingDesc.MipLevels = 1;
                     stagingDesc.ArraySize = 1;
@@ -785,11 +830,17 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 }
                 if (centerDepthStaging)
                 {
-                    const auto x = std::min(static_cast<UINT>(std::clamp(pointX, 0.0f, 1.0f) * desc.Width), desc.Width - 1);
-                    const auto y =
-                        std::min(static_cast<UINT>(std::clamp(pointY, 0.0f, 1.0f) * desc.Height), desc.Height - 1);
-                    const D3D11_BOX box{x, y, 0, x + 1, y + 1, 1};
-                    context->CopySubresourceRegion(centerDepthStaging, 0, 0, 0, 0, texture, 0, &box);
+                    const auto copy = [&](UINT index, float u, float v) {
+                        const auto x = std::min(static_cast<UINT>(std::clamp(u, 0.0f, 1.0f) * desc.Width), desc.Width - 1);
+                        const auto y =
+                            std::min(static_cast<UINT>(std::clamp(v, 0.0f, 1.0f) * desc.Height), desc.Height - 1);
+                        const D3D11_BOX box{x, y, 0, x + 1, y + 1, 1};
+                        context->CopySubresourceRegion(centerDepthStaging, 0, index, 0, 0, texture, 0, &box);
+                    };
+                    copy(0, pointX, pointY);
+                    copy(1, 0.5f, 0.5f);
+                    for (UINT i = 0; i < 16; ++i)
+                        copy(2 + i, 0.125f + 0.25f * static_cast<float>(i % 4), 0.125f + 0.25f * static_cast<float>(i / 4));
                     centerDepthPending = true;
                 }
             }
@@ -1260,6 +1311,9 @@ float4 main(PS_INPUT input) : SV_Target
     void SetScreenBlur(const ScreenBlur& blur)
     {
         std::lock_guard lock(screenBlurMutex);
+        // (the depth read at the old pin isn't the new one's)
+        if (blur.pointX != screenBlur.pointX || blur.pointY != screenBlur.pointY)
+            centerDepthAt = 0;
         screenBlur = blur;
     }
 
