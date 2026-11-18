@@ -219,7 +219,7 @@ namespace IWXMVM::Components
                                              0.01f, 0.1f);
     Types::KeyframeableProperty dofFocusMode(Types::KeyframeablePropertyType::DepthOfFieldFocusMode,
                                              ICON_FA_CAMERA " DOF Focus Mode", Types::KeyframeValueType::FloatingPoint,
-                                             0, 1);
+                                             0, 2);
     Types::KeyframeableProperty dofFocusPointX(Types::KeyframeablePropertyType::DepthOfFieldFocusPointX,
                                                ICON_FA_CAMERA " DOF Focus Point X",
                                                Types::KeyframeValueType::FloatingPoint, 0, 1);

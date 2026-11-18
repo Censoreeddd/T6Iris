@@ -1,4 +1,5 @@
 #pragma once
+#include "UI/TrackTarget.hpp"
 #include <set>
 #include "UI/UIComponent.hpp"
 #include "glm/vec3.hpp"
@@ -72,6 +73,8 @@ namespace IWXMVM::UI
         bool pickingFocus = false;
         bool applyPickedDistance = false;
         int pickedAtFrame = 0;
+        // Track's pick on the picture (a player, or a spot of the map once its depth is read)
+        TrackPicker focusPicker;
         void RenderSun();
         // The Quality section (Features_ShadowQuality): Shadow distance, a setting of
         // the tab (keyed and in presets), the same while working and while Record runs; Shadow quality this PC's, with

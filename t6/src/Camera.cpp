@@ -10,6 +10,7 @@
 #include "Components/CameraManager.hpp"
 #include "Components/CameraShake.hpp"
 #include "Components/LensFlare.hpp"
+#include "Components/Tracking.hpp"
 #include "Functions.hpp"
 #include "Components/KeyframeManager.hpp"
 #include "Components/Playback.hpp"
@@ -159,7 +160,7 @@ namespace IWXMVM::T6::Camera
                 const bool found = name && !IsBadReadPtr(name, 16) && std::strcmp(name, "$scene_depth") == 0;
                 return found ? reinterpret_cast<ID3D11ShaderResourceView* const*>(image) : nullptr;
             }();
-            Components::LensFlare::SetDepthBuffer(depth);
+            Components::LensFlare::SetDepthBuffer(depth, Functions::GetDvarNumber("r_znear").value_or(4.0f));
 
             const auto angles = Functions::GetDvarVec3("r_lightTweakSunDirection");
             if (!angles || refdef.tanHalfFovX <= 0.0f || refdef.tanHalfFovY <= 0.0f)
@@ -244,7 +245,17 @@ namespace IWXMVM::T6::Camera
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
             if (const auto cg = GetCg())
-                ReportSun(*reinterpret_cast<const Structures::refdef_t*>(cg + Structures::CG_REFDEF));
+            {
+                const auto& refdef = *reinterpret_cast<const Structures::refdef_t*>(cg + Structures::CG_REFDEF);
+                // the view, for what screen effects follow (Components::Tracking)
+                Components::Tracking::View view;
+                view.position = glm::make_vec3(refdef.vieworg);
+                view.axis = glm::make_mat3x3(&refdef.viewaxis[0][0]);
+                view.tanHalfFovX = refdef.tanHalfFovX;
+                view.tanHalfFovY = refdef.tanHalfFovY;
+                Components::Tracking::SetView(view);
+                ReportSun(refdef);
+            }
         }
 
         void __cdecl CG_CalcViewValues_Hook(int localClientNum)

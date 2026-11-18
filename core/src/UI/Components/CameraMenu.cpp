@@ -9,6 +9,8 @@
 #include "Components/CameraManager.hpp"
 #include "Components/CameraShake.hpp"
 #include "Components/LensFlare.hpp"
+#include "Components/Tracking.hpp"
+#include "UI/TrackTarget.hpp"
 #include "Components/KeyframeManager.hpp"
 #include "UI/Components/GameView.hpp"
 #include "Events.hpp"
@@ -35,13 +37,14 @@ namespace IWXMVM::UI
         // the Lens Flare section: drawn this frame (its pin shows over the picture then), and a pick waited for
         int flareRowsShownAt = -100;
         bool pickingFlare = false;
+        TrackPicker flarePicker;  // the flare's Follow pick (a player, or a spot of the map)
 
         // The flare's pin over the game view while the section is open with the Pin source, and a pick there
         void DrawFlarePin()
         {
             auto settings = Components::LensFlare::GetSettings();
             const bool shown = ImGui::GetFrameCount() - flareRowsShownAt <= 2;
-            if (!settings.enabled || settings.source != Components::LensFlare::Source::Pin || !shown ||
+            if (!settings.enabled || settings.source == Components::LensFlare::Source::Sun || !shown ||
                 Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
             {
                 pickingFlare = false;
@@ -69,7 +72,16 @@ namespace IWXMVM::UI
                     drawList->AddLine(mouse - ImVec2(14, 0), mouse + ImVec2(15, 0), color, 1.5f);
                     drawList->AddLine(mouse - ImVec2(0, 14), mouse + ImVec2(0, 15), color, 1.5f);
                     drawList->AddText(mouse + ImVec2(12, 10), color, "click where the light is");
-                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+                        settings.source == Components::LensFlare::Source::Tracked)
+                    {
+                        // what's clicked followed (DrawLensFlare takes the pick)
+                        pickingFlare = false;
+                        flarePicker.Begin(glm::vec2(std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f),
+                                                    std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f)),
+                                          settings.track.bone);
+                    }
+                    else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                     {
                         pickingFlare = false;
                         settings.pinX = std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f);
@@ -86,7 +98,15 @@ namespace IWXMVM::UI
                     return;
                 }
             }
-            const ImVec2 pin(position.x + settings.pinX * size.x, position.y + settings.pinY * size.y);
+            auto pinAt = glm::vec2(settings.pinX, settings.pinY);
+            if (settings.source == Components::LensFlare::Source::Tracked)
+            {
+                const auto projected = Components::Tracking::Project(settings.track);
+                if (!projected)
+                    return;
+                pinAt = projected->uv;
+            }
+            const ImVec2 pin(position.x + pinAt.x * size.x, position.y + pinAt.y * size.y);
             drawList->AddCircle(pin, 9.0f, IM_COL32(0, 0, 0, 160), 0, 3.5f);
             drawList->AddCircle(pin, 9.0f, IM_COL32(120, 200, 255, 255), 0, 2.0f);
             drawList->AddCircleFilled(pin, 2.0f, IM_COL32(120, 200, 255, 255));
@@ -978,11 +998,28 @@ namespace IWXMVM::UI
         ImGui::BeginDisabled(!settings.enabled);
 
         label("Light");
-        constexpr std::array SOURCES = {"The sun", "A pin on the picture"};
+        constexpr std::array SOURCES = {"The sun", "A pin on the picture", "Follow something"};
         int source = static_cast<int>(settings.source);
         if (ImGui::Combo("##lensFlareSource", &source, SOURCES.data(), static_cast<int>(SOURCES.size())))
             settings.source = static_cast<LensFlare::Source>(source);
-        if (settings.source == LensFlare::Source::Pin)
+        if (const auto picked = flarePicker.Poll())
+            settings.track = *picked;
+        if (settings.source == LensFlare::Source::Tracked)
+        {
+            DrawTrackTarget("flareTrack", settings.track);
+            if (ImGui::Button(pickingFlare             ? ICON_FA_CROSSHAIRS " Click the Picture..."
+                              : flarePicker.IsWaiting() ? ICON_FA_CROSSHAIRS " Reading the depth..."
+                                                        : ICON_FA_CROSSHAIRS " Pick on Picture##flareTrack"))
+                pickingFlare = !pickingFlare;
+            ImGui::SetItemTooltip("Then click a player to follow them, or a light of the map to stay on it (Escape "
+                                  "cancels)");
+            if (settings.track.kind != Types::TrackKind::None && !Components::Tracking::Project(settings.track))
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("(not in view)");
+            }
+        }
+        else if (settings.source == LensFlare::Source::Pin)
         {
             if (ImGui::Button(pickingFlare ? ICON_FA_CROSSHAIRS " Click the Picture..." : ICON_FA_CROSSHAIRS " Pick on Picture"))
                 pickingFlare = !pickingFlare;

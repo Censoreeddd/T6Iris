@@ -1,5 +1,6 @@
 #pragma once
 #include "StdInclude.hpp"
+#include "Types/ScreenTrack.hpp"
 
 // A lens flare of the editor's (Features_LensFlare): drawn over the game's frame from a light, the sun (the game says
 // where it is on the picture each frame) or a pin placed on the picture, made of a glow, rays (a starburst), an
@@ -12,6 +13,7 @@ namespace IWXMVM::Components::LensFlare
     {
         Sun,
         Pin,
+        Tracked,  // a player's or an actor's bone, or a point of the map (Types::ScreenTrack)
     };
 
     enum class GhostShape
@@ -26,6 +28,7 @@ namespace IWXMVM::Components::LensFlare
         bool enabled = false;
         Source source = Source::Sun;
         float pinX = 0.5f, pinY = 0.3f;
+        Types::ScreenTrack track;
         float intensity = 1.0f;
         glm::vec3 color{1.0f, 0.85f, 0.65f};
 
@@ -58,14 +61,16 @@ namespace IWXMVM::Components::LensFlare
     };
     Settings GetSettings();
     void SetSettings(const Settings& settings);
-    // the settings of a look ("Anamorphic", ...), keeping whether it's on, its source and the pin
+    // the settings of a look ("Anamorphic", ...), keeping whether it's on, its source, the pin and what it follows
     std::span<const char* const> GetPresetNames();
     Settings ApplyPreset(Settings settings, std::size_t preset);
 
     // From the game, each frame as it writes the view: where the sun is on the picture (0 to 1 across and down), none
     // while it's behind the camera; and the depth buffer's view (for what's in front of the sun)
     void SetSunPosition(std::optional<glm::vec2> position);
-    void SetDepthBuffer(ID3D11ShaderResourceView* const* depth);
+    void SetDepthBuffer(ID3D11ShaderResourceView* const* depth, float zNear);
+    // the depth buffer's view and the near plane, for a pick's depth (D3D11::RequestDepthAt)
+    std::pair<ID3D11ShaderResourceView* const*, float> GetDepthBuffer();
 
     // What the frame draws: the settings with their keys at the tick, where the light is (none: no flare) and the
     // depth buffer's view

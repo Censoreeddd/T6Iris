@@ -2,6 +2,7 @@
 #include "VisualsMenu.hpp"
 #include "Mod.hpp"
 #include "D3D11.hpp"
+#include "UI/TrackTarget.hpp"
 
 #include "UI/UIManager.hpp"
 #include "UI/Components/GameView.hpp"
@@ -967,7 +968,16 @@ namespace IWXMVM::UI
                 drawList->AddLine(mouse - ImVec2(14, 0), mouse + ImVec2(15, 0), color, 1.5f);
                 drawList->AddLine(mouse - ImVec2(0, 14), mouse + ImVec2(0, 15), color, 1.5f);
                 drawList->AddText(mouse + ImVec2(12, 10), color, "click where it should be sharp");
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+                    static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_TRACK)
+                {
+                    // Track: what's clicked followed (RenderLens takes the pick)
+                    pickingFocus = false;
+                    focusPicker.Begin(glm::vec2(std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f),
+                                                std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f)),
+                                      dof.focusTrack.bone);
+                }
+                else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
                     pickingFocus = false;
                     dof.focusPointX = std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f);
@@ -986,8 +996,16 @@ namespace IWXMVM::UI
             }
         }
 
-        // the pin: a ring with a dot
-        const ImVec2 pin(position.x + dof.focusPointX * size.x, position.y + dof.focusPointY * size.y);
+        // the pin: a ring with a dot (on what Track follows, where it is now)
+        auto pinAt = glm::vec2(dof.focusPointX, dof.focusPointY);
+        if (static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_TRACK)
+        {
+            const auto tracked = D3D11::GetTrackedFocus();
+            if (!tracked)
+                return;
+            pinAt = *tracked;
+        }
+        const ImVec2 pin(position.x + pinAt.x * size.x, position.y + pinAt.y * size.y);
         drawList->AddCircle(pin, 9.0f, IM_COL32(0, 0, 0, 160), 0, 3.5f);
         drawList->AddCircle(pin, 9.0f, IM_COL32(255, 210, 60, 255), 0, 2.0f);
         drawList->AddCircleFilled(pin, 2.0f, IM_COL32(255, 210, 60, 255));
@@ -1006,12 +1024,12 @@ namespace IWXMVM::UI
 
         // where it focuses: a distance, or whatever is under the pin each frame
         {
-            constexpr std::array MODES = {"Distance", "Follow Pin"};
+            constexpr std::array MODES = {"Distance", "Follow Pin", "Track"};
             Types::KeyframeValue value(dof.focusMode);
             modified = ImGuiEx::Keyframeable::Row(
                            "Focus", Property::DepthOfFieldFocusMode, value,
                            [&](const char* id, Types::KeyframeValue& edited) {
-                               int mode = std::clamp(static_cast<int>(std::round(edited.floatingPoint)), 0, 1);
+                               int mode = std::clamp(static_cast<int>(std::round(edited.floatingPoint)), 0, 2);
                                const bool changed =
                                    ImGui::Combo(id, &mode, MODES.data(), static_cast<int>(MODES.size()));
                                if (changed)
@@ -1020,13 +1038,40 @@ namespace IWXMVM::UI
                            },
                            "Focus Mode") ||
                        modified;
-            dof.focusMode = std::clamp(std::round(value.floatingPoint), 0.0f, 1.0f);
+            dof.focusMode = std::clamp(std::round(value.floatingPoint), 0.0f, 2.0f);
             ImGui::SetItemTooltip("Distance: sharp at the Focus Distance. Follow Pin: sharp at whatever is under the "
-                                  "pin, as it moves.");
+                                  "pin, as it moves. Track: sharp on a player (or a spot of the map) wherever it goes, "
+                                  "without keys.");
         }
         const bool followPin = static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_FOLLOW_POINT;
+        const bool track = static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_TRACK;
 
-        if (followPin)
+        // Track: what it follows, chosen or clicked on the picture
+        if (const auto picked = focusPicker.Poll())
+        {
+            dof.focusTrack = *picked;
+            modified = true;
+        }
+        if (track)
+        {
+            modified = DrawTrackTarget("focusTrack", dof.focusTrack) || modified;
+            if (ImGui::Button(pickingFocus             ? ICON_FA_CROSSHAIRS " Click the Picture..."
+                              : focusPicker.IsWaiting() ? ICON_FA_CROSSHAIRS " Reading the depth..."
+                                                        : ICON_FA_CROSSHAIRS " Pick on Picture"))
+                pickingFocus = !pickingFocus;
+            ImGui::SetItemTooltip("Then click a player to follow them, or a spot of the map to stay on it (Escape "
+                                  "cancels)");
+            if (dof.focusTrack.kind != Types::TrackKind::None && !D3D11::GetTrackedFocus())
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("(not in view: its last distance kept)");
+            }
+        }
+
+        if (track)
+        {
+        }
+        else if (followPin)
         {
             modified = ImGuiEx::Keyframeable::SliderFloat("Smoothing", &dof.focusSmoothing, 0, 2,
                                                           Property::DepthOfFieldFocusSmoothing, "%.2f s",
@@ -1045,10 +1090,12 @@ namespace IWXMVM::UI
         }
 
         // the pin: picked on the picture, or moved with its rows
-        if (ImGui::Button(pickingFocus ? ICON_FA_CROSSHAIRS " Click the Picture..." : ICON_FA_CROSSHAIRS " Pick Focus"))
+        if (!track && ImGui::Button(pickingFocus ? ICON_FA_CROSSHAIRS " Click the Picture..."
+                                                 : ICON_FA_CROSSHAIRS " Pick Focus"))
             pickingFocus = !pickingFocus;
-        ImGui::SetItemTooltip("Then click on the picture where it should be sharp (Escape cancels)");
-        if (const auto distance = D3D11::GetPointDepth())
+        if (!track)
+            ImGui::SetItemTooltip("Then click on the picture where it should be sharp (Escape cancels)");
+        if (const auto distance = D3D11::GetPointDepth(); distance && !track)
         {
             ImGui::SameLine();
             ImGui::TextDisabled("at the pin: %.0f", *distance);
@@ -1065,12 +1112,17 @@ namespace IWXMVM::UI
                 }
             }
         }
-        modified = ImGuiEx::Keyframeable::SliderFloat("Pin X", &dof.focusPointX, 0, 1, Property::DepthOfFieldFocusPointX,
-                                                      "%.3f", {.resetValue = defaults.focusPointX}) ||
-                   modified;
-        modified = ImGuiEx::Keyframeable::SliderFloat("Pin Y", &dof.focusPointY, 0, 1, Property::DepthOfFieldFocusPointY,
-                                                      "%.3f", {.resetValue = defaults.focusPointY}) ||
-                   modified;
+        if (!track)
+        {
+            modified = ImGuiEx::Keyframeable::SliderFloat("Pin X", &dof.focusPointX, 0, 1,
+                                                          Property::DepthOfFieldFocusPointX, "%.3f",
+                                                          {.resetValue = defaults.focusPointX}) ||
+                       modified;
+            modified = ImGuiEx::Keyframeable::SliderFloat("Pin Y", &dof.focusPointY, 0, 1,
+                                                          Property::DepthOfFieldFocusPointY, "%.3f",
+                                                          {.resetValue = defaults.focusPointY}) ||
+                       modified;
+        }
 
         // a pick in Distance mode sets the distance once the depth there is read (a few frames later)
         if (applyPickedDistance && !followPin)

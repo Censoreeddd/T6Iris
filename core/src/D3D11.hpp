@@ -1,4 +1,5 @@
 #pragma once
+#include "Types/ScreenTrack.hpp"
 
 // The editor over a game that renders with Direct3D 11 (T6). Core's D3D9 module hooks the device's EndScene; a D3D11
 // game has none, so this hooks the swap chain's Present and ResizeBuffers, found through a swap chain of its own made
@@ -87,6 +88,8 @@ namespace IWXMVM::D3D11
         bool followPoint = false;
         float smoothing = 0.0f;  // followPoint: seconds of the film the focus takes to follow (0 at once)
         bool showFocus = false;
+        // lens: what the focus follows (Types::ScreenTrack): its distance along the view each frame, the pin on it
+        Types::ScreenTrack focusTrack;
         // where the game keeps the view of its linear depth (each pixel's distance from the camera, in its units),
         // read each frame (the game makes it again with its renderer)
         ID3D11ShaderResourceView* const* depth = nullptr;
@@ -98,6 +101,13 @@ namespace IWXMVM::D3D11
     void SetScreenBlur(const ScreenBlur& blur);
     // the depth at the pin while the lens blur is on, a few frames old; none otherwise
     std::optional<float> GetPointDepth();
+    // where the lens's focus follows something, the pin on the picture it's at (none while nothing or not in view)
+    std::optional<glm::vec2> GetTrackedFocus();
+    // The depth (the game's units, along the view) at a spot of the picture, read from the depth buffer the lens flare
+    // has (Components::LensFlare::GetDepthBuffer): asked for, then there a few frames later (none until then, or
+    // where nothing is drawn). Any thread.
+    void RequestDepthAt(glm::vec2 uv);
+    std::optional<float> GetDepthAt(glm::vec2 uv);
 
     // As D3D9::ReleaseForUnload: the render thread lets go of the UI at its next Present, after which the hooks only
     // pass through

@@ -10,6 +10,7 @@
 #include "Components/CaptureManager.hpp"
 #include "Components/Playback.hpp"
 #include "Components/LensFlare.hpp"
+#include "Components/Tracking.hpp"
 #include "UI/UIManager.hpp"
 #include "Utilities/HookManager.hpp"
 
@@ -72,6 +73,15 @@ namespace IWXMVM::D3D11
         std::uint64_t depthLoggedAt = 0;
         std::atomic<float> centerDepth = 0.0f;
         std::atomic<std::uint64_t> centerDepthAt = 0;
+        // the spot the probe drawn last read (pending), and the one of the depth read back (probedAt)
+        glm::vec2 probingAt{-1.0f};
+        std::mutex probeMutex;
+        glm::vec2 probedAt{-1.0f};
+        // a spot asked for (RequestDepthAt), none while nothing is
+        std::optional<glm::vec2> depthRequest;
+        // the lens's focus following something: where it is on the picture, and its last depth (kept while it's gone)
+        std::optional<glm::vec2> trackedFocus;
+        float trackedFocusDepth = 0.0f;
         ID3D11SamplerState* pointSampler = nullptr;
 
         // The lens flare (Components::LensFlare): drawn added to the frame
@@ -881,6 +891,8 @@ float4 lens(VS_OUTPUT input) : SV_Target
             {
                 centerDepth = pinDistance;
                 centerDepthAt = GetTickCount64();
+                std::lock_guard lock(probeMutex);
+                probedAt = probingAt;
             }
 
             if (GetTickCount64() - depthLoggedAt >= 2000)
@@ -918,6 +930,69 @@ float4 lens(VS_OUTPUT input) : SV_Target
             return usable ? view : nullptr;
         }
 
+        // A spot asked for (RequestDepthAt) read by the probe from the lens flare's depth buffer, while the probe isn't
+        // busy (with the lens's pin): the result read back as the lens's are (ReadProbe)
+        void ProbeRequestedDepth()
+        {
+            std::optional<glm::vec2> request;
+            {
+                std::lock_guard lock(probeMutex);
+                request = depthRequest;
+            }
+            if (!request)
+                return;
+            const auto [where, zNear] = Components::LensFlare::GetDepthBuffer();
+            ID3D11ShaderResourceView* hardwareView = UsableDepth(where, "depth buffer");
+            if (!hardwareView || !MakeScreenBlur() || !probeShader)
+                return;
+            ReadProbe(false, true, request->x, request->y);
+            if (probePending)
+                return;
+            if (depthMode == -1)
+                depthMode = 1;
+
+            BlurConstants constants{};
+            constants.point[0] = std::clamp(request->x, 0.0f, 1.0f);
+            constants.point[1] = std::clamp(request->y, 0.0f, 1.0f);
+            constants.depthMode = static_cast<float>(std::max(depthMode, 1));
+            constants.zNear = std::max(zNear, 0.001f);
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(blurConstants, 0);
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT probeViewport{0.0f, 0.0f, static_cast<float>(DEPTH_SAMPLES), 1.0f, 0.0f, 1.0f};
+            context->RSSetViewports(1, &probeViewport);
+            context->RSSetState(blurRasterizer);
+            const float factor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, factor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->OMSetRenderTargets(1, &probeTarget, nullptr);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(blurVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            ID3D11SamplerState* samplers[2] = {blurSampler, pointSampler};
+            context->PSSetSamplers(0, 2, samplers);
+            context->PSSetConstantBuffers(0, 1, &blurConstants);
+            ID3D11ShaderResourceView* views[4] = {nullptr, nullptr, nullptr, hardwareView};
+            context->PSSetShaderResources(0, 4, views);
+            context->PSSetShader(probeShader, nullptr, 0);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[4] = {};
+            context->PSSetShaderResources(0, 4, none);
+            context->CopyResource(probeStaging, probeTexture);
+            probePending = true;
+            probingAt = *request;
+            state.Restore();
+        }
+
         // The screen blur drawn into the frame's back buffer, when it's on
         void DrawScreenBlur(IDXGISwapChain* swapChain)
         {
@@ -943,6 +1018,30 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 hardwareView = UsableDepth(blur.hardwareDepth, "depth buffer");
                 if ((!depthView && !hardwareView) || !lensPixelShader)
                     return;
+                // the focus on what it follows: its distance along the view, the pin on it (its last distance while
+                // it's out of view)
+                if (blur.focusTrack.kind != Types::TrackKind::None)
+                {
+                    const auto projected = Components::Tracking::Project(blur.focusTrack);
+                    if (projected)
+                    {
+                        trackedFocusDepth = projected->depth;
+                        blur.pointX = std::clamp(projected->uv.x, 0.0f, 1.0f);
+                        blur.pointY = std::clamp(projected->uv.y, 0.0f, 1.0f);
+                    }
+                    {
+                        std::lock_guard lock(probeMutex);
+                        trackedFocus = projected ? std::optional(projected->uv) : std::nullopt;
+                    }
+                    if (trackedFocusDepth > 0.0f)
+                        blur.focusDistance = trackedFocusDepth;
+                    blur.followPoint = false;
+                }
+                else
+                {
+                    std::lock_guard lock(probeMutex);
+                    trackedFocus.reset();
+                }
                 ReadProbe(depthView != nullptr, hardwareView != nullptr, blur.pointX, blur.pointY);
                 if (depthMode == -1)
                     depthMode = depthView ? 0 : 1;
@@ -1078,6 +1177,7 @@ float4 lens(VS_OUTPUT input) : SV_Target
                 context->OMSetRenderTargets(1, &noTarget, nullptr);
                 context->CopyResource(probeStaging, probeTexture);
                 probePending = true;
+                probingAt = glm::vec2(blur.pointX, blur.pointY);
                 context->RSSetViewports(1, &viewport);
                 context->OMSetRenderTargets(1, &backBufferView, nullptr);
             }
@@ -1687,6 +1787,8 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             capturedThisFrame = false;
             try
             {
+                if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
+                    ProbeRequestedDepth();
                 DrawScreenBlur(swapChain);
                 DrawLensFlare(swapChain);
                 DrawShutter(swapChain);
@@ -1980,14 +2082,51 @@ float4 main(PS_INPUT input) : SV_Target
 
     std::optional<float> GetPointDepth()
     {
+        glm::vec2 pin;
+        bool tracking = false;
         {
             std::lock_guard lock(screenBlurMutex);
             if (screenBlur.type != ScreenBlur::LENS)
                 return std::nullopt;
+            pin = glm::vec2(screenBlur.pointX, screenBlur.pointY);
+            tracking = screenBlur.focusTrack.kind != Types::TrackKind::None;
         }
         const auto at = centerDepthAt.load();
         if (!at || GetTickCount64() - at > 1000)
             return std::nullopt;
+        // (a reading of another spot, one asked for, isn't the pin's)
+        {
+            std::lock_guard lock(probeMutex);
+            if (!tracking && glm::distance(probedAt, pin) > 0.002f)
+                return std::nullopt;
+        }
+        return centerDepth.load();
+    }
+
+    std::optional<glm::vec2> GetTrackedFocus()
+    {
+        std::lock_guard lock(probeMutex);
+        return trackedFocus;
+    }
+
+    void RequestDepthAt(glm::vec2 uv)
+    {
+        std::lock_guard lock(probeMutex);
+        if (depthRequest && glm::distance(*depthRequest, uv) < 0.0001f)
+            return;
+        depthRequest = uv;
+        probedAt = glm::vec2(-1.0f);
+    }
+
+    std::optional<float> GetDepthAt(glm::vec2 uv)
+    {
+        std::lock_guard lock(probeMutex);
+        const auto at = centerDepthAt.load();
+        if (!at || GetTickCount64() - at > 1000 || glm::distance(probedAt, uv) > 0.0001f)
+            return std::nullopt;
+        // (got: no longer asked for)
+        if (depthRequest && glm::distance(*depthRequest, uv) < 0.0001f)
+            depthRequest.reset();
         return centerDepth.load();
     }
 

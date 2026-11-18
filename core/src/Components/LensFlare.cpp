@@ -2,6 +2,7 @@
 #include "LensFlare.hpp"
 
 #include "KeyframeManager.hpp"
+#include "Tracking.hpp"
 
 namespace IWXMVM::Components::LensFlare
 {
@@ -11,6 +12,7 @@ namespace IWXMVM::Components::LensFlare
         Settings current;
         std::optional<glm::vec2> sunPosition;
         ID3D11ShaderResourceView* const* depthBuffer = nullptr;
+        float depthNear = 4.0f;
 
         float Keyed(Types::KeyframeablePropertyType type, float value, double tick)
         {
@@ -50,6 +52,7 @@ namespace IWXMVM::Components::LensFlare
         look.source = settings.source;
         look.pinX = settings.pinX;
         look.pinY = settings.pinY;
+        look.track = settings.track;
         look.hideBehind = settings.hideBehind;
         switch (preset)
         {
@@ -118,10 +121,17 @@ namespace IWXMVM::Components::LensFlare
         sunPosition = position;
     }
 
-    void SetDepthBuffer(ID3D11ShaderResourceView* const* depth)
+    void SetDepthBuffer(ID3D11ShaderResourceView* const* depth, float zNear)
     {
         std::lock_guard lock(mutex);
         depthBuffer = depth;
+        depthNear = zNear;
+    }
+
+    std::pair<ID3D11ShaderResourceView* const*, float> GetDepthBuffer()
+    {
+        std::lock_guard lock(mutex);
+        return {depthBuffer, depthNear};
     }
 
     std::optional<Frame> GetFrame(double tick)
@@ -137,9 +147,16 @@ namespace IWXMVM::Components::LensFlare
             return std::nullopt;
         using Type = Types::KeyframeablePropertyType;
         frame.settings.intensity = Keyed(Type::LensFlareIntensity, frame.settings.intensity, tick);
-        // (a pin is where the user put the light: nothing hides it)
-        if (frame.settings.source == Source::Pin)
+        // (a pin is where the user put the light, and what it follows is there: nothing hides them)
+        if (frame.settings.source != Source::Sun)
             frame.settings.hideBehind = false;
+        if (frame.settings.source == Source::Tracked)
+        {
+            const auto projected = Tracking::Project(frame.settings.track);
+            if (!projected)
+                return std::nullopt;
+            frame.light = projected->uv;
+        }
         if (frame.settings.source == Source::Pin)
             frame.light = glm::vec2(Keyed(Type::LensFlarePinX, frame.settings.pinX, tick),
                                     Keyed(Type::LensFlarePinY, frame.settings.pinY, tick));
