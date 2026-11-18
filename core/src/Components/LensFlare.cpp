@@ -53,6 +53,9 @@ namespace IWXMVM::Components::LensFlare
         look.pinX = settings.pinX;
         look.pinY = settings.pinY;
         look.track = settings.track;
+        look.autoLights = settings.autoLights;
+        look.autoThreshold = settings.autoThreshold;
+        look.autoSeparation = settings.autoSeparation;
         look.hideBehind = settings.hideBehind;
         switch (preset)
         {
@@ -150,6 +153,9 @@ namespace IWXMVM::Components::LensFlare
         // (a pin is where the user put the light, and what it follows is there: nothing hides them)
         if (frame.settings.source != Source::Sun)
             frame.settings.hideBehind = false;
+        // (Auto's lights are found on the picture as it's drawn)
+        if (frame.settings.source == Source::Auto)
+            frame.light = glm::vec2(0.5f);
         if (frame.settings.source == Source::Tracked)
         {
             const auto projected = Tracking::Project(frame.settings.track);

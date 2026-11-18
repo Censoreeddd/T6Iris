@@ -90,6 +90,15 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* flarePixelShader = nullptr;
         ID3D11Buffer* flareConstants = nullptr;
         ID3D11BlendState* flareBlend = nullptr;  // added
+        // Auto's search for bright lights: the frame in a grid of cells, then the brightest apart
+        ID3D11PixelShader* flareDetectShader = nullptr;
+        ID3D11PixelShader* flarePickShader = nullptr;
+        ID3D11Texture2D* flareGridTexture = nullptr;
+        ID3D11RenderTargetView* flareGridTarget = nullptr;
+        ID3D11ShaderResourceView* flareGridView = nullptr;
+        ID3D11Texture2D* flareLightsTexture = nullptr;
+        ID3D11RenderTargetView* flareLightsTarget = nullptr;
+        ID3D11ShaderResourceView* flareLightsView = nullptr;
 
         // The shutter (CaptureManager::ShutterSettings): the frames of a recorded frame averaged in linear light into
         // the accumulation (each blended in by 1 / its number), and for a shutter longer than a frame the recorded
@@ -251,6 +260,14 @@ namespace IWXMVM::D3D11
             SafeRelease(flarePixelShader);
             SafeRelease(flareConstants);
             SafeRelease(flareBlend);
+            SafeRelease(flareDetectShader);
+            SafeRelease(flarePickShader);
+            SafeRelease(flareGridView);
+            SafeRelease(flareGridTarget);
+            SafeRelease(flareGridTexture);
+            SafeRelease(flareLightsView);
+            SafeRelease(flareLightsTarget);
+            SafeRelease(flareLightsTexture);
             flareTried = false;
         }
 
@@ -1224,8 +1241,16 @@ cbuffer Flare : register(b0)
     float haloRainbow;
     float hideBehind;
     float2 pixel;
+    float autoLights;  // Auto: how many lights at most (0: the one light)
+    float threshold;   // how bright a light is (0 to 1)
+    float2 grid;       // the search's cells across and down
+    float separation;  // how far apart two lights are at least (the picture's height)
+    float3 unused;
 };
 Texture2D<float> depthBuffer : register(t0);
+Texture2D<float4> lights : register(t1);     // Auto: the lights found (brightness, uv)
+Texture2D frame : register(t2);              // Auto's search: the frame
+Texture2D<float4> gridCells : register(t3);  // and its cells
 SamplerState pointSampler : register(s0);
 struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 VS_OUTPUT vs(uint id : SV_VertexID)
@@ -1276,19 +1301,12 @@ float shapeDistance(float2 q, float sides)
     float a = fmod(atan2(q.y, q.x) + 6.28318531f + side * 0.25f, side) - side * 0.5f;
     return r * cos(a) / cos(side * 0.5f);
 }
-float4 flare(VS_OUTPUT input) : SV_Target
+// the flare of a light at lightUV, at the pixel at uv
+float3 flareAt(float2 uv, float2 lightUV)
 {
-    float2 edge = abs(light - 0.5f);
-    float strength = intensity * saturate((0.75f - max(edge.x, edge.y)) / 0.25f);
-    if (strength <= 0.0001f)
-        return float4(0.0f, 0.0f, 0.0f, 0.0f);
-    strength *= visibility();
-    if (strength <= 0.0001f)
-        return float4(0.0f, 0.0f, 0.0f, 0.0f);
-
     float2 scale = float2(aspect, 1.0f);
-    float2 p = (input.uv - 0.5f) * scale;
-    float2 l = (light - 0.5f) * scale;
+    float2 p = (uv - 0.5f) * scale;
+    float2 l = (lightUV - 0.5f) * scale;
     float2 d = p - l;
     float r = length(d);
     float3 c = 0.0f;
@@ -1339,7 +1357,91 @@ float4 flare(VS_OUTPUT input) : SV_Target
         c += lerp(color, rainbow, haloRainbow) * halo * ring;
     }
 
-    return float4(c * strength, 0.0f);
+    return c;
+}
+
+// how much a light at uv shows by where it is: faded as it leaves the picture
+float onPicture(float2 uv)
+{
+    float2 edge = abs(uv - 0.5f);
+    return saturate((0.75f - max(edge.x, edge.y)) / 0.25f);
+}
+
+float4 flare(VS_OUTPUT input) : SV_Target
+{
+    // Auto: a flare on each of the bright lights found (lights: their brightness over the threshold and where)
+    if (autoLights > 0.5f)
+    {
+        float3 c = 0.0f;
+        [loop] for (int i = 0; i < (int)autoLights; ++i)
+        {
+            float4 found = lights.Load(int3(i, 0, 0));
+            if (found.x <= 0.0f)
+                break;
+            c += flareAt(input.uv, found.yz) * found.x * onPicture(found.yz);
+        }
+        return float4(c * intensity, 0.0f);
+    }
+
+    float strength = intensity * onPicture(light);
+    if (strength <= 0.0001f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    strength *= visibility();
+    if (strength <= 0.0001f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    return float4(flareAt(input.uv, light) * strength, 0.0f);
+}
+
+// Auto's search, first: the picture in a grid of cells, each with its brightest of 16 taps, how far over the
+// threshold it is (0 to 1) and where
+float4 detect(VS_OUTPUT input) : SV_Target
+{
+    float2 cell = floor(input.pos.xy);
+    float4 best = 0.0f;
+    [unroll] for (int y = 0; y < 4; ++y)
+    {
+        [unroll] for (int x = 0; x < 4; ++x)
+        {
+            float2 uv = (cell + (float2(x, y) + 0.5f) / 4.0f) / grid;
+            float3 color = frame.SampleLevel(pointSampler, uv, 0).rgb;
+            float bright = max(color.r, max(color.g, color.b)) * 0.7f + dot(color, float3(0.2126f, 0.7152f, 0.0722f)) * 0.3f;
+            float over = saturate((bright - threshold) / max(1.0f - threshold, 0.02f));
+            if (over > best.x)
+                best = float4(over, uv, 0.0f);
+        }
+    }
+    return best;
+}
+
+// then the lights: pixel k the k-th brightest cell, apart from the ones before it (so one light isn't found twice)
+float4 pickLights(VS_OUTPUT input) : SV_Target
+{
+    int k = (int)input.pos.x;
+    float2 found[8];
+    float4 result = 0.0f;
+    [loop] for (int j = 0; j <= k; ++j)
+    {
+        float4 best = 0.0f;
+        [loop] for (int y = 0; y < (int)grid.y; ++y)
+        {
+            [loop] for (int x = 0; x < (int)grid.x; ++x)
+            {
+                float4 cellValue = gridCells.Load(int3(x, y, 0));
+                if (cellValue.x <= best.x)
+                    continue;
+                bool tooClose = false;
+                [loop] for (int m = 0; m < j; ++m)
+                    tooClose = tooClose || length((cellValue.yz - found[m]) * float2(aspect, 1.0f)) < separation;
+                if (!tooClose)
+                    best = cellValue;
+            }
+        }
+        found[j] = best.yz;
+        result = best;
+        if (best.x <= 0.0f)
+            break;
+    }
+    return result;
 }
 )";
 
@@ -1371,8 +1473,14 @@ float4 flare(VS_OUTPUT input) : SV_Target
             float haloRainbow;
             float hideBehind;
             float pixel[2];
+            float autoLights;
+            float threshold;
+            float grid[2];
+            float separation;
+            float unused[3];
         };
         static_assert(sizeof(FlareConstants) % 16 == 0);
+        constexpr UINT FLARE_GRID_WIDTH = 64, FLARE_GRID_HEIGHT = 36, FLARE_MAX_LIGHTS = 8;
 
         bool MakeFlare()
         {
@@ -1415,6 +1523,40 @@ float4 flare(VS_OUTPUT input) : SV_Target
             blendDesc.RenderTarget[0].RenderTargetWriteMask =
                 D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
             made = made && SUCCEEDED(device->CreateBlendState(&blendDesc, &flareBlend));
+
+            // (Auto's search: without it, Auto draws nothing and the others still work)
+            ID3DBlob* detectCode = nullptr;
+            ID3DBlob* pickCode = nullptr;
+            if (made && compile("detect", "ps_4_0", detectCode) && compile("pickLights", "ps_4_0", pickCode))
+            {
+                const auto target = [&](UINT width, UINT height, ID3D11Texture2D*& texture,
+                                        ID3D11RenderTargetView*& view, ID3D11ShaderResourceView*& resource) {
+                    D3D11_TEXTURE2D_DESC desc{};
+                    desc.Width = width;
+                    desc.Height = height;
+                    desc.MipLevels = desc.ArraySize = 1;
+                    desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+                    desc.SampleDesc.Count = 1;
+                    desc.Usage = D3D11_USAGE_DEFAULT;
+                    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                    return SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)) &&
+                           SUCCEEDED(device->CreateRenderTargetView(texture, nullptr, &view)) &&
+                           SUCCEEDED(device->CreateShaderResourceView(texture, nullptr, &resource));
+                };
+                if (FAILED(device->CreatePixelShader(detectCode->GetBufferPointer(), detectCode->GetBufferSize(),
+                                                     nullptr, &flareDetectShader)) ||
+                    FAILED(device->CreatePixelShader(pickCode->GetBufferPointer(), pickCode->GetBufferSize(), nullptr,
+                                                     &flarePickShader)) ||
+                    !target(FLARE_GRID_WIDTH, FLARE_GRID_HEIGHT, flareGridTexture, flareGridTarget, flareGridView) ||
+                    !target(FLARE_MAX_LIGHTS, 1, flareLightsTexture, flareLightsTarget, flareLightsView))
+                {
+                    LOG_ERROR("Couldn't make the lens flare's search for lights");
+                    SafeRelease(flareDetectShader);
+                }
+            }
+            SafeRelease(detectCode);
+            SafeRelease(pickCode);
+
             if (!made)
             {
                 LOG_ERROR("Couldn't make the lens flare; it isn't drawn");
@@ -1481,6 +1623,26 @@ float4 flare(VS_OUTPUT input) : SV_Target
             constants.hideBehind = depthView ? 1.0f : 0.0f;
             constants.pixel[0] = 1.0f / width;
             constants.pixel[1] = 1.0f / height;
+            const bool autoLights = s.source == Components::LensFlare::Source::Auto;
+            if (autoLights && !flareDetectShader)
+                return;
+            constants.autoLights =
+                autoLights ? static_cast<float>(std::clamp(s.autoLights, 1, static_cast<int>(FLARE_MAX_LIGHTS))) : 0.0f;
+            constants.threshold = std::clamp(s.autoThreshold, 0.0f, 0.99f);
+            constants.grid[0] = static_cast<float>(FLARE_GRID_WIDTH);
+            constants.grid[1] = static_cast<float>(FLARE_GRID_HEIGHT);
+            constants.separation = std::max(s.autoSeparation, 0.0f);
+            // (Auto's search reads the frame as it is, before the flares)
+            if (autoLights)
+            {
+                ID3D11Texture2D* backBuffer = nullptr;
+                if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                    return;
+                const bool copied = CopyFrameForBlur(backBuffer);
+                backBuffer->Release();
+                if (!copied)
+                    return;
+            }
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(flareConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
                 return;
@@ -1489,11 +1651,46 @@ float4 flare(VS_OUTPUT input) : SV_Target
 
             ContextState state;
             state.Save();
-            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
-            context->RSSetViewports(1, &viewport);
             context->RSSetState(blurRasterizer);
             context->OMSetDepthStencilState(blurDepthState, 0);
             const float factor[4]{};
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(flareVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetSamplers(0, 1, &pointSampler);
+            context->PSSetConstantBuffers(0, 1, &flareConstants);
+            std::array<ID3D11ShaderResourceView*, 4> unbound{};
+
+            // Auto: the bright cells, then the lights among them
+            if (autoLights)
+            {
+                SetOpaqueBlending(nullptr, nullptr);
+                context->OMSetBlendState(opaqueBlendState, factor, 0xFFFFFFFF);
+                D3D11_VIEWPORT gridViewport{0.0f, 0.0f, static_cast<float>(FLARE_GRID_WIDTH),
+                                            static_cast<float>(FLARE_GRID_HEIGHT), 0.0f, 1.0f};
+                context->RSSetViewports(1, &gridViewport);
+                context->OMSetRenderTargets(1, &flareGridTarget, nullptr);
+                ID3D11ShaderResourceView* detectViews[3] = {nullptr, nullptr, blurFrameView};
+                context->PSSetShaderResources(0, 3, detectViews);
+                context->PSSetShader(flareDetectShader, nullptr, 0);
+                context->Draw(3, 0);
+                context->PSSetShaderResources(0, 4, unbound.data());
+
+                D3D11_VIEWPORT lightsViewport{0.0f, 0.0f, constants.autoLights, 1.0f, 0.0f, 1.0f};
+                context->RSSetViewports(1, &lightsViewport);
+                context->OMSetRenderTargets(1, &flareLightsTarget, nullptr);
+                ID3D11ShaderResourceView* pickViews[4] = {nullptr, nullptr, nullptr, flareGridView};
+                context->PSSetShaderResources(0, 4, pickViews);
+                context->PSSetShader(flarePickShader, nullptr, 0);
+                context->Draw(3, 0);
+                context->PSSetShaderResources(0, 4, unbound.data());
+            }
+
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
             context->OMSetBlendState(flareBlend, factor, 0xFFFFFFFF);
             context->OMSetRenderTargets(1, &backBufferView, nullptr);
             context->IASetInputLayout(nullptr);
@@ -1503,12 +1700,10 @@ float4 flare(VS_OUTPUT input) : SV_Target
             context->HSSetShader(nullptr, nullptr, 0);
             context->DSSetShader(nullptr, nullptr, 0);
             context->PSSetShader(flarePixelShader, nullptr, 0);
-            context->PSSetShaderResources(0, 1, &depthView);
-            context->PSSetSamplers(0, 1, &pointSampler);
-            context->PSSetConstantBuffers(0, 1, &flareConstants);
+            ID3D11ShaderResourceView* flareViews[2] = {depthView, autoLights ? flareLightsView : nullptr};
+            context->PSSetShaderResources(0, 2, flareViews);
             context->Draw(3, 0);
-            ID3D11ShaderResourceView* none = nullptr;
-            context->PSSetShaderResources(0, 1, &none);
+            context->PSSetShaderResources(0, 4, unbound.data());
             state.Restore();
         }
 

@@ -998,13 +998,24 @@ namespace IWXMVM::UI
         ImGui::BeginDisabled(!settings.enabled);
 
         label("Light");
-        constexpr std::array SOURCES = {"The sun", "A pin on the picture", "Follow something"};
+        constexpr std::array SOURCES = {"The sun", "A pin on the picture", "Follow something", "Bright lights (auto)"};
         int source = static_cast<int>(settings.source);
         if (ImGui::Combo("##lensFlareSource", &source, SOURCES.data(), static_cast<int>(SOURCES.size())))
             settings.source = static_cast<LensFlare::Source>(source);
         if (const auto picked = flarePicker.Poll())
             settings.track = *picked;
-        if (settings.source == LensFlare::Source::Tracked)
+        if (settings.source == LensFlare::Source::Auto)
+        {
+            label("Lights");
+            ImGui::SliderInt("##flareAutoLights", &settings.autoLights, 1, 8, "up to %d", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetItemTooltip("Each frame the brightest lights on the picture get a flare: the sun, lamps, "
+                                  "windows, muzzle flashes...");
+            slider("Brightness", "##flareAutoThreshold", &settings.autoThreshold, 0.5f, 0.99f);
+            ImGui::SetItemTooltip("How bright something must be to get a flare: higher, only the brightest lights");
+            slider("Spread", "##flareAutoSeparation", &settings.autoSeparation, 0.02f, 0.5f);
+            ImGui::SetItemTooltip("How far apart two lights are at least (so one big light gets one flare)");
+        }
+        else if (settings.source == LensFlare::Source::Tracked)
         {
             DrawTrackTarget("flareTrack", settings.track);
             if (ImGui::Button(pickingFlare             ? ICON_FA_CROSSHAIRS " Click the Picture..."

@@ -14,6 +14,7 @@ namespace IWXMVM::Components::LensFlare
         Sun,
         Pin,
         Tracked,  // a player's or an actor's bone, or a point of the map (Types::ScreenTrack)
+        Auto,     // the brightest lights of each frame, found on the picture (as many as autoLights)
     };
 
     enum class GhostShape
@@ -29,6 +30,10 @@ namespace IWXMVM::Components::LensFlare
         Source source = Source::Sun;
         float pinX = 0.5f, pinY = 0.3f;
         Types::ScreenTrack track;
+        // Auto: how many lights at most, how bright a light is (0 to 1), how far apart two are (the picture's height)
+        std::int32_t autoLights = 3;
+        float autoThreshold = 0.85f;
+        float autoSeparation = 0.12f;
         float intensity = 1.0f;
         glm::vec3 color{1.0f, 0.85f, 0.65f};
 
