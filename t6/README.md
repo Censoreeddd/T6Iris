@@ -18,6 +18,7 @@ Press PLAY on a film in the editor's Demo tab (from the main menu or the Theater
 | Campath on screen | The line, the nodes (clicked to select them), the selected node's gizmo (handles to move it along its own axes or the world's, rings to turn it; the view's top-left buttons or a double click switch) and the orbit camera's axes, drawn by ImGui over the game view; no depth (they show through walls) |
 | Recording | Video or image sequences through ffmpeg: the frame read back before the UI is drawn over it, each frame the capture's frame time of the film (`fixedtime`) |
 | HUD | While the editor is shown or records, the theater's controls bar is hidden and its HUD (the killfeed, score and the rest) follows the Look tab's 2D Elements, off by default; with the editor hidden its own F2 and F4 work as in the game. Crosshair, shellshock, player HUD and killfeed switches from the Look tab |
+| Filmtweaks | The Look tab's Filmtweaks as the game's vision colour grading: with Enable, `r_filmUseTweaks` takes it from the `vc_` dvars, whose shadow, midtone and highlight colour matrices are made from Brightness, Contrast, Desaturation, Tint Dark (shadows), Tint Light (highlights) and Invert. On, it replaces the map's own grading |
 | Escape | With the editor hidden, Escape opens the theater's menu |
 
 ## Not yet

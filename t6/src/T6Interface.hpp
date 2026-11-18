@@ -393,9 +393,24 @@ namespace IWXMVM::T6
             return {};
         }
 
+        // Filmtweaks: the game's vision colour grading, which r_filmUseTweaks takes from dvars instead of the map's
+        // vision (0x72B7B0): r_filmTweakEnable, then vc_RS and vc_RE (where the shadows and the highlights start and
+        // end), a colour matrix for each of the shadows, midtones and highlights (vc_SMR to vc_HMB, a row a dvar: the
+        // red, green and blue taken in and an offset), and vc_FGM, vc_FSM, vc_FBM after them. The editor's settings
+        // are made into those matrices (SetFilmtweaks); its defaults are a grade that changes nothing, so turning them
+        // on gives up the map's own grading for the editor's.
         Types::Filmtweaks GetFilmtweaks() override
         {
-            return {};
+            Types::Filmtweaks filmtweaks{};
+            const auto use = Functions::GetDvarNumber("r_filmUseTweaks");
+            filmtweaks.enabled = use && *use != 0.0f;
+            filmtweaks.brightness = 0.0f;
+            filmtweaks.contrast = 1.0f;
+            filmtweaks.desaturation = 0.0f;
+            filmtweaks.tintLight = glm::vec3(1.0f);
+            filmtweaks.tintDark = glm::vec3(1.0f);
+            filmtweaks.invert = false;
+            return filmtweaks;
         }
 
         // The HUD: 2D Elements is the theater's own HUD (the killfeed, score and the rest, F2 in the theater), hidden by
@@ -439,8 +454,49 @@ namespace IWXMVM::T6
         {
         }
 
-        void SetFilmtweaks(Types::Filmtweaks) override
+        void SetFilmtweaks(Types::Filmtweaks filmtweaks) override
         {
+            Functions::SetDvarNumber("r_filmUseTweaks", filmtweaks.enabled ? 1.0f : 0.0f);
+            Functions::SetDvarNumber("r_filmTweakEnable", filmtweaks.enabled ? 1.0f : 0.0f);
+            if (!filmtweaks.enabled)
+                return;
+
+            // one colour matrix: desaturated towards the luma, contrast about the middle grey, brightness added,
+            // tinted by row, inverted last
+            const auto matrix = [&](glm::vec3 tint) {
+                constexpr glm::vec3 luma(0.299f, 0.587f, 0.114f);
+                const auto d = filmtweaks.desaturation;
+                const auto c = filmtweaks.contrast;
+                std::array<glm::vec4, 3> rows{};
+                for (int row = 0; row < 3; ++row)
+                {
+                    glm::vec3 weights = luma * d;
+                    weights[row] += 1.0f - d;
+                    weights *= c;
+                    float offset = 0.5f * (1.0f - c) + filmtweaks.brightness;
+                    weights *= tint[row];
+                    offset *= tint[row];
+                    if (filmtweaks.invert)
+                    {
+                        weights = -weights;
+                        offset = 1.0f - offset;
+                    }
+                    rows[row] = glm::vec4(weights, offset);
+                }
+                return rows;
+            };
+            const auto set = [](std::string_view prefix, const std::array<glm::vec4, 3>& rows) {
+                constexpr std::array<char, 3> channels = {'R', 'G', 'B'};
+                for (int row = 0; row < 3; ++row)
+                    Functions::SetDvarVec4(std::format("vc_{}{}", prefix, channels[row]), rows[row]);
+            };
+            set("SM", matrix(filmtweaks.tintDark));
+            set("MM", matrix((filmtweaks.tintDark + filmtweaks.tintLight) * 0.5f));
+            set("HM", matrix(filmtweaks.tintLight));
+            // the final gain, saturation and blend as the game's defaults: what the matrices give, as it is
+            Functions::SetDvarVec4("vc_FGM", glm::vec4(1.0f));
+            Functions::SetDvarVec4("vc_FSM", glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            Functions::SetDvarVec4("vc_FBM", glm::vec4(0.0f));
         }
 
         void SetHudInfo(Types::HudInfo hud) override

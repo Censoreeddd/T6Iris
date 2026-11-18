@@ -205,4 +205,19 @@ namespace IWXMVM::T6::Functions
             dvar->modified = true;
         return true;
     }
+    bool SetDvarVec4(std::string_view name, glm::vec4 value)
+    {
+        const auto dvar = FindDvar(name);
+        if (!dvar || dvar->type != Structures::DVAR_TYPE_FLOAT_4)
+            return false;
+        bool changed = false;
+        for (int i = 0; i < 4; ++i)
+        {
+            changed |= dvar->current.vector[i] != value[i];
+            dvar->current.vector[i] = value[i];
+        }
+        if (changed)
+            dvar->modified = true;
+        return true;
+    }
 }  // namespace IWXMVM::T6::Functions

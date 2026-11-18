@@ -22,4 +22,6 @@ namespace IWXMVM::T6::Functions
     // a vec3, vec4 or color dvar's first three values (a color's 0 to 255 as 0 to 1), current or reset; and set
     std::optional<glm::vec3> GetDvarVec3(std::string_view name, bool reset = false);
     bool SetDvarVec3(std::string_view name, glm::vec3 value);
+    // a vec4 dvar's four values (the vision colour's vc_ dvars)
+    bool SetDvarVec4(std::string_view name, glm::vec4 value);
 }  // namespace IWXMVM::T6::Functions

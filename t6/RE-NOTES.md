@@ -154,3 +154,13 @@ with tan(fov/2) 0.8494, 0.4778 (16:9) and the fov 65 beside it; the pointer at 0
   and loaded the party's map (0x66AEE0, 0x7F5DC0), the client game began again under the film and the game crashed at
   0x626C88 (cg + 0x699D4 not set yet). The Demo tab now also sets `party_dedicatedMergeMinPlayers` to 32 and lets no
   `xpartygo` through in the lobby it opened.
+
+## Film grading
+
+- 0x72B7B0: with `r_filmUseTweaks` (pointer 0x34346B8) the frame's grade is `r_filmTweakEnable` (+0x24) and 14 vec4
+  dvars (+0x28 on, 0x10 each): `vc_RS`, `vc_RE` (range start and end; defaults (0, 0.5, 0, 0.75) and
+  (0.5, 1, 0.25, 1)), `vc_SMR/G/B`, `vc_MMR/G/B`, `vc_HMR/G/B` (shadow, midtone and highlight matrices, identity rows by
+  default), `vc_FGM` (1,1,1,1), `vc_FSM` (0,0,0,1), `vc_FBM` (0); otherwise it copies the map's vision (0x44 dwords).
+  The vec4s are registered by 0x643E80 (type 5, -100 to 100). The shader constants are colorMatrixR/G/B, colorBias,
+  colorTintBase and colorTintDelta, as in the older games.
+
