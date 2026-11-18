@@ -288,6 +288,18 @@ namespace IWXMVM::Components
         // a capture that can't reach its end tick stops, saying why (CaptureWatch)
         void StopEarly(CaptureWatch::Stop stop);
 
+        // Passes in turn (GameInterface::RecordsPassesInTurn): the pass being recorded, the first pass's number of
+        // frames (which every later one records) and this pass's so far; see CaptureFrame
+        bool PassesInTurn() const;
+        // the next pass, from the start tick again; false after the last
+        bool StartNextPassRun();
+        std::size_t runPass = 0;
+        std::int32_t runFrames = 0;
+        std::int32_t framesThisRun = 0;
+        // when the last frame was taken (0: none expected), and how long a pass may go without one
+        std::uint64_t lastInTurnFrame = 0;
+        static constexpr std::uint64_t PASS_FRAME_TIMEOUT_MS = 30000;
+
         bool initialized = false;
         Resolution gameResolution = Resolution(0, 0);
         CaptureSettings captureSettings;

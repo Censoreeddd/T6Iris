@@ -6,7 +6,8 @@
 // from its swap chain the first time it presents.
 //
 // What this covers so far: the editor's UI, the game view (the game's frame copied into a texture the editor shows),
-// images and capture's reading of the frame. Not yet: the 3D drawing of gizmos (GFX), the depth buffer, ReShade.
+// images, capture's reading of the frame, and ReShade (its effects in captures, the UI over them). Not yet: the 3D
+// drawing of gizmos (GFX), the depth buffer.
 namespace IWXMVM::D3D11
 {
     // Hooks Present and ResizeBuffers. Any thread, before or after the game made its swap chain.
@@ -50,6 +51,9 @@ namespace IWXMVM::D3D11
     void ReleaseFrameReading();
     // the channels' order in what ReadFrame hands over, as ffmpeg names it ("rgba" or "bgra"); the frame's back buffer's
     std::string_view GetFramePixelFormat();
+
+    // Whether ReShade is in the game (found at the first frame); then the editor's work is done in ReShade's present
+    bool IsReshadePresent();
 
     // As D3D9::ReleaseForUnload: the render thread lets go of the UI at its next Present, after which the hooks only
     // pass through

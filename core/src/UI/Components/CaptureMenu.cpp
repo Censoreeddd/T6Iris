@@ -12,6 +12,8 @@
 #include "Utilities/PathUtils.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "UI/TaskbarProgress.hpp"
+#include "UI/Toasts.hpp"
+#include "Renderer.hpp"
 
 namespace IWXMVM::UI
 {
@@ -29,10 +31,38 @@ namespace IWXMVM::UI
         return displayPassIndex;
     }
 
+    namespace
+    {
+        // A game that draws passes itself (RecordsPassesInTurn) shows one by drawing it: the pass's look while its eye
+        // is on, the game's own back after
+        bool GameDrawsPasses()
+        {
+            return Mod::GetGameInterface()->RecordsPassesInTurn();
+        }
+
+        // the pass the game shows now
+        std::optional<std::pair<std::int32_t, std::int32_t>> shownInGame;
+
+        void ShowPassInGame(const Components::PassData& pass)
+        {
+            auto& shown = shownInGame;
+            const auto wanted = std::pair(static_cast<std::int32_t>(pass.type), static_cast<std::int32_t>(pass.elements));
+            if (shown == wanted)
+                return;
+            shown = wanted;
+            if (const auto error = Mod::GetGameInterface()->SetCapturePass(wanted); !error.empty())
+                UI::Toasts::Show(error);
+        }
+    }  // namespace
+
     void CaptureMenu::ResetPassPreview()
     {
+        const bool wasShown = displayPassIndex.has_value();
         displayPassIndex = std::nullopt;
         Components::Rendering::ResetVisibleElements();
+        if (wasShown && GameDrawsPasses() && !Components::CaptureManager::Get().IsCapturing())
+            Mod::GetGameInterface()->SetCapturePass(std::nullopt);
+        shownInGame.reset();
     }
 
     void CaptureMenu::Initialize()
@@ -86,6 +116,10 @@ namespace IWXMVM::UI
                 {
                     ResetPassPreview();
                 }
+                else if (GameDrawsPasses())
+                {
+                    ShowPassInGame(*it);
+                }
                 else
                 {
                     Components::Rendering::SetVisibleElements(it->elements);
@@ -97,7 +131,10 @@ namespace IWXMVM::UI
                 if (ImGui::Button(ICON_FA_EYE))
                 {
                     displayPassIndex = i;
-                    Components::Rendering::SetVisibleElements(it->elements);
+                    if (GameDrawsPasses())
+                        ShowPassInGame(*it);
+                    else
+                        Components::Rendering::SetVisibleElements(it->elements);
                 }
 
                 ImGui::SameLine();
@@ -131,7 +168,7 @@ namespace IWXMVM::UI
 
             ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
             ImGui::SetNextItemWidth(comboWidth);
-            if (D3D9::IsReshadePresent())
+            if (Renderer::IsReshadePresent())
             {
                 if (it->type == PassType::Default)
                 {

@@ -18,13 +18,16 @@ Press PLAY on a film in the editor's Demo tab (from the main menu or the Theater
 | Campath on screen | The line, the nodes (clicked to select them), the selected node's gizmo (handles to move it along its own axes or the world's, rings to turn it; the view's top-left buttons or a double click switch) and the orbit camera's axes, drawn by ImGui over the game view; no depth (they show through walls) |
 | Recording | Video or image sequences through ffmpeg: the frame read back before the UI is drawn over it, each frame the capture's frame time of the film (`fixedtime`) |
 | HUD | While the editor is shown or records, the theater's controls bar is hidden and its HUD (the killfeed, score and the rest) follows the Look tab's 2D Elements, off by default; with the editor hidden its own F2 and F4 work as in the game. Crosshair, shellshock, player HUD and killfeed switches from the Look tab |
+| Passes | Recorded one after another, each a run of its own through the capture's range from the start tick, the game drawing it with its own dvars (`src/Passes.cpp`): Depth `r_zbufferDebug`, Normal `r_debugShader normal`, World And Players without the gun, Only World without entities' models, Only Players without the world and effects on `r_clearColor`'s green. Every pass gets the same frames: a capture's seek is stepped to the start tick exactly on the game's thread, and frames are taken by the tick they were built at (the render thread draws a frame behind). Only Gun isn't drawn |
+| ReShade | Found when its DLL is in the game (it exports ReShadeRegisterAddon): the Look tab's ReShade section and keys, its effects in captures (a pass can leave them out), and the editor's UI drawn after them in ReShade's present |
 | Escape | With the editor hidden, Escape opens the theater's menu |
 
 ## Not yet
 
 - The bone camera follows players only (not other entities or the scene's actors).
 - The actors' rings and paths; anything drawn with depth.
-- Recording passes, a render size other than the window's, and ReShade.
+- A render size other than the window's.
+- Only Gun passes.
 - Playing another film from the Demo tab while one plays (leave it for the lobby first).
 
 ## Building

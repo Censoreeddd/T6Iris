@@ -40,8 +40,7 @@ namespace IWXMVM::Renderer
 
     bool IsReshadePresent()
     {
-        // ReShade with a D3D11 game isn't supported yet
-        return IsD3D11() ? false : D3D9::IsReshadePresent();
+        return IsD3D11() ? D3D11::IsReshadePresent() : D3D9::IsReshadePresent();
     }
 
     void InitImGuiBackend(IDirect3DDevice9* device)
