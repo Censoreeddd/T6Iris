@@ -48,7 +48,7 @@ namespace IWXMVM::Types
         {
             FOCUS_DISTANCE = 0,
             FOCUS_FOLLOW_POINT = 1,
-            FOCUS_TRACK = 2,  // on what focusTrack follows, as far away as it is
+            FOCUS_TRACK = 2,  // on what Components::Tracking's focus track follows, as far away as it is
         };
         float focusMode = static_cast<float>(FOCUS_DISTANCE);
         float focusPointX = 0.5f;
@@ -57,7 +57,5 @@ namespace IWXMVM::Types
         float focusSmoothing = 0.3f;
         // (not a setting: the picture shows what's in focus while the section is open with it on)
         bool showFocus = false;
-        // (not a setting: what Track follows, a player's or an actor's bone or a point of the map)
-        Types::ScreenTrack focusTrack;
     };
 }  // namespace IWXMVM::Types

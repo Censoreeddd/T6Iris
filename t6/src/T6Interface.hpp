@@ -516,8 +516,7 @@ namespace IWXMVM::T6
                 blur.pointY = dof.focusPointY;
                 blur.followPoint = std::round(dof.focusMode) == static_cast<float>(Types::DoF::FOCUS_FOLLOW_POINT);
                 blur.smoothing = dof.focusSmoothing;
-                if (std::round(dof.focusMode) == static_cast<float>(Types::DoF::FOCUS_TRACK))
-                    blur.focusTrack = dof.focusTrack;
+                blur.trackFocus = std::round(dof.focusMode) == static_cast<float>(Types::DoF::FOCUS_TRACK);
                 blur.showFocus = dof.showFocus;
                 blur.depth = FindImageView(2, "$floatz");
                 blur.hardwareDepth = FindImageView(11, "$scene_depth");

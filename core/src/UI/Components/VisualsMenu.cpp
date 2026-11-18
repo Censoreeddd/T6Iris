@@ -3,6 +3,8 @@
 #include "Mod.hpp"
 #include "D3D11.hpp"
 #include "UI/TrackTarget.hpp"
+#include "Components/KeyframeSerializer.hpp"
+#include "Components/Tracking.hpp"
 
 #include "UI/UIManager.hpp"
 #include "UI/Components/GameView.hpp"
@@ -975,7 +977,7 @@ namespace IWXMVM::UI
                     pickingFocus = false;
                     focusPicker.Begin(glm::vec2(std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f),
                                                 std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f)),
-                                      dof.focusTrack.bone);
+                                      Components::Tracking::GetFocusTrack().bone);
                 }
                 else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
@@ -1047,21 +1049,29 @@ namespace IWXMVM::UI
         const bool track = static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_TRACK;
 
         // Track: what it follows, chosen or clicked on the picture
+        auto focusTrack = Components::Tracking::GetFocusTrack();
         if (const auto picked = focusPicker.Poll())
         {
-            dof.focusTrack = *picked;
+            focusTrack = *picked;
+            Components::Tracking::SetFocusTrack(focusTrack);
+            Components::KeyframeSerializer::WriteRecentSoon();
             modified = true;
         }
         if (track)
         {
-            modified = DrawTrackTarget("focusTrack", dof.focusTrack) || modified;
+            if (DrawTrackTarget("focusTrack", focusTrack))
+            {
+                Components::Tracking::SetFocusTrack(focusTrack);
+                Components::KeyframeSerializer::WriteRecentSoon();
+                modified = true;
+            }
             if (ImGui::Button(pickingFocus             ? ICON_FA_CROSSHAIRS " Click the Picture..."
                               : focusPicker.IsWaiting() ? ICON_FA_CROSSHAIRS " Reading the depth..."
                                                         : ICON_FA_CROSSHAIRS " Pick on Picture"))
                 pickingFocus = !pickingFocus;
             ImGui::SetItemTooltip("Then click a player to follow them, or a spot of the map to stay on it (Escape "
                                   "cancels)");
-            if (dof.focusTrack.kind != Types::TrackKind::None && !D3D11::GetTrackedFocus())
+            if (focusTrack.kind != Types::TrackKind::None && !D3D11::GetTrackedFocus())
             {
                 ImGui::SameLine();
                 ImGui::TextDisabled("(not in view: its last distance kept)");

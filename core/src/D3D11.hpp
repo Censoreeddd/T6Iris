@@ -88,8 +88,9 @@ namespace IWXMVM::D3D11
         bool followPoint = false;
         float smoothing = 0.0f;  // followPoint: seconds of the film the focus takes to follow (0 at once)
         bool showFocus = false;
-        // lens: what the focus follows (Types::ScreenTrack): its distance along the view each frame, the pin on it
-        Types::ScreenTrack focusTrack;
+        // lens: the focus on what Components::Tracking's focus track follows: its distance along the view each frame,
+        // the pin on it
+        bool trackFocus = false;
         // where the game keeps the view of its linear depth (each pixel's distance from the camera, in its units),
         // read each frame (the game makes it again with its renderer)
         ID3D11ShaderResourceView* const* depth = nullptr;

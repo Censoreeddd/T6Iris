@@ -1,5 +1,7 @@
 #include "StdInclude.hpp"
 #include "KeyframeSerializer.hpp"
+#include "LensFlare.hpp"
+#include "Tracking.hpp"
 
 #include "nlohmann/json.hpp"
 
@@ -36,6 +38,8 @@ namespace IWXMVM::Components
     constexpr std::string_view NODE_CONSTANT_SPEED = "constantSpeed";
     // the bone camera's settings (older builds skip them)
     constexpr std::string_view NODE_BONE_CAMERA = "boneCamera";
+    // what the lens's Track focus and the lens flare follow (Types::ScreenTrack), and the flare's light
+    constexpr std::string_view NODE_TRACKING = "tracking";
     // the bullet time spans (older builds skip them, and play what is keyed after a span
     // that much early)
     constexpr std::string_view NODE_FROZEN_SPANS = "frozenSpans";
@@ -169,6 +173,12 @@ namespace IWXMVM::Components
         rootNode[NODE_MARKERS] = markers;
 
         rootNode[NODE_BONE_CAMERA] = WriteBoneCamera(GetBoneCamera().GetSettings());
+        {
+            const auto flare = LensFlare::GetSettings();
+            rootNode[NODE_TRACKING] = {{"focus", Tracking::ToJson(Tracking::GetFocusTrack())},
+                                       {"flare", Tracking::ToJson(flare.track)},
+                                       {"flareLight", magic_enum::enum_name(flare.source)}};
+        }
 
         json spans = json::array();
         for (const auto& span : *Components::Playback::GetFrozenSpans())
@@ -358,6 +368,20 @@ namespace IWXMVM::Components
             // (a demo's own file without them leaves the defaults a demo starts with, see BoneCamera::Initialize)
             if (rootNode.contains(NODE_BONE_CAMERA))
                 GetBoneCamera().SetSettings(ReadBoneCamera(rootNode[NODE_BONE_CAMERA]));
+            // what's followed: the file's, or nothing for one from before (the flare's light kept then)
+            {
+                const auto tracking = rootNode.value(NODE_TRACKING, nlohmann::json::object());
+                Tracking::SetFocusTrack(Tracking::FromJson(tracking.value("focus", nlohmann::json())));
+                auto flare = LensFlare::GetSettings();
+                flare.track = Tracking::FromJson(tracking.value("flare", nlohmann::json()));
+                // (a spot of the map only)
+                if (flare.track.kind != Types::TrackKind::Point)
+                    flare.track = {};
+                if (const auto light =
+                        magic_enum::enum_cast<LensFlare::Source>(tracking.value("flareLight", std::string())))
+                    flare.source = *light;
+                LensFlare::SetSettings(flare);
+            }
         }
         catch (const std::exception& e)
         {

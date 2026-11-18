@@ -1,6 +1,7 @@
 #pragma once
 #include "StdInclude.hpp"
 #include "Types/ScreenTrack.hpp"
+#include "nlohmann/json.hpp"
 
 // Where the things screen effects follow (Types::ScreenTrack) are on the picture: the game gives the view it wrote
 // last (Features_Tracking), from which a bone's or a point's place in the world is projected, and a picked spot of the
@@ -33,6 +34,14 @@ namespace IWXMVM::Components::Tracking
     std::optional<Projected> Project(const Types::ScreenTrack& track);
     // a spot of the picture at a depth back in the world
     glm::vec3 Unproject(glm::vec2 uv, float depth, const View& view);
+
+    // What the lens's Track focus follows (saved with the keyframes): the UI's, read by the lens each frame. Any thread.
+    Types::ScreenTrack GetFocusTrack();
+    void SetFocusTrack(const Types::ScreenTrack& track);
+
+    // a track as the keyframe file has it, and back (none for a node that isn't one)
+    nlohmann::json ToJson(const Types::ScreenTrack& track);
+    Types::ScreenTrack FromJson(const nlohmann::json& node);
 
     // what can be followed: the demo's players and the scene's actors, as the bone camera's targets
     std::vector<Types::BoneCameraTarget> GetTargets();

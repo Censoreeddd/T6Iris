@@ -1054,9 +1054,11 @@ float4 lens(VS_OUTPUT input) : SV_Target
                     return;
                 // the focus on what it follows: its distance along the view, the pin on it (its last distance while
                 // it's out of view)
-                if (blur.focusTrack.kind != Types::TrackKind::None)
+                const auto focusTrack =
+                    blur.trackFocus ? Components::Tracking::GetFocusTrack() : Types::ScreenTrack{};
+                if (focusTrack.kind != Types::TrackKind::None)
                 {
-                    const auto projected = Components::Tracking::Project(blur.focusTrack);
+                    const auto projected = Components::Tracking::Project(focusTrack);
                     if (projected)
                     {
                         trackedFocusDepth = projected->depth;
@@ -2485,7 +2487,7 @@ float4 main(PS_INPUT input) : SV_Target
             if (screenBlur.type != ScreenBlur::LENS)
                 return std::nullopt;
             pin = glm::vec2(screenBlur.pointX, screenBlur.pointY);
-            tracking = screenBlur.focusTrack.kind != Types::TrackKind::None;
+            tracking = screenBlur.trackFocus;
         }
         const auto at = centerDepthAt.load();
         if (!at || GetTickCount64() - at > 1000)

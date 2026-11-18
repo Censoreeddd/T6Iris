@@ -12,7 +12,62 @@ namespace IWXMVM::Components::Tracking
     {
         std::mutex mutex;
         std::optional<View> current;
+        Types::ScreenTrack focusTrack;
     }  // namespace
+
+    Types::ScreenTrack GetFocusTrack()
+    {
+        std::lock_guard lock(mutex);
+        return focusTrack;
+    }
+
+    void SetFocusTrack(const Types::ScreenTrack& track)
+    {
+        std::lock_guard lock(mutex);
+        focusTrack = track;
+    }
+
+    nlohmann::json ToJson(const Types::ScreenTrack& track)
+    {
+        switch (track.kind)
+        {
+            case Types::TrackKind::Target:
+                return {{"kind", "target"},
+                        {"target", track.target.kind == Types::BoneCameraTargetKind::Actor ? "actor" : "player"},
+                        {"id", track.target.id},
+                        {"bone", track.bone}};
+            case Types::TrackKind::Point:
+                return {{"kind", "point"}, {"point", {track.point.x, track.point.y, track.point.z}}};
+            default:
+                return {{"kind", "none"}};
+        }
+    }
+
+    Types::ScreenTrack FromJson(const nlohmann::json& node)
+    {
+        Types::ScreenTrack track;
+        if (!node.is_object())
+            return track;
+        const auto kind = node.value("kind", std::string());
+        if (kind == "target")
+        {
+            track.kind = Types::TrackKind::Target;
+            track.target.kind = node.value("target", std::string()) == "actor" ? Types::BoneCameraTargetKind::Actor
+                                                                               : Types::BoneCameraTargetKind::Player;
+            track.target.id = node.value("id", 0);
+            track.bone = node.value("bone", track.bone);
+        }
+        else if (kind == "point")
+        {
+            const auto point = node.value("point", std::vector<float>{});
+            if (point.size() == 3)
+            {
+                track.kind = Types::TrackKind::Point;
+                track.point = glm::vec3(point[0], point[1], point[2]);
+            }
+        }
+        return track;
+    }
 
     void SetView(const View& view)
     {
