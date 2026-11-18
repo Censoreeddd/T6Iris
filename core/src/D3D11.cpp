@@ -1356,7 +1356,7 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
         }
 
         // The lens flare, everything of it worked out for each pixel from where the light is: in the picture's height
-        // units, from its centre (x across times the aspect)
+        // units, from its centre (x across times the aspect). (Two literals: MSVC takes at most 16 KB in one.)
         constexpr char FLARE_SHADER[] = R"(
 cbuffer Flare : register(b0)
 {
@@ -1552,7 +1552,8 @@ float3 flareAt(float2 uv, float2 lightUV, float k)
     return c;
 }
 
-// how much a light shows by the flicker now: smooth noise of the film's time (each light its own)
+)"
+                                     R"(// how much a light shows by the flicker now: smooth noise of the film's time (each light its own)
 float flickerNow(float seed)
 {
     if (flicker <= 0.0f)
