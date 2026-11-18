@@ -51,6 +51,26 @@ namespace IWXMVM::D3D11
     // the channels' order in what ReadFrame hands over, as ffmpeg names it ("rgba" or "bgra"); the frame's back buffer's
     std::string_view GetFramePixelFormat();
 
+    // A blur of the mod's over the game's whole frame (Features_ScreenBlur), drawn into the back buffer before the
+    // frame is captured or the editor drawn (and before ReShade's effects), so recordings have it and the editor's UI
+    // doesn't. Any thread.
+    struct ScreenBlur
+    {
+        enum Type
+        {
+            NONE = 0,
+            DIRECTIONAL = 1,
+            RADIAL = 2,
+        };
+        Type type = NONE;
+        float strength = 0.0f;     // how far it smears, as a part of the frame's height
+        float angle = 0.0f;        // directional: degrees, 0 to the right, 90 up
+        float centerX = 0.5f;      // radial: where it streaks out from, 0 to 1 across and down
+        float centerY = 0.5f;
+        float clearRadius = 0.0f;  // radial: how far out stays sharp, as a part of the frame's height
+    };
+    void SetScreenBlur(const ScreenBlur& blur);
+
     // As D3D9::ReleaseForUnload: the render thread lets go of the UI at its next Present, after which the hooks only
     // pass through
     bool ReleaseForUnload(std::chrono::milliseconds timeout);

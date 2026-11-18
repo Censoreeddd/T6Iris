@@ -955,6 +955,64 @@ namespace IWXMVM::UI
             ImGuiEx::Keyframeable::Checkbox("Enable", &dof.enabled, Property::DepthOfFieldEnabled, "Depth of Field") ||
             modified;
         ImGui::PopID();
+
+        // the mod's own blurs over the whole picture, for a game that offers them
+        if (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_ScreenBlur)
+        {
+            constexpr std::array BLUR_TYPES = {"Depth of Field", "Directional", "Radial"};
+            Types::KeyframeValue value(dof.blurType);
+            modified = ImGuiEx::Keyframeable::Row(
+                           "Type", Property::DepthOfFieldBlurType, value,
+                           [&](const char* id, Types::KeyframeValue& edited) {
+                               int type = std::clamp(static_cast<int>(std::round(edited.floatingPoint)), 0, 2);
+                               const bool changed = ImGui::Combo(id, &type, BLUR_TYPES.data(),
+                                                                 static_cast<int>(BLUR_TYPES.size()));
+                               if (changed)
+                                   edited.floatingPoint = static_cast<float>(type);
+                               return changed;
+                           },
+                           "Blur Type") ||
+                       modified;
+            dof.blurType = std::clamp(std::round(value.floatingPoint), 0.0f, 2.0f);
+
+            if (dof.blurType != Types::DoF::BLUR_DEPTH)
+            {
+                ImGui::Dummy(ImVec2(0.0f, 5.0f));
+                modified = ImGuiEx::Keyframeable::SliderFloat("Strength", &dof.blurStrength, 0, 0.3f,
+                                                              Property::DepthOfFieldBlurStrength, "%.3f",
+                                                              {.resetValue = defaults.blurStrength}) ||
+                           modified;
+                if (dof.blurType == Types::DoF::BLUR_DIRECTIONAL)
+                {
+                    modified = ImGuiEx::Keyframeable::SliderFloat("Angle", &dof.blurAngle, -180, 180,
+                                                                  Property::DepthOfFieldBlurAngle, "%.0f\xC2\xB0",
+                                                                  {.resetValue = defaults.blurAngle}) ||
+                               modified;
+                }
+                else
+                {
+                    modified = ImGuiEx::Keyframeable::SliderFloat("Center X", &dof.blurCenterX, 0, 1,
+                                                                  Property::DepthOfFieldBlurCenterX, "%.2f",
+                                                                  {.resetValue = defaults.blurCenterX}) ||
+                               modified;
+                    modified = ImGuiEx::Keyframeable::SliderFloat("Center Y", &dof.blurCenterY, 0, 1,
+                                                                  Property::DepthOfFieldBlurCenterY, "%.2f",
+                                                                  {.resetValue = defaults.blurCenterY}) ||
+                               modified;
+                    modified = ImGuiEx::Keyframeable::SliderFloat("Clear Radius", &dof.blurClearRadius, 0, 1,
+                                                                  Property::DepthOfFieldBlurClearRadius, "%.2f",
+                                                                  {.resetValue = defaults.blurClearRadius}) ||
+                               modified;
+                    ImGui::SetItemTooltip("How far out from the centre stays sharp");
+                }
+                if (modified)
+                    UpdateDof();
+                EndSection(Section::DepthOfField);
+                return;
+            }
+            ImGui::Dummy(ImVec2(0.0f, 5.0f));
+        }
+
         modified = ImGuiEx::Keyframeable::SliderFloat("Far Blur", &dof.farBlur, 0, 10,
                                                       Types::KeyframeablePropertyType::DepthOfFieldFarBlur, "%.2f",
                                                       {.resetValue = defaults.farBlur}) ||

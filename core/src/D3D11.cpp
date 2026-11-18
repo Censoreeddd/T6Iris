@@ -43,6 +43,20 @@ namespace IWXMVM::D3D11
         // the swap chain of the frame being drawn, null outside one
         IDXGISwapChain* frameSwapChain = nullptr;
 
+        // The screen blur (SetScreenBlur): its settings, and what draws it, the frame copied into a texture it reads
+        std::mutex screenBlurMutex;
+        ScreenBlur screenBlur{};
+        ID3D11VertexShader* blurVertexShader = nullptr;
+        ID3D11PixelShader* blurPixelShader = nullptr;
+        ID3D11Buffer* blurConstants = nullptr;
+        ID3D11SamplerState* blurSampler = nullptr;
+        ID3D11RasterizerState* blurRasterizer = nullptr;
+        ID3D11DepthStencilState* blurDepthState = nullptr;
+        bool blurShadersTried = false;
+        ID3D11Texture2D* blurFrame = nullptr;
+        ID3D11ShaderResourceView* blurFrameView = nullptr;
+        D3D11_TEXTURE2D_DESC blurFrameDesc{};
+
         std::atomic<bool> unloadRequested = false;
         std::atomic<bool> releasedForUnload = false;
         // ReShade, when it's in the game (its DLL exports ReShadeRegisterAddon); looked for at the first frame
@@ -107,9 +121,24 @@ namespace IWXMVM::D3D11
             return true;
         }
 
+        void ReleaseScreenBlur()
+        {
+            SafeRelease(blurVertexShader);
+            SafeRelease(blurPixelShader);
+            SafeRelease(blurConstants);
+            SafeRelease(blurSampler);
+            SafeRelease(blurRasterizer);
+            SafeRelease(blurDepthState);
+            SafeRelease(blurFrameView);
+            SafeRelease(blurFrame);
+            blurFrameDesc = {};
+            blurShadersTried = false;
+        }
+
         void ReleaseDevice()
         {
             ReleaseBackBufferView();
+            ReleaseScreenBlur();
             SafeRelease(opaqueBlendState);
             SafeRelease(gameViewShader);
             gameViewShaderTried = false;
@@ -236,6 +265,341 @@ namespace IWXMVM::D3D11
                 reshadePresent = false;
         }
 
+        // The screen blur: one triangle over the frame, taking many taps along a line through each pixel (centred on it
+        // for the directional blur, towards the centre for the radial one), each pixel's taps moved a little by a
+        // noise so few taps don't show as copies
+        constexpr char SCREEN_BLUR_SHADER[] = R"(
+cbuffer Blur : register(b0)
+{
+    float2 direction;  // directional: the smear, in uv
+    float2 center;     // radial: in uv
+    float strength;
+    float clearRadius;
+    float type;        // 1 directional, 2 radial
+    float aspect;      // width / height
+};
+Texture2D frame : register(t0);
+SamplerState clampSampler : register(s0);
+struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+VS_OUTPUT vs(uint id : SV_VertexID)
+{
+    VS_OUTPUT output;
+    output.uv = float2((id << 1) & 2, id & 2);
+    output.pos = float4(output.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return output;
+}
+float noise(float2 position)
+{
+    return frac(52.9829189f * frac(dot(position, float2(0.06711056f, 0.00583715f))));
+}
+float4 ps(VS_OUTPUT input) : SV_Target
+{
+    static const int TAPS = 48;
+    float2 smear;
+    float start;
+    if (type < 1.5f)
+    {
+        smear = direction;
+        start = -0.5f;
+    }
+    else
+    {
+        // out from the centre: nothing inside the clear radius, growing to the full strength beyond it
+        float2 offset = input.uv - center;
+        float distance = length(offset * float2(aspect, 1.0f));
+        float amount = smoothstep(clearRadius, clearRadius + 0.25f, distance);
+        smear = -offset * strength * 2.0f * amount;
+        start = 0.0f;
+    }
+    float jitter = noise(input.pos.xy) - 0.5f;
+    float3 color = 0.0f;
+    [loop] for (int i = 0; i < TAPS; ++i)
+    {
+        float t = start + (i + 0.5f + jitter) / TAPS;
+        color += frame.SampleLevel(clampSampler, input.uv + smear * t, 0).rgb;
+    }
+    return float4(color / TAPS, 1.0f);
+}
+)";
+
+        struct BlurConstants
+        {
+            float direction[2];
+            float center[2];
+            float strength;
+            float clearRadius;
+            float type;
+            float aspect;
+        };
+
+        bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
+        {
+            ID3DBlob* errors = nullptr;
+            const auto result = D3DCompile(SCREEN_BLUR_SHADER, sizeof(SCREEN_BLUR_SHADER) - 1, "ScreenBlur", nullptr,
+                                           nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+            if (FAILED(result))
+                LOG_ERROR("Couldn't compile the screen blur's {} ({})", entry,
+                          errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+            SafeRelease(errors);
+            return SUCCEEDED(result);
+        }
+
+        bool MakeScreenBlur()
+        {
+            if (std::exchange(blurShadersTried, true))
+                return blurPixelShader != nullptr;
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* pixelCode = nullptr;
+            bool made = CompileBlurShader("vs", "vs_4_0", vertexCode) && CompileBlurShader("ps", "ps_4_0", pixelCode);
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &blurVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(),
+                                                               nullptr, &blurPixelShader));
+            SafeRelease(vertexCode);
+            SafeRelease(pixelCode);
+
+            D3D11_BUFFER_DESC constantsDesc{};
+            constantsDesc.ByteWidth = sizeof(BlurConstants);
+            constantsDesc.Usage = D3D11_USAGE_DYNAMIC;
+            constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            constantsDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &blurConstants));
+
+            D3D11_SAMPLER_DESC samplerDesc{};
+            samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+            samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+            samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+            samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+            made = made && SUCCEEDED(device->CreateSamplerState(&samplerDesc, &blurSampler));
+
+            D3D11_RASTERIZER_DESC rasterizerDesc{};
+            rasterizerDesc.FillMode = D3D11_FILL_SOLID;
+            rasterizerDesc.CullMode = D3D11_CULL_NONE;
+            rasterizerDesc.DepthClipEnable = TRUE;
+            made = made && SUCCEEDED(device->CreateRasterizerState(&rasterizerDesc, &blurRasterizer));
+
+            D3D11_DEPTH_STENCIL_DESC depthDesc{};
+            depthDesc.DepthEnable = FALSE;
+            depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+            depthDesc.DepthFunc = D3D11_COMPARISON_ALWAYS;
+            made = made && SUCCEEDED(device->CreateDepthStencilState(&depthDesc, &blurDepthState));
+
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make the screen blur; it isn't drawn");
+                ReleaseScreenBlur();
+                blurShadersTried = true;
+            }
+            return made;
+        }
+
+        // the frame's copy the blur reads, made again when the back buffer's size or format changed
+        bool CopyFrameForBlur(ID3D11Texture2D* backBuffer)
+        {
+            D3D11_TEXTURE2D_DESC desc{};
+            backBuffer->GetDesc(&desc);
+            const auto format = ViewFormat(desc.Format);
+            if (!blurFrame || blurFrameDesc.Width != desc.Width || blurFrameDesc.Height != desc.Height ||
+                blurFrameDesc.Format != format)
+            {
+                SafeRelease(blurFrameView);
+                SafeRelease(blurFrame);
+                D3D11_TEXTURE2D_DESC copyDesc{};
+                copyDesc.Width = desc.Width;
+                copyDesc.Height = desc.Height;
+                copyDesc.MipLevels = 1;
+                copyDesc.ArraySize = 1;
+                copyDesc.Format = format;
+                copyDesc.SampleDesc.Count = 1;
+                copyDesc.Usage = D3D11_USAGE_DEFAULT;
+                copyDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                if (FAILED(device->CreateTexture2D(&copyDesc, nullptr, &blurFrame)) ||
+                    FAILED(device->CreateShaderResourceView(blurFrame, nullptr, &blurFrameView)))
+                {
+                    SafeRelease(blurFrame);
+                    blurFrameDesc = {};
+                    return false;
+                }
+                blurFrameDesc = copyDesc;
+            }
+            if (desc.SampleDesc.Count > 1)
+                context->ResolveSubresource(blurFrame, 0, backBuffer, 0, format);
+            else
+                context->CopyResource(blurFrame, backBuffer);
+            return true;
+        }
+
+        // What the blur sets of the context, as the game had it, put back after (as ImGui's backend does)
+        struct ContextState
+        {
+            UINT scissorCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+            UINT viewportCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+            D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+            D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+            ID3D11RasterizerState* rasterizer = nullptr;
+            ID3D11BlendState* blend = nullptr;
+            FLOAT blendFactor[4]{};
+            UINT sampleMask = 0;
+            ID3D11DepthStencilState* depth = nullptr;
+            UINT stencilRef = 0;
+            ID3D11RenderTargetView* targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+            ID3D11DepthStencilView* depthView = nullptr;
+            ID3D11ShaderResourceView* resource = nullptr;
+            ID3D11SamplerState* sampler = nullptr;
+            ID3D11PixelShader* pixelShader = nullptr;
+            ID3D11VertexShader* vertexShader = nullptr;
+            ID3D11GeometryShader* geometryShader = nullptr;
+            ID3D11HullShader* hullShader = nullptr;
+            ID3D11DomainShader* domainShader = nullptr;
+            ID3D11ClassInstance* pixelInstances[256]{};
+            ID3D11ClassInstance* vertexInstances[256]{};
+            ID3D11ClassInstance* geometryInstances[256]{};
+            UINT pixelInstanceCount = 256, vertexInstanceCount = 256, geometryInstanceCount = 256;
+            ID3D11Buffer* pixelConstants = nullptr;
+            D3D11_PRIMITIVE_TOPOLOGY topology{};
+            ID3D11InputLayout* layout = nullptr;
+
+            void Save()
+            {
+                context->RSGetScissorRects(&scissorCount, scissors);
+                context->RSGetViewports(&viewportCount, viewports);
+                context->RSGetState(&rasterizer);
+                context->OMGetBlendState(&blend, blendFactor, &sampleMask);
+                context->OMGetDepthStencilState(&depth, &stencilRef);
+                context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targets, &depthView);
+                context->PSGetShaderResources(0, 1, &resource);
+                context->PSGetSamplers(0, 1, &sampler);
+                context->PSGetShader(&pixelShader, pixelInstances, &pixelInstanceCount);
+                context->VSGetShader(&vertexShader, vertexInstances, &vertexInstanceCount);
+                context->GSGetShader(&geometryShader, geometryInstances, &geometryInstanceCount);
+                context->HSGetShader(&hullShader, nullptr, nullptr);
+                context->DSGetShader(&domainShader, nullptr, nullptr);
+                context->PSGetConstantBuffers(0, 1, &pixelConstants);
+                context->IAGetPrimitiveTopology(&topology);
+                context->IAGetInputLayout(&layout);
+            }
+
+            void Restore()
+            {
+                context->RSSetScissorRects(scissorCount, scissors);
+                context->RSSetViewports(viewportCount, viewports);
+                context->RSSetState(rasterizer);
+                context->OMSetBlendState(blend, blendFactor, sampleMask);
+                context->OMSetDepthStencilState(depth, stencilRef);
+                context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targets, depthView);
+                context->PSSetShaderResources(0, 1, &resource);
+                context->PSSetSamplers(0, 1, &sampler);
+                context->PSSetShader(pixelShader, pixelInstances, pixelInstanceCount);
+                context->VSSetShader(vertexShader, vertexInstances, vertexInstanceCount);
+                context->GSSetShader(geometryShader, geometryInstances, geometryInstanceCount);
+                context->HSSetShader(hullShader, nullptr, 0);
+                context->DSSetShader(domainShader, nullptr, 0);
+                context->PSSetConstantBuffers(0, 1, &pixelConstants);
+                context->IASetPrimitiveTopology(topology);
+                context->IASetInputLayout(layout);
+
+                SafeRelease(rasterizer);
+                SafeRelease(blend);
+                SafeRelease(depth);
+                for (auto& target : targets)
+                    SafeRelease(target);
+                SafeRelease(depthView);
+                SafeRelease(resource);
+                SafeRelease(sampler);
+                SafeRelease(pixelShader);
+                SafeRelease(vertexShader);
+                SafeRelease(geometryShader);
+                SafeRelease(hullShader);
+                SafeRelease(domainShader);
+                for (UINT i = 0; i < pixelInstanceCount; ++i)
+                    SafeRelease(pixelInstances[i]);
+                for (UINT i = 0; i < vertexInstanceCount; ++i)
+                    SafeRelease(vertexInstances[i]);
+                for (UINT i = 0; i < geometryInstanceCount; ++i)
+                    SafeRelease(geometryInstances[i]);
+                SafeRelease(pixelConstants);
+                SafeRelease(layout);
+            }
+        };
+
+        void SetOpaqueBlending(const ImDrawList*, const ImDrawCmd*);
+
+        // The screen blur drawn into the frame's back buffer, when it's on
+        void DrawScreenBlur(IDXGISwapChain* swapChain)
+        {
+            ScreenBlur blur;
+            {
+                std::lock_guard lock(screenBlurMutex);
+                blur = screenBlur;
+            }
+            if (blur.type == ScreenBlur::NONE || blur.strength <= 0.0f)
+                return;
+            // (only over a demo: not the menus after one)
+            if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur())
+                return;
+
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied)
+                return;
+
+            const float width = static_cast<float>(blurFrameDesc.Width);
+            const float height = static_cast<float>(blurFrameDesc.Height);
+            const float aspect = width / std::max(height, 1.0f);
+            BlurConstants constants{};
+            // (the smear's length as a part of the height, in uv: across is shorter by the aspect)
+            const float angle = blur.angle * 3.14159265f / 180.0f;
+            constants.direction[0] = std::cos(angle) * blur.strength / aspect;
+            constants.direction[1] = -std::sin(angle) * blur.strength;
+            constants.center[0] = blur.centerX;
+            constants.center[1] = blur.centerY;
+            constants.strength = blur.strength;
+            constants.clearRadius = blur.clearRadius;
+            constants.type = static_cast<float>(blur.type);
+            constants.aspect = aspect;
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(blurConstants, 0);
+
+            ContextState state;
+            state.Save();
+
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            const float blendFactor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, blendFactor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(blurVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetShader(blurPixelShader, nullptr, 0);
+            context->PSSetShaderResources(0, 1, &blurFrameView);
+            context->PSSetSamplers(0, 1, &blurSampler);
+            context->PSSetConstantBuffers(0, 1, &blurConstants);
+            context->Draw(3, 0);
+
+            // (the copy isn't left bound, which the game's next frame could otherwise find)
+            ID3D11ShaderResourceView* none = nullptr;
+            context->PSSetShaderResources(0, 1, &none);
+            state.Restore();
+        }
+
         // The frame's work, in turn: the UI made the first time, the game told of the frame, the frame captured (before
         // the UI is drawn over it, as D3D9's EndScene does: the frame prepared last time is the one in the back buffer
         // now), and the UI drawn
@@ -245,6 +609,14 @@ namespace IWXMVM::D3D11
             if (!UI::UIManager::Get().IsInitialized())
                 UI::UIManager::Get().Initialize(nullptr, gameWindow.load());
             capturedThisFrame = false;
+            try
+            {
+                DrawScreenBlur(swapChain);
+            }
+            catch (const std::exception& e)
+            {
+                LOG_ERROR("Drawing the screen blur failed: {}", e.what());
+            }
         }
 
         void CaptureThisFrame()
@@ -517,6 +889,12 @@ float4 main(PS_INPUT input) : SV_Target
     ID3D11Device* GetDevice()
     {
         return device;
+    }
+
+    void SetScreenBlur(const ScreenBlur& blur)
+    {
+        std::lock_guard lock(screenBlurMutex);
+        screenBlur = blur;
     }
 
     ID3D11DeviceContext* GetContext()

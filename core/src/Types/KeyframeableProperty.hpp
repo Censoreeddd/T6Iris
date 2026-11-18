@@ -56,6 +56,15 @@ namespace IWXMVM::Types
         // the sky's rotation about the up axis, degrees (Features_SkyRotation)
         SunSkyRotation,
 
+        // The Depth of Field section's other blurs (Features_ScreenBlur, Types::DoF): its type (held from key to key,
+        // 0 depth of field, 1 directional, 2 radial), strength, direction, centre and the sharp middle's size
+        DepthOfFieldBlurType,
+        DepthOfFieldBlurStrength,
+        DepthOfFieldBlurAngle,
+        DepthOfFieldBlurCenterX,
+        DepthOfFieldBlurCenterY,
+        DepthOfFieldBlurClearRadius,
+
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among
         // its values; keyframe files name them by their id.

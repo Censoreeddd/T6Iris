@@ -192,6 +192,26 @@ namespace IWXMVM::Components
                                                        ICON_FA_SUN " Sky Rotation", Types::KeyframeValueType::FloatingPoint,
                                                        0, 360);
 
+    // the Depth of Field section's other blurs (Features_ScreenBlur); the type held from key to key
+    Types::KeyframeableProperty dofBlurType(Types::KeyframeablePropertyType::DepthOfFieldBlurType,
+                                            ICON_FA_CAMERA " DOF Blur Type", Types::KeyframeValueType::FloatingPoint, 0,
+                                            2);
+    Types::KeyframeableProperty dofBlurStrength(Types::KeyframeablePropertyType::DepthOfFieldBlurStrength,
+                                                ICON_FA_CAMERA " DOF Blur Strength",
+                                                Types::KeyframeValueType::FloatingPoint, 0, 0.3f);
+    Types::KeyframeableProperty dofBlurAngle(Types::KeyframeablePropertyType::DepthOfFieldBlurAngle,
+                                             ICON_FA_CAMERA " DOF Blur Angle", Types::KeyframeValueType::FloatingPoint,
+                                             -180, 180);
+    Types::KeyframeableProperty dofBlurCenterX(Types::KeyframeablePropertyType::DepthOfFieldBlurCenterX,
+                                               ICON_FA_CAMERA " DOF Blur Center X",
+                                               Types::KeyframeValueType::FloatingPoint, 0, 1);
+    Types::KeyframeableProperty dofBlurCenterY(Types::KeyframeablePropertyType::DepthOfFieldBlurCenterY,
+                                               ICON_FA_CAMERA " DOF Blur Center Y",
+                                               Types::KeyframeValueType::FloatingPoint, 0, 1);
+    Types::KeyframeableProperty dofBlurClearRadius(Types::KeyframeablePropertyType::DepthOfFieldBlurClearRadius,
+                                                   ICON_FA_CAMERA " DOF Blur Clear Radius",
+                                                   Types::KeyframeValueType::FloatingPoint, 0, 1);
+
     void KeyframeManager::Initialize()
     {
         auto InitializeProperty = [&](auto property) {
@@ -235,6 +255,12 @@ namespace IWXMVM::Components
         InitializeProperty(boneCameraRotationProperty);
         InitializeProperty(boneCameraFovProperty);
         InitializeProperty(sunSkyRotationProperty);
+        InitializeProperty(dofBlurType);
+        InitializeProperty(dofBlurStrength);
+        InitializeProperty(dofBlurAngle);
+        InitializeProperty(dofBlurCenterX);
+        InitializeProperty(dofBlurCenterY);
+        InitializeProperty(dofBlurClearRadius);
 
         static bool justLoadedDemo = false;
 

@@ -146,7 +146,7 @@ namespace IWXMVM::T6
             // (actors are the Actors tab's lights alone: see Lights.hpp)
             return static_cast<Types::Features>(Types::Features_SkyRotation | Types::Features_Actors |
                                                 Types::Features_FilmtweakRanges |
-                                                Types::Features_FilmtweakBrightness);
+                                                Types::Features_FilmtweakBrightness | Types::Features_ScreenBlur);
         }
 
         // ---- Window, device, input ---------------------------------------------------------------------------------
@@ -478,9 +478,25 @@ namespace IWXMVM::T6
         }
 
         // r_dof_tweak on with the editor's values, off for the game's own DoF (r_dof_enable, the player's setting, is
-        // left as it is)
+        // left as it is). The directional and radial blurs are the mod's own (D3D11::SetScreenBlur), with the game's
+        // depth of field left to it meanwhile.
         void SetDof(Types::DoF dof) override
         {
+            const auto type = static_cast<int>(std::round(dof.blurType));
+            D3D11::ScreenBlur blur{};
+            if (dof.enabled && (type == Types::DoF::BLUR_DIRECTIONAL || type == Types::DoF::BLUR_RADIAL))
+            {
+                blur.type = type == Types::DoF::BLUR_DIRECTIONAL ? D3D11::ScreenBlur::DIRECTIONAL
+                                                                 : D3D11::ScreenBlur::RADIAL;
+                blur.strength = dof.blurStrength;
+                blur.angle = dof.blurAngle;
+                blur.centerX = dof.blurCenterX;
+                blur.centerY = dof.blurCenterY;
+                blur.clearRadius = dof.blurClearRadius;
+                dof.enabled = false;  // (the game's depth of field off)
+            }
+            D3D11::SetScreenBlur(blur);
+
             Functions::SetDvarNumber("r_dof_farBlur", dof.farBlur);
             Functions::SetDvarNumber("r_dof_farStart", dof.farStart);
             Functions::SetDvarNumber("r_dof_farEnd", dof.farEnd);
@@ -494,9 +510,10 @@ namespace IWXMVM::T6
             static std::string last;
             static std::uint64_t lastAt = 0;
             const auto now = std::format(
-                "enabled {}, far blur {:.2f} from {:.0f} to {:.0f}, near blur {:.2f} from {:.0f} to {:.0f}, bias {:.2f}",
-                dof.enabled, dof.farBlur, dof.farStart, dof.farEnd, dof.nearBlur, dof.nearStart, dof.nearEnd,
-                dof.bias);
+                "game's {}, far blur {:.2f} from {:.0f} to {:.0f}, near blur {:.2f} from {:.0f} to {:.0f}, bias {:.2f}; "
+                "screen blur {} strength {:.3f} angle {:.0f} centre ({:.2f} {:.2f}) clear {:.2f}",
+                dof.enabled, dof.farBlur, dof.farStart, dof.farEnd, dof.nearBlur, dof.nearStart, dof.nearEnd, dof.bias,
+                static_cast<int>(blur.type), blur.strength, blur.angle, blur.centerX, blur.centerY, blur.clearRadius);
             if (now != last && GetTickCount64() - lastAt >= 1000)
             {
                 last = now;

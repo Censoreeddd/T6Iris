@@ -378,7 +378,8 @@ namespace IWXMVM::KeyframeLogic
         using Type = Types::KeyframeablePropertyType;
         if (const auto runtime = Components::RuntimeProperties::Find(type))
             return runtime->steps != Components::RuntimeProperties::Steps::None;
-        return type == Type::FilmtweakEnabled || type == Type::FilmtweakInvert || type == Type::DepthOfFieldEnabled;
+        return type == Type::FilmtweakEnabled || type == Type::FilmtweakInvert || type == Type::DepthOfFieldEnabled ||
+               type == Type::DepthOfFieldBlurType;
     }
 
     float GetStepValue(float value)
@@ -391,6 +392,9 @@ namespace IWXMVM::KeyframeLogic
         if (const auto runtime = Components::RuntimeProperties::Find(type);
             runtime && runtime->steps == Components::RuntimeProperties::Steps::Whole)
             return std::round(value);
+        // (the blur type's three kinds)
+        if (type == Types::KeyframeablePropertyType::DepthOfFieldBlurType)
+            return std::clamp(std::round(value), 0.0f, 2.0f);
         return GetStepValue(value);
     }
 

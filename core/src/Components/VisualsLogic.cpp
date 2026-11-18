@@ -86,6 +86,20 @@ namespace IWXMVM::Components::VisualsLogic
                         [](Settings& s) -> float& { return s.dof.nearEnd; }),
             MakeSetting("r_dof_bias", "Bias", Kind::Number, Property::DepthOfFieldBias,
                         [](Settings& s) -> float& { return s.dof.bias; }),
+            // (the mod's own blurs, Features_ScreenBlur: names of the mod's, in the Depth of Field section)
+            MakeSetting("r_dof_iris_blurtype", "Blur Type", Kind::Number, Property::DepthOfFieldBlurType,
+                        [](Settings& s) -> float& { return s.dof.blurType; }),
+            MakeSetting("r_dof_iris_blurstrength", "Blur Strength", Kind::Number, Property::DepthOfFieldBlurStrength,
+                        [](Settings& s) -> float& { return s.dof.blurStrength; }),
+            MakeSetting("r_dof_iris_blurangle", "Blur Angle", Kind::Number, Property::DepthOfFieldBlurAngle,
+                        [](Settings& s) -> float& { return s.dof.blurAngle; }),
+            MakeSetting("r_dof_iris_blurcenterx", "Blur Center X", Kind::Number, Property::DepthOfFieldBlurCenterX,
+                        [](Settings& s) -> float& { return s.dof.blurCenterX; }),
+            MakeSetting("r_dof_iris_blurcentery", "Blur Center Y", Kind::Number, Property::DepthOfFieldBlurCenterY,
+                        [](Settings& s) -> float& { return s.dof.blurCenterY; }),
+            MakeSetting("r_dof_iris_blurclearradius", "Clear Radius", Kind::Number,
+                        Property::DepthOfFieldBlurClearRadius,
+                        [](Settings& s) -> float& { return s.dof.blurClearRadius; }),
 
             // SUN
             MakeSetting("r_lighttweaksuncolor", "Sun Color", Kind::Color, Property::SunLightColor,
@@ -403,6 +417,13 @@ namespace IWXMVM::Components::VisualsLogic
                 return filmtweakRanges && (features & Types::Features_FilmtweakRangeEdges);
             case Property::ShadowDistance:
                 return features & Types::Features_ShadowQuality;
+            case Property::DepthOfFieldBlurType:
+            case Property::DepthOfFieldBlurStrength:
+            case Property::DepthOfFieldBlurAngle:
+            case Property::DepthOfFieldBlurCenterX:
+            case Property::DepthOfFieldBlurCenterY:
+            case Property::DepthOfFieldBlurClearRadius:
+                return features & Types::Features_ScreenBlur;
             case Property::SurfaceDepth:
             case Property::BumpStrength:
                 return features & Types::Features_SurfaceDepth;
