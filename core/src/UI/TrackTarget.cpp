@@ -97,13 +97,13 @@ namespace IWXMVM::UI
         return changed;
     }
 
-    void TrackPicker::Begin(glm::vec2 uv, const std::string& bone)
+    void TrackPicker::Begin(glm::vec2 uv, const std::string& bone, bool spotsOnly)
     {
         result.reset();
         waiting.reset();
         // the nearest player or actor: by the bone followed, or its middle (within a little of the click)
         float nearest = 0.05f;
-        for (const auto& target : Components::Tracking::GetTargets())
+        for (const auto& target : spotsOnly ? std::vector<Types::BoneCameraTarget>{} : Components::Tracking::GetTargets())
         {
             for (const auto& name : {bone, std::string("j_spine4"), std::string("j_mainroot")})
             {

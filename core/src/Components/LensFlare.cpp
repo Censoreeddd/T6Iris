@@ -56,6 +56,7 @@ namespace IWXMVM::Components::LensFlare
         look.autoLights = settings.autoLights;
         look.autoThreshold = settings.autoThreshold;
         look.autoSeparation = settings.autoSeparation;
+        look.autoSmoothing = settings.autoSmoothing;
         look.hideBehind = settings.hideBehind;
         switch (preset)
         {
@@ -158,6 +159,9 @@ namespace IWXMVM::Components::LensFlare
             frame.light = glm::vec2(0.5f);
         if (frame.settings.source == Source::Tracked)
         {
+            // (a spot of the map only: a flare doesn't follow players)
+            if (frame.settings.track.kind != Types::TrackKind::Point)
+                return std::nullopt;
             const auto projected = Tracking::Project(frame.settings.track);
             if (!projected)
                 return std::nullopt;

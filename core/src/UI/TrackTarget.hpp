@@ -13,7 +13,8 @@ namespace IWXMVM::UI
     class TrackPicker
     {
        public:
-        void Begin(glm::vec2 uv, const std::string& bone);
+        // (spotsOnly: never a player or an actor, the spot of the map there)
+        void Begin(glm::vec2 uv, const std::string& bone, bool spotsOnly = false);
         // the pick, once there (then not again); none while waiting or with nothing picked
         std::optional<Types::ScreenTrack> Poll();
         bool IsWaiting() const

@@ -13,7 +13,7 @@ namespace IWXMVM::Components::LensFlare
     {
         Sun,
         Pin,
-        Tracked,  // a player's or an actor's bone, or a point of the map (Types::ScreenTrack)
+        Tracked,  // a spot of the map picked on the picture (Types::ScreenTrack's point)
         Auto,     // the brightest lights of each frame, found on the picture (as many as autoLights)
     };
 
@@ -34,6 +34,7 @@ namespace IWXMVM::Components::LensFlare
         std::int32_t autoLights = 3;
         float autoThreshold = 0.85f;
         float autoSeparation = 0.12f;
+        float autoSmoothing = 0.25f;  // about how long (s) a flare takes to get to where its light moved
         float intensity = 1.0f;
         glm::vec3 color{1.0f, 0.85f, 0.65f};
 

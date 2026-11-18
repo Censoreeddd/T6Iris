@@ -79,7 +79,7 @@ namespace IWXMVM::UI
                         pickingFlare = false;
                         flarePicker.Begin(glm::vec2(std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f),
                                                     std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f)),
-                                          settings.track.bone);
+                                          settings.track.bone, true);
                     }
                     else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                     {
@@ -998,7 +998,7 @@ namespace IWXMVM::UI
         ImGui::BeginDisabled(!settings.enabled);
 
         label("Light");
-        constexpr std::array SOURCES = {"The sun", "A pin on the picture", "Follow something", "Bright lights (auto)"};
+        constexpr std::array SOURCES = {"The sun", "A pin on the picture", "A spot of the map", "Bright lights (auto)"};
         int source = static_cast<int>(settings.source);
         if (ImGui::Combo("##lensFlareSource", &source, SOURCES.data(), static_cast<int>(SOURCES.size())))
             settings.source = static_cast<LensFlare::Source>(source);
@@ -1014,21 +1014,26 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip("How bright something must be to get a flare: higher, only the brightest lights");
             slider("Spread", "##flareAutoSeparation", &settings.autoSeparation, 0.02f, 0.5f);
             ImGui::SetItemTooltip("How far apart two lights are at least (so one big light gets one flare)");
+            slider("Smoothing", "##flareAutoSmoothing", &settings.autoSmoothing, 0.0f, 1.0f, "%.2f s");
+            ImGui::SetItemTooltip("How smoothly a flare follows its light as the camera moves, and fades in and out "
+                                  "(0 at once)");
         }
         else if (settings.source == LensFlare::Source::Tracked)
         {
-            DrawTrackTarget("flareTrack", settings.track);
+            // (a spot of the map only: a flare doesn't follow players)
+            if (settings.track.kind == Types::TrackKind::Target)
+                settings.track = {};
             if (ImGui::Button(pickingFlare             ? ICON_FA_CROSSHAIRS " Click the Picture..."
                               : flarePicker.IsWaiting() ? ICON_FA_CROSSHAIRS " Reading the depth..."
                                                         : ICON_FA_CROSSHAIRS " Pick on Picture##flareTrack"))
                 pickingFlare = !pickingFlare;
-            ImGui::SetItemTooltip("Then click a player to follow them, or a light of the map to stay on it (Escape "
+            ImGui::SetItemTooltip("Then click a light of the map: the flare stays on it as the camera moves (Escape "
                                   "cancels)");
-            if (settings.track.kind != Types::TrackKind::None && !Components::Tracking::Project(settings.track))
-            {
-                ImGui::SameLine();
+            ImGui::SameLine();
+            if (settings.track.kind == Types::TrackKind::None)
+                ImGui::TextDisabled("(none picked yet)");
+            else if (!Components::Tracking::Project(settings.track))
                 ImGui::TextDisabled("(not in view)");
-            }
         }
         else if (settings.source == LensFlare::Source::Pin)
         {
