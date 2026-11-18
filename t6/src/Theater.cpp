@@ -106,7 +106,16 @@ namespace IWXMVM::T6::Theater
         bool retriedJump = false;                         // the jump back was tried with the other command too
         constexpr std::uint64_t STALL_TIMEOUT_MS = 2000;  // forwarding that doesn't move (the film's end)
         // (the editor's game view keeps its frame while it plays on fast, Renderer.cpp)
-        constexpr float MAX_SEEK_SPEED = 16.0f;
+        constexpr float MAX_SEEK_SPEED = 64.0f;
+        // the film's milliseconds left at which the speed is down to the normal one: speed = left / SLOWDOWN_MS
+        constexpr float SLOWDOWN_MS = 60.0f;
+        // A seek forward jumps to a snapshot already recorded on the way to the target when it's this far ahead (the
+        // film played there before), instead of playing all of it fast; given up for the film if demo_back doesn't go
+        // forward
+        constexpr std::int32_t FORWARD_JUMP_MIN_MS = 3000;
+        constexpr std::uint64_t FORWARD_JUMP_TIMEOUT_MS = 500;
+        bool forwardJumpsWork = true;
+        bool jumpingForward = false;
         constexpr std::int32_t SEEK_TOLERANCE_MS = 10;
 
         std::atomic<std::int32_t> pendingSeek = -1;
@@ -948,6 +957,7 @@ namespace IWXMVM::T6::Theater
             SetPause(savedPause);
             lastGamePause = savedPause;
             LOG_DEBUG("T6: seek to {} ended at {} ({})", seekTarget, GetFilmTime(), why);
+            jumpingForward = false;
             seekState = SeekState::Idle;
             activeTarget = -1;
         }
@@ -1001,6 +1011,7 @@ namespace IWXMVM::T6::Theater
                             Functions::Cbuf_AddText(std::format("demo_back {}", target));
                         lastJumpSent = now;
                         retriedJump = false;
+                        jumpingForward = false;
                         seekState = SeekState::Jumping;
                         seekStepStarted = now;
                         seekLastTime = time;
@@ -1008,7 +1019,27 @@ namespace IWXMVM::T6::Theater
                     else if (seekState != SeekState::Jumping)
                     {
                         jumpedToStart = false;
-                        seekState = SeekState::Forwarding;
+                        // the last snapshot at or before the target, when it's well ahead: demo_back goes to it
+                        std::optional<std::int32_t> ahead;
+                        if (forwardJumpsWork)
+                        {
+                            for (const auto snapshot : GetSnapshotTimes())
+                                if (snapshot <= target && snapshot > time + FORWARD_JUMP_MIN_MS)
+                                    ahead = snapshot;
+                        }
+                        if (ahead)
+                        {
+                            LOG_DEBUG("T6: jumping forward to the snapshot at {} for {}", *ahead, target);
+                            Functions::Cbuf_AddText(std::format("demo_back {}", target));
+                            lastJumpSent = now;
+                            retriedJump = true;
+                            jumpingForward = true;
+                            seekState = SeekState::Jumping;
+                        }
+                        else
+                        {
+                            seekState = SeekState::Forwarding;
+                        }
                         seekStepStarted = now;
                         seekLastTime = time;
                     }
@@ -1021,6 +1052,27 @@ namespace IWXMVM::T6::Theater
                     return false;
 
                 case SeekState::Jumping:
+                    // a jump forward that went, or didn't (then the film plays on to the target, and no more of them)
+                    if (jumpingForward)
+                    {
+                        const bool went = time > seekLastTime + FORWARD_JUMP_MIN_MS / 2;
+                        if (went || now - seekStepStarted >= FORWARD_JUMP_TIMEOUT_MS)
+                        {
+                            if (!went)
+                            {
+                                forwardJumpsWork = false;
+                                LOG_WARN("T6: demo_back didn't jump forward (at {}); seeks forward play on instead",
+                                         time);
+                            }
+                            jumpingForward = false;
+                            seekState = SeekState::Forwarding;
+                            seekStepStarted = now;
+                            seekLastTime = time;
+                        }
+                        SetPause(false);
+                        SetTimescale(1.0f);
+                        return true;
+                    }
                     // the theater went back (to the snapshot), or it didn't and the film is on from here
                     if (time < seekLastTime - SEEK_TOLERANCE_MS || now - seekStepStarted >= JUMP_TIMEOUT_MS)
                     {
@@ -1080,9 +1132,9 @@ namespace IWXMVM::T6::Theater
                         return false;
                     }
 
-                    // fast while far, then down to normal speed for the last 150 ms of film
+                    // fast while far, then down to normal speed for the last SLOWDOWN_MS of film
                     SetPause(false);
-                    SetTimescale(std::clamp(static_cast<float>(remaining) / 150.0f, 1.0f, MAX_SEEK_SPEED));
+                    SetTimescale(std::clamp(static_cast<float>(remaining) / SLOWDOWN_MS, 1.0f, MAX_SEEK_SPEED));
                     return true;
                 }
             }
@@ -1190,6 +1242,7 @@ namespace IWXMVM::T6::Theater
             wasPlaying = playing;
             if (playing)
             {
+                forwardJumpsWork = true;
                 {
                     std::lock_guard lock(fileMutex);
                     filmFileSearched = false;
