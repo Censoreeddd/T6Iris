@@ -1,6 +1,7 @@
 #include "StdInclude.hpp"
 #include "VisualsMenu.hpp"
 #include "Mod.hpp"
+#include "D3D11.hpp"
 
 #include "UI/UIManager.hpp"
 #include "UI/ImGuiEx/KeyframeableControls.hpp"
@@ -928,6 +929,73 @@ namespace IWXMVM::UI
         return modified || midStartChanged || midEndChanged;
     }
 
+    // The Lens blur's rows: where it's sharp (with the distance at the picture's centre to focus on), the lens, and
+    // the bokeh. Says whether a setting changed.
+    bool VisualsMenu::RenderLens()
+    {
+        auto& dof = visuals.dof;
+        const auto& defaults = defaultVisuals.dof;
+        bool modified = false;
+
+        ImGui::Dummy(ImVec2(0.0f, 5.0f));
+        modified = ImGuiEx::Keyframeable::SliderFloat("Focus Distance", &dof.focusDistance, 0, 5000,
+                                                      Property::DepthOfFieldFocusDistance, "%.0f",
+                                                      {.resetValue = defaults.focusDistance}) ||
+                   modified;
+        ImGui::SetItemTooltip("How far away is sharp, in the game's units (about an inch each)");
+
+        // the distance at the centre of the picture, and a button to focus there (keyed when it has keys)
+        if (const auto centre = D3D11::GetCenterDepth())
+        {
+            ImGui::TextDisabled("Centre of the picture: %.0f", *centre);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Focus Here"))
+            {
+                dof.focusDistance = std::clamp(*centre, 0.0f, 100000.0f);
+                ImGuiEx::Keyframeable::KeyValueHere(
+                    Components::KeyframeManager::Get().GetProperty(Property::DepthOfFieldFocusDistance),
+                    Types::KeyframeValue(dof.focusDistance), "Focus Distance");
+                modified = true;
+            }
+        }
+        else
+        {
+            ImGui::TextDisabled("(the distance at the centre shows while a film plays)");
+        }
+
+        ImGui::Dummy(ImVec2(0.0f, 5.0f));
+        modified = ImGuiEx::Keyframeable::SliderFloat("Focal Length", &dof.focalLength, 10, 300,
+                                                      Property::DepthOfFieldFocalLength, "%.0f mm",
+                                                      {.resetValue = defaults.focalLength}) ||
+                   modified;
+        ImGui::SetItemTooltip("A longer lens blurs more away from the focus");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Aperture", &dof.aperture, 1, 22, Property::DepthOfFieldAperture,
+                                                      "f/%.1f", {.resetValue = defaults.aperture}) ||
+                   modified;
+        ImGui::SetItemTooltip("A lower f-number blurs more");
+
+        ImGui::Dummy(ImVec2(0.0f, 5.0f));
+        modified = ImGuiEx::Keyframeable::SliderFloat("Bokeh Blades", &dof.bokehBlades, 0, 9,
+                                                      Property::DepthOfFieldBokehBlades,
+                                                      dof.bokehBlades < 2.5f ? "Round" : "%.0f",
+                                                      {.resetValue = defaults.bokehBlades}) ||
+                   modified;
+        ImGui::SetItemTooltip("The bokeh's shape: round, or the number of the aperture's blades (6 is a hexagon)");
+        dof.bokehBlades = std::round(dof.bokehBlades);
+        modified = ImGuiEx::Keyframeable::SliderFloat("Highlights", &dof.bokehHighlights, 0, 4,
+                                                      Property::DepthOfFieldBokehHighlights, "%.2f",
+                                                      {.resetValue = defaults.bokehHighlights}) ||
+                   modified;
+        ImGui::SetItemTooltip("How much bright spots stand out as discs");
+
+        ImGui::Dummy(ImVec2(0.0f, 5.0f));
+        if (ImGui::Checkbox("Show Focus", &dof.showFocus))
+            UpdateDof();
+        ImGui::SetItemTooltip("Tints the picture while this is on: green is sharp, blue nearer, red farther. Not "
+                              "recorded.");
+        return modified;
+    }
+
     void VisualsMenu::RenderDOF()
     {
         using Components::VisualsLogic::Section;
@@ -957,25 +1025,37 @@ namespace IWXMVM::UI
         ImGui::PopID();
 
         // the mod's own blurs over the whole picture, for a game that offers them
-        if (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_ScreenBlur)
+        const auto features = Mod::GetGameInterface()->GetSupportedFeatures();
+        if (features & Types::Features_ScreenBlur)
         {
-            constexpr std::array BLUR_TYPES = {"Depth of Field", "Directional", "Radial"};
+            // (the Lens only for a game that gives its depth)
+            const bool lens = features & Types::Features_LensBlur;
+            constexpr std::array BLUR_TYPES = {"Depth of Field", "Directional", "Radial", "Lens (Bokeh)"};
+            const int typeCount = lens ? 4 : 3;
             Types::KeyframeValue value(dof.blurType);
             modified = ImGuiEx::Keyframeable::Row(
                            "Type", Property::DepthOfFieldBlurType, value,
                            [&](const char* id, Types::KeyframeValue& edited) {
-                               int type = std::clamp(static_cast<int>(std::round(edited.floatingPoint)), 0, 2);
-                               const bool changed = ImGui::Combo(id, &type, BLUR_TYPES.data(),
-                                                                 static_cast<int>(BLUR_TYPES.size()));
+                               int type =
+                                   std::clamp(static_cast<int>(std::round(edited.floatingPoint)), 0, typeCount - 1);
+                               const bool changed = ImGui::Combo(id, &type, BLUR_TYPES.data(), typeCount);
                                if (changed)
                                    edited.floatingPoint = static_cast<float>(type);
                                return changed;
                            },
                            "Blur Type") ||
                        modified;
-            dof.blurType = std::clamp(std::round(value.floatingPoint), 0.0f, 2.0f);
+            dof.blurType = std::clamp(std::round(value.floatingPoint), 0.0f, static_cast<float>(typeCount - 1));
             const auto blurType = static_cast<int>(dof.blurType);
 
+            if (blurType == Types::DoF::BLUR_LENS)
+            {
+                modified = RenderLens() || modified;
+                if (modified)
+                    UpdateDof();
+                EndSection(Section::DepthOfField);
+                return;
+            }
             if (blurType != Types::DoF::BLUR_DEPTH)
             {
                 ImGui::Dummy(ImVec2(0.0f, 5.0f));

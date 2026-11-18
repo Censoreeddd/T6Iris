@@ -195,7 +195,22 @@ namespace IWXMVM::Components
     // the Depth of Field section's other blurs (Features_ScreenBlur); the type held from key to key
     Types::KeyframeableProperty dofBlurType(Types::KeyframeablePropertyType::DepthOfFieldBlurType,
                                             ICON_FA_CAMERA " DOF Blur Type", Types::KeyframeValueType::FloatingPoint, 0,
-                                            2);
+                                            3);
+    Types::KeyframeableProperty dofFocusDistance(Types::KeyframeablePropertyType::DepthOfFieldFocusDistance,
+                                                 ICON_FA_CAMERA " DOF Focus Distance",
+                                                 Types::KeyframeValueType::FloatingPoint, 0, 5000);
+    Types::KeyframeableProperty dofFocalLength(Types::KeyframeablePropertyType::DepthOfFieldFocalLength,
+                                               ICON_FA_CAMERA " DOF Focal Length",
+                                               Types::KeyframeValueType::FloatingPoint, 10, 300);
+    Types::KeyframeableProperty dofAperture(Types::KeyframeablePropertyType::DepthOfFieldAperture,
+                                            ICON_FA_CAMERA " DOF Aperture", Types::KeyframeValueType::FloatingPoint, 1,
+                                            22);
+    Types::KeyframeableProperty dofBokehBlades(Types::KeyframeablePropertyType::DepthOfFieldBokehBlades,
+                                               ICON_FA_CAMERA " DOF Bokeh Blades",
+                                               Types::KeyframeValueType::FloatingPoint, 0, 9);
+    Types::KeyframeableProperty dofBokehHighlights(Types::KeyframeablePropertyType::DepthOfFieldBokehHighlights,
+                                                   ICON_FA_CAMERA " DOF Bokeh Highlights",
+                                                   Types::KeyframeValueType::FloatingPoint, 0, 4);
     Types::KeyframeableProperty dofBlurStrength(Types::KeyframeablePropertyType::DepthOfFieldBlurStrength,
                                                 ICON_FA_CAMERA " DOF Blur Strength",
                                                 Types::KeyframeValueType::FloatingPoint, 0, 0.3f);
@@ -261,6 +276,11 @@ namespace IWXMVM::Components
         InitializeProperty(dofBlurCenterX);
         InitializeProperty(dofBlurCenterY);
         InitializeProperty(dofBlurClearRadius);
+        InitializeProperty(dofFocusDistance);
+        InitializeProperty(dofFocalLength);
+        InitializeProperty(dofAperture);
+        InitializeProperty(dofBokehBlades);
+        InitializeProperty(dofBokehHighlights);
 
         static bool justLoadedDemo = false;
 

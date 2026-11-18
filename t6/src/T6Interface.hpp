@@ -146,7 +146,8 @@ namespace IWXMVM::T6
             // (actors are the Actors tab's lights alone: see Lights.hpp)
             return static_cast<Types::Features>(Types::Features_SkyRotation | Types::Features_Actors |
                                                 Types::Features_FilmtweakRanges |
-                                                Types::Features_FilmtweakBrightness | Types::Features_ScreenBlur);
+                                                Types::Features_FilmtweakBrightness | Types::Features_ScreenBlur |
+                                                Types::Features_LensBlur);
         }
 
         // ---- Window, device, input ---------------------------------------------------------------------------------
@@ -477,6 +478,23 @@ namespace IWXMVM::T6
             Functions::SetDvarNumber("r_skyRotation", sun.skyRotation);
         }
 
+        // Where the game keeps the shader resource view of $floatz, its linear depth (the third render target image):
+        // checked by the image's name, none if it isn't there
+        static ID3D11ShaderResourceView* const* FindDepthView()
+        {
+            constexpr std::uintptr_t IMAGE_SIZE = 0x50;
+            constexpr std::uintptr_t IMAGE_NAME = 0x48;
+            constexpr std::uintptr_t FLOATZ = 2;
+            const auto image = GetGameAddresses().renderTargetImages() + FLOATZ * IMAGE_SIZE;
+            const auto name = *reinterpret_cast<const char* const*>(image + IMAGE_NAME);
+            static bool logged = false;
+            const bool found = name && !IsBadReadPtr(name, 8) && std::strcmp(name, "$floatz") == 0;
+            if (!std::exchange(logged, true))
+                LOG_DEBUG("T6: the depth image at {:#x}: {}", image,
+                          found ? "$floatz" : "not found (the lens blur won't draw)");
+            return found ? reinterpret_cast<ID3D11ShaderResourceView* const*>(image) : nullptr;
+        }
+
         // r_dof_tweak on with the editor's values, off for the game's own DoF (r_dof_enable, the player's setting, is
         // left as it is). The directional and radial blurs are the mod's own (D3D11::SetScreenBlur), with the game's
         // depth of field left to it meanwhile.
@@ -484,7 +502,19 @@ namespace IWXMVM::T6
         {
             const auto type = static_cast<int>(std::round(dof.blurType));
             D3D11::ScreenBlur blur{};
-            if (dof.enabled && (type == Types::DoF::BLUR_DIRECTIONAL || type == Types::DoF::BLUR_RADIAL))
+            if (dof.enabled && type == Types::DoF::BLUR_LENS)
+            {
+                blur.type = D3D11::ScreenBlur::LENS;
+                blur.focusDistance = dof.focusDistance;
+                blur.focalLength = dof.focalLength;
+                blur.aperture = dof.aperture;
+                blur.blades = dof.bokehBlades;
+                blur.highlights = dof.bokehHighlights;
+                blur.showFocus = dof.showFocus;
+                blur.depth = FindDepthView();
+                dof.enabled = false;  // (the game's depth of field off)
+            }
+            else if (dof.enabled && (type == Types::DoF::BLUR_DIRECTIONAL || type == Types::DoF::BLUR_RADIAL))
             {
                 blur.type = type == Types::DoF::BLUR_DIRECTIONAL ? D3D11::ScreenBlur::DIRECTIONAL
                                                                  : D3D11::ScreenBlur::RADIAL;
@@ -511,9 +541,11 @@ namespace IWXMVM::T6
             static std::uint64_t lastAt = 0;
             const auto now = std::format(
                 "game's {}, far blur {:.2f} from {:.0f} to {:.0f}, near blur {:.2f} from {:.0f} to {:.0f}, bias {:.2f}; "
-                "screen blur {} strength {:.3f} angle {:.0f} centre ({:.2f} {:.2f}) clear {:.2f}",
+                "screen blur {} strength {:.3f} angle {:.0f} centre ({:.2f} {:.2f}) clear {:.2f}; lens focus {:.0f} "
+                "{:.0f} mm f/{:.1f} blades {:.0f} highlights {:.2f}",
                 dof.enabled, dof.farBlur, dof.farStart, dof.farEnd, dof.nearBlur, dof.nearStart, dof.nearEnd, dof.bias,
-                static_cast<int>(blur.type), blur.strength, blur.angle, blur.centerX, blur.centerY, blur.clearRadius);
+                static_cast<int>(blur.type), blur.strength, blur.angle, blur.centerX, blur.centerY, blur.clearRadius,
+                blur.focusDistance, blur.focalLength, blur.aperture, blur.blades, blur.highlights);
             if (now != last && GetTickCount64() - lastAt >= 1000)
             {
                 last = now;

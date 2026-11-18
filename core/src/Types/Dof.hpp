@@ -20,6 +20,7 @@ namespace IWXMVM::Types
             BLUR_DEPTH = 0,
             BLUR_DIRECTIONAL = 1,  // smeared along a direction, as if moving fast
             BLUR_RADIAL = 2,       // streaked out from a point, as if zooming
+            BLUR_LENS = 3,         // a camera lens's: sharp at the focus distance, bokeh elsewhere (Features_LensBlur)
         };
         float blurType = static_cast<float>(BLUR_DEPTH);
         float blurStrength = 0.05f;    // how far it smears, as a part of the picture's height
@@ -27,5 +28,16 @@ namespace IWXMVM::Types
         float blurCenterX = 0.5f;      // radial: where it streaks out from, 0 to 1 across
         float blurCenterY = 0.5f;      // and down
         float blurClearRadius = 0.1f;  // radial: how far out from the centre stays sharp, as a part of the height
+
+        // the lens: what's sharp, in the game's units; the lens's focal length in mm (on a full frame camera) and
+        // its aperture's f-number, which say how fast the blur grows away from the focus; the bokeh's shape (0 round,
+        // else the number of aperture blades) and how much bright spots stand out in it
+        float focusDistance = 300.0f;
+        float focalLength = 50.0f;
+        float aperture = 2.8f;
+        float bokehBlades = 0.0f;
+        float bokehHighlights = 1.0f;
+        // (not a setting: the picture shows what's in focus while the section is open with it on)
+        bool showFocus = false;
     };
 }  // namespace IWXMVM::Types

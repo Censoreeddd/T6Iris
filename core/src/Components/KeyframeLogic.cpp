@@ -379,7 +379,7 @@ namespace IWXMVM::KeyframeLogic
         if (const auto runtime = Components::RuntimeProperties::Find(type))
             return runtime->steps != Components::RuntimeProperties::Steps::None;
         return type == Type::FilmtweakEnabled || type == Type::FilmtweakInvert || type == Type::DepthOfFieldEnabled ||
-               type == Type::DepthOfFieldBlurType;
+               type == Type::DepthOfFieldBlurType || type == Type::DepthOfFieldBokehBlades;
     }
 
     float GetStepValue(float value)
@@ -394,7 +394,10 @@ namespace IWXMVM::KeyframeLogic
             return std::round(value);
         // (the blur type's three kinds)
         if (type == Types::KeyframeablePropertyType::DepthOfFieldBlurType)
-            return std::clamp(std::round(value), 0.0f, 2.0f);
+            return std::clamp(std::round(value), 0.0f, 3.0f);
+        // (the bokeh's blades: none for round, or 3 to 9)
+        if (type == Types::KeyframeablePropertyType::DepthOfFieldBokehBlades)
+            return std::clamp(std::round(value), 0.0f, 9.0f);
         return GetStepValue(value);
     }
 

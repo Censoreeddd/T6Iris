@@ -61,6 +61,7 @@ namespace IWXMVM::D3D11
             NONE = 0,
             DIRECTIONAL = 1,
             RADIAL = 2,
+            LENS = 3,  // by depth, as a camera lens: needs depth
         };
         Type type = NONE;
         float strength = 0.0f;     // how far it smears, as a part of the frame's height
@@ -68,8 +69,23 @@ namespace IWXMVM::D3D11
         float centerX = 0.5f;      // radial: where it streaks out from, 0 to 1 across and down
         float centerY = 0.5f;
         float clearRadius = 0.0f;  // radial: how far out stays sharp, as a part of the frame's height
+
+        // lens: what's sharp, in the depth's units; the focal length (mm, full frame) and f-number; the bokeh's blades
+        // (under 3 round) and how much bright spots stand out; the picture tinted by focus instead (not while a
+        // capture runs)
+        float focusDistance = 300.0f;
+        float focalLength = 50.0f;
+        float aperture = 2.8f;
+        float blades = 0.0f;
+        float highlights = 1.0f;
+        bool showFocus = false;
+        // where the game keeps the view of its linear depth (each pixel's distance from the camera, in its units),
+        // read each frame (the game makes it again with its renderer)
+        ID3D11ShaderResourceView* const* depth = nullptr;
     };
     void SetScreenBlur(const ScreenBlur& blur);
+    // the depth at the centre of the frame while the lens blur is on, a few frames old; none otherwise
+    std::optional<float> GetCenterDepth();
 
     // As D3D9::ReleaseForUnload: the render thread lets go of the UI at its next Present, after which the hooks only
     // pass through

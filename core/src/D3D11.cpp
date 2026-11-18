@@ -48,6 +48,14 @@ namespace IWXMVM::D3D11
         ScreenBlur screenBlur{};
         ID3D11VertexShader* blurVertexShader = nullptr;
         ID3D11PixelShader* blurPixelShader = nullptr;
+        ID3D11PixelShader* lensPixelShader = nullptr;
+        // the depth at the frame's centre, read back a few frames late (GetCenterDepth)
+        ID3D11Texture2D* centerDepthStaging = nullptr;
+        DXGI_FORMAT centerDepthFormat = DXGI_FORMAT_UNKNOWN;
+        bool centerDepthPending = false;
+        std::atomic<float> centerDepth = 0.0f;
+        std::atomic<std::uint64_t> centerDepthAt = 0;
+        bool loggedDepth = false;
         ID3D11Buffer* blurConstants = nullptr;
         ID3D11SamplerState* blurSampler = nullptr;
         ID3D11RasterizerState* blurRasterizer = nullptr;
@@ -125,6 +133,9 @@ namespace IWXMVM::D3D11
         {
             SafeRelease(blurVertexShader);
             SafeRelease(blurPixelShader);
+            SafeRelease(lensPixelShader);
+            SafeRelease(centerDepthStaging);
+            centerDepthPending = false;
             SafeRelease(blurConstants);
             SafeRelease(blurSampler);
             SafeRelease(blurRasterizer);
@@ -277,8 +288,16 @@ cbuffer Blur : register(b0)
     float clearRadius;
     float type;        // 1 directional, 2 radial
     float aspect;      // width / height
+    float focus;       // lens: the focus distance
+    float cocScale;    // the blur's radius in pixels is cocScale * |depth - focus| / depth
+    float maxRadius;   // in pixels
+    float blades;      // under 3 round
+    float highlights;
+    float showFocus;
+    float2 pixel;      // a pixel's size in uv
 };
 Texture2D frame : register(t0);
+Texture2D<float> depth : register(t1);
 SamplerState clampSampler : register(s0);
 struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 VS_OUTPUT vs(uint id : SV_VertexID)
@@ -320,6 +339,65 @@ float4 ps(VS_OUTPUT input) : SV_Target
     }
     return float4(color / TAPS, 1.0f);
 }
+
+// The lens: each pixel's blur from its depth (a circle of confusion), gathered from rings of taps shaped as the
+// aperture; a tap counts when its own blur reaches this pixel or it's farther, so a sharp thing in front doesn't
+// smear over what's behind it. Bright taps weigh more, so highlights spread into discs.
+float coc(float d)
+{
+    d = max(d, 0.001f);
+    return min(cocScale * abs(d - focus) / d, maxRadius);
+}
+float apertureShape(float angle)
+{
+    if (blades < 2.5f)
+        return 1.0f;
+    float side = 6.28318531f / blades;
+    float a = fmod(angle + 6.28318531f, side) - side * 0.5f;
+    return cos(side * 0.5f) / cos(a);
+}
+float4 lens(VS_OUTPUT input) : SV_Target
+{
+    float3 sharp = frame.SampleLevel(clampSampler, input.uv, 0).rgb;
+    float centreDepth = depth.SampleLevel(clampSampler, input.uv, 0);
+    float radius = coc(centreDepth);
+    if (showFocus > 0.5f)
+    {
+        // green sharp, blue nearer, red farther, by how blurred
+        float amount = saturate(radius / 6.0f);
+        float3 tint = amount < 0.15f ? float3(0.2f, 1.0f, 0.2f)
+                                     : (centreDepth < focus ? float3(0.25f, 0.45f, 1.0f) : float3(1.0f, 0.3f, 0.2f));
+        float grey = dot(sharp, float3(0.2126f, 0.7152f, 0.0722f));
+        return float4(lerp(grey.xxx, tint * (0.35f + grey), 0.65f), 1.0f);
+    }
+    if (radius < 0.5f)
+        return float4(sharp, 1.0f);
+
+    static const int RINGS = 6;
+    float jitter = noise(input.pos.xy) * 6.28318531f;
+    float3 color = sharp;
+    float total = 1.0f;
+    [loop] for (int ring = 1; ring <= RINGS; ++ring)
+    {
+        int count = ring * 8;
+        float ringRadius = radius * ring / RINGS;
+        [loop] for (int i = 0; i < count; ++i)
+        {
+            float angle = (i + 0.5f * (ring & 1)) * 6.28318531f / count + jitter;
+            float distance = ringRadius * apertureShape(angle);
+            float2 uv = input.uv + float2(cos(angle), sin(angle)) * distance * pixel;
+            float tapDepth = depth.SampleLevel(clampSampler, uv, 0);
+            float tapRadius = coc(tapDepth);
+            float reach = (tapRadius >= distance - 0.5f || tapDepth >= centreDepth) ? 1.0f : 0.0f;
+            float3 tap = frame.SampleLevel(clampSampler, uv, 0).rgb;
+            float bright = saturate((dot(tap, float3(0.2126f, 0.7152f, 0.0722f)) - 0.6f) / 0.4f);
+            float weight = reach * (1.0f + highlights * 8.0f * bright * bright);
+            color += tap * weight;
+            total += weight;
+        }
+    }
+    return float4(color / total, 1.0f);
+}
 )";
 
         struct BlurConstants
@@ -330,6 +408,13 @@ float4 ps(VS_OUTPUT input) : SV_Target
             float clearRadius;
             float type;
             float aspect;
+            float focus;
+            float cocScale;
+            float maxRadius;
+            float blades;
+            float highlights;
+            float showFocus;
+            float pixel[2];
         };
 
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
@@ -350,7 +435,14 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 return blurPixelShader != nullptr;
             ID3DBlob* vertexCode = nullptr;
             ID3DBlob* pixelCode = nullptr;
+            ID3DBlob* lensCode = nullptr;
             bool made = CompileBlurShader("vs", "vs_4_0", vertexCode) && CompileBlurShader("ps", "ps_4_0", pixelCode);
+            // (the lens without its own: the others still work)
+            if (made && CompileBlurShader("lens", "ps_4_0", lensCode) &&
+                FAILED(device->CreatePixelShader(lensCode->GetBufferPointer(), lensCode->GetBufferSize(), nullptr,
+                                                 &lensPixelShader)))
+                LOG_ERROR("Couldn't make the lens blur's pixel shader");
+            SafeRelease(lensCode);
             made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
                                                                 vertexCode->GetBufferSize(), nullptr,
                                                                 &blurVertexShader));
@@ -445,7 +537,7 @@ float4 ps(VS_OUTPUT input) : SV_Target
             UINT stencilRef = 0;
             ID3D11RenderTargetView* targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
             ID3D11DepthStencilView* depthView = nullptr;
-            ID3D11ShaderResourceView* resource = nullptr;
+            ID3D11ShaderResourceView* resources[2]{};
             ID3D11SamplerState* sampler = nullptr;
             ID3D11PixelShader* pixelShader = nullptr;
             ID3D11VertexShader* vertexShader = nullptr;
@@ -468,7 +560,7 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 context->OMGetBlendState(&blend, blendFactor, &sampleMask);
                 context->OMGetDepthStencilState(&depth, &stencilRef);
                 context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targets, &depthView);
-                context->PSGetShaderResources(0, 1, &resource);
+                context->PSGetShaderResources(0, 2, resources);
                 context->PSGetSamplers(0, 1, &sampler);
                 context->PSGetShader(&pixelShader, pixelInstances, &pixelInstanceCount);
                 context->VSGetShader(&vertexShader, vertexInstances, &vertexInstanceCount);
@@ -488,7 +580,7 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 context->OMSetBlendState(blend, blendFactor, sampleMask);
                 context->OMSetDepthStencilState(depth, stencilRef);
                 context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, targets, depthView);
-                context->PSSetShaderResources(0, 1, &resource);
+                context->PSSetShaderResources(0, 2, resources);
                 context->PSSetSamplers(0, 1, &sampler);
                 context->PSSetShader(pixelShader, pixelInstances, pixelInstanceCount);
                 context->VSSetShader(vertexShader, vertexInstances, vertexInstanceCount);
@@ -505,7 +597,8 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 for (auto& target : targets)
                     SafeRelease(target);
                 SafeRelease(depthView);
-                SafeRelease(resource);
+                for (auto& resource : resources)
+                    SafeRelease(resource);
                 SafeRelease(sampler);
                 SafeRelease(pixelShader);
                 SafeRelease(vertexShader);
@@ -525,6 +618,125 @@ float4 ps(VS_OUTPUT input) : SV_Target
 
         void SetOpaqueBlending(const ImDrawList*, const ImDrawCmd*);
 
+        // The depth view's texel at the centre copied to a staging texture, and read the next time (without waiting)
+        float HalfToFloat(std::uint16_t half)
+        {
+            const std::uint32_t sign = (half & 0x8000u) << 16;
+            std::uint32_t exponent = (half >> 10) & 0x1F;
+            std::uint32_t mantissa = half & 0x3FF;
+            std::uint32_t bits;
+            if (exponent == 0)
+                bits = sign;  // (subnormals as 0)
+            else if (exponent == 31)
+                bits = sign | 0x7F800000u | (mantissa << 13);
+            else
+                bits = sign | ((exponent + 112) << 23) | (mantissa << 13);
+            float value;
+            std::memcpy(&value, &bits, sizeof(value));
+            return value;
+        }
+
+        void ReadCenterDepth(ID3D11ShaderResourceView* view)
+        {
+            if (centerDepthPending && centerDepthStaging)
+            {
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (SUCCEEDED(context->Map(centerDepthStaging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped)))
+                {
+                    float value = 0.0f;
+                    bool known = true;
+                    switch (centerDepthFormat)
+                    {
+                        case DXGI_FORMAT_R32_FLOAT:
+                        case DXGI_FORMAT_R32_TYPELESS:
+                        case DXGI_FORMAT_R32G32_FLOAT:
+                        case DXGI_FORMAT_R32G32B32A32_FLOAT:
+                            std::memcpy(&value, mapped.pData, sizeof(value));
+                            break;
+                        case DXGI_FORMAT_R16_FLOAT:
+                        case DXGI_FORMAT_R16G16_FLOAT:
+                        case DXGI_FORMAT_R16G16B16A16_FLOAT:
+                        {
+                            std::uint16_t half;
+                            std::memcpy(&half, mapped.pData, sizeof(half));
+                            value = HalfToFloat(half);
+                            break;
+                        }
+                        default:
+                            known = false;
+                    }
+                    context->Unmap(centerDepthStaging, 0);
+                    centerDepthPending = false;
+                    if (known && std::isfinite(value))
+                    {
+                        centerDepth = value;
+                        centerDepthAt = GetTickCount64();
+                    }
+                }
+                else
+                {
+                    return;  // (not there yet)
+                }
+            }
+
+            ID3D11Resource* resource = nullptr;
+            view->GetResource(&resource);
+            ID3D11Texture2D* texture = nullptr;
+            if (resource)
+                resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&texture));
+            SafeRelease(resource);
+            if (!texture)
+                return;
+            D3D11_TEXTURE2D_DESC desc{};
+            texture->GetDesc(&desc);
+            if (desc.SampleDesc.Count == 1)
+            {
+                if (!centerDepthStaging || centerDepthFormat != desc.Format)
+                {
+                    SafeRelease(centerDepthStaging);
+                    D3D11_TEXTURE2D_DESC stagingDesc{};
+                    stagingDesc.Width = 1;
+                    stagingDesc.Height = 1;
+                    stagingDesc.MipLevels = 1;
+                    stagingDesc.ArraySize = 1;
+                    stagingDesc.Format = desc.Format;
+                    stagingDesc.SampleDesc.Count = 1;
+                    stagingDesc.Usage = D3D11_USAGE_STAGING;
+                    stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                    centerDepthFormat = desc.Format;
+                    if (FAILED(device->CreateTexture2D(&stagingDesc, nullptr, &centerDepthStaging)))
+                        centerDepthStaging = nullptr;
+                }
+                if (centerDepthStaging)
+                {
+                    const D3D11_BOX box{desc.Width / 2, desc.Height / 2, 0, desc.Width / 2 + 1, desc.Height / 2 + 1, 1};
+                    context->CopySubresourceRegion(centerDepthStaging, 0, 0, 0, 0, texture, 0, &box);
+                    centerDepthPending = true;
+                }
+            }
+            texture->Release();
+        }
+
+        // The game's depth view for the lens, when it's one the blur can read: a 2D texture's on this device
+        ID3D11ShaderResourceView* UsableDepth(ID3D11ShaderResourceView* const* where)
+        {
+            if (!where || !*where)
+                return nullptr;
+            ID3D11ShaderResourceView* view = *where;
+            D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+            view->GetDesc(&desc);
+            ID3D11Device* viewDevice = nullptr;
+            view->GetDevice(&viewDevice);
+            const bool sameDevice = viewDevice == device;
+            SafeRelease(viewDevice);
+            const bool usable = sameDevice && desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D;
+            if (!std::exchange(loggedDepth, true))
+                LOG_INFO("The game's depth for the lens blur: format {}, dimension {}, {}", static_cast<int>(desc.Format),
+                         static_cast<int>(desc.ViewDimension),
+                         usable ? "used" : (sameDevice ? "not a 2D texture: not used" : "another device's: not used"));
+            return usable ? view : nullptr;
+        }
+
         // The screen blur drawn into the frame's back buffer, when it's on
         void DrawScreenBlur(IDXGISwapChain* swapChain)
         {
@@ -533,7 +745,7 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 std::lock_guard lock(screenBlurMutex);
                 blur = screenBlur;
             }
-            if (blur.type == ScreenBlur::NONE || blur.strength <= 0.0f)
+            if (blur.type == ScreenBlur::NONE || (blur.type != ScreenBlur::LENS && blur.strength <= 0.0f))
                 return;
             // (only over a demo: not the menus after one)
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
@@ -542,6 +754,17 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 return;
             if (!MakeScreenBlur())
                 return;
+            ID3D11ShaderResourceView* depthView = nullptr;
+            if (blur.type == ScreenBlur::LENS)
+            {
+                depthView = UsableDepth(blur.depth);
+                if (!depthView || !lensPixelShader)
+                    return;
+                ReadCenterDepth(depthView);
+                // (a recording never has the focus tint)
+                if (Components::CaptureManager::Get().IsCapturing())
+                    blur.showFocus = false;
+            }
 
             ID3D11Texture2D* backBuffer = nullptr;
             if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
@@ -565,6 +788,22 @@ float4 ps(VS_OUTPUT input) : SV_Target
             constants.clearRadius = blur.clearRadius;
             constants.type = static_cast<float>(blur.type);
             constants.aspect = aspect;
+            // the lens's circle of confusion: f^2 / (N (S - f)) on the sensor (mm, the focus in mm taken as the game's
+            // units in inches) times |d - S| / d, as a radius in pixels of a 24 mm tall full frame
+            {
+                const float focal = std::clamp(blur.focalLength, 1.0f, 2000.0f);
+                const float fNumber = std::max(blur.aperture, 0.5f);
+                const float focusMm = std::max(blur.focusDistance * 25.4f, focal + 1.0f);
+                const float sensorCoc = focal * focal / (fNumber * (focusMm - focal));
+                constants.focus = std::max(blur.focusDistance, 0.001f);
+                constants.cocScale = 0.5f * sensorCoc / 24.0f * height;
+                constants.maxRadius = height * 0.04f;
+                constants.blades = std::round(blur.blades);
+                constants.highlights = std::max(blur.highlights, 0.0f);
+                constants.showFocus = blur.showFocus ? 1.0f : 0.0f;
+                constants.pixel[0] = 1.0f / width;
+                constants.pixel[1] = 1.0f / std::max(height, 1.0f);
+            }
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
                 return;
@@ -588,15 +827,16 @@ float4 ps(VS_OUTPUT input) : SV_Target
             context->GSSetShader(nullptr, nullptr, 0);
             context->HSSetShader(nullptr, nullptr, 0);
             context->DSSetShader(nullptr, nullptr, 0);
-            context->PSSetShader(blurPixelShader, nullptr, 0);
-            context->PSSetShaderResources(0, 1, &blurFrameView);
+            context->PSSetShader(blur.type == ScreenBlur::LENS ? lensPixelShader : blurPixelShader, nullptr, 0);
+            ID3D11ShaderResourceView* views[2] = {blurFrameView, depthView};
+            context->PSSetShaderResources(0, 2, views);
             context->PSSetSamplers(0, 1, &blurSampler);
             context->PSSetConstantBuffers(0, 1, &blurConstants);
             context->Draw(3, 0);
 
             // (the copy isn't left bound, which the game's next frame could otherwise find)
-            ID3D11ShaderResourceView* none = nullptr;
-            context->PSSetShaderResources(0, 1, &none);
+            ID3D11ShaderResourceView* none[2] = {};
+            context->PSSetShaderResources(0, 2, none);
             state.Restore();
         }
 
@@ -895,6 +1135,19 @@ float4 main(PS_INPUT input) : SV_Target
     {
         std::lock_guard lock(screenBlurMutex);
         screenBlur = blur;
+    }
+
+    std::optional<float> GetCenterDepth()
+    {
+        {
+            std::lock_guard lock(screenBlurMutex);
+            if (screenBlur.type != ScreenBlur::LENS)
+                return std::nullopt;
+        }
+        const auto at = centerDepthAt.load();
+        if (!at || GetTickCount64() - at > 1000)
+            return std::nullopt;
+        return centerDepth.load();
     }
 
     ID3D11DeviceContext* GetContext()

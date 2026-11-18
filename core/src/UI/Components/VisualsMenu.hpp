@@ -65,6 +65,7 @@ namespace IWXMVM::UI
         void RenderMapEffects();
         void SetHiddenMapEffects(const std::string& level, const std::set<std::string>& hidden);
         void RenderDOF();
+        bool RenderLens();
         void RenderSun();
         // The Quality section (Features_ShadowQuality): Shadow distance, a setting of
         // the tab (keyed and in presets), the same while working and while Record runs; Shadow quality this PC's, with

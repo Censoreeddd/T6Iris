@@ -120,6 +120,11 @@ namespace IWXMVM::T6::Signatures
         // the frame's colour grade set up (0x72B7B0(frame, refdef, ...)): from the vc_ dvars with r_filmUseTweaks,
         // else copied from refdef + 0x90 (Filmtweaks.cpp)
         Sig("?? ?? ?? ?? ?? 53 8B 5C 24 10 55 56 8B 74 24 10 8B AE 7C 07 00 00 57 50 E8", GAType::Code, 0) > setupFilm;
+        // the render targets' images (0x3A24A88, 0x50 bytes each, in the order of the names at 0x1064270: the sun's
+        // and spot shadow maps, then $floatz, the scene's linear depth). An image's shader resource view is at +0 (the
+        // render target's made by 0x75CF80: CreateShaderResourceView into the image), its name at +0x48.
+        Sig("8D 34 80 8B 04 85 ?? ?? ?? ?? 0F B7 CA 0F B7 53 16 89 4C 24 44 66 8B CD 66 D3 EA C1 E6 04 81 C6",
+            GAType::Data, 32, Lambda::DereferenceAddress) > renderTargetImages;
         // xpartyplaydemo's handler (0x92AF00): with the session mode theater (Com_SessionMode_IsMode(5), 0x6F7570, a
         // test of the mask at 0x2560890) or the party session (0x12A7000) running, sets up the session's players for
         // the film (0x675E90) and sends demo_play <ui_demoname>. Its code holds both addresses (Theater.cpp)

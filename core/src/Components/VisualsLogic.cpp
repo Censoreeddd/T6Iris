@@ -100,6 +100,17 @@ namespace IWXMVM::Components::VisualsLogic
             MakeSetting("r_dof_iris_blurclearradius", "Clear Radius", Kind::Number,
                         Property::DepthOfFieldBlurClearRadius,
                         [](Settings& s) -> float& { return s.dof.blurClearRadius; }),
+            MakeSetting("r_dof_iris_focusdistance", "Focus Distance", Kind::Number, Property::DepthOfFieldFocusDistance,
+                        [](Settings& s) -> float& { return s.dof.focusDistance; }),
+            MakeSetting("r_dof_iris_focallength", "Focal Length", Kind::Number, Property::DepthOfFieldFocalLength,
+                        [](Settings& s) -> float& { return s.dof.focalLength; }),
+            MakeSetting("r_dof_iris_aperture", "Aperture", Kind::Number, Property::DepthOfFieldAperture,
+                        [](Settings& s) -> float& { return s.dof.aperture; }),
+            MakeSetting("r_dof_iris_bokehblades", "Bokeh Blades", Kind::Number, Property::DepthOfFieldBokehBlades,
+                        [](Settings& s) -> float& { return s.dof.bokehBlades; }),
+            MakeSetting("r_dof_iris_bokehhighlights", "Bokeh Highlights", Kind::Number,
+                        Property::DepthOfFieldBokehHighlights,
+                        [](Settings& s) -> float& { return s.dof.bokehHighlights; }),
 
             // SUN
             MakeSetting("r_lighttweaksuncolor", "Sun Color", Kind::Color, Property::SunLightColor,
@@ -424,6 +435,12 @@ namespace IWXMVM::Components::VisualsLogic
             case Property::DepthOfFieldBlurCenterY:
             case Property::DepthOfFieldBlurClearRadius:
                 return features & Types::Features_ScreenBlur;
+            case Property::DepthOfFieldFocusDistance:
+            case Property::DepthOfFieldFocalLength:
+            case Property::DepthOfFieldAperture:
+            case Property::DepthOfFieldBokehBlades:
+            case Property::DepthOfFieldBokehHighlights:
+                return (features & Types::Features_ScreenBlur) && (features & Types::Features_LensBlur);
             case Property::SurfaceDepth:
             case Property::BumpStrength:
                 return features & Types::Features_SurfaceDepth;

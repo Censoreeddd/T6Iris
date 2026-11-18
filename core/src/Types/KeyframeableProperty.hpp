@@ -64,6 +64,13 @@ namespace IWXMVM::Types
         DepthOfFieldBlurCenterX,
         DepthOfFieldBlurCenterY,
         DepthOfFieldBlurClearRadius,
+        // the Lens blur's (Features_LensBlur): focus distance, focal length, aperture, bokeh blades (whole numbers,
+        // held from key to key) and highlights
+        DepthOfFieldFocusDistance,
+        DepthOfFieldFocalLength,
+        DepthOfFieldAperture,
+        DepthOfFieldBokehBlades,
+        DepthOfFieldBokehHighlights,
 
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among

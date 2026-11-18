@@ -48,5 +48,9 @@ namespace IWXMVM::Types
         // The Depth of Field section offers the mod's directional and radial blur too (Types::DoF::blurType), drawn
         // over the game's frame before it's captured (D3D11::SetScreenBlur)
         Features_ScreenBlur = 1 << 12,
+
+        // With Features_ScreenBlur: the Lens blur too, which needs the game's depth (focus distance, focal length,
+        // aperture and bokeh)
+        Features_LensBlur = 1 << 13,
     };
 }  // namespace IWXMVM::Types
