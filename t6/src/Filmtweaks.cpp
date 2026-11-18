@@ -184,21 +184,32 @@ namespace IWXMVM::T6::Filmtweaks
                                           vectors[i].w);
                 LOG_DEBUG("T6: the map's grade: enable {}, {}", film[FILM_ENABLE], values);
             }
-            // a map without its own grade: the game's neutral one (the vc_ dvars' defaults) to start from
+            // A map without its own grade (enable 0): its grade turned on as neutral. The values it has are kept when
+            // it has them (the maps logged have a neutral grade there: each range's matrix the identity, the final
+            // gain and blend (1 1 1 0)), its final saturation made whole (w 1). Only a map with none gets values of
+            // the same shape. (A friend's map without a grade went black with the vc_ dvars' defaults put in: their
+            // final blend and gain were 0 where a map has 1.)
             if (!mapGrades)
             {
-                vectors[RANGE_START] = glm::vec4(0.0f, 0.5f, 0.0f, 0.75f);
-                vectors[RANGE_END] = glm::vec4(0.5f, 1.0f, 0.25f, 1.0f);
-                for (const auto range : {SHADOWS, MIDTONES, HIGHLIGHTS})
-                    for (int row = 0; row < 3; ++row)
-                    {
-                        glm::vec4 identity(0.0f);
-                        identity[row] = 1.0f;
-                        vectors[range + row] = identity;
-                    }
-                vectors[FINAL_GAIN] = glm::vec4(1.0f);
-                vectors[FINAL_SATURATION] = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
-                vectors[FINAL_BLEND] = glm::vec4(0.0f);
+                bool hasValues = false;
+                for (std::size_t i = SHADOWS; i < FINAL_GAIN; ++i)
+                    hasValues = hasValues || vectors[i] != glm::vec4(0.0f);
+                if (!hasValues)
+                {
+                    vectors[RANGE_START] = glm::vec4(0.0f, 0.0f, 0.0f, 0.5f);
+                    vectors[RANGE_END] = glm::vec4(1.0f, 1.0f, 0.5f, 1.0f);
+                    for (const auto range : {SHADOWS, MIDTONES, HIGHLIGHTS})
+                        for (int row = 0; row < 3; ++row)
+                        {
+                            glm::vec4 identity(0.0f);
+                            identity[row] = 1.0f;
+                            vectors[range + row] = identity;
+                        }
+                    vectors[FINAL_GAIN] = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
+                    vectors[FINAL_SATURATION] = glm::vec4(0.2126f, 0.7152f, 0.0722f, 1.0f);
+                    vectors[FINAL_BLEND] = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
+                }
+                vectors[FINAL_SATURATION].w = 1.0f;
                 film[FILM_ENABLE] = 1;
             }
             // each range graded on its own; where the ranges meet stays the map's
