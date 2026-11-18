@@ -74,6 +74,14 @@ namespace IWXMVM::T6::Signatures
         // SL_FindString(text) (0x6B8EB0): a script string's number, 0 when there's none (it makes none)
         Sig("?? ?? ?? ?? ?? C2 56 8D 70 01 8D 9B 00 00 00 00 8A 08 40 84 C9 75 F9 2B C6 40 50 52 E8", GAType::Code, 0)
             > SL_FindString;
+        // the name a player has in the snapshot (0x5B0F50; localClientNum, clientNum, out, size, bool withClan): looks
+        // the client up in the snapshot's client states (0x120 bytes each) and copies its name; 0 if it isn't there.
+        // LUI's GetFullPlayerName calls it. Its twin 0x451130 differs after the loop.
+        Sig("?? ?? ?? ?? ?? 4C 24 04 C6 00 00 33 C0 3B 0D ?? ?? ?? ?? 0F 9D C0 48 23 05 ?? ?? ?? ?? 83 78 50 00 75 03 33 C0 "
+            "C3 8B 88 7C 2A 00 00 53 55 56 33 F6 57 89 4C 24 14 85 C9 7E 2F 8B 78 1C 8B 58 18 8B 88 8C 2A 00 00 8B 6C 24 "
+            "18 8D 9B 00 00 00 00 8B C1 99 F7 FF 8D 04 D2 C1 E0 05 03 C3 39 28 74 0F 46 41 3B 74 24 14 7C E7 5F 5E 5D 33 "
+            "C0 5B C3 0F B6 4C 24 24",
+            GAType::Code, 0) > CG_GetPlayerName;
         // the pointers to each local client's cg_entities (0x1140878), set where the array is allocated (0x46B630,
         // "cg_entitiesArray", 0x188000 bytes: 1,792 of 0x380)
         Sig("68 00 80 18 00 53 E8 ?? ?? ?? ?? 89 04 BD ?? ?? ?? ?? 33 C0 89 06", GAType::Data, 14,

@@ -214,7 +214,11 @@ namespace IWXMVM::Components
             return actor ? actor->name : std::format("actor {} (deleted)", target.id);
         }
         const auto events = KillFinder::GetEvents();
-        return events ? events->GetPlayerName(target.id) : std::format("player {}", target.id);
+        if (events && !events->players.empty())
+            return events->GetPlayerName(target.id);
+        if (const auto name = Mod::GetGameInterface()->GetPlayerName(target.id))
+            return *name;
+        return std::format("player {}", target.id);
     }
 
     void BoneCamera::HandleInput(const Types::TargetBone& target)

@@ -22,6 +22,29 @@ namespace IWXMVM::T6::Bones
         std::map<BoneKey, int> watched;            // client thread
         std::set<BoneKey> requests;                // under mutex
         std::map<BoneKey, Types::BoneData> found;  // under mutex
+        std::array<std::string, MAX_CLIENTS> names;  // under mutex, empty for one not there
+        std::uint64_t namesReadAt = 0;              // client thread
+
+        void ReadNames()
+        {
+            const auto now = GetTickCount64();
+            if (now - namesReadAt < 500)
+                return;
+            namesReadAt = now;
+
+            typedef int(__cdecl * CG_GetPlayerName_t)(int localClientNum, int clientNum, char* out, int size,
+                                                      bool withClan);
+            const auto CG_GetPlayerName = reinterpret_cast<CG_GetPlayerName_t>(GetGameAddresses().CG_GetPlayerName());
+            std::array<std::string, MAX_CLIENTS> read;
+            for (std::int32_t i = 0; i < MAX_CLIENTS; ++i)
+            {
+                char name[64]{};
+                if (CG_GetPlayerName(0, i, name, sizeof(name) - 1, true))
+                    read[i] = std::string(name, strnlen(name, sizeof(name)));
+            }
+            std::lock_guard lock(mutex);
+            names = std::move(read);
+        }
 
         std::uintptr_t GetEntity(std::int32_t id)
         {
@@ -103,9 +126,18 @@ namespace IWXMVM::T6::Bones
         return result != found.end() ? result->second : Types::BoneData{.id = -1};
     }
 
+    std::optional<std::string> GetPlayerName(std::int32_t clientNum)
+    {
+        if (clientNum < 0 || clientNum >= MAX_CLIENTS)
+            return std::nullopt;
+        std::lock_guard lock(mutex);
+        return names[clientNum].empty() ? std::nullopt : std::optional<std::string>(names[clientNum]);
+    }
+
     void Update()
     {
         clientThread = GetCurrentThreadId();
+        ReadNames();
 
         std::set<BoneKey> asked;
         {

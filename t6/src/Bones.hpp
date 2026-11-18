@@ -17,6 +17,9 @@ namespace IWXMVM::T6::Bones
 
     std::vector<Types::Entity> GetEntities();
     Types::BoneData GetBoneData(std::int32_t entityId, const std::string& name);
+    // a player's name with their clan tag, as the snapshot has it (looked up on the client's thread, at most twice a
+    // second); none for one not in it
+    std::optional<std::string> GetPlayerName(std::int32_t clientNum);
 
     // On the client's thread, before the view is built: marks it as that thread and looks up the bones asked for
     void Update();

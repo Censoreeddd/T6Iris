@@ -281,6 +281,12 @@ namespace IWXMVM
         // Required for BoneCamera
         virtual std::vector<Types::Entity> GetEntities() = 0;
         virtual Types::BoneData GetBoneData(int32_t entityId, const std::string& name) = 0;
+        // A player's name as the game has it now, for a game whose demos aren't read for their events (T6); none
+        // elsewhere, or for one not there
+        virtual std::optional<std::string> GetPlayerName(std::int32_t clientNum)
+        {
+            return std::nullopt;
+        }
 
         // Where a bone of the bone camera's target is, with where the target stands and faces; nullopt while it isn't
         // there (a player not in the demo now, an actor not drawn) or hasn't the bone. Any thread: games that build

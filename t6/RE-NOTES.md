@@ -118,3 +118,4 @@ with tan(fov/2) 0.8494, 0.4778 (16:9) and the fov 65 beside it; the pointer at 0
 | 0x46B2E0 | `DObjGetBoneIndex`, as T5's |
 | 0x6B8EB0 | `SL_FindString(text)`: the script string's number, 0 if there's none; 0x5EE820 `SL_GetString(text)` makes one |
 | 0x794DA0 | `AimTarget_GetTagPos`: how the game itself reads an entity's tag (players through 0x444350) |
+| 0x5B0F50 | a player's name (localClientNum, clientNum, out, size, bool withClan), from the snapshot's client states (cg [0x11C7D74]: +0x18 their array, 0x120 each, +0x1C its length, +0x2A7C the count, +0x2A8C the first); 1 if found. LUI's `GetFullPlayerName` (0x980B60) calls it |

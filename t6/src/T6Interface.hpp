@@ -435,6 +435,11 @@ namespace IWXMVM::T6
             return Bones::GetBoneData(entityId, name);
         }
 
+        std::optional<std::string> GetPlayerName(std::int32_t clientNum) override
+        {
+            return Bones::GetPlayerName(clientNum);
+        }
+
         constexpr std::vector<std::string> GetSupportedBoneNames() override
         {
             // T5's, with the eye (BO2's player models have them all)
