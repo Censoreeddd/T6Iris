@@ -71,6 +71,7 @@ Commands (registered at 0x498D70): `demo_play` 0x927D60, `demo_stop` 0x928040, `
 | 0x430BC0 | the theater's free camera's view (localClientNum): run by the frame (0x51DCD0) after `CG_CalcViewValues` and the theater's camera (0x6DB530) when `demoisanyfreemovecamera`; writes the refdef's origin and axis. 0x6D8EF0 is another view run there (when cg+0x6496C & 1). T6iris writes its camera after both |
 | +0x63569 / +0x6356A | the theater's HUD and its controls hidden (bytes, 1 hidden): F2 and F4 toggle them in its key handler 0x5F3E30, whose jump table (0x5F4520, by key - 1 at 0x5F454C) has F2 0xA8, F3 0xA9 (change camera, 0x48E770), F4 0xAA, Space 0x20; its screenshot (0x92B5BA) sets both to 1 for a moment |
 | 0x405DE0 | `Demo_SetCameraMode(localClientNum, mode)`: going into the free camera starts it (from the third person where that view was, saved at +0xEE734); leaving it ends it (0x6FB410). T6iris calls it while the editor flies the camera (confirmed by static reading only) |
+| 0x927D60 | `demo_play <name>`: the game itself sends `demo_play <ui_demoname>` (dvar pointer 0x294E20C) only from the theater lobby, after setting up the session's players (0x675E90, 0x7F4840). Sent from the main menu it crashed the game |
 | 0x11C7D6C | number of local clients (1 in a film) |
 | 0x11C7D74 | pointer to cg (one local client) |
 | cg+0x58 | **film time, ms**: +1000 a second at timescale 1, frozen while paused, jumps with the snapshot on a skip (confirmed) |

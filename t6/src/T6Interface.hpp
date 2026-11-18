@@ -277,20 +277,16 @@ namespace IWXMVM::T6
             return ".demo";
         }
 
-        // The theater's demo_play <name> (0x927D60): it takes the name without ".demo" into the film's name
-        // (0x30D3380), stops a film playing under another name, and starts it. A film from Redacted's film folder is
-        // asked for by its file's name; where the theater then reads it from is the game's (and Redacted's) business.
+        // Not through demo_play: the theater plays a film with demo_play <ui_demoname> only from its lobby, once the
+        // lobby has the film and has set up its session's players (0x675E90, 0x7F4840); demo_play from anywhere else
+        // crashed the game (seen in the game: "Unhandled exception" right after it). So the film is opened from the
+        // game's Theater menu for now.
         void PlayDemo(std::filesystem::path demoPath) override
         {
-            playDemoError.clear();
-            auto name = demoPath.stem().string();
-            if (name.empty() || name.find('"') != std::string::npos)
-            {
-                playDemoError = "This film's name can't be passed to the theater.";
-                return;
-            }
-            LOG_INFO("T6: playing {} through the theater", name);
-            Functions::Cbuf_AddText(std::format("demo_play \"{}\"", name));
+            LOG_WARN("T6: not playing {}: films open from the Theater menu", demoPath.filename().string());
+            playDemoError =
+                "In Black Ops II a film opens from the game's Theater menu: starting it from here crashes the game. "
+                "Open it there; the editor picks it up as it plays.";
         }
 
         std::string GetPlayDemoError() override
