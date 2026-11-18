@@ -21,7 +21,7 @@ namespace IWXMVM::Types
             BLUR_DIRECTIONAL = 1,  // smeared along a direction, as if moving fast
             BLUR_RADIAL = 2,       // streaked out from a point, as if zooming
         };
-        float blurType = BLUR_DEPTH;
+        float blurType = static_cast<float>(BLUR_DEPTH);
         float blurStrength = 0.05f;    // how far it smears, as a part of the picture's height
         float blurAngle = 0.0f;        // directional: degrees, 0 to the right, 90 up
         float blurCenterX = 0.5f;      // radial: where it streaks out from, 0 to 1 across

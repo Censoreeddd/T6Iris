@@ -974,15 +974,16 @@ namespace IWXMVM::UI
                            "Blur Type") ||
                        modified;
             dof.blurType = std::clamp(std::round(value.floatingPoint), 0.0f, 2.0f);
+            const auto blurType = static_cast<int>(dof.blurType);
 
-            if (dof.blurType != Types::DoF::BLUR_DEPTH)
+            if (blurType != Types::DoF::BLUR_DEPTH)
             {
                 ImGui::Dummy(ImVec2(0.0f, 5.0f));
                 modified = ImGuiEx::Keyframeable::SliderFloat("Strength", &dof.blurStrength, 0, 0.3f,
                                                               Property::DepthOfFieldBlurStrength, "%.3f",
                                                               {.resetValue = defaults.blurStrength}) ||
                            modified;
-                if (dof.blurType == Types::DoF::BLUR_DIRECTIONAL)
+                if (blurType == Types::DoF::BLUR_DIRECTIONAL)
                 {
                     modified = ImGuiEx::Keyframeable::SliderFloat("Angle", &dof.blurAngle, -180, 180,
                                                                   Property::DepthOfFieldBlurAngle, "%.0f\xC2\xB0",
