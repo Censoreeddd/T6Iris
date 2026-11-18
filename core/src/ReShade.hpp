@@ -101,6 +101,22 @@ namespace IWXMVM::ReShade
 
     // Registers with ReShade when the game has it (from D3D9::Initialize)
     void Initialize();
+
+    // A D3D11 game's frame as ReShade presents it (D3D11.cpp): before its effects (its add-on event present), after
+    // them (reshade_finish_effects, which doesn't come while they're off or loading), and after its own overlay
+    // (reshade_present); the swap chain comes with the first (the others' is null). The editor captures after the
+    // effects and draws its UI after the overlay, so a recording has ReShade's effects and the editor doesn't.
+    enum class PresentStage
+    {
+        BeforeEffects,
+        AfterEffects,
+        AfterOverlay,
+    };
+    using PresentHandler = void (*)(PresentStage stage, void* swapChain);
+    // Registers with ReShade for those events only (none of the effects' values or keys); false when it didn't take
+    // the mod as an add-on
+    bool InitializeForPresent(PresentHandler handler);
+    void ShutdownForPresent();
     // (render thread, at the frame's EndScene, before ReShade's Present draws the effects) the frame's values: those
     // asked for, those keys hold, and a save of the preset
     void BeforePresent();

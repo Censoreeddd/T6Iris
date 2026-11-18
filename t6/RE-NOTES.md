@@ -163,4 +163,14 @@ with tan(fov/2) 0.8494, 0.4778 (16:9) and the fov 65 beside it; the pointer at 0
   default), `vc_FGM` (1,1,1,1), `vc_FSM` (0,0,0,1), `vc_FBM` (0); otherwise it copies the map's vision (0x44 dwords).
   The vec4s are registered by 0x643E80 (type 5, -100 to 100). The shader constants are colorMatrixR/G/B, colorBias,
   colorTintBase and colorTintDelta, as in the older games.
+- The match still started without `xpartygo`: the party's auto start (0x7F8EE0, the session in eax, from 0x4C52A0)
+  counts a lobby with `party_minplayers` down (AutoStart_LOBBY_FLAG_WAITING, session + 0x9620 4, then 0x10) and
+  loads the party's map itself (0x66AEE0). T6iris returns from it at once in the lobby the Demo tab opened.
+
+## The cursor
+
+BO2 puts the cursor's count back to 0 or -1 with ShowCursor in a loop (0x8D86F0, 0x4D1750), as many calls as the
+count is off by. Core's ShowCursor(TRUE) on every window message (for the D3D9 games) raised it by thousands, so each
+of those loops ran that long: the mouse lagged and flickered over the editor. For a D3D11 game core only shows the
+cursor again when it's hidden.
 

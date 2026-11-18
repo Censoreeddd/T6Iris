@@ -828,6 +828,62 @@ namespace IWXMVM::ReShade
         }
     }  // namespace
 
+    namespace
+    {
+        std::atomic<PresentHandler> presentHandler = nullptr;
+        HMODULE presentModule = nullptr;
+
+        void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swapchain, const reshade::api::rect*,
+                       const reshade::api::rect*, uint32_t, const reshade::api::rect*)
+        {
+            if (const auto handler = presentHandler.load())
+                handler(PresentStage::BeforeEffects, reinterpret_cast<void*>(swapchain->get_native()));
+        }
+
+        void OnFinishEffects(effect_runtime*, reshade::api::command_list*, reshade::api::resource_view,
+                             reshade::api::resource_view)
+        {
+            if (const auto handler = presentHandler.load())
+                handler(PresentStage::AfterEffects, nullptr);
+        }
+
+        void OnReShadePresent(effect_runtime*)
+        {
+            if (const auto handler = presentHandler.load())
+                handler(PresentStage::AfterOverlay, nullptr);
+        }
+    }  // namespace
+
+    bool InitializeForPresent(PresentHandler handler)
+    {
+        if (presentHandler.load())
+            return true;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&InitializeForPresent), &presentModule);
+        if (!reshade::register_addon(presentModule))
+        {
+            LOG_WARN("ReShade: it didn't take the mod as an add-on, so the editor is drawn under its effects");
+            return false;
+        }
+        presentHandler = handler;
+        reshade::register_event<reshade::addon_event::present>(&OnPresent);
+        reshade::register_event<reshade::addon_event::reshade_finish_effects>(&OnFinishEffects);
+        reshade::register_event<reshade::addon_event::reshade_present>(&OnReShadePresent);
+        LOG_INFO("ReShade: registered for its present; recordings have its effects, the editor is drawn after them");
+        return true;
+    }
+
+    void ShutdownForPresent()
+    {
+        if (!presentHandler.exchange(nullptr))
+            return;
+        reshade::unregister_event<reshade::addon_event::present>(&OnPresent);
+        reshade::unregister_event<reshade::addon_event::reshade_finish_effects>(&OnFinishEffects);
+        reshade::unregister_event<reshade::addon_event::reshade_present>(&OnReShadePresent);
+        reshade::unregister_addon(presentModule);
+        LOG_INFO("ReShade: unregistered from its present");
+    }
+
     void Initialize()
     {
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,

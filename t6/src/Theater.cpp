@@ -12,6 +12,34 @@
 #include "Utilities/Inflate.hpp"
 #include "Utilities/HookManager.hpp"
 
+// The party's auto start (0x7F8EE0; the session in eax, one argument on the stack, the caller pops it): a lobby with
+// party_minplayers counts down (AutoStart_LOBBY_FLAG_WAITING, session + 0x9620 4, then 0x10) and then loads the
+// party's map (0x66AEE0), which in the lobby the Demo tab opened began a match under the film and crashed the game
+// (0x626C88, 9 s into it). The hook returns at once while t6irisHoldAutoStart is set (Theater::OnFrame), and is
+// written in assembly for the register argument.
+extern "C"
+{
+    volatile unsigned char t6irisHoldAutoStart = 0;
+    std::uintptr_t t6irisAutoStartTrampoline = 0;
+}
+#if defined(_MSC_VER)
+static __declspec(naked) void PartyAutoStart_Hook()
+{
+    __asm {
+        cmp byte ptr [t6irisHoldAutoStart], 0
+        jne hold
+        jmp dword ptr [t6irisAutoStartTrampoline]
+    hold:
+        ret
+    }
+}
+#else
+// (only for syntax checks with other compilers; the plugin is built with MSVC)
+static void PartyAutoStart_Hook()
+{
+}
+#endif
+
 namespace IWXMVM::T6::Theater
 {
     namespace
@@ -76,7 +104,8 @@ namespace IWXMVM::T6::Theater
         constexpr std::uint64_t SEEK_INTERVAL_MS = 120;   // how often a dragged timeline sends demo_back
         constexpr std::uint64_t JUMP_TIMEOUT_MS = 1500;   // a demo_back that didn't go back
         constexpr std::uint64_t STALL_TIMEOUT_MS = 2000;  // forwarding that doesn't move (the film's end)
-        constexpr float MAX_SEEK_SPEED = 16.0f;
+        // (the editor's game view keeps its frame while it plays on fast, Renderer.cpp)
+        constexpr float MAX_SEEK_SPEED = 32.0f;
         constexpr std::int32_t SEEK_TOLERANCE_MS = 10;
 
         std::atomic<std::int32_t> pendingSeek = -1;
@@ -572,6 +601,8 @@ namespace IWXMVM::T6::Theater
     {
         HookManager::CreateHook(GetGameAddresses().xpartyGo(), reinterpret_cast<std::uintptr_t>(XPartyGo_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&XPartyGo_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().partyAutoStart(),
+                                reinterpret_cast<std::uintptr_t>(&PartyAutoStart_Hook), &t6irisAutoStartTrampoline);
     }
 
     std::string PlayFilmFromLobby(const std::filesystem::path& file)
@@ -1017,6 +1048,16 @@ namespace IWXMVM::T6::Theater
         UpdatePendingFilm();
 
         const bool playing = IsFilmPlaying();
+        // the lobby the editor opened doesn't count down to a match (see PartyAutoStart_Hook)
+        {
+            const bool hold = editorFilm || pendingFilm.has_value();
+            if (hold != (t6irisHoldAutoStart != 0))
+            {
+                t6irisHoldAutoStart = hold ? 1 : 0;
+                LOG_INFO("T6: the party's auto start {}", hold ? "held for the editor's lobby" : "let go");
+            }
+        }
+
         // (the lobby's menus can set the party's minimum again; once a second while the Demo tab's film plays)
         if (editorFilm)
         {

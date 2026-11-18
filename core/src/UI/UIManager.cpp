@@ -318,8 +318,24 @@ namespace IWXMVM::UI
 
         if (!uiManager.IsOverlayHidden())
         {
-            // Make sure the system cursor wasnt hidden by some game logic
-            ShowCursor(TRUE);
+            // Make sure the system cursor wasnt hidden by some game logic. A D3D11 game (T6) is only shown it again
+            // when it's hidden: it puts the cursor's count back to 0 or -1 with ShowCursor in a loop (0x8D86F0,
+            // 0x4D1750), and a count raised on every window message made that loop run as many times, which lagged
+            // the mouse and made it flicker over the editor.
+            if (Renderer::GetApi() != Types::GraphicsApi::D3D11)
+            {
+                ShowCursor(TRUE);
+            }
+            else if (uMsg == WM_SETCURSOR || uMsg == WM_MOUSEMOVE)
+            {
+                CURSORINFO cursor{sizeof(cursor)};
+                if (GetCursorInfo(&cursor) && !(cursor.flags & CURSOR_SHOWING))
+                {
+                    for (int i = 0; i < 16 && ShowCursor(TRUE) < 0; ++i)
+                    {
+                    }
+                }
+            }
         }
 
         const auto eventsBefore = ImGui::GetCurrentContext()->InputEventsQueue.Size;
