@@ -56,6 +56,17 @@ namespace IWXMVM::UI::TimelineGraph
         };
         std::vector<Point> points;
         std::vector<std::pair<std::string, ImRect>> legend;
+        // the Bezier handles of the selected keys: the key's, which side, and where it and its key are drawn
+        struct HandlePoint
+        {
+            Types::KeyframeablePropertyType type{};
+            std::uint32_t index = 0;
+            std::int32_t id = 0;
+            bool arriving = false;
+            ImVec2 position;
+            ImVec2 key;
+        };
+        std::vector<HandlePoint> handlePoints;
 
         // What the mouse does from a press until it is let go
         enum class Gesture
@@ -66,6 +77,7 @@ namespace IWXMVM::UI::TimelineGraph
             PressEmpty,  // a click on the background, or a box once it drags
             Box,
             Pan,
+            Handle,  // a key's Bezier handle dragged (its slope and influence)
         };
         struct Drag
         {
@@ -91,6 +103,9 @@ namespace IWXMVM::UI::TimelineGraph
             double low = 0.0;
             double high = 0.0;
             TimelineMath::View view;
+            // a handle: which side, and its key before the drag (the step's "before")
+            bool arriving = false;
+            std::optional<Types::Keyframe> keyBefore;
         };
         Drag drag;
 
@@ -194,7 +209,8 @@ namespace IWXMVM::UI::TimelineGraph
                         include(keyValues[i]);
                 }
                 for (int i = 0; i <= 100; ++i)
-                    include(KeyframeLogic::Evaluate(keys, keyValues, view.start + (view.end - view.start) * i / 100.0));
+                    include(KeyframeLogic::Evaluate(keys, keyValues, view.start + (view.end - view.start) * i / 100.0, true,
+                                                    static_cast<std::int32_t>(curve.index)));
             }
             if (lowest > highest)
             {
@@ -229,8 +245,179 @@ namespace IWXMVM::UI::TimelineGraph
             return it != keys.end() ? &*it : nullptr;
         }
 
+        // the selected keys changed by a keyframe assistant (Easy Ease, Linear...), one step for them all
+        void ChangeSelected(const std::function<void(Types::Keyframe&)>& change, const std::string& label)
+        {
+            auto& keyframeManager = KeyframeManager::Get();
+            std::map<Types::KeyframeablePropertyType, std::vector<std::int32_t>> byProperty;
+            for (const auto& item : TimelineSelection::Get())
+                if (item.kind == TimelineSelection::Kind::Key)
+                    byProperty[static_cast<Types::KeyframeablePropertyType>(item.owner)].push_back(
+                        static_cast<std::int32_t>(item.id));
+            if (byProperty.empty())
+            {
+                Toasts::Show("Select keys first (on the graph or the timeline)");
+                return;
+            }
+            Components::UndoHistory::Get().BeginGroup(label);
+            for (const auto& [type, ids] : byProperty)
+            {
+                if (!keyframeManager.HasProperty(type) || KeyframeLogic::IsStepped(type))
+                    continue;
+                const auto& property = PropertyOf(type);
+                std::vector<Types::Keyframe> changed;
+                for (const auto& key : keyframeManager.GetKeyframes(property))
+                {
+                    if (std::ranges::find(ids, key.id) == ids.end())
+                        continue;
+                    changed.push_back(key);
+                    change(changed.back());
+                }
+                if (!changed.empty())
+                    keyframeManager.ChangeKeyframes(property, std::move(changed), label);
+            }
+            Components::UndoHistory::Get().EndGroup();
+        }
+
+        void EasyEaseSelected(bool in, bool out)
+        {
+            ChangeSelected([&](Types::Keyframe& key) { KeyframeLogic::EasyEase(key, in, out); },
+                           in && out ? "easy ease" : in ? "ease in" : "ease out");
+        }
+
+        void InterpolateSelected(Types::KeyInterpolation interpolation, const char* label)
+        {
+            ChangeSelected(
+                [&](Types::Keyframe& key) {
+                    KeyframeLogic::ClearHandles(key);
+                    key.interpolation = interpolation;
+                },
+                label);
+        }
+
+        // Where the selected keys' handles are drawn: the curve's slope out to its influence, on each side the curve
+        // goes on (not into a hold)
+        void PlaceHandles(const Frame& frame)
+        {
+            handlePoints.clear();
+            auto& keyframeManager = KeyframeManager::Get();
+            for (const auto& curve : curves)
+            {
+                if (!curve.shown || KeyframeLogic::IsStepped(curve.type))
+                    continue;
+                const auto& property = PropertyOf(curve.type);
+                const auto& keys = keyframeManager.GetKeyframes(property);
+                if (keys.size() < 2)
+                    continue;
+                const auto keyValues = GetKeyValues(keys, property.valueType, curve.index);
+                for (std::size_t k = 0; k < keys.size(); ++k)
+                {
+                    if (!TimelineSelection::IsSelected(TimelineSelection::KeyItem(curve.type, keys[k].id)))
+                        continue;
+                    const ImVec2 at(frame.axis.ToX(keys[k].tick), values.ToY(keyValues[k]));
+                    for (const bool arriving : {true, false})
+                    {
+                        const auto other = arriving ? k - 1 : k + 1;
+                        if ((arriving && k == 0) || other >= keys.size())
+                            continue;
+                        const auto& from = arriving ? keys[other] : keys[k];
+                        if (from.interpolation == Types::KeyInterpolation::Hold)
+                            continue;
+                        const auto shape = KeyframeLogic::GetHandle(keys, keyValues, k, curve.index, arriving);
+                        const double span = std::abs(static_cast<double>(keys[other].tick) - keys[k].tick);
+                        const double reach = shape.influence * span * (arriving ? -1.0 : 1.0);
+                        const ImVec2 position(frame.axis.ToX(keys[k].tick + reach),
+                                              values.ToY(keyValues[k] + shape.slope * reach));
+                        handlePoints.push_back({curve.type, curve.index, keys[k].id, arriving, position, at});
+                    }
+                }
+            }
+        }
+
+        std::optional<std::size_t> FindHandle(ImVec2 mouse)
+        {
+            std::optional<std::size_t> nearest;
+            float best = PICK_PIXELS;
+            for (std::size_t i = 0; i < handlePoints.size(); ++i)
+            {
+                const auto distance =
+                    std::hypot(handlePoints[i].position.x - mouse.x, handlePoints[i].position.y - mouse.y);
+                if (distance <= best)
+                {
+                    best = distance;
+                    nearest = i;
+                }
+            }
+            return nearest;
+        }
+
+        // A handle dragged: its slope and influence from where it is (in its stretch, a hundredth of it at least);
+        // the other side's slope with it (one smooth curve through the key) unless Alt breaks them apart
+        void DragHandle(const Frame& frame, ImVec2 mouse)
+        {
+            const auto key = FindKey(drag.type, drag.id);
+            if (!key)
+                return;
+            const auto& property = PropertyOf(drag.type);
+            const auto& keys = KeyframeManager::Get().GetKeyframes(property);
+            const auto found = std::ranges::find(keys, drag.id, &Types::Keyframe::id);
+            const auto k = static_cast<std::size_t>(found - keys.begin());
+            const auto other = drag.arriving ? k - 1 : k + 1;
+            if ((drag.arriving && k == 0) || other >= keys.size())
+                return;
+            const double span = std::abs(static_cast<double>(keys[other].tick) - key->tick);
+            if (span <= 0.0)
+                return;
+            // (the handles as they show, for each value, before the first drag of one: its other curves unchanged)
+            const auto count = std::min<std::size_t>(static_cast<std::size_t>(property.GetValueCount()), 7);
+            const auto fill = [&](Types::Keyframe::Handle& handle, bool arriving) {
+                if (handle.set)
+                    return;
+                for (std::size_t i = 0; i < count; ++i)
+                {
+                    const auto componentValues = GetKeyValues(keys, property.valueType, static_cast<std::uint32_t>(i));
+                    const auto shape =
+                        KeyframeLogic::GetHandle(keys, componentValues, k, static_cast<std::uint32_t>(i), arriving);
+                    handle.slope[i] = static_cast<float>(shape.slope);
+                    handle.influence = static_cast<float>(shape.influence);
+                }
+                handle.set = true;
+            };
+            auto& dragged = drag.arriving ? key->handleIn : key->handleOut;
+            auto& opposite = drag.arriving ? key->handleOut : key->handleIn;
+            fill(dragged, drag.arriving);
+            const auto keyValues = GetKeyValues(keys, property.valueType, drag.index);
+            const double reach =
+                std::clamp((frame.axis.ToTick(mouse.x) - key->tick) * (drag.arriving ? -1.0 : 1.0), span * 0.01, span);
+            const double rise = (values.ToValue(mouse.y) - keyValues[k]) * (drag.arriving ? -1.0 : 1.0);
+            const auto slope = static_cast<float>(rise / reach);
+            dragged.influence = static_cast<float>(reach / span);
+            dragged.slope[drag.index] = slope;
+            if (!ImGui::GetIO().KeyAlt)
+            {
+                const bool otherSide = drag.arriving ? k + 1 < keys.size() : k > 0;
+                if (otherSide)
+                {
+                    fill(opposite, !drag.arriving);
+                    opposite.slope[drag.index] = slope;
+                }
+            }
+            ImGui::SetTooltip("Influence %.0f%%, %.3f a second%s", dragged.influence * 100.0f, slope * 1000.0f,
+                              ImGui::GetIO().KeyAlt ? "" : "\n(Alt: this side alone)");
+        }
+
         void EndDrag()
         {
+            if (drag.gesture == Gesture::Handle && drag.keyBefore)
+            {
+                // one step: the key as shaped, from the key before the drag
+                if (const auto key = FindKey(drag.type, drag.id))
+                {
+                    const auto after = *key;
+                    *key = *drag.keyBefore;
+                    KeyframeManager::Get().ChangeKeyframes(PropertyOf(drag.type), {after}, "shape the curve");
+                }
+            }
             if (drag.gesture == Gesture::Move)
             {
                 TimelineSelection::EndMove();
@@ -267,9 +454,40 @@ namespace IWXMVM::UI::TimelineGraph
             ImGui::SetItemTooltip("Close the graph (a track's graph button opens it again)");
             legend.emplace_back("close", ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()));
 
+            // After Effects' keyframe assistants for the selected keys, a row under the title
+            {
+                const auto rowTop = top + buttonSize.y + style.ItemSpacing.y;
+                ImGui::SetCursorScreenPos(ImVec2(frame.headerX, rowTop));
+                const float width = std::max(right - frame.headerX, 1.0f);
+                const float each = (width - style.ItemSpacing.x * 2.0f) / 3.0f;
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, style.FramePadding.y));
+                const auto button = [&](const char* label, const char* tip, const std::function<void()>& run) {
+                    if (ImGui::Button(label, ImVec2(each, 0)))
+                        run();
+                    ImGui::SetItemTooltip("%s", tip);
+                };
+                button("Easy Ease##graph", "Eases the selected keys in and out (F9): at rest at the key, a third of the way",
+                       [] { EasyEaseSelected(true, true); });
+                ImGui::SameLine();
+                button("Ease In##graph", "Eases into the selected keys only (Shift+F9)", [] { EasyEaseSelected(true, false); });
+                ImGui::SameLine();
+                button("Ease Out##graph", "Eases out of the selected keys only (Ctrl+Shift+F9)",
+                       [] { EasyEaseSelected(false, true); });
+                ImGui::SetCursorScreenPos(ImVec2(frame.headerX, rowTop + buttonSize.y + style.ItemSpacing.y));
+                button("Smooth##graph", "Takes the handles off: the curve goes through the keys smoothly again",
+                       [] { InterpolateSelected(Types::KeyInterpolation::Smooth, "smooth the keys"); });
+                ImGui::SameLine();
+                button("Linear##graph", "Straight lines between the selected keys (handles off)",
+                       [] { InterpolateSelected(Types::KeyInterpolation::Linear, "make the keys linear"); });
+                ImGui::SameLine();
+                button("Hold##graph", "Each selected key's value stays until the next key (handles off)",
+                       [] { InterpolateSelected(Types::KeyInterpolation::Hold, "hold the keys"); });
+                ImGui::PopStyleVar();
+            }
+
             // a row for each value: its colour (a click shows or hides it), its name and its value at the playhead,
             // which typing keys there
-            const auto listTop = top + buttonSize.y + style.ItemSpacing.y;
+            const auto listTop = top + (buttonSize.y + style.ItemSpacing.y) * 3.0f;
             ImGui::SetCursorScreenPos(ImVec2(frame.headerX, listTop));
             ImGui::BeginChild(
                 "##legend", ImVec2(std::max(right - frame.headerX, 1.0f), std::max(frame.rect.Max.y - listTop, 1.0f)));
@@ -399,10 +617,19 @@ namespace IWXMVM::UI::TimelineGraph
                 std::vector<ImVec2> polyline;
                 for (auto x = plot.Min.x; x <= plot.Max.x + 2; x += 2.0f)
                 {
-                    const auto value = KeyframeLogic::Evaluate(keys, keyValues, frame.axis.ToTick(x));
+                    const auto value = KeyframeLogic::Evaluate(keys, keyValues, frame.axis.ToTick(x), true,
+                                                               static_cast<std::int32_t>(curve.index));
                     polyline.emplace_back(x, values.ToY(value));
                 }
                 drawList->AddPolyline(polyline.data(), static_cast<int>(polyline.size()), GetColor(curve), 0, 2.0f);
+            }
+
+            // the selected keys' handles: a line from the key, a round end
+            for (const auto& handle : handlePoints)
+            {
+                drawList->AddLine(handle.key, handle.position, IM_COL32(255, 255, 255, 150), 1.0f);
+                drawList->AddCircleFilled(handle.position, POINT_RADIUS - 0.5f, IM_COL32(250, 210, 90, 255));
+                drawList->AddCircle(handle.position, POINT_RADIUS - 0.5f, IM_COL32(0, 0, 0, 180), 0, 1.0f);
             }
 
             // and their keys
@@ -478,7 +705,8 @@ namespace IWXMVM::UI::TimelineGraph
                 const auto value =
                     keys.empty() ? 0.0f
                                  : KeyframeLogic::Evaluate(keys, GetKeyValues(keys, property.valueType, curve.index),
-                                                           static_cast<double>(tick));
+                                                           static_cast<double>(tick), true,
+                                                           static_cast<std::int32_t>(curve.index));
                 const auto distance = std::abs(values.ToY(value) - mouse.y);
                 if (distance < best)
                 {
@@ -640,6 +868,9 @@ namespace IWXMVM::UI::TimelineGraph
                     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
                     break;
                 }
+                case Gesture::Handle:
+                    DragHandle(frame, mouse);
+                    break;
                 case Gesture::None:
                     break;
             }
@@ -666,10 +897,25 @@ namespace IWXMVM::UI::TimelineGraph
             EndDrag();
         }
 
-        void HandleInput(const Frame& frame, std::optional<std::size_t> hovered, bool plotHovered)
+        void HandleInput(const Frame& frame, std::optional<std::size_t> hovered, std::optional<std::size_t> hoveredHandle,
+                         bool plotHovered)
         {
             auto& io = ImGui::GetIO();
             const auto mouse = io.MousePos;
+
+            // After Effects' keys: F9 Easy Ease, Shift+F9 Ease In, Ctrl+Shift+F9 Ease Out (the selected keys)
+            if (!ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_F9, false))
+            {
+                if (io.KeyCtrl && io.KeyShift)
+                    EasyEaseSelected(false, true);
+                else if (io.KeyShift)
+                    EasyEaseSelected(true, false);
+                else
+                    EasyEaseSelected(true, true);
+            }
+            if (hoveredHandle && drag.gesture == Gesture::None && !ImGui::IsAnyMouseDown())
+                ImGui::SetTooltip("A handle: drag it to shape the curve (how fast, and how far it reaches); Alt moves "
+                                  "this side alone");
 
             // the wheel zooms the values at the mouse; with Ctrl it zooms the time, with Shift it pans it
             if (plotHovered && io.MouseWheel != 0.0f && !ImGui::IsAnyItemActive())
@@ -715,6 +961,19 @@ namespace IWXMVM::UI::TimelineGraph
                     drag.low = low;
                     drag.high = high;
                     drag.view = frame.axis.view;
+                }
+                else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && hoveredHandle)
+                {
+                    const auto& handle = handlePoints[*hoveredHandle];
+                    drag = {};
+                    drag.gesture = Gesture::Handle;
+                    drag.press = mouse;
+                    drag.type = handle.type;
+                    drag.index = handle.index;
+                    drag.id = handle.id;
+                    drag.arriving = handle.arriving;
+                    if (const auto key = FindKey(handle.type, handle.id))
+                        drag.keyBefore = *key;
                 }
                 else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
@@ -907,15 +1166,18 @@ namespace IWXMVM::UI::TimelineGraph
         values = {low, high, plot.Min.y + 6, std::max(plot.GetHeight() - 12, 1.0f)};
 
         PlacePoints(frame);
+        PlaceHandles(frame);
         const auto mouse = ImGui::GetMousePos();
         const bool plotHovered = ImGui::IsWindowHovered() && plot.Contains(mouse);
-        const auto hovered = plotHovered && drag.gesture == Gesture::None ? FindPoint(mouse) : std::nullopt;
+        const auto hoveredHandle = plotHovered && drag.gesture == Gesture::None ? FindHandle(mouse) : std::nullopt;
+        const auto hovered =
+            plotHovered && drag.gesture == Gesture::None && !hoveredHandle ? FindPoint(mouse) : std::nullopt;
 
         DrawPlot(frame, hovered);
         DrawHeader(frame);
         // (the swatches and Close can take values out)
         if (!curves.empty())
-            HandleInput(frame, hovered, plotHovered);
+            HandleInput(frame, hovered, hoveredHandle, plotHovered);
         DrawPopups();
         if (frame.drawMenus)
             frame.drawMenus();

@@ -1384,12 +1384,34 @@ namespace IWXMVM::UI
             "Snap what is dragged to the playhead, keys, clips, kills, the capture range, markers "
             "and whole seconds nearby; hold Alt to drag freely");
 
-        // on the right: Fit, Range, and the keys' file menu
+        // on the right: the graph of everything keyed, Fit, Range, and the keys' file menu
+        const auto graphLabel = ICON_FA_CHART_LINE " Graph";
         const auto fitLabel = ICON_FA_EXPAND " Fit";
         const auto rangeLabel = ICON_FA_ARROWS_LEFT_RIGHT_TO_LINE " Range";
-        const auto right = ImGui::CalcTextSize(fitLabel).x + ImGui::CalcTextSize(rangeLabel).x +
-                           ImGui::CalcTextSize(ICON_FA_ELLIPSIS).x + style.FramePadding.x * 6 + style.ItemSpacing.x * 2;
+        const auto right = ImGui::CalcTextSize(graphLabel).x + ImGui::CalcTextSize(fitLabel).x +
+                           ImGui::CalcTextSize(rangeLabel).x + ImGui::CalcTextSize(ICON_FA_ELLIPSIS).x +
+                           style.FramePadding.x * 8 + style.ItemSpacing.x * 3;
         ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - right));
+        if (toggle(graphLabel, TimelineGraph::IsOpen()))
+        {
+            if (TimelineGraph::IsOpen())
+            {
+                TimelineGraph::Close();
+            }
+            else
+            {
+                // every property with keys (the campath's position: its angles and FOV in the legend)
+                for (const auto& [property, keys] : KeyframeManager::Get().GetKeyframes())
+                    if (!keys.empty() && !TimelineGraph::Shows(property.type))
+                        TimelineGraph::Toggle(property.type);
+                if (!TimelineGraph::IsOpen())
+                    Toasts::Show("Nothing is keyed yet: a track's graph button shows its values");
+            }
+        }
+        row("graph");
+        ImGui::SetItemTooltip("The graph editor: every keyed value's curve under the tracks, its keys and handles to "
+                              "shape (a track's own graph button adds one)");
+        ImGui::SameLine();
         if (ImGui::Button(fitLabel))
             Commands::Run("timeline.fit");
         ImGui::SetItemTooltip("%s", ("Show the whole demo" + shortcut("timeline.fit")).c_str());

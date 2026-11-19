@@ -37,6 +37,9 @@ namespace IWXMVM::Components
     constexpr std::string_view NODE_AUTO_EASE_IN = "autoEaseIn";
     constexpr std::string_view NODE_AUTO_EASE_OUT = "autoEaseOut";
     constexpr std::string_view NODE_CONSTANT_SPEED = "constantSpeed";
+    // a key's Bezier handles (the graph's; older builds skip them)
+    constexpr std::string_view NODE_HANDLE_IN = "handleIn";
+    constexpr std::string_view NODE_HANDLE_OUT = "handleOut";
     // the bone camera's settings (older builds skip them)
     constexpr std::string_view NODE_BONE_CAMERA = "boneCamera";
     // what the lens's Track focus and the lens flare follow (Types::ScreenTrack), and the flare's light
@@ -163,6 +166,16 @@ namespace IWXMVM::Components
                     keyframeObject[NODE_AUTO_EASE_IN] = true;
                 if (k.autoEaseOut)
                     keyframeObject[NODE_AUTO_EASE_OUT] = true;
+                // its Bezier handles, when it has them: how far along (influence) and each value's slope
+                const auto writeHandle = [&](std::string_view node, const Types::Keyframe::Handle& handle) {
+                    if (!handle.set)
+                        return;
+                    keyframeObject[node] = {{"influence", handle.influence},
+                                            {"slope", std::vector<float>(handle.slope.begin(),
+                                                                         handle.slope.begin() + std::clamp(p.GetValueCount(), 1, 7))}};
+                };
+                writeHandle(NODE_HANDLE_IN, k.handleIn);
+                writeHandle(NODE_HANDLE_OUT, k.handleOut);
                 keyframeList.push_back(keyframeObject);
             }
 
@@ -365,6 +378,18 @@ namespace IWXMVM::Components
                     read.easeOut = std::clamp(keyframe->value(NODE_EASE_OUT, 0.0f), 0.0f, 1.0f);
                     read.autoEaseIn = keyframe->value(NODE_AUTO_EASE_IN, false);
                     read.autoEaseOut = keyframe->value(NODE_AUTO_EASE_OUT, false);
+                    const auto readHandle = [&](std::string_view node, Types::Keyframe::Handle& handle) {
+                        if (!keyframe->contains(node) || !(*keyframe)[node].is_object())
+                            return;
+                        const auto& h = (*keyframe)[node];
+                        handle.set = true;
+                        handle.influence = std::clamp(h.value("influence", 1.0f / 3.0f), 0.01f, 1.0f);
+                        if (h.contains("slope") && h["slope"].is_array())
+                            for (std::size_t i = 0; i < h["slope"].size() && i < handle.slope.size(); ++i)
+                                handle.slope[i] = h["slope"][i].is_number() ? h["slope"][i].get<float>() : 0.0f;
+                    };
+                    readHandle(NODE_HANDLE_IN, read.handleIn);
+                    readHandle(NODE_HANDLE_OUT, read.handleOut);
                     keyframes.push_back(KeyframeLogic::Normalize(read, property.type));
                 }
             }

@@ -205,10 +205,95 @@ namespace IWXMVM::KeyframeLogic
     {
         if (keys.empty())
             return 0.0f;
-        return Evaluate(keys, GetValues(keys, index, angle), tick, eased);
+        return Evaluate(keys, GetValues(keys, index, angle), tick, eased, static_cast<std::int32_t>(index));
     }
 
-    float Evaluate(std::span<const Types::Keyframe> keys, std::span<const float> values, double tick, bool eased)
+    bool IsBezier(std::span<const Types::Keyframe> keys, std::size_t key)
+    {
+        return key + 1 < keys.size() && (keys[key].handleOut.set || keys[key + 1].handleIn.set);
+    }
+
+    HandleShape GetHandle(std::span<const Types::Keyframe> keys, std::span<const float> values, std::size_t key,
+                          std::uint32_t index, bool arriving)
+    {
+        const auto& handle = arriving ? keys[key].handleIn : keys[key].handleOut;
+        if (handle.set && index < handle.slope.size())
+            return {handle.slope[index], std::clamp(static_cast<double>(handle.influence), 0.01, 1.0)};
+        // (as the key's curve has it: flat at a hold, the straight line's for linear, else the curve's slope)
+        const auto& from = arriving && key > 0 ? keys[key - 1] : keys[key];
+        if (from.interpolation == Types::KeyInterpolation::Hold)
+            return {0.0, 1.0 / 3.0};
+        if (from.interpolation == Types::KeyInterpolation::Linear)
+        {
+            const auto other = arriving ? key - 1 : key + 1;
+            if ((arriving && key == 0) || other >= keys.size())
+                return {0.0, 1.0 / 3.0};
+            const double span = static_cast<double>(keys[other].tick) - keys[key].tick;
+            return {span != 0.0 ? (values[other] - values[key]) / span : 0.0, 1.0 / 3.0};
+        }
+        return {IsPath(keys) ? GetPathSlope(keys, values, key) : GetSmoothSlope(keys, values, key), 1.0 / 3.0};
+    }
+
+    namespace
+    {
+        // a stretch's Bezier curve (time across, value up) at a time: the curve's time is found (it only goes on in
+        // time, the handles reaching no further than the stretch), then its value there
+        float EvaluateBezier(std::span<const Types::Keyframe> keys, std::span<const float> values, std::size_t i,
+                             double tick, std::uint32_t index)
+        {
+            const double t0 = keys[i].tick, t1 = keys[i + 1].tick, span = t1 - t0;
+            if (span <= 0.0)
+                return values[i];
+            const auto out = GetHandle(keys, values, i, index, false);
+            const auto in = GetHandle(keys, values, i + 1, index, true);
+            const double x1 = out.influence * span, y1 = values[i] + out.slope * x1;
+            const double x2 = span - in.influence * span, y2 = values[i + 1] - in.slope * in.influence * span;
+            const double target = std::clamp(tick - t0, 0.0, span);
+            const auto bezier = [](double a, double b, double c, double d, double u) {
+                const double v = 1.0 - u;
+                return v * v * v * a + 3 * v * v * u * b + 3 * v * u * u * c + u * u * u * d;
+            };
+            double lowU = 0.0, highU = 1.0, u = target / span;
+            for (int step = 0; step < 40; ++step)
+            {
+                u = (lowU + highU) / 2;
+                (bezier(0.0, x1, x2, span, u) < target ? lowU : highU) = u;
+            }
+            return static_cast<float>(bezier(values[i], y1, y2, values[i + 1], u));
+        }
+    }  // namespace
+
+    void EasyEase(Types::Keyframe& key, bool in, bool out)
+    {
+        const auto ease = [](Types::Keyframe::Handle& handle) {
+            handle.set = true;
+            handle.influence = 1.0f / 3.0f;
+            handle.slope.fill(0.0f);
+        };
+        if (in)
+        {
+            ease(key.handleIn);
+            key.easeIn = 0.0f;
+            key.autoEaseIn = false;
+        }
+        if (out)
+        {
+            ease(key.handleOut);
+            key.easeOut = 0.0f;
+            key.autoEaseOut = false;
+        }
+        if (key.interpolation == Types::KeyInterpolation::Hold || key.interpolation == Types::KeyInterpolation::Linear)
+            key.interpolation = Types::KeyInterpolation::Smooth;
+    }
+
+    void ClearHandles(Types::Keyframe& key)
+    {
+        key.handleIn = {};
+        key.handleOut = {};
+    }
+
+    float Evaluate(std::span<const Types::Keyframe> keys, std::span<const float> values, double tick, bool eased,
+                   std::int32_t index)
     {
         if (keys.empty() || values.size() != keys.size())
             return 0.0f;
@@ -224,6 +309,9 @@ namespace IWXMVM::KeyframeLogic
         const auto& after = keys[i + 1];
         if (key.interpolation == Types::KeyInterpolation::Hold)
             return values[i];
+        // (handles: After Effects' Bezier curve, its own eases)
+        if (index >= 0 && IsBezier(keys, i))
+            return EvaluateBezier(keys, values, i, tick, static_cast<std::uint32_t>(index));
 
         const double span = static_cast<double>(after.tick) - key.tick;
         const bool easing = eased && (key.easeOut > 0.0f || after.easeIn > 0.0f);
@@ -459,8 +547,8 @@ namespace IWXMVM::KeyframeLogic
 
         const std::array values = {GetValues(nodes, 0, false), GetValues(nodes, 1, false), GetValues(nodes, 2, false)};
         const auto position = [&](double tick) {
-            return glm::vec3(Evaluate(nodes, values[0], tick, false), Evaluate(nodes, values[1], tick, false),
-                             Evaluate(nodes, values[2], tick, false));
+            return glm::vec3(Evaluate(nodes, values[0], tick, false, 0), Evaluate(nodes, values[1], tick, false, 1),
+                             Evaluate(nodes, values[2], tick, false, 2));
         };
         samplesPerNode = std::max<std::size_t>(samplesPerNode, 1);
         auto last = position(retiming.start);

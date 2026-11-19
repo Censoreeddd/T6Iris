@@ -1,5 +1,6 @@
 #pragma once
 #include "KeyframeableProperty.hpp"
+#include <array>
 
 namespace IWXMVM::Types
 {
@@ -151,6 +152,18 @@ namespace IWXMVM::Types
         // node made with it on does until its ease is changed by hand (KeyframeLogic::ApplyAutoEase)
         bool autoEaseIn = false;
         bool autoEaseOut = false;
+        // After Effects' handles (the graph's Bezier handles, Easy Ease): arriving at this key and leaving it, how
+        // fast each value changes (value per tick) and how far along the stretch the handle reaches (0 to 1, its
+        // "influence"). A stretch between two keys with either one's set is a Bezier curve through them, the other
+        // end's handle as its curve would have it when not set (a third of the way, its slope there).
+        struct Handle
+        {
+            bool set = false;
+            float influence = 1.0f / 3.0f;
+            std::array<float, 7> slope{};
+        };
+        Handle handleIn;
+        Handle handleOut;
 
         Keyframe(const KeyframeableProperty& property, std::uint32_t tick, KeyframeValue value)
             : id(nextId++), property(property), tick(tick), value(value)

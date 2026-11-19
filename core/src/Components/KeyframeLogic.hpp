@@ -57,9 +57,26 @@ namespace IWXMVM::KeyframeLogic
     // angle. Without the eases when not eased (the campath at constant speed eases only its ends).
     float Evaluate(std::span<const Types::Keyframe> keys, std::uint32_t index, bool angle, double tick,
                    bool eased = true);
-    // the same with the values (GetValues) worked out already
+    // the same with the values (GetValues) worked out already; with the value's index, the keys' Bezier handles too
     float Evaluate(std::span<const Types::Keyframe> keys, std::span<const float> values, double tick,
-                   bool eased = true);
+                   bool eased = true, std::int32_t index = -1);
+
+    // A key's handle as the curve has it (Types::Keyframe::Handle): its own when set, else a third of the way at the
+    // slope its interpolation gives it there (value per tick)
+    struct HandleShape
+    {
+        double slope = 0.0;
+        double influence = 1.0 / 3.0;
+    };
+    HandleShape GetHandle(std::span<const Types::Keyframe> keys, std::span<const float> values, std::size_t key,
+                          std::uint32_t index, bool arriving);
+    // the stretch from a key to the next one is a Bezier curve (a handle of either is set)
+    bool IsBezier(std::span<const Types::Keyframe> keys, std::size_t key);
+
+    // After Effects' keyframe assistants on a key (each value's handle): Easy Ease (in and out at rest, a third of
+    // the way), Ease In or Ease Out alone, and the handles taken off (the key's interpolation again)
+    void EasyEase(Types::Keyframe& key, bool in, bool out);
+    void ClearHandles(Types::Keyframe& key);
     // Every value of the keys at a tick
     Types::KeyframeValue Evaluate(Types::KeyframeValueType type, std::span<const Types::Keyframe> keys, double tick,
                                   bool eased = true);
