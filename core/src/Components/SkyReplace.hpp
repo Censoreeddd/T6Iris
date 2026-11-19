@@ -37,6 +37,14 @@ namespace IWXMVM::Components::SkyReplace
         float opacity = 1.0f;  // 0 the map's sky, 1 this one
         float feather = 1.5f;  // pixels: how softly it meets what's in front of it
 
+        // The map lit to match it: taking the colour of its light, its brightness, and haze of it toward the distance
+        bool matchLighting = false;
+        float lightColor = 0.6f;       // 0 the map's own colour, 1 the sky's light's
+        float lightBrightness = 0.4f;  // 0 the map's own brightness, 1 the sky's (darker under a night sky)
+        float haze = 0.0f;             // how much the far is the sky's colour
+        float hazeDistance = 6000.0f;  // units: how far for most of it
+        float hazeStart = 500.0f;      // units: none nearer
+
         // Gradient: the colours at the top, at the horizon and below it, and how soft the horizon is
         glm::vec3 top{0.12f, 0.28f, 0.62f};
         glm::vec3 horizonColor{0.92f, 0.68f, 0.48f};

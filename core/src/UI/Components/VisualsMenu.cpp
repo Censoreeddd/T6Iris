@@ -1468,6 +1468,29 @@ namespace IWXMVM::UI
         slider("Edge Softness", "##skyFeather", &settings.feather, 0, 4, "%.1f px");
         ImGui::SetItemTooltip("How softly it meets what's in front of it");
 
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::Checkbox("Match the Map's Lighting##skyMatch", &settings.matchLighting);
+        ImGui::SetItemTooltip("Lights the map to go with this sky: the colour of its light, its brightness, and haze "
+                              "toward the distance");
+        if (settings.matchLighting)
+        {
+            slider("Light Color", "##skyLightColor", &settings.lightColor, 0, 1);
+            ImGui::SetItemTooltip("How much the map takes on the colour of the sky's light (warm at sunset, blue at "
+                                  "night)");
+            slider("Light Brightness", "##skyLightBrightness", &settings.lightBrightness, 0, 1);
+            ImGui::SetItemTooltip("How much the map takes on the sky's brightness: darker under a night or overcast "
+                                  "sky, brighter under a bright one");
+            slider("Haze", "##skyHaze", &settings.haze, 0, 1);
+            ImGui::SetItemTooltip("Far things fade into the sky's colour, as with air in the distance");
+            if (settings.haze > 0.0f)
+            {
+                slider("Haze Start", "##skyHazeStart", &settings.hazeStart, 0, 5000, "%.0f");
+                ImGui::SetItemTooltip("Nothing nearer than this is hazed (game units)");
+                slider("Haze Distance", "##skyHazeDistance", &settings.hazeDistance, 200, 30000, "%.0f");
+                ImGui::SetItemTooltip("How far past the start most of the haze is (game units)");
+            }
+        }
+
         ImGui::EndDisabled();
         Sky::SetSettings(settings);
         EndSection(Section::Sky);

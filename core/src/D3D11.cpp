@@ -1401,6 +1401,8 @@ cbuffer Sky : register(b0)
     float3 top; float hasImage;
     float3 horizonColor; float hdr;     // the image is linear light (an HDRI)
     float3 bottom; float exposure;      // its exposure (stops)
+    float lightColor; float lightBrightness; float haze; float hazeDistance;  // the map lit to match it
+    float hazeStart; float zNear; float depthMode; float ambientLod;        // depthMode: 1 the buffer, 2 reversed
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -1421,18 +1423,9 @@ float isSky(float2 uv)
     float z = depthBuffer.SampleLevel(pointSampler, saturate(uv), 0);
     return (z >= 1.0f || z <= 0.0f) ? 1.0f : 0.0f;
 }
-float4 sky(VS_OUTPUT input) : SV_Target
+// the sky's colour (graded as it's drawn) toward a direction, from the image's mip lod
+float3 skyColor(float3 direction, float mip)
 {
-    float3 original = frame.SampleLevel(pointSampler, input.uv, 0).rgb;
-    float mask = 0.0f;
-    [unroll] for (int y = -1; y <= 1; ++y)
-        [unroll] for (int x = -1; x <= 1; ++x)
-            mask += isSky(input.uv + float2(x, y) * pixel * feather);
-    mask /= 9.0f;
-    if (mask <= 0.0f)
-        return float4(original, 1.0f);
-
-    float3 direction = normalize(forward - (input.uv.x * 2.0f - 1.0f) * tanX * left + (1.0f - input.uv.y * 2.0f) * tanY * up);
     float yaw = atan2(direction.y, direction.x) + rotation;
     float pitch = asin(clamp(direction.z, -1.0f, 1.0f)) - horizon;
     float3 color;
@@ -1447,13 +1440,13 @@ float4 sky(VS_OUTPUT input) : SV_Target
     else if (mapping < 0.5f)
     {
         float2 uv = float2(frac(0.5f - yaw / 6.28318531f), 0.5f - pitch / 3.14159265f);
-        color = image.SampleLevel(panoramaSampler, uv, lod).rgb;
+        color = image.SampleLevel(panoramaSampler, uv, mip).rgb;
     }
     else
     {
         float across = yaw / max(photoWidth, 0.01f) + 0.5f;
         float upward = pitch / max(photoWidth / max(imageAspect, 0.01f), 0.01f);
-        color = image.SampleLevel(photoSampler, float2(across, 1.0f - upward), lod).rgb;
+        color = image.SampleLevel(photoSampler, float2(across, 1.0f - upward), mip).rgb;
     }
     // an HDRI: exposed, tone mapped (ACES, fitted) and to the picture's gamma
     if (hdr > 0.5f && kind < 0.5f)
@@ -1463,8 +1456,55 @@ float4 sky(VS_OUTPUT input) : SV_Target
         color = pow(x, 1.0f / 2.2f);
     }
     float grey = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
-    color = lerp(grey.xxx, color, saturation) * tint * brightness;
-    return float4(lerp(original, color, mask * opacity), 1.0f);
+    return lerp(grey.xxx, color, saturation) * tint * brightness;
+}
+float luma(float3 color) { return dot(color, float3(0.2126f, 0.7152f, 0.0722f)); }
+// the light the sky gives: its upper half's colour, averaged (a ring of it up high, a ring low, and the top)
+float3 skyLight()
+{
+    float3 light = skyColor(float3(0.0f, 0.0f, 1.0f), ambientLod) * 2.0f;
+    [unroll] for (int i = 0; i < 8; ++i)
+    {
+        float a = i * 0.785398f;
+        light += skyColor(float3(cos(a) * 0.82f, sin(a) * 0.82f, 0.57f), ambientLod);
+        light += skyColor(float3(cos(a + 0.39f) * 0.97f, sin(a + 0.39f) * 0.97f, 0.24f), ambientLod);
+    }
+    return light / 18.0f;
+}
+float4 sky(VS_OUTPUT input) : SV_Target
+{
+    float3 original = frame.SampleLevel(pointSampler, input.uv, 0).rgb;
+    float mask = 0.0f;
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+            mask += isSky(input.uv + float2(x, y) * pixel * feather);
+    mask /= 9.0f;
+    float3 direction = normalize(forward - (input.uv.x * 2.0f - 1.0f) * tanX * left + (1.0f - input.uv.y * 2.0f) * tanY * up);
+
+    // the map lit to match: the colour of the sky's light (its hue, the brightness kept), its brightness (to a
+    // daylight sky's), and haze of the sky behind toward what's far
+    float3 lit = original;
+    if (mask < 1.0f && (lightColor > 0.0f || lightBrightness > 0.0f || haze > 0.0f))
+    {
+        float3 light = max(skyLight(), 0.0001f);
+        float level = max(luma(light), 0.0001f);
+        float3 hue = light / level;
+        hue *= min(1.6f / max(hue.r, max(hue.g, hue.b)), 1.0f);  // (not too strong a colour)
+        lit *= lerp(1.0f.xxx, hue, lightColor * opacity);
+        lit *= lerp(1.0f, clamp(level / 0.45f, 0.15f, 1.6f), lightBrightness * opacity);
+        if (haze > 0.0f)
+        {
+            float z = depthBuffer.SampleLevel(pointSampler, input.uv, 0);
+            float distance = depthMode > 1.5f ? zNear / max(z, 0.000001f) : zNear / max(1.0f - z, 0.000001f);
+            float amount = 1.0f - exp(-max(distance - hazeStart, 0.0f) / max(hazeDistance, 1.0f));
+            float3 behind = skyColor(direction, ambientLod - 2.0f);
+            lit = lerp(lit, behind, saturate(amount) * haze * opacity);
+        }
+    }
+    if (mask <= 0.0f)
+        return float4(lit, 1.0f);
+    float3 color = skyColor(direction, lod);
+    return float4(lerp(lit, color, mask * opacity), 1.0f);
 }
 )";
 
@@ -1495,6 +1535,14 @@ float4 sky(VS_OUTPUT input) : SV_Target
             float hdr;
             float bottom[3];
             float exposure;
+            float lightColor;
+            float lightBrightness;
+            float haze;
+            float hazeDistance;
+            float hazeStart;
+            float zNear;
+            float depthMode;
+            float ambientLod;
         };
         static_assert(sizeof(SkyConstants) % 16 == 0);
 
@@ -1641,7 +1689,8 @@ float4 sky(VS_OUTPUT input) : SV_Target
             if (!s.enabled || s.opacity <= 0.0f)
                 return;
             const auto view = Components::Tracking::GetView();
-            ID3D11ShaderResourceView* depthView = UsableDepth(Components::LensFlare::GetDepthBuffer().first, "depth buffer");
+            const auto [depthWhere, zNear] = Components::LensFlare::GetDepthBuffer();
+            ID3D11ShaderResourceView* depthView = UsableDepth(depthWhere, "depth buffer");
             if (!view || !depthView)
                 return;
             if (!backBufferView && !CreateBackBufferView(swapChain))
@@ -1690,6 +1739,19 @@ float4 sky(VS_OUTPUT input) : SV_Target
             constants.softness = std::max(s.horizonSoftness, 0.01f);
             constants.hdr = skyImageHdr ? 1.0f : 0.0f;
             constants.exposure = s.exposure;
+            if (s.matchLighting)
+            {
+                constants.lightColor = std::clamp(s.lightColor, 0.0f, 1.0f);
+                constants.lightBrightness = std::clamp(s.lightBrightness, 0.0f, 1.0f);
+                constants.haze = std::clamp(s.haze, 0.0f, 1.0f);
+            }
+            constants.hazeDistance = std::max(s.hazeDistance, 1.0f);
+            constants.hazeStart = std::max(s.hazeStart, 0.0f);
+            constants.zNear = std::max(zNear, 0.001f);
+            constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
+            // the sky's light from a mip of it some 16 texels across (the whole of a gradient's worked out)
+            constants.ambientLod =
+                skyImageWidth ? std::max(std::log2(static_cast<float>(skyImageWidth) / 16.0f), 0.0f) : 0.0f;
             // the image's mip for a screen pixel's share of it (across the view)
             if (skyImageWidth)
             {
