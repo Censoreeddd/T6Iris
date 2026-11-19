@@ -72,8 +72,9 @@ namespace IWXMVM::UI::Palettes
         }
     };
 
-    // as the mockups have them; warn, which the launcher doesn't draw, a muted amber
-    inline constexpr std::array<Palette, 5> ALL = {{
+    // as the mockups have them (the first five; then colors of their own, and one light); warn, which the launcher
+    // doesn't draw, a muted amber
+    inline constexpr std::array<Palette, 13> ALL = {{
         {"graphite", "Graphite", {0x1E1E1E}, {0x252525}, {0x303030}, {0x3A3A3A}, {0xD6D6D6}, {0x8F8F8F}, {0x2F80D1},
          {0xFFFFFF}, {0x5AAE7A}, {0xD4AA55}, {0xD9534F}},
         {"workshop", "Workshop", {0x2B2B2B}, {0x333333}, {0x3F3F3F}, {0x222222}, {0xE2E2E2}, {0x9C9C9C}, {0xE08A33},
@@ -84,7 +85,44 @@ namespace IWXMVM::UI::Palettes
          {0x161616}, {0x7FB58F}, {0xD4AA55}, {0xD46A62}},
         {"sage", "Sage", {0x202221}, {0x282A29}, {0x323534}, {0x3D413F}, {0xD7DBD8}, {0x909893}, {0x7FA58A},
          {0x0F1712}, {0x7FA58A}, {0xD4AA55}, {0xD46A62}},
+        {"midnight", "Midnight", {0x14161F}, {0x1B1E2A}, {0x252938}, {0x2E3345}, {0xD8DCEB}, {0x868CA3}, {0x7A8CFF},
+         {0x0B0E1A}, {0x6FBF8E}, {0xD9B45A}, {0xE0666A}},
+        {"iris", "Iris", {0x1B1820}, {0x221E29}, {0x2C2735}, {0x373042}, {0xE0DBE8}, {0x958DA3}, {0xA67CF0},
+         {0x140B22}, {0x7FBF95}, {0xD9B45A}, {0xE0666A}},
+        {"ocean", "Ocean", {0x161E22}, {0x1C262B}, {0x253238}, {0x2F3E45}, {0xD6E4E8}, {0x86999F}, {0x2FB5C4},
+         {0x061518}, {0x6FBF8E}, {0xD9B45A}, {0xE0666A}},
+        {"forest", "Forest", {0x171D18}, {0x1E251F}, {0x283129}, {0x323D33}, {0xD9E3DA}, {0x8C9A8D}, {0x5FBF6A},
+         {0x07140A}, {0x5FBF6A}, {0xD9B45A}, {0xE0666A}},
+        {"ember", "Ember", {0x1E1A18}, {0x26211E}, {0x322B27}, {0x3D3530}, {0xE6DED8}, {0x9A8F87}, {0xE8663C},
+         {0x1A0B05}, {0x7FB58F}, {0xD9B45A}, {0xE0666A}},
+        {"crimson", "Crimson", {0x1C1819}, {0x241F20}, {0x2F2829}, {0x3A3132}, {0xE4DCDC}, {0x9A8E8F}, {0xD9434F},
+         {0xFFFFFF}, {0x7FB58F}, {0xD9B45A}, {0xF08A4B}},
+        {"neon", "Neon", {0x121214}, {0x19191D}, {0x222228}, {0x2C2C34}, {0xE8E8F0}, {0x8E8E9C}, {0xFF3DAA},
+         {0x1A0412}, {0x5FE0A0}, {0xF0C850}, {0xFF5A5A}},
+        {"daylight", "Daylight", {0xE9EAEC}, {0xF5F5F6}, {0xDADCDF}, {0xC4C7CC}, {0x1E2024}, {0x6E737B}, {0x2F80D1},
+         {0xFFFFFF}, {0x2E8B57}, {0xB8860B}, {0xC0392B}},
     }};
+
+    // the user's own palette (preferences.palette "custom"): from a background, a text and an accent color, the rest
+    // mixed from them
+    inline constexpr std::string_view CUSTOM_ID = "custom";
+    constexpr Palette MakeCustom(Color bg, Color text, Color accent)
+    {
+        const bool lightAccent = accent.R() * 0.299f + accent.G() * 0.587f + accent.B() * 0.114f > 150.0f;
+        return {CUSTOM_ID,
+                "Custom",
+                bg,
+                Mix(bg, text, 0.04f),
+                Mix(bg, text, 0.09f),
+                Mix(bg, text, 0.14f),
+                text,
+                Mix(text, bg, 0.42f),
+                accent,
+                lightAccent ? Color{0x111111} : Color{0xFFFFFF},
+                {0x7FB58F},
+                {0xD9B45A},
+                {0xE0666A}};
+    }
 
     inline constexpr std::string_view DEFAULT_ID = "mono";
 

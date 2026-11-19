@@ -2,6 +2,7 @@
 #include "UIManager.hpp"
 
 #include "UI/Theme.hpp"
+#include "UI/Fonts.hpp"
 
 #include "UIComponent.hpp"
 #include "Utilities/HookManager.hpp"
@@ -706,9 +707,27 @@ namespace IWXMVM::UI
 
     void SetImGuiStyle(float fontSize)
     {
+        const auto& preferences = PreferencesConfiguration::Get();
         ImGuiStyle& style = ImGui::GetStyle();
-        style.FramePadding = {fontSize * 0.28f, fontSize * 0.28f};
-        style.WindowPadding = {16, 16};
+        // the spacing: compact, as it was, or roomy
+        constexpr std::array SPACINGS = {0.65f, 1.0f, 1.35f};
+        const float spacing = SPACINGS[static_cast<std::size_t>(std::clamp(preferences.uiSpacing, 0, 2))];
+        style.FramePadding = {fontSize * 0.28f * spacing, fontSize * 0.28f * spacing};
+        style.WindowPadding = {16.0f * spacing, 16.0f * spacing};
+        style.ItemSpacing = {8.0f * spacing, 4.0f * spacing};
+        style.ItemInnerSpacing = {4.0f * spacing, 4.0f * spacing};
+        // the corners: square to round
+        const float round = std::clamp(preferences.uiRounding, 0.0f, 1.0f) * fontSize;
+        style.FrameRounding = round * 0.35f;
+        style.GrabRounding = round * 0.35f;
+        style.TabRounding = round * 0.35f;
+        style.WindowRounding = round * 0.45f;
+        style.ChildRounding = round * 0.45f;
+        style.PopupRounding = round * 0.35f;
+        style.ScrollbarRounding = round * 0.5f;
+        // the frames' borders
+        style.FrameBorderSize = preferences.uiBorders ? 1.0f : 0.0f;
+        style.TabBorderSize = preferences.uiBorders ? 1.0f : 0.0f;
         // the palette of the preferences (UI/Theme.hpp)
         Theme::Apply();
     }
@@ -719,8 +738,67 @@ namespace IWXMVM::UI
 
     void UIManager::ApplyPalette()
     {
-        Theme::Apply();
+        SetImGuiStyle(fontSize > 0.0f ? fontSize : GetWantedFontSize());
     }
+
+    void UIManager::ReloadFonts()
+    {
+        // (the next frame loads them again, as for a new size)
+        fontSize = -1.0f;
+    }
+
+    namespace
+    {
+        // A font's files (regular, bold) from the preferences: a Windows font of UI::Fonts by name, or a file's path
+        // (its bold the same file); none for Rubik, or one that can't be read. Kept while the atlas uses them.
+        struct LoadedFont
+        {
+            std::string key;
+            std::vector<char> regular;
+            std::vector<char> bold;
+        };
+        LoadedFont loadedFont;
+
+        std::vector<char> ReadFile(const std::filesystem::path& path)
+        {
+            std::ifstream file(path, std::ios::binary);
+            if (!file)
+                return {};
+            return std::vector<char>((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        }
+
+        const LoadedFont* FontFromPreferences()
+        {
+            const auto& key = PreferencesConfiguration::Get().uiFont;
+            if (key.empty())
+                return nullptr;
+            if (loadedFont.key == key)
+                return loadedFont.regular.empty() ? nullptr : &loadedFont;
+            loadedFont = {key, {}, {}};
+            char windows[MAX_PATH]{};
+            GetWindowsDirectoryA(windows, MAX_PATH);
+            const auto fonts = std::filesystem::path(windows) / "Fonts";
+            for (const auto& font : Fonts::ALL)
+            {
+                if (key != font.name)
+                    continue;
+                loadedFont.regular = ReadFile(fonts / font.regular);
+                loadedFont.bold = ReadFile(fonts / font.bold);
+                break;
+            }
+            if (loadedFont.regular.empty() && std::filesystem::path(key).has_extension())
+                loadedFont.regular = ReadFile(std::filesystem::path(key));
+            if (loadedFont.bold.empty())
+                loadedFont.bold = loadedFont.regular;
+            if (loadedFont.regular.empty())
+            {
+                LOG_ERROR("Couldn't read the font {}: the editor keeps Rubik", key);
+                return nullptr;
+            }
+            LOG_INFO("The editor's font: {}", key);
+            return &loadedFont;
+        }
+    }  // namespace
 
     void UIManager::LoadFonts(float size)
     {
@@ -746,8 +824,16 @@ namespace IWXMVM::UI
                                            icons_ranges);
         };
 
-        RegisterFont("RubikRegular", RUBIK_FONT_data, RUBIK_FONT_size);
-        RegisterFont("RubikBold", RUBIK_BOLD_FONT_data, RUBIK_BOLD_FONT_size);
+        if (const auto* font = FontFromPreferences())
+        {
+            RegisterFont("Regular", reinterpret_cast<const uint8_t*>(font->regular.data()), font->regular.size());
+            RegisterFont("Bold", reinterpret_cast<const uint8_t*>(font->bold.data()), font->bold.size());
+        }
+        else
+        {
+            RegisterFont("RubikRegular", RUBIK_FONT_data, RUBIK_FONT_size);
+            RegisterFont("RubikBold", RUBIK_BOLD_FONT_data, RUBIK_BOLD_FONT_size);
+        }
 
         SetImGuiStyle(size);
         fontSize = size;

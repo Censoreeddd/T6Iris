@@ -13,7 +13,15 @@ namespace IWXMVM::UI::Theme
 
     const Palettes::Palette& Current()
     {
-        return Palettes::Get(PreferencesConfiguration::Get().palette);
+        const auto& preferences = PreferencesConfiguration::Get();
+        if (preferences.palette == Palettes::CUSTOM_ID)
+        {
+            static Palettes::Palette custom;
+            custom = Palettes::MakeCustom({preferences.customBackground & 0xFFFFFF}, {preferences.customText & 0xFFFFFF},
+                                          {preferences.customAccent & 0xFFFFFF});
+            return custom;
+        }
+        return Palettes::Get(preferences.palette);
     }
 
     ImVec4 Vec4(Color color, float alpha)

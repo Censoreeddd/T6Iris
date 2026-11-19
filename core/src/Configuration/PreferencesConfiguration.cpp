@@ -16,6 +16,19 @@ namespace IWXMVM
 
         Configuration::ReadValueInto<bool>(j, NODE_SHOW_KEYBIND_HINTS, showKeybindHints);
         Configuration::ReadValueInto<std::string>(j, NODE_PALETTE, palette);
+        if (j.contains(NODE_APPEARANCE) && j[NODE_APPEARANCE].is_object())
+        {
+            const auto& a = j[NODE_APPEARANCE];
+            Configuration::ReadValueInto<std::uint32_t>(a, "customBackground", customBackground);
+            Configuration::ReadValueInto<std::uint32_t>(a, "customText", customText);
+            Configuration::ReadValueInto<std::uint32_t>(a, "customAccent", customAccent);
+            Configuration::ReadValueInto<float>(a, "rounding", uiRounding);
+            Configuration::ReadValueInto<int>(a, "spacing", uiSpacing);
+            Configuration::ReadValueInto<bool>(a, "borders", uiBorders);
+            Configuration::ReadValueInto<std::string>(a, "font", uiFont);
+            uiRounding = std::clamp(uiRounding, 0.0f, 1.0f);
+            uiSpacing = std::clamp(uiSpacing, 0, 2);
+        }
         if (j.contains(NODE_GAME_MOD) && j[NODE_GAME_MOD].is_string())
             gameMod = j[NODE_GAME_MOD].get<std::string>();
         Configuration::ReadValueInto<float>(j, NODE_UI_SCALE, uiScale);
@@ -92,6 +105,13 @@ namespace IWXMVM
     {
         j[NODE_SHOW_KEYBIND_HINTS] = showKeybindHints;
         j[NODE_PALETTE] = palette;
+        j[NODE_APPEARANCE] = {{"customBackground", customBackground},
+                              {"customText", customText},
+                              {"customAccent", customAccent},
+                              {"rounding", uiRounding},
+                              {"spacing", uiSpacing},
+                              {"borders", uiBorders},
+                              {"font", uiFont}};
         if (gameMod)
             j[NODE_GAME_MOD] = *gameMod;
         j[NODE_UI_SCALE] = uiScale;

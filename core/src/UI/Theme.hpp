@@ -8,7 +8,7 @@
 // marker kinds, the view's mode chips) keep their hues, which no grey could replace.
 namespace IWXMVM::UI::Theme
 {
-    // the palette of the preferences, the default for one that isn't one
+    // the palette of the preferences (the user's own for "custom"), the default for one that isn't one
     const Palettes::Palette& Current();
 
     ImVec4 Vec4(Palettes::Color color, float alpha = 1.0f);

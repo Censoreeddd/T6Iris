@@ -22,8 +22,18 @@ namespace IWXMVM
 
         bool showKeybindHints = true;
 
-        // the editor's palette (UI::Palettes), as the launcher keeps it too
+        // the editor's palette (UI::Palettes), as the launcher keeps it too; "custom" the user's own, of these (0xRRGGBB)
         std::string palette = "mono";
+        std::uint32_t customBackground = 0x1A1D24;
+        std::uint32_t customText = 0xDDE2EA;
+        std::uint32_t customAccent = 0x4FA3FF;
+        // the editor's shape: corners' rounding (0 square to 1 round), spacing (0 compact, 1 as it was, 2 roomy), and
+        // frames' borders
+        float uiRounding = 0.0f;
+        int uiSpacing = 1;
+        bool uiBorders = false;
+        // the editor's font: "" Rubik (its own), a Windows font's name (UI::Fonts), or a .ttf / .otf file's path
+        std::string uiFont;
 
         // the game mod the Demo tab last switched to (its name, empty for none), which
         // the launcher starts the game with next; none until a switch
@@ -101,6 +111,7 @@ namespace IWXMVM
 
         const std::string_view NODE_SHOW_KEYBIND_HINTS = "showKeybindHints";
         const std::string_view NODE_PALETTE = "palette";
+        const std::string_view NODE_APPEARANCE = "appearance";
         const std::string_view NODE_GAME_MOD = "gameMod";
         const std::string_view NODE_UI_SCALE = "uiScale";
         const std::string_view NODE_LAYOUT = "layout";

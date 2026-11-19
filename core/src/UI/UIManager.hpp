@@ -168,8 +168,10 @@ namespace IWXMVM::UI
             return showDebugPanel;
         }
 
-        // the palette of the preferences onto the style again, once it changed
+        // the palette and the shape (rounding, spacing, borders) of the preferences onto the style again, once changed
         void ApplyPalette();
+        // the font of the preferences, loaded again next frame
+        void ReloadFonts();
 
         ImFont* GetBoldFont()
 		{
