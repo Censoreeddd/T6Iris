@@ -37,6 +37,7 @@ namespace IWXMVM::UI::TimelineGraph
         constexpr ImU32 FROZEN_COLOR = IM_COL32(255, 230, 0, 170);
 
         std::vector<Curve> curves;
+        bool full = false;
         double low = 0.0;
         double high = 1.0;
         bool fitPending = true;
@@ -433,17 +434,29 @@ namespace IWXMVM::UI::TimelineGraph
             drag = {};
         }
 
+        // the value ruler's width, left of the plot (as After Effects')
+        float RulerWidth()
+        {
+            return std::floor(ImGui::GetFontSize() * 3.4f);
+        }
+
         void DrawHeader(const Frame& frame)
         {
             const auto& style = ImGui::GetStyle();
-            const auto right = frame.axis.x0 - 6;
+            const auto right = frame.axis.x0 - 6 - RulerWidth();
             const auto top = frame.rect.Min.y + 2;
             ImGui::SetCursorScreenPos(ImVec2(frame.headerX, top + style.FramePadding.y));
             ImGui::TextUnformatted(ICON_FA_CHART_LINE " Graph");
 
-            // Fit and close, at its right
+            // the tracks (or the whole timeline), Fit and close, at its right
             const auto buttonSize = ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight());
-            ImGui::SetCursorScreenPos(ImVec2(right - buttonSize.x * 2 - style.ItemSpacing.x, top));
+            ImGui::SetCursorScreenPos(ImVec2(right - buttonSize.x * 3 - style.ItemSpacing.x * 2, top));
+            if (ImGui::Button(full ? ICON_FA_BARS "##tracks" : ICON_FA_MAXIMIZE "##full", buttonSize))
+                full = !full;
+            ImGui::SetItemTooltip(full ? "Show the tracks above the graph" : "The graph in place of the tracks (After "
+                                                                             "Effects' Graph Editor)");
+            legend.emplace_back("full", ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()));
+            ImGui::SameLine();
             if (ImGui::Button(ICON_FA_ARROWS_UP_DOWN "##fit", buttonSize))
                 fitPending = true;
             ImGui::SetItemTooltip("Fit the values shown (the wheel zooms them, the middle button moves them)");
@@ -562,11 +575,17 @@ namespace IWXMVM::UI::TimelineGraph
         void DrawPlot(const Frame& frame, std::optional<std::size_t> hovered)
         {
             auto drawList = ImGui::GetWindowDrawList();
-            drawList->AddRectFilled(plot.Min, plot.Max, ImGui::GetColorU32(ImGuiCol_FrameBg),
-                                    ImGui::GetStyle().FrameRounding);
+            // (as After Effects' value graph: darker than the panels, its values on a ruler at its left)
+            const auto frameBg = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
+            const auto background = ImGui::GetColorU32(ImVec4(frameBg.x * 0.7f, frameBg.y * 0.7f, frameBg.z * 0.7f, 1.0f));
+            drawList->AddRectFilled(plot.Min, plot.Max, background);
+            const ImRect ruler(ImVec2(plot.Min.x - RulerWidth(), plot.Min.y), ImVec2(plot.Min.x, plot.Max.y));
+            drawList->AddRectFilled(ruler.Min, ruler.Max, ImGui::GetColorU32(ImGuiCol_FrameBg));
+            drawList->AddLine(ImVec2(plot.Min.x, plot.Min.y), ImVec2(plot.Min.x, plot.Max.y),
+                              ImGui::GetColorU32(ImGuiCol_Border));
             drawList->PushClipRect(plot.Min, plot.Max, true);
 
-            // lines of values, labelled at the left, and of the ruler's times
+            // lines of values, labelled on the ruler, and of the ruler's times
             const auto step = TimelineMath::GetValueStep(values.ValuesPer(1.0f), VALUE_LINE_PIXELS);
             const auto labelSize = ImGui::GetFontSize() * 0.75f;
             int lines = 0;
@@ -576,12 +595,15 @@ namespace IWXMVM::UI::TimelineGraph
                 const auto y = std::floor(values.ToY(value));
                 const bool zero = std::abs(value) < step * 1e-6;
                 drawList->AddLine(ImVec2(plot.Min.x, y), ImVec2(plot.Max.x, y),
-                                  zero ? IM_COL32(255, 255, 255, 45) : IM_COL32(255, 255, 255, 16));
-                // (above its line, where that isn't cut off)
-                if (y - labelSize - 1 >= plot.Min.y)
-                    drawList->AddText(ImGui::GetFont(), labelSize, ImVec2(plot.Min.x + 3, y - labelSize - 1),
-                                      ImGui::GetColorU32(ImGuiCol_TextDisabled),
-                                      TimelineMath::FormatValue(value, step).c_str());
+                                  zero ? IM_COL32(255, 255, 255, 40) : IM_COL32(255, 255, 255, 12));
+                const auto text = TimelineMath::FormatValue(value, step);
+                const auto width = ImGui::GetFont()->CalcTextSizeA(labelSize, FLT_MAX, 0.0f, text.c_str()).x;
+                drawList->PushClipRect(ruler.Min, ruler.Max, true);
+                drawList->AddText(ImGui::GetFont(), labelSize, ImVec2(ruler.Max.x - width - 5, y - labelSize / 2),
+                                  ImGui::GetColorU32(ImGuiCol_TextDisabled), text.c_str());
+                drawList->AddLine(ImVec2(ruler.Max.x - 3, y), ImVec2(ruler.Max.x, y),
+                                  ImGui::GetColorU32(ImGuiCol_TextDisabled));
+                drawList->PopClipRect();
             }
             const auto spacing = TimelineMath::GetRulerSpacing(frame.axis.TicksPer(1.0f),
                                                                ImGui::CalcTextSize("0:00.00").x + ImGui::GetFontSize());
@@ -621,7 +643,7 @@ namespace IWXMVM::UI::TimelineGraph
                                                                static_cast<std::int32_t>(curve.index));
                     polyline.emplace_back(x, values.ToY(value));
                 }
-                drawList->AddPolyline(polyline.data(), static_cast<int>(polyline.size()), GetColor(curve), 0, 2.0f);
+                drawList->AddPolyline(polyline.data(), static_cast<int>(polyline.size()), GetColor(curve), 0, 1.5f);
             }
 
             // the selected keys' handles: a line from the key, a round end
@@ -643,15 +665,21 @@ namespace IWXMVM::UI::TimelineGraph
                         curve = &each;
                 }
                 const bool selected = TimelineSelection::IsSelected(TimelineSelection::KeyItem(point.type, point.id));
-                const auto fill = selected       ? ImGui::GetColorU32(ImGuiCol_CheckMark)
-                                  : hovered == i ? IM_COL32_WHITE
-                                                 : (curve ? GetColor(*curve) : IM_COL32_WHITE);
+                // (as After Effects': a small square, hollow in its curve's colour, filled yellow when selected)
                 const auto& center = point.position;
-                const auto radius = POINT_RADIUS;
-                const ImVec2 top(center.x, center.y - radius), right(center.x + radius, center.y),
-                    bottom(center.x, center.y + radius), left(center.x - radius, center.y);
-                drawList->AddQuadFilled(top, right, bottom, left, fill);
-                drawList->AddQuad(top, right, bottom, left, selected ? IM_COL32_WHITE : IM_COL32(0, 0, 0, 160), 1.0f);
+                const auto half = POINT_RADIUS - 0.5f;
+                const ImVec2 min(center.x - half, center.y - half), max(center.x + half, center.y + half);
+                const auto color = curve ? GetColor(*curve) : IM_COL32_WHITE;
+                if (selected)
+                {
+                    drawList->AddRectFilled(min, max, IM_COL32(250, 210, 90, 255));
+                    drawList->AddRect(min, max, IM_COL32(0, 0, 0, 200), 0.0f, 0, 1.0f);
+                }
+                else
+                {
+                    drawList->AddRectFilled(min, max, background);
+                    drawList->AddRect(min, max, hovered == i ? IM_COL32_WHITE : color, 0.0f, 0, 1.5f);
+                }
             }
 
             if (drag.gesture == Gesture::Box)
@@ -1094,6 +1122,16 @@ namespace IWXMVM::UI::TimelineGraph
         return !curves.empty();
     }
 
+    bool IsFull()
+    {
+        return full && !curves.empty();
+    }
+
+    void SetFull(bool on)
+    {
+        full = on;
+    }
+
     bool Shows(Types::KeyframeablePropertyType type)
     {
         return std::ranges::any_of(curves, [type](const Curve& curve) { return curve.type == type; });
@@ -1127,6 +1165,7 @@ namespace IWXMVM::UI::TimelineGraph
     {
         EndDrag();
         curves.clear();
+        full = false;
     }
 
     void Refit()

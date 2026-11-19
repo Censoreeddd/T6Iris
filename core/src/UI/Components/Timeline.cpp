@@ -1208,6 +1208,11 @@ namespace IWXMVM::UI
         {
             ImGui::Dummy(ImVec2(1, 1));
         }
+        else if (TimelineGraph::IsFull())
+        {
+            // After Effects' Graph Editor: the graph in place of the tracks
+            DrawGraph(ImRect(ImVec2(window->WorkRect.Min.x, y), window->WorkRect.Max));
+        }
         else if (TimelineGraph::IsOpen())
         {
             // the graph under the tracks, in the room they don't take, leaving them two rows at least
@@ -1404,13 +1409,15 @@ namespace IWXMVM::UI
                 for (const auto& [property, keys] : KeyframeManager::Get().GetKeyframes())
                     if (!keys.empty() && !TimelineGraph::Shows(property.type))
                         TimelineGraph::Toggle(property.type);
+                // (in place of the tracks, as After Effects' Graph Editor)
+                TimelineGraph::SetFull(true);
                 if (!TimelineGraph::IsOpen())
                     Toasts::Show("Nothing is keyed yet: a track's graph button shows its values");
             }
         }
         row("graph");
-        ImGui::SetItemTooltip("The graph editor: every keyed value's curve under the tracks, its keys and handles to "
-                              "shape (a track's own graph button adds one)");
+        ImGui::SetItemTooltip("The Graph Editor: every keyed value's curve in place of the tracks, its keys and handles "
+                              "to shape (a track's own graph button adds one under the tracks)");
         ImGui::SameLine();
         if (ImGui::Button(fitLabel))
             Commands::Run("timeline.fit");

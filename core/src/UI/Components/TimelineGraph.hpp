@@ -11,6 +11,10 @@
 namespace IWXMVM::UI::TimelineGraph
 {
     bool IsOpen();
+    // After Effects' Graph Editor: the graph takes the whole timeline under the ruler, in place of the tracks (else it
+    // is under them)
+    bool IsFull();
+    void SetFull(bool full);
     // whether a property's values are in it
     bool Shows(Types::KeyframeablePropertyType type);
     // a track's graph button: its values in (all of them shown, but only the position of the campath's), or out
