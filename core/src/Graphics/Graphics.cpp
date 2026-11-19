@@ -621,10 +621,7 @@ namespace IWXMVM::GFX
 
             quat = quat * glm::angleAxis(amountX + amountY, axis);
 
-            auto newRotation = glm::degrees(glm::eulerAngles(quat));
-            rotation[0] = newRotation[1];
-            rotation[1] = newRotation[2];
-            rotation[2] = newRotation[0];
+            rotation = MathUtils::NearestAngles(glm::mat3(glm::toMat4(quat)), rotation);
         }
     }
 
@@ -1950,10 +1947,7 @@ namespace IWXMVM::GFX
                         auto axis = glm::vec3(0.0f);
                         axis[i] = 1.0f;
                         const auto quat = glm::toQuat(rotate) * glm::angleAxis(amount, axis);
-                        const auto turned = glm::degrees(glm::eulerAngles(quat));
-                        rotation[0] = turned[1];
-                        rotation[1] = turned[2];
-                        rotation[2] = turned[0];
+                        rotation = MathUtils::NearestAngles(glm::mat3(glm::toMat4(quat)), rotation);
                     }
                 }
                 heldNode = before;

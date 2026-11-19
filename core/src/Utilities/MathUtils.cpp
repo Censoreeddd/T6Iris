@@ -90,6 +90,38 @@ namespace IWXMVM::MathUtils
         return glm::vec3(pitch, yaw, roll);
     }
 
+    glm::vec3 NearestAngles(const glm::mat3& turn, glm::vec3 previous)
+    {
+        // R = Rz(yaw) Ry(pitch) Rx(roll): its first column (cos y cos p, sin y cos p, -sin p), its last row
+        // (-sin p, cos p sin r, cos p cos r)
+        const float pitch = glm::degrees(std::asin(std::clamp(-turn[0].z, -1.0f, 1.0f)));
+        const bool upright = std::abs(turn[0].z) < 0.99999f;
+        const float yaw = upright ? glm::degrees(std::atan2(turn[0].y, turn[0].x)) : previous.y;
+        float roll = upright ? glm::degrees(std::atan2(turn[1].z, turn[2].z)) : previous.z;
+        if (!upright)
+        {
+            // straight down or up only yaw and roll together are known: the yaw kept, the roll from the left axis turned
+            // back by it ((sin r, cos r, 0) looking down, (-sin r, cos r, 0) up)
+            const auto left = turn[1];
+            const float y = glm::radians(yaw);
+            const float down = turn[0].z < 0.0f ? 1.0f : -1.0f;
+            roll = glm::degrees(std::atan2(down * (left.x * std::cos(y) + left.y * std::sin(y)),
+                                           -left.x * std::sin(y) + left.y * std::cos(y)));
+        }
+        const auto closest = [&](glm::vec3 angles) {
+            float cost = 0.0f;
+            for (int i = 0; i < 3; ++i)
+            {
+                angles[i] += 360.0f * std::round((previous[i] - angles[i]) / 360.0f);
+                cost += std::abs(angles[i] - previous[i]);
+            }
+            return std::make_pair(angles, cost);
+        };
+        const auto [first, firstCost] = closest({pitch, yaw, roll});
+        const auto [second, secondCost] = closest({180.0f - pitch, yaw + 180.0f, roll + 180.0f});
+        return secondCost < firstCost ? second : first;
+    }
+
     std::optional<ImVec2> WorldToScreenPoint(glm::vec3 point, Components::Camera& camera)
     {
         auto& gameView = UI::UIManager::Get().GetUIComponent(UI::Component::GameView);
