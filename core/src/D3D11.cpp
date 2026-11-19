@@ -12,9 +12,6 @@
 #include "Components/LensFlare.hpp"
 #include "Components/Tracking.hpp"
 #include "Components/SkyReplace.hpp"
-
-#include <wincodec.h>
-#pragma comment(lib, "windowscodecs.lib")
 #include "UI/UIManager.hpp"
 #include "Utilities/HookManager.hpp"
 
@@ -1540,45 +1537,8 @@ float4 sky(VS_OUTPUT input) : SV_Target
             return made;
         }
 
-        // The sky's image read with WIC (PNG, JPEG, BMP, TIFF...) into a texture with its mips; none when it can't be
-        std::optional<std::pair<std::vector<std::uint8_t>, std::pair<UINT, UINT>>> ReadImage(const std::string& path)
-        {
-            const auto result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-            const bool uninitialize = SUCCEEDED(result);
-            IWICImagingFactory* factory = nullptr;
-            IWICBitmapDecoder* decoder = nullptr;
-            IWICBitmapFrameDecode* frame = nullptr;
-            IWICFormatConverter* converter = nullptr;
-            std::optional<std::pair<std::vector<std::uint8_t>, std::pair<UINT, UINT>>> image;
-            const auto wide = std::filesystem::path(path).wstring();
-            if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                           IID_PPV_ARGS(&factory))) &&
-                SUCCEEDED(factory->CreateDecoderFromFilename(wide.c_str(), nullptr, GENERIC_READ,
-                                                             WICDecodeMetadataCacheOnLoad, &decoder)) &&
-                SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(factory->CreateFormatConverter(&converter)) &&
-                SUCCEEDED(converter->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr,
-                                                0.0, WICBitmapPaletteTypeCustom)))
-            {
-                UINT width = 0, height = 0;
-                converter->GetSize(&width, &height);
-                if (width > 0 && height > 0 && width <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION &&
-                    height <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
-                {
-                    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * height * 4);
-                    if (SUCCEEDED(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(pixels.size()),
-                                                        pixels.data())))
-                        image = std::make_pair(std::move(pixels), std::make_pair(width, height));
-                }
-            }
-            SafeRelease(converter);
-            SafeRelease(frame);
-            SafeRelease(decoder);
-            SafeRelease(factory);
-            if (uninitialize)
-                CoUninitialize();
-            return image;
-        }
-
+        // The sky's image read with D3DX11 (PNG, JPEG, BMP, TIFF, DDS...) into a texture with its mips, again when its
+        // path changes; none when it can't be
         void LoadSkyImage(const std::string& path)
         {
             if (path == skyImagePath)
@@ -1589,35 +1549,32 @@ float4 sky(VS_OUTPUT input) : SV_Target
             skyImageWidth = skyImageHeight = 0;
             if (path.empty())
                 return;
-            const auto image = ReadImage(path);
-            if (!image)
+            // (the file's bytes to D3DX, as the texture pack's are: its defaults make every mip)
+            std::ifstream file(std::filesystem::path(path), std::ios::binary);
+            const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            HRESULT result = S_OK;
+            if (bytes.empty() ||
+                FAILED(D3DX11CreateShaderResourceViewFromMemory(device, bytes.data(), bytes.size(), nullptr, nullptr,
+                                                                &skyImageView, &result)) ||
+                !skyImageView)
             {
-                LOG_ERROR("Couldn't read the sky's image {}", path);
+                LOG_ERROR("Couldn't read the sky's image {} ({:#x})", path, static_cast<std::uint32_t>(result));
+                SafeRelease(skyImageView);
                 return;
             }
-            const auto [width, height] = image->second;
-            D3D11_TEXTURE2D_DESC desc{};
-            desc.Width = width;
-            desc.Height = height;
-            desc.MipLevels = 0;
-            desc.ArraySize = 1;
-            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-            desc.SampleDesc.Count = 1;
-            desc.Usage = D3D11_USAGE_DEFAULT;
-            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-            desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
-            if (FAILED(device->CreateTexture2D(&desc, nullptr, &skyImage)) ||
-                FAILED(device->CreateShaderResourceView(skyImage, nullptr, &skyImageView)))
+            ID3D11Resource* resource = nullptr;
+            skyImageView->GetResource(&resource);
+            if (resource)
+                resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&skyImage));
+            SafeRelease(resource);
+            if (skyImage)
             {
-                LOG_ERROR("Couldn't make a {}x{} texture for the sky", width, height);
-                SafeRelease(skyImage);
-                return;
+                D3D11_TEXTURE2D_DESC desc{};
+                skyImage->GetDesc(&desc);
+                skyImageWidth = desc.Width;
+                skyImageHeight = desc.Height;
             }
-            context->UpdateSubresource(skyImage, 0, nullptr, image->first.data(), width * 4, 0);
-            context->GenerateMips(skyImageView);
-            skyImageWidth = width;
-            skyImageHeight = height;
-            LOG_INFO("Loaded the sky's image {} ({}x{})", path, width, height);
+            LOG_INFO("Loaded the sky's image {} ({}x{})", path, skyImageWidth, skyImageHeight);
         }
 
         ID3D11ShaderResourceView* UsableDepth(ID3D11ShaderResourceView* const* where, const char* kind);
