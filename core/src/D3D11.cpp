@@ -667,21 +667,24 @@ float signedCoc(float d, float s, float scale)
     return clamp(scale * (d - s) / d, -maxRadius, maxRadius);
 }
 
-// Highlights: the picture's light taken as brighter the brighter it is (as the scene's own was, before the picture
-// clipped it) for the blur, and back after: a small light spreads into a bright disc, while blurring evenly (a bright
-// sky doesn't swallow what's in front of it, as weighing bright taps more did). c / (1 - k L), back by e / (1 + k L').
-float highlightK()
+// Highlights: a small bright spot (a light, a glint: brighter than everything a few pixels round it) made brighter for
+// the blur, as the scene's light was before the picture clipped it, so it spreads into a bright disc. Only such spots:
+// a bright sky or wall is left as it is, so it doesn't swallow the edges of what's in front of it.
+float luma(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
+float highlightGain(float2 uv, float3 color)
 {
-    return 0.9f * (1.0f - exp(-highlights * 0.9f));
-}
-float3 expandLight(float3 c)
-{
-    float l = min(dot(c, float3(0.2126f, 0.7152f, 0.0722f)), 1.0f);
-    return c / max(1.0f - highlightK() * l, 0.02f);
-}
-float3 compressLight(float3 e)
-{
-    return e / (1.0f + highlightK() * max(dot(e, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f));
+    float l = luma(color);
+    float bright = saturate((l - 0.5f) / 0.5f);
+    if (highlights <= 0.0f || bright <= 0.0f)
+        return 1.0f;
+    float around = 0.0f;
+    [unroll] for (int i = 0; i < 8; ++i)
+    {
+        float a = i * 0.785398f;
+        around = max(around, luma(frame.SampleLevel(pointSampler, uv + float2(cos(a), sin(a)) * 6.0f * pixel, 0).rgb));
+    }
+    float spot = saturate((l - around) / 0.3f);
+    return 1.0f + highlights * 6.0f * spot * bright * bright;
 }
 
 float4 lensPrepare(VS_OUTPUT input) : SV_Target
@@ -710,7 +713,8 @@ float4 lensPrepare(VS_OUTPUT input) : SV_Target
         color += colors[j] * w;
         total += w;
     }
-    return float4(expandLight(color / max(total, 1.0f)), nearest);
+    color /= max(total, 1.0f);
+    return float4(color * highlightGain(input.uv, color), nearest);
 }
 
 // the most blur (either way) of a tile's 8 x 8 half size pixels
@@ -743,14 +747,14 @@ float lensTileDilate(VS_OUTPUT input) : SV_Target
 // The gather: rings of taps shaped as the aperture, out to the most blur that can reach this pixel; a tap counts as
 // much as its blur covers this pixel (softly, at its edge), a farther one's no more than twice this pixel's own (what's
 // behind doesn't spread over a sharper thing in front) or, under a nearer blur, as far as that blur (the near thing's
-// edge shows what's behind it); one that doesn't count adds the colour so far. (Highlights: the light expanded, above.) Its alpha: how much a nearer blur is over this pixel.
+// edge shows what's behind it); one that doesn't count adds the colour so far. (Highlights: brightened spots, above.) Its alpha: how much a nearer blur is over this pixel.
 float4 lensGather(VS_OUTPUT input) : SV_Target
 {
     float4 centre = halfSize.Load(int3(input.pos.xy, 0));
     float own = abs(centre.w);
     float search = max(own, tiles.Load(int3(int2(input.pos.xy) / 8, 0)));
     if (search < 1.5f)
-        return float4(compressLight(centre.rgb), 0.0f);
+        return float4(centre.rgb, 0.0f);
 
     // (rings about 2.5 half size pixels apart, at most 8: 288 taps, on a quarter of the pixels)
     int rings = (int)clamp(ceil(search / 5.0f), 2.0f, 8.0f);
@@ -785,7 +789,7 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
             taps += 1.0f;
         }
     }
-    return float4(compressLight(color / total), saturate(nearer / max(taps, 1.0f) * 2.0f));
+    return float4(color / total, saturate(nearer / max(taps, 1.0f) * 2.0f));
 }
 
 float4 lensComposite(VS_OUTPUT input) : SV_Target
