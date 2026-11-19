@@ -86,9 +86,12 @@ namespace IWXMVM::Components::VisualsLogic
                         [](Settings& s) -> float& { return s.dof.nearEnd; }),
             MakeSetting("r_dof_bias", "Bias", Kind::Number, Property::DepthOfFieldBias,
                         [](Settings& s) -> float& { return s.dof.bias; }),
-            // (the mod's own blurs, Features_ScreenBlur: names of the mod's, in the Depth of Field section)
-            MakeSetting("r_dof_iris_blurtype", "Blur Type", Kind::Number, Property::DepthOfFieldBlurType,
+            // (the mod's own blurs, Features_ScreenBlur: names of the mod's; the strength, angle, centre and clear
+            // radius in the Blur section)
+            MakeSetting("r_dof_iris_blurtype", "DOF Type", Kind::Number, Property::DepthOfFieldBlurType,
                         [](Settings& s) -> float& { return s.dof.blurType; }),
+            MakeSetting("r_blur_iris_type", "Blur Type", Kind::Number, Property::ScreenBlurType,
+                        [](Settings& s) -> float& { return s.dof.screenBlur; }),
             MakeSetting("r_dof_iris_blurstrength", "Blur Strength", Kind::Number, Property::DepthOfFieldBlurStrength,
                         [](Settings& s) -> float& { return s.dof.blurStrength; }),
             MakeSetting("r_dof_iris_blurangle", "Blur Angle", Kind::Number, Property::DepthOfFieldBlurAngle,
@@ -219,6 +222,11 @@ namespace IWXMVM::Components::VisualsLogic
     {
         Section GetSection(const Setting& setting)
         {
+            // (the Blur section's: its type, and the directional and radial's settings kept in the depth of field's)
+            if (setting.dvar.starts_with("r_blur_") ||
+                (setting.dvar.starts_with("r_dof_iris_blur") && setting.dvar != "r_dof_iris_blurtype" &&
+                 setting.dvar != "r_dof_iris_bluramount"))
+                return Section::Blur;
             if (setting.dvar.starts_with("r_dof_"))
                 return Section::DepthOfField;
             if (setting.dvar.starts_with("r_lighttweak"))
@@ -251,6 +259,8 @@ namespace IWXMVM::Components::VisualsLogic
                 return "dof";
             case Section::Sky:
                 return "sky";
+            case Section::Blur:
+                return "blur";
         }
         return "";
     }
@@ -444,6 +454,7 @@ namespace IWXMVM::Components::VisualsLogic
             case Property::ShadowDistance:
                 return features & Types::Features_ShadowQuality;
             case Property::DepthOfFieldBlurType:
+            case Property::ScreenBlurType:
             case Property::DepthOfFieldBlurStrength:
             case Property::DepthOfFieldBlurAngle:
             case Property::DepthOfFieldBlurCenterX:

@@ -100,6 +100,9 @@ namespace IWXMVM::D3D11
         float zNear = 4.0f;
     };
     void SetScreenBlur(const ScreenBlur& blur);
+    // The Blur section's directional or radial blur (its type NONE, DIRECTIONAL or RADIAL), drawn after the screen
+    // blur (the depth of field's Lens) and the flare, so it smears both
+    void SetPictureBlur(const ScreenBlur& blur);
     // the depth at the pin while the lens blur is on, a few frames old; none otherwise
     std::optional<float> GetPointDepth();
     // where the lens's focus follows something, the pin on the picture it's at (none while nothing or not in view)

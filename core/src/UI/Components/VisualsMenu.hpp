@@ -72,6 +72,7 @@ namespace IWXMVM::UI
         void RenderMapEffects();
         void SetHiddenMapEffects(const std::string& level, const std::set<std::string>& hidden);
         void RenderDOF();
+        void RenderBlur();
         bool RenderLens();
         void RenderSky();
         // the Lens's focus pin over the game view, and picking it there (OnRenderGameView)

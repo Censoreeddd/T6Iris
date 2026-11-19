@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include "Types/ScreenTrack.hpp"
 
 namespace IWXMVM::Types
@@ -24,6 +25,33 @@ namespace IWXMVM::Types
             BLUR_LENS = 3,         // a camera lens's: sharp at the focus distance, bokeh elsewhere (Features_LensBlur)
         };
         float blurType = static_cast<float>(BLUR_DEPTH);
+        // The Blur section's: none, or the directional or radial (BLUR_DIRECTIONAL, BLUR_RADIAL) over the whole
+        // picture, on whether the depth of field is or not, and drawn over it
+        float screenBlur = 0.0f;
+
+        // the depth of field's kind, BLUR_DEPTH or BLUR_LENS (a project's older directional or radial blurType is the
+        // Blur section's now, the game's depth of field off with it as it was)
+        int GetDepthBlur() const
+        {
+            const auto type = static_cast<int>(std::round(blurType));
+            return type == BLUR_LENS ? BLUR_LENS : BLUR_DEPTH;
+        }
+        // the Blur section's kind, 0 none: its own, else an older project's directional or radial blurType (while the
+        // depth of field is on, as it was then)
+        int GetScreenBlur() const
+        {
+            const auto own = static_cast<int>(std::round(screenBlur));
+            if (own == BLUR_DIRECTIONAL || own == BLUR_RADIAL)
+                return own;
+            const auto type = static_cast<int>(std::round(blurType));
+            return enabled && (type == BLUR_DIRECTIONAL || type == BLUR_RADIAL) ? type : 0;
+        }
+        // whether the depth of field's blurType is an older project's directional or radial one
+        bool HasOlderBlurType() const
+        {
+            const auto type = static_cast<int>(std::round(blurType));
+            return type == BLUR_DIRECTIONAL || type == BLUR_RADIAL;
+        }
         float blurStrength = 0.05f;    // how far it smears, as a part of the picture's height
         float blurAngle = 0.0f;        // directional: degrees, 0 to the right, 90 up
         float blurCenterX = 0.5f;      // radial: where it streaks out from, 0 to 1 across

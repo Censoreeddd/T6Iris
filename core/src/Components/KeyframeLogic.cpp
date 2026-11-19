@@ -468,7 +468,7 @@ namespace IWXMVM::KeyframeLogic
             return runtime->steps != Components::RuntimeProperties::Steps::None;
         return type == Type::FilmtweakEnabled || type == Type::FilmtweakInvert || type == Type::DepthOfFieldEnabled ||
                type == Type::DepthOfFieldBlurType || type == Type::DepthOfFieldBokehBlades ||
-               type == Type::DepthOfFieldFocusMode;
+               type == Type::DepthOfFieldFocusMode || type == Type::ScreenBlurType;
     }
 
     float GetStepValue(float value)
@@ -484,6 +484,9 @@ namespace IWXMVM::KeyframeLogic
         // (the blur type's three kinds)
         if (type == Types::KeyframeablePropertyType::DepthOfFieldBlurType)
             return std::clamp(std::round(value), 0.0f, 3.0f);
+        // (the Blur section's none, directional and radial)
+        if (type == Types::KeyframeablePropertyType::ScreenBlurType)
+            return std::clamp(std::round(value), 0.0f, 2.0f);
         // (the bokeh's blades: none for round, or 3 to 9)
         if (type == Types::KeyframeablePropertyType::DepthOfFieldBokehBlades)
             return std::clamp(std::round(value), 0.0f, 9.0f);

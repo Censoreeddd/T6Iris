@@ -56,8 +56,9 @@ namespace IWXMVM::Types
         // the sky's rotation about the up axis, degrees (Features_SkyRotation)
         SunSkyRotation,
 
-        // The Depth of Field section's other blurs (Features_ScreenBlur, Types::DoF): its type (held from key to key,
-        // 0 depth of field, 1 directional, 2 radial), strength, direction, centre and the sharp middle's size
+        // The Depth of Field section's type (held from key to key: 0 the game's depth of field, 3 the Lens; 1
+        // directional and 2 radial in projects from before the Blur section had them, Types::DoF::GetScreenBlur); and
+        // the Blur section's strength, direction, centre and the sharp middle's size (Features_ScreenBlur)
         DepthOfFieldBlurType,
         DepthOfFieldBlurStrength,
         DepthOfFieldBlurAngle,
@@ -89,6 +90,11 @@ namespace IWXMVM::Types
 
         // the Camera tab's Lens Flare (Components::LensFlare): its intensity
         LensFlareIntensity,
+
+        // the Look tab's Blur section (Features_ScreenBlur, Types::DoF::screenBlur): which of the mod's blurs over the
+        // whole picture, held from key to key (0 none, 1 directional, 2 radial); its strength, direction, centre and
+        // clear middle are the DepthOfFieldBlur... ones above
+        ScreenBlurType,
 
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among

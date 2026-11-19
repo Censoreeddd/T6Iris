@@ -406,6 +406,10 @@ TEST("Visuals: a key's row is in its section")
     namespace Logic = VisualsLogic;
     CHECK(Logic::GetSection(Property::SunLightBrightness) == Logic::Section::Sun);
     CHECK(Logic::GetSection(Property::DepthOfFieldFarBlur) == Logic::Section::DepthOfField);
+    CHECK(Logic::GetSection(Property::ScreenBlurType) == Logic::Section::Blur);
+    CHECK(Logic::GetSection(Property::DepthOfFieldBlurAngle) == Logic::Section::Blur);
+    CHECK(Logic::GetSection(Property::DepthOfFieldBlurType) == Logic::Section::DepthOfField);
+    CHECK(Logic::GetSection(Property::DepthOfFieldBlurAmount) == Logic::Section::DepthOfField);
     CHECK(Logic::GetSection(Property::FilmtweakTintMid) == Logic::Section::Filmtweaks);
     CHECK(Logic::GetSection(Property::ShadowDistance) == Logic::Section::Quality);
     CHECK(Logic::GetSection(Property::BumpStrength) == Logic::Section::Quality);

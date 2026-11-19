@@ -195,6 +195,21 @@ namespace IWXMVM::UI
                 return;
             }
 
+            // (an older project's directional or radial blur, kept as the depth of field's type, is the Blur
+            // section's now, when it isn't keyed there: the game's depth of field was off with it, as it stays)
+            auto& keyframeManager = Components::KeyframeManager::Get();
+            if (visuals.dof.HasOlderBlurType() &&
+                keyframeManager
+                    .GetKeyframes(keyframeManager.GetProperty(Types::KeyframeablePropertyType::DepthOfFieldBlurType))
+                    .empty())
+            {
+                visuals.dof.screenBlur = static_cast<float>(visuals.dof.GetScreenBlur());
+                if (visuals.dof.screenBlur != 0.0f)
+                    visuals.dof.enabled = false;
+                visuals.dof.blurType = static_cast<float>(Types::DoF::BLUR_DEPTH);
+                UpdateDof();
+            }
+
             // what the controls change is an edit, a step to undo
             const auto frameStart = visuals;
             const auto presetBefore = currentPreset;
@@ -209,6 +224,7 @@ namespace IWXMVM::UI
             RenderFilmtweaks();
             RenderReShade();
             RenderDOF();
+            RenderBlur();
             RenderSky();
 
             TrackEdit(frameStart, presetBefore);
@@ -1366,7 +1382,15 @@ namespace IWXMVM::UI
             DrawSection(Section::DepthOfField, ICON_FA_CAMERA "  Depth of Field", "Back to the game's", &modified);
         if (modified)
         {
+            // (the Blur section's settings are its own to reset)
+            const auto kept = visuals.dof;
             visuals.dof = defaultVisuals.dof;
+            visuals.dof.screenBlur = kept.GetScreenBlur();
+            visuals.dof.blurStrength = kept.blurStrength;
+            visuals.dof.blurAngle = kept.blurAngle;
+            visuals.dof.blurCenterX = kept.blurCenterX;
+            visuals.dof.blurCenterY = kept.blurCenterY;
+            visuals.dof.blurClearRadius = kept.blurClearRadius;
             NameChange("reset Depth of Field", "Depth of Field back to the game's");
         }
         if (!open)
@@ -1385,68 +1409,31 @@ namespace IWXMVM::UI
             modified;
         ImGui::PopID();
 
-        // the mod's own blurs over the whole picture, for a game that offers them
+        // the depth of field's kind: the game's, or the mod's Lens for a game that gives its depth
         const auto features = Mod::GetGameInterface()->GetSupportedFeatures();
-        if (features & Types::Features_ScreenBlur)
+        if ((features & Types::Features_ScreenBlur) && (features & Types::Features_LensBlur))
         {
-            // (the Lens only for a game that gives its depth)
-            const bool lens = features & Types::Features_LensBlur;
-            constexpr std::array BLUR_TYPES = {"Depth of Field", "Directional", "Radial", "Lens (Bokeh)"};
-            const int typeCount = lens ? 4 : 3;
+            constexpr std::array DOF_TYPES = {"Depth of Field", "Lens (Bokeh)"};
             Types::KeyframeValue value(dof.blurType);
             modified = ImGuiEx::Keyframeable::Row(
                            "Type", Property::DepthOfFieldBlurType, value,
                            [&](const char* id, Types::KeyframeValue& edited) {
-                               int type =
-                                   std::clamp(static_cast<int>(std::round(edited.floatingPoint)), 0, typeCount - 1);
-                               const bool changed = ImGui::Combo(id, &type, BLUR_TYPES.data(), typeCount);
+                               int type = static_cast<int>(std::round(edited.floatingPoint)) == Types::DoF::BLUR_LENS;
+                               const bool changed = ImGui::Combo(id, &type, DOF_TYPES.data(), 2);
                                if (changed)
-                                   edited.floatingPoint = static_cast<float>(type);
+                                   edited.floatingPoint =
+                                       static_cast<float>(type ? Types::DoF::BLUR_LENS : Types::DoF::BLUR_DEPTH);
                                return changed;
                            },
-                           "Blur Type") ||
+                           "Depth of Field Type") ||
                        modified;
-            dof.blurType = std::clamp(std::round(value.floatingPoint), 0.0f, static_cast<float>(typeCount - 1));
-            const auto blurType = static_cast<int>(dof.blurType);
+            // (an older project's directional or radial type stays until another is picked: the Blur section shows it)
+            const auto picked = static_cast<int>(std::round(value.floatingPoint));
+            dof.blurType = static_cast<float>(std::clamp(picked, 0, 3));
 
-            if (blurType == Types::DoF::BLUR_LENS)
+            if (dof.GetDepthBlur() == Types::DoF::BLUR_LENS)
             {
                 modified = RenderLens() || modified;
-                if (modified)
-                    UpdateDof();
-                EndSection(Section::DepthOfField);
-                return;
-            }
-            if (blurType != Types::DoF::BLUR_DEPTH)
-            {
-                ImGui::Dummy(ImVec2(0.0f, 5.0f));
-                modified = ImGuiEx::Keyframeable::SliderFloat("Strength", &dof.blurStrength, 0, 0.3f,
-                                                              Property::DepthOfFieldBlurStrength, "%.3f",
-                                                              {.resetValue = defaults.blurStrength}) ||
-                           modified;
-                if (blurType == Types::DoF::BLUR_DIRECTIONAL)
-                {
-                    modified = ImGuiEx::Keyframeable::SliderFloat("Angle", &dof.blurAngle, -180, 180,
-                                                                  Property::DepthOfFieldBlurAngle, "%.0f\xC2\xB0",
-                                                                  {.resetValue = defaults.blurAngle}) ||
-                               modified;
-                }
-                else
-                {
-                    modified = ImGuiEx::Keyframeable::SliderFloat("Center X", &dof.blurCenterX, 0, 1,
-                                                                  Property::DepthOfFieldBlurCenterX, "%.2f",
-                                                                  {.resetValue = defaults.blurCenterX}) ||
-                               modified;
-                    modified = ImGuiEx::Keyframeable::SliderFloat("Center Y", &dof.blurCenterY, 0, 1,
-                                                                  Property::DepthOfFieldBlurCenterY, "%.2f",
-                                                                  {.resetValue = defaults.blurCenterY}) ||
-                               modified;
-                    modified = ImGuiEx::Keyframeable::SliderFloat("Clear Radius", &dof.blurClearRadius, 0, 1,
-                                                                  Property::DepthOfFieldBlurClearRadius, "%.2f",
-                                                                  {.resetValue = defaults.blurClearRadius}) ||
-                               modified;
-                    ImGui::SetItemTooltip("How far out from the centre stays sharp");
-                }
                 if (modified)
                     UpdateDof();
                 EndSection(Section::DepthOfField);
@@ -1499,6 +1486,90 @@ namespace IWXMVM::UI
     }
 
     // The Sky section (Features_SkyReplace): the mod's sky in place of the map's, from an image or a gradient
+    void VisualsMenu::RenderBlur()
+    {
+        using Components::VisualsLogic::Section;
+        if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_ScreenBlur))
+            return;
+        bool modified = false;
+
+        const bool open = DrawSection(Section::Blur, ICON_FA_WIND "  Blur", "Back to none", &modified);
+        auto& dof = visuals.dof;
+        const auto& defaults = defaultVisuals.dof;
+        if (modified)
+        {
+            dof.screenBlur = defaults.screenBlur;
+            if (dof.HasOlderBlurType())
+                dof.blurType = static_cast<float>(Types::DoF::BLUR_DEPTH);
+            dof.blurStrength = defaults.blurStrength;
+            dof.blurAngle = defaults.blurAngle;
+            dof.blurCenterX = defaults.blurCenterX;
+            dof.blurCenterY = defaults.blurCenterY;
+            dof.blurClearRadius = defaults.blurClearRadius;
+            NameChange("reset Blur", "Blur back to none");
+        }
+        if (!open)
+        {
+            if (modified)
+                UpdateDof();
+            return;
+        }
+
+        constexpr std::array BLUR_TYPES = {"None", "Directional", "Radial"};
+        Types::KeyframeValue value(static_cast<float>(dof.GetScreenBlur()));
+        modified = ImGuiEx::Keyframeable::Row(
+                       "Type", Property::ScreenBlurType, value,
+                       [&](const char* id, Types::KeyframeValue& edited) {
+                           int type = std::clamp(static_cast<int>(std::round(edited.floatingPoint)), 0, 2);
+                           const bool changed = ImGui::Combo(id, &type, BLUR_TYPES.data(), 3);
+                           if (changed)
+                               edited.floatingPoint = static_cast<float>(type);
+                           return changed;
+                       },
+                       "Blur Type") ||
+                   modified;
+        dof.screenBlur = std::clamp(std::round(value.floatingPoint), 0.0f, 2.0f);
+        ImGui::SetItemTooltip("Directional smears the picture along a direction, as if moving fast; Radial streaks "
+                              "it out from a point, as if zooming. Over the depth of field and the flare.");
+        const auto type = static_cast<int>(dof.screenBlur);
+
+        if (type != 0)
+        {
+            ImGui::Dummy(ImVec2(0.0f, 5.0f));
+            modified = ImGuiEx::Keyframeable::SliderFloat("Strength", &dof.blurStrength, 0, 0.3f,
+                                                          Property::DepthOfFieldBlurStrength, "%.3f",
+                                                          {.resetValue = defaults.blurStrength}) ||
+                       modified;
+            if (type == Types::DoF::BLUR_DIRECTIONAL)
+            {
+                modified = ImGuiEx::Keyframeable::SliderFloat("Angle", &dof.blurAngle, -180, 180,
+                                                              Property::DepthOfFieldBlurAngle, "%.0f\xC2\xB0",
+                                                              {.resetValue = defaults.blurAngle}) ||
+                           modified;
+            }
+            else
+            {
+                modified = ImGuiEx::Keyframeable::SliderFloat("Center X", &dof.blurCenterX, 0, 1,
+                                                              Property::DepthOfFieldBlurCenterX, "%.2f",
+                                                              {.resetValue = defaults.blurCenterX}) ||
+                           modified;
+                modified = ImGuiEx::Keyframeable::SliderFloat("Center Y", &dof.blurCenterY, 0, 1,
+                                                              Property::DepthOfFieldBlurCenterY, "%.2f",
+                                                              {.resetValue = defaults.blurCenterY}) ||
+                           modified;
+                modified = ImGuiEx::Keyframeable::SliderFloat("Clear Radius", &dof.blurClearRadius, 0, 1,
+                                                              Property::DepthOfFieldBlurClearRadius, "%.2f",
+                                                              {.resetValue = defaults.blurClearRadius}) ||
+                           modified;
+                ImGui::SetItemTooltip("How far out from the centre stays sharp");
+            }
+        }
+
+        if (modified)
+            UpdateDof();
+        EndSection(Section::Blur);
+    }
+
     void VisualsMenu::RenderSky()
     {
         if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_SkyReplace))

@@ -53,6 +53,7 @@ namespace IWXMVM::D3D11
         // The screen blur (SetScreenBlur): its settings, and what draws it, the frame copied into a texture it reads
         std::mutex screenBlurMutex;
         ScreenBlur screenBlur{};
+        ScreenBlur pictureBlur{};  // the Blur section's (SetPictureBlur)
         ID3D11VertexShader* blurVertexShader = nullptr;
         ID3D11PixelShader* blurPixelShader = nullptr;
         // the lens's three passes (half size: its colour and blur, then the gather; then the full size), and their
@@ -1403,13 +1404,16 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
         }
 
         // The screen blur drawn into the frame's back buffer, when it's on
-        void DrawScreenBlur(IDXGISwapChain* swapChain)
+        void DrawScreenBlur(IDXGISwapChain* swapChain, bool picture = false)
         {
             ScreenBlur blur;
             {
                 std::lock_guard lock(screenBlurMutex);
-                blur = screenBlur;
+                blur = picture ? pictureBlur : screenBlur;
             }
+            // (the Blur section's is never the Lens, which reads back the depth)
+            if (picture && blur.type == ScreenBlur::LENS)
+                return;
             if (blur.type == ScreenBlur::NONE || (blur.type != ScreenBlur::LENS && blur.strength <= 0.0f))
                 return;
             // (only over a demo: not the menus after one)
@@ -3755,6 +3759,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 DrawScreenBlur(swapChain);
                 if (!flareBlurred)
                     DrawLensFlare(swapChain);
+                DrawScreenBlur(swapChain, true);
                 DrawLensDirt(swapChain);
                 DrawLens(swapChain);
                 DrawShutter(swapChain);
@@ -4044,6 +4049,12 @@ float4 main(PS_INPUT input) : SV_Target
         if (blur.pointX != screenBlur.pointX || blur.pointY != screenBlur.pointY)
             centerDepthAt = 0;
         screenBlur = blur;
+    }
+
+    void SetPictureBlur(const ScreenBlur& blur)
+    {
+        std::lock_guard lock(screenBlurMutex);
+        pictureBlur = blur;
     }
 
     std::optional<float> GetPointDepth()

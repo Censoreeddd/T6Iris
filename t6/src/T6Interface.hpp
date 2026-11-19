@@ -497,11 +497,29 @@ namespace IWXMVM::T6
         }
 
         // r_dof_tweak on with the editor's values, off for the game's own DoF (r_dof_enable, the player's setting, is
-        // left as it is). The directional and radial blurs are the mod's own (D3D11::SetScreenBlur), with the game's
-        // depth of field left to it meanwhile.
+        // left as it is). The Lens and the Blur section's directional and radial blurs are the mod's own
+        // (D3D11::SetScreenBlur, SetPictureBlur), the Blur section's on whether the depth of field is or not.
         void SetDof(Types::DoF dof) override
         {
-            const auto type = static_cast<int>(std::round(dof.blurType));
+            // the Blur section's
+            const auto screenBlur = dof.GetScreenBlur();
+            D3D11::ScreenBlur picture{};
+            if (screenBlur == Types::DoF::BLUR_DIRECTIONAL || screenBlur == Types::DoF::BLUR_RADIAL)
+            {
+                picture.type = screenBlur == Types::DoF::BLUR_DIRECTIONAL ? D3D11::ScreenBlur::DIRECTIONAL
+                                                                          : D3D11::ScreenBlur::RADIAL;
+                picture.strength = dof.blurStrength;
+                picture.angle = dof.blurAngle;
+                picture.centerX = dof.blurCenterX;
+                picture.centerY = dof.blurCenterY;
+                picture.clearRadius = dof.blurClearRadius;
+            }
+            D3D11::SetPictureBlur(picture);
+            // (an older project's directional or radial blur type was instead of the game's depth of field)
+            if (dof.HasOlderBlurType())
+                dof.enabled = false;
+
+            const auto type = dof.GetDepthBlur();
             D3D11::ScreenBlur blur{};
             if (dof.enabled && type == Types::DoF::BLUR_LENS)
             {
@@ -524,17 +542,6 @@ namespace IWXMVM::T6
                 blur.zNear = Functions::GetDvarNumber("r_znear").value_or(4.0f);
                 dof.enabled = false;  // (the game's depth of field off)
             }
-            else if (dof.enabled && (type == Types::DoF::BLUR_DIRECTIONAL || type == Types::DoF::BLUR_RADIAL))
-            {
-                blur.type = type == Types::DoF::BLUR_DIRECTIONAL ? D3D11::ScreenBlur::DIRECTIONAL
-                                                                 : D3D11::ScreenBlur::RADIAL;
-                blur.strength = dof.blurStrength;
-                blur.angle = dof.blurAngle;
-                blur.centerX = dof.blurCenterX;
-                blur.centerY = dof.blurCenterY;
-                blur.clearRadius = dof.blurClearRadius;
-                dof.enabled = false;  // (the game's depth of field off)
-            }
             D3D11::SetScreenBlur(blur);
 
             Functions::SetDvarNumber("r_dof_farBlur", dof.farBlur);
@@ -554,7 +561,8 @@ namespace IWXMVM::T6
                 "screen blur {} strength {:.3f} angle {:.0f} centre ({:.2f} {:.2f}) clear {:.2f}; lens focus {:.0f} "
                 "{:.0f} mm f/{:.1f} blades {:.0f} highlights {:.2f} amount {:.2f} size {:.3f} pin ({:.2f} {:.2f}){}",
                 dof.enabled, dof.farBlur, dof.farStart, dof.farEnd, dof.nearBlur, dof.nearStart, dof.nearEnd, dof.bias,
-                static_cast<int>(blur.type), blur.strength, blur.angle, blur.centerX, blur.centerY, blur.clearRadius,
+                static_cast<int>(picture.type), picture.strength, picture.angle, picture.centerX, picture.centerY,
+                picture.clearRadius,
                 blur.focusDistance, blur.focalLength, blur.aperture, blur.blades, blur.highlights, blur.amount,
                 blur.maxSize, blur.pointX, blur.pointY, blur.followPoint ? " followed" : "");
             if (now != last && GetTickCount64() - lastAt >= 1000)

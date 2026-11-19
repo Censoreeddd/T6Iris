@@ -45,7 +45,7 @@ namespace IWXMVM::Types
         // With Features_FilmtweakRanges: Brightness and Invert are offered too, over all ranges
         Features_FilmtweakBrightness = 1 << 11,
 
-        // The Depth of Field section offers the mod's directional and radial blur too (Types::DoF::blurType), drawn
+        // The Look tab's Blur section: the mod's directional and radial blur (Types::DoF::screenBlur), drawn
         // over the game's frame before it's captured (D3D11::SetScreenBlur)
         Features_ScreenBlur = 1 << 12,
 

@@ -194,7 +194,7 @@ namespace IWXMVM::Components
 
     // the Depth of Field section's other blurs (Features_ScreenBlur); the type held from key to key
     Types::KeyframeableProperty dofBlurType(Types::KeyframeablePropertyType::DepthOfFieldBlurType,
-                                            ICON_FA_CAMERA " DOF Blur Type", Types::KeyframeValueType::FloatingPoint, 0,
+                                            ICON_FA_CAMERA " DOF Type", Types::KeyframeValueType::FloatingPoint, 0,
                                             3);
     Types::KeyframeableProperty dofFocusDistance(Types::KeyframeablePropertyType::DepthOfFieldFocusDistance,
                                                  ICON_FA_CAMERA " DOF Focus Distance",
@@ -230,19 +230,19 @@ namespace IWXMVM::Components
                                                   ICON_FA_CAMERA " DOF Focus Smoothing",
                                                   Types::KeyframeValueType::FloatingPoint, 0, 2);
     Types::KeyframeableProperty dofBlurStrength(Types::KeyframeablePropertyType::DepthOfFieldBlurStrength,
-                                                ICON_FA_CAMERA " DOF Blur Strength",
+                                                ICON_FA_WIND " Blur Strength",
                                                 Types::KeyframeValueType::FloatingPoint, 0, 0.3f);
     Types::KeyframeableProperty dofBlurAngle(Types::KeyframeablePropertyType::DepthOfFieldBlurAngle,
-                                             ICON_FA_CAMERA " DOF Blur Angle", Types::KeyframeValueType::FloatingPoint,
+                                             ICON_FA_WIND " Blur Angle", Types::KeyframeValueType::FloatingPoint,
                                              -180, 180);
     Types::KeyframeableProperty dofBlurCenterX(Types::KeyframeablePropertyType::DepthOfFieldBlurCenterX,
-                                               ICON_FA_CAMERA " DOF Blur Center X",
+                                               ICON_FA_WIND " Blur Center X",
                                                Types::KeyframeValueType::FloatingPoint, 0, 1);
     Types::KeyframeableProperty dofBlurCenterY(Types::KeyframeablePropertyType::DepthOfFieldBlurCenterY,
-                                               ICON_FA_CAMERA " DOF Blur Center Y",
+                                               ICON_FA_WIND " Blur Center Y",
                                                Types::KeyframeValueType::FloatingPoint, 0, 1);
     Types::KeyframeableProperty dofBlurClearRadius(Types::KeyframeablePropertyType::DepthOfFieldBlurClearRadius,
-                                                   ICON_FA_CAMERA " DOF Blur Clear Radius",
+                                                   ICON_FA_WIND " Blur Clear Radius",
                                                    Types::KeyframeValueType::FloatingPoint, 0, 1);
 
     Types::KeyframeableProperty cameraShakeIntensity(Types::KeyframeablePropertyType::CameraShakeIntensity,
@@ -254,6 +254,9 @@ namespace IWXMVM::Components
     Types::KeyframeableProperty cameraShakePosition(Types::KeyframeablePropertyType::CameraShakePosition,
                                                     ICON_FA_CAMERA " Camera Shake Position",
                                                     Types::KeyframeValueType::FloatingPoint, 0, 3);
+
+    Types::KeyframeableProperty screenBlurType(Types::KeyframeablePropertyType::ScreenBlurType,
+                                               ICON_FA_WIND " Blur Type", Types::KeyframeValueType::FloatingPoint, 0, 2);
 
     Types::KeyframeableProperty lensFlareIntensity(Types::KeyframeablePropertyType::LensFlareIntensity,
                                                    ICON_FA_SUN " Lens Flare Intensity",
@@ -322,6 +325,7 @@ namespace IWXMVM::Components
         InitializeProperty(cameraShakeRotation);
         InitializeProperty(cameraShakePosition);
         InitializeProperty(lensFlareIntensity);
+        InitializeProperty(screenBlurType);
 
         static bool justLoadedDemo = false;
 

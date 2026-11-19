@@ -75,10 +75,11 @@ namespace IWXMVM::Components::VisualsLogic
         ReShade,
         DepthOfField,
         Sky,
+        Blur,  // the mod's directional and radial blur (Features_ScreenBlur)
     };
-    inline constexpr std::array SECTIONS = {Section::Hud,        Section::MapEffects, Section::Sun,
-                                            Section::Quality,    Section::Filmtweaks, Section::ReShade,
-                                            Section::DepthOfField, Section::Sky};
+    inline constexpr std::array SECTIONS = {Section::Hud,          Section::MapEffects, Section::Sun,
+                                            Section::Quality,      Section::Filmtweaks, Section::ReShade,
+                                            Section::DepthOfField, Section::Blur,       Section::Sky};
     // as config.json keeps it and the harness names it (visuals.section.<name>)
     std::string_view GetSectionName(Section section);
     // the section that shows a property's row, none for a property that isn't the tab's
