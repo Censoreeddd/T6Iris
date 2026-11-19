@@ -12,6 +12,7 @@
 #include "Components/LensFlare.hpp"
 #include "Components/Tracking.hpp"
 #include "Components/SkyReplace.hpp"
+#include "Components/LensDirt.hpp"
 #include "Utilities/HdrImage.hpp"
 #include "UI/UIManager.hpp"
 #include "Utilities/HookManager.hpp"
@@ -106,6 +107,19 @@ namespace IWXMVM::D3D11
         std::string skyImagePath;  // the one loaded (or tried)
         UINT skyImageWidth = 0, skyImageHeight = 0;
         bool skyImageHdr = false;  // linear light (an HDRI): exposed and tone mapped
+
+        // The lens dirt (Components::LensDirt): its shader, the frame copied with its mips (blurred, for the light on
+        // it) and the image loaded (again when its path changes)
+        bool dirtTried = false;
+        ID3D11PixelShader* dirtPixelShader = nullptr;
+        ID3D11Buffer* dirtConstants = nullptr;
+        ID3D11Texture2D* dirtGlow = nullptr;
+        ID3D11ShaderResourceView* dirtGlowView = nullptr;
+        D3D11_TEXTURE2D_DESC dirtGlowDesc{};
+        bool dirtGlowFailed = false;  // the frame's format can't have its mips made: lit by the flare alone
+        ID3D11ShaderResourceView* dirtImageView = nullptr;
+        std::string dirtImagePath;
+        UINT dirtImageWidth = 0, dirtImageHeight = 0;
 
         // The lens flare (Components::LensFlare): drawn added to the frame
         bool flareTried = false;
@@ -309,6 +323,20 @@ namespace IWXMVM::D3D11
             skyTried = false;
         }
 
+        void ReleaseDirt()
+        {
+            SafeRelease(dirtPixelShader);
+            SafeRelease(dirtConstants);
+            SafeRelease(dirtGlowView);
+            SafeRelease(dirtGlow);
+            dirtGlowDesc = {};
+            dirtGlowFailed = false;
+            SafeRelease(dirtImageView);
+            dirtImagePath.clear();
+            dirtImageWidth = dirtImageHeight = 0;
+            dirtTried = false;
+        }
+
         void ReleaseFlare()
         {
             SafeRelease(flareVertexShader);
@@ -341,6 +369,7 @@ namespace IWXMVM::D3D11
             ReleaseShutter();
             ReleaseFlare();
             ReleaseSky();
+            ReleaseDirt();
             SafeRelease(opaqueBlendState);
             SafeRelease(gameViewShader);
             gameViewShaderTried = false;
@@ -1796,6 +1825,389 @@ float4 sky(VS_OUTPUT input) : SV_Target
             state.Restore();
         }
 
+        // The lens dirt: the dirt (made here, from a few layers of scattered soft specks and of noise, or the image's),
+        // times the light on it (the blurred frame's bright parts, and the flare's light around where it is unless
+        // something's in front of it), added to the frame
+        constexpr char DIRT_SHADER[] = R"(
+cbuffer Dirt : register(b0)
+{
+    float aspect; float amount; float threshold; float glowLod;
+    float3 tint; float style;           // 0 dust, 1 smudges, 2 both, 3 water drops, 4 the image
+    float density; float size; float seed; float hasImage;
+    float2 light; float flareOn; float flareStrength;  // light: uv
+    float3 flareColor; float flareSpread;
+    float hide; float lightDepth; float zNear; float depthMode;
+    float imageAspect; float softness; float hasGlow; float hasDepth;
+};
+Texture2D frame : register(t0);
+Texture2D glow : register(t1);
+Texture2D image : register(t2);
+Texture2D<float> depthBuffer : register(t3);
+SamplerState pointSampler : register(s0);
+SamplerState linearSampler : register(s1);
+struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+
+float hash(float2 p) { return frac(sin(dot(p, float2(127.1f, 311.7f))) * 43758.5453f); }
+float2 hash2(float2 p) { return frac(sin(float2(dot(p, float2(127.1f, 311.7f)), dot(p, float2(269.5f, 183.3f)))) * 43758.5453f); }
+float noise(float2 p)
+{
+    float2 i = floor(p), f = frac(p);
+    float2 u = f * f * (3.0f - 2.0f * f);
+    return lerp(lerp(hash(i), hash(i + float2(1, 0)), u.x), lerp(hash(i + float2(0, 1)), hash(i + float2(1, 1)), u.x), u.y);
+}
+float fbm(float2 p)
+{
+    float sum = 0.0f, weight = 0.5f;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        sum += noise(p) * weight;
+        p = p * 2.03f + 17.0f;
+        weight *= 0.5f;
+    }
+    return sum;
+}
+// soft round specks scattered on a grid of cells (one at most in each, some cells empty): their brightness, with a
+// brighter rim (rim 0 to 1)
+float specks(float2 p, float cells, float radius, float present, float rim, float layer)
+{
+    p *= cells;
+    float2 cell = floor(p);
+    float result = 0.0f;
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            float2 c = cell + float2(x, y);
+            float2 key = c + seed * 7.31f + layer * 31.7f;
+            float2 center = c + hash2(key);
+            float r = radius * lerp(0.35f, 1.0f, hash(key + 9.7f));
+            float d = length(p - center) / r;
+            float edge = lerp(0.04f, 0.5f, softness);
+            float disc = 1.0f - smoothstep(1.0f - edge, 1.0f, d);
+            float ring = disc * smoothstep(0.3f, 1.0f, d);
+            float shown = hash(key + 3.1f) <= present ? 1.0f : 0.0f;
+            result += shown * lerp(disc, ring * 1.6f, rim) * lerp(0.25f, 1.0f, hash(key + 5.3f));
+        }
+    return result;
+}
+float3 dirt(float2 uv)
+{
+    if (style > 3.5f)
+    {
+        if (hasImage < 0.5f)
+            return 0.0f.xxx;
+        // the image covering the picture (cropped, not stretched)
+        float2 q = uv - 0.5f;
+        if (imageAspect > aspect) q.x *= aspect / imageAspect; else q.y *= imageAspect / aspect;
+        return image.SampleLevel(linearSampler, q + 0.5f, softness * 3.0f).rgb;
+    }
+    float2 p = (uv - 0.5f) * float2(aspect, 1.0f) + seed * 0.137f;
+    float scale = 1.0f / max(size, 0.05f);
+    float result = 0.0f;
+    if (style < 0.5f || (style > 1.5f && style < 2.5f))
+    {
+        float present = lerp(0.08f, 0.6f, density);
+        result += specks(p, 5.0f * scale, 0.45f, present * 0.6f, 0.25f, 0.0f) * 0.9f;
+        result += specks(p, 11.0f * scale, 0.4f, present, 0.15f, 1.0f) * 0.6f;
+        result += specks(p, 26.0f * scale, 0.35f, present, 0.0f, 2.0f) * 0.35f;
+    }
+    if (style > 0.5f && style < 2.5f)
+    {
+        // smudges: patches of noise, and streaks of it (as a wiped lens's), thinned by the density
+        float patches = smoothstep(lerp(0.75f, 0.4f, density), 0.85f, fbm(p * 2.2f + 4.0f));
+        float2 wipe = float2(p.x * 0.6f + p.y * 0.8f, p.y * 0.6f - p.x * 0.8f);
+        float streaks = smoothstep(lerp(0.7f, 0.45f, density), 0.9f, fbm(wipe * float2(1.5f, 9.0f) + 11.0f));
+        float detail = lerp(0.6f, 1.0f, noise(p * 40.0f));
+        result += (patches * 0.8f + streaks * 0.5f) * detail * (style > 1.5f ? 0.7f : 1.0f);
+    }
+    if (style > 2.5f)
+    {
+        // drops: their rims brighter, the light bent round them
+        float present = lerp(0.1f, 0.65f, density);
+        result += specks(p, 4.0f * scale, 0.42f, present * 0.7f, 0.75f, 3.0f) * 0.9f;
+        result += specks(p, 9.0f * scale, 0.38f, present, 0.6f, 4.0f) * 0.6f;
+        result += specks(p, 20.0f * scale, 0.3f, present, 0.3f, 5.0f) * 0.3f;
+    }
+    return result.xxx;
+}
+float isSky(float z) { return (z >= 1.0f || z <= 0.0f) ? 1.0f : 0.0f; }
+// how much of the flare's light is seen (a few taps of the depth buffer about it)
+float flareSeen()
+{
+    if (hide < 0.5f || hasDepth < 0.5f)
+        return 1.0f;
+    float seen = 0.0f;
+    [unroll] for (int i = 0; i < 5; ++i)
+    {
+        float2 offset = i == 0 ? 0.0f.xx : float2(cos(i * 1.5708f), sin(i * 1.5708f)) * 0.004f;
+        float z = depthBuffer.SampleLevel(pointSampler, saturate(light + offset), 0);
+        float distance = depthMode > 1.5f ? zNear / max(z, 0.000001f) : zNear / max(1.0f - z, 0.000001f);
+        seen += lightDepth > 900000.0f ? isSky(z) : (isSky(z) > 0.5f || distance >= lightDepth * 0.9f ? 1.0f : 0.0f);
+    }
+    return seen / 5.0f;
+}
+float4 lensDirt(VS_OUTPUT input) : SV_Target
+{
+    float3 original = frame.SampleLevel(pointSampler, input.uv, 0).rgb;
+    float3 lit = 0.0f.xxx;
+    if (hasGlow > 0.5f)
+    {
+        // the bright parts, blurred twice as wide again, and the whole picture's a little
+        float3 near = glow.SampleLevel(linearSampler, input.uv, glowLod).rgb;
+        float3 wide = glow.SampleLevel(linearSampler, input.uv, glowLod + 1.5f).rgb;
+        float3 all = glow.SampleLevel(linearSampler, float2(0.5f, 0.5f), 16.0f).rgb;
+        float3 bright = near * 0.5f + wide * 0.4f + all * 0.25f;
+        lit += max(bright - threshold, 0.0f) / max(1.0f - threshold, 0.05f);
+    }
+    if (flareOn > 0.5f)
+    {
+        float2 d = (input.uv - light) * float2(aspect, 1.0f);
+        float falloff = exp(-dot(d, d) / max(flareSpread * flareSpread, 0.0001f));
+        lit += flareColor * flareStrength * falloff * flareSeen();
+    }
+    float3 result = dirt(input.uv) * lit * tint * amount;
+    return float4(original + result, 1.0f);
+}
+)";
+
+        struct DirtConstants
+        {
+            float aspect;
+            float amount;
+            float threshold;
+            float glowLod;
+            float tint[3];
+            float style;
+            float density;
+            float size;
+            float seed;
+            float hasImage;
+            float light[2];
+            float flareOn;
+            float flareStrength;
+            float flareColor[3];
+            float flareSpread;
+            float hide;
+            float lightDepth;
+            float zNear;
+            float depthMode;
+            float imageAspect;
+            float softness;
+            float hasGlow;
+            float hasDepth;
+        };
+        static_assert(sizeof(DirtConstants) % 16 == 0);
+
+        bool MakeDirt()
+        {
+            if (std::exchange(dirtTried, true))
+                return dirtPixelShader != nullptr;
+            ID3DBlob* code = nullptr;
+            ID3DBlob* errors = nullptr;
+            bool made = SUCCEEDED(D3DCompile(DIRT_SHADER, sizeof(DIRT_SHADER) - 1, "LensDirt", nullptr, nullptr,
+                                             "lensDirt", "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors));
+            if (!made)
+                LOG_ERROR("Couldn't compile the lens dirt ({})",
+                          errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+            SafeRelease(errors);
+            made = made && SUCCEEDED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
+                                                               &dirtPixelShader));
+            SafeRelease(code);
+            D3D11_BUFFER_DESC constantsDesc{};
+            constantsDesc.ByteWidth = sizeof(DirtConstants);
+            constantsDesc.Usage = D3D11_USAGE_DYNAMIC;
+            constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            constantsDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &dirtConstants));
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make the lens dirt; it isn't drawn");
+                ReleaseDirt();
+                dirtTried = true;
+            }
+            return made;
+        }
+
+        // The dirt's image read with D3DX11 (with its mips, for its softness), again when its path changes
+        void LoadDirtImage(const std::string& path)
+        {
+            if (path == dirtImagePath)
+                return;
+            dirtImagePath = path;
+            SafeRelease(dirtImageView);
+            dirtImageWidth = dirtImageHeight = 0;
+            if (path.empty())
+                return;
+            std::ifstream file(std::filesystem::path(path), std::ios::binary);
+            const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            HRESULT result = S_OK;
+            if (bytes.empty() ||
+                FAILED(D3DX11CreateShaderResourceViewFromMemory(device, bytes.data(), bytes.size(), nullptr, nullptr,
+                                                                &dirtImageView, &result)) ||
+                !dirtImageView)
+            {
+                LOG_ERROR("Couldn't read the lens dirt's image {} ({:#x})", path, static_cast<std::uint32_t>(result));
+                SafeRelease(dirtImageView);
+                return;
+            }
+            ID3D11Resource* resource = nullptr;
+            dirtImageView->GetResource(&resource);
+            ID3D11Texture2D* texture = nullptr;
+            if (resource)
+                resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&texture));
+            SafeRelease(resource);
+            if (texture)
+            {
+                D3D11_TEXTURE2D_DESC desc{};
+                texture->GetDesc(&desc);
+                dirtImageWidth = desc.Width;
+                dirtImageHeight = desc.Height;
+                texture->Release();
+            }
+            LOG_INFO("Loaded the lens dirt's image {} ({}x{})", path, dirtImageWidth, dirtImageHeight);
+        }
+
+        // The frame (already copied for the blur) copied again into a texture with its mips made: the blurred picture
+        // the dirt's light is read from
+        bool CopyDirtGlow()
+        {
+            if (dirtGlowFailed)
+                return false;
+            if (!dirtGlow || dirtGlowDesc.Width != blurFrameDesc.Width || dirtGlowDesc.Height != blurFrameDesc.Height ||
+                dirtGlowDesc.Format != blurFrameDesc.Format)
+            {
+                SafeRelease(dirtGlowView);
+                SafeRelease(dirtGlow);
+                UINT support = 0;
+                if (FAILED(device->CheckFormatSupport(blurFrameDesc.Format, &support)) ||
+                    !(support & D3D11_FORMAT_SUPPORT_MIP_AUTOGEN))
+                {
+                    LOG_INFO("The frame's format ({}) can't have mips made: the lens dirt is lit by the flare alone",
+                             static_cast<int>(blurFrameDesc.Format));
+                    dirtGlowFailed = true;
+                    return false;
+                }
+                D3D11_TEXTURE2D_DESC desc = blurFrameDesc;
+                desc.MipLevels = 0;
+                desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+                desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+                if (FAILED(device->CreateTexture2D(&desc, nullptr, &dirtGlow)) ||
+                    FAILED(device->CreateShaderResourceView(dirtGlow, nullptr, &dirtGlowView)))
+                {
+                    LOG_ERROR("Couldn't make the lens dirt's blurred frame: it's lit by the flare alone");
+                    SafeRelease(dirtGlowView);
+                    SafeRelease(dirtGlow);
+                    dirtGlowFailed = true;
+                    return false;
+                }
+                dirtGlowDesc = blurFrameDesc;
+            }
+            context->CopySubresourceRegion(dirtGlow, 0, 0, 0, 0, blurFrame, 0, nullptr);
+            context->GenerateMips(dirtGlowView);
+            return true;
+        }
+
+        // The lens dirt drawn into the frame's back buffer, while it's on
+        void DrawLensDirt(IDXGISwapChain* swapChain)
+        {
+            if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare) ||
+                Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            const auto s = Components::LensDirt::GetSettings();
+            if (!s.enabled || s.amount <= 0.0f)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur() || !MakeDirt())
+                return;
+            LoadDirtImage(s.style == Components::LensDirt::Style::Image ? s.imagePath : std::string());
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied)
+                return;
+            const bool hasGlow = CopyDirtGlow();
+            const float width = static_cast<float>(blurFrameDesc.Width);
+            const float height = static_cast<float>(std::max(blurFrameDesc.Height, 1u));
+
+            DirtConstants constants{};
+            constants.aspect = width / height;
+            constants.amount = std::max(s.amount, 0.0f);
+            constants.threshold = std::clamp(s.threshold, 0.0f, 0.98f);
+            // the light read from a mip some 6 (spread 1) to 48 (spread 0) texels high
+            constants.glowLod = std::max(std::log2(height / (48.0f * std::pow(0.125f, std::clamp(s.spread, 0.0f, 1.0f)))), 0.0f);
+            for (int i = 0; i < 3; ++i)
+                constants.tint[i] = s.tint[i];
+            constants.style = static_cast<float>(static_cast<int>(s.style));
+            constants.density = std::clamp(s.density, 0.0f, 1.0f);
+            constants.size = std::max(s.size, 0.05f);
+            constants.seed = static_cast<float>(s.seed % 1000);
+            constants.hasImage = dirtImageView ? 1.0f : 0.0f;
+            constants.imageAspect =
+                dirtImageHeight ? static_cast<float>(dirtImageWidth) / static_cast<float>(dirtImageHeight) : 1.0f;
+            constants.softness = std::clamp(s.softness, 0.0f, 1.0f);
+            constants.hasGlow = hasGlow ? 1.0f : 0.0f;
+
+            // the lens flare's light, while there's a flare
+            ID3D11ShaderResourceView* depthView = nullptr;
+            if (s.flareLight > 0.0f)
+                if (const auto flare = Components::LensFlare::GetFrame(Components::Playback::GetTimelineTick());
+                    flare && flare->light && flare->settings.source != Components::LensFlare::Source::Auto)
+                {
+                    // (Auto's lights are found on the picture: the bright parts light the dirt about them already)
+                    constants.flareOn = 1.0f;
+                    constants.light[0] = flare->light->x;
+                    constants.light[1] = flare->light->y;
+                    constants.flareStrength = s.flareLight * std::max(flare->settings.intensity, 0.0f);
+                    for (int i = 0; i < 3; ++i)
+                        constants.flareColor[i] = flare->settings.color[i];
+                    constants.flareSpread = std::max(s.flareSpread, 0.02f);
+                    constants.hide = flare->settings.hideBehind ? 1.0f : 0.0f;
+                    constants.lightDepth = flare->lightDepth;
+                    depthView = UsableDepth(flare->depth, "depth buffer");
+                }
+            constants.hasDepth = depthView ? 1.0f : 0.0f;
+            constants.zNear = std::max(Components::LensFlare::GetDepthBuffer().second, 0.001f);
+            constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
+            if (!hasGlow && constants.flareOn < 0.5f)
+                return;
+
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(dirtConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(dirtConstants, 0);
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            const float factor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, factor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(blurVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetShader(dirtPixelShader, nullptr, 0);
+            ID3D11SamplerState* samplers[2] = {pointSampler, blurSampler};
+            context->PSSetSamplers(0, 2, samplers);
+            context->PSSetConstantBuffers(0, 1, &dirtConstants);
+            ID3D11ShaderResourceView* views[4] = {blurFrameView, hasGlow ? dirtGlowView : nullptr, dirtImageView,
+                                                  depthView};
+            context->PSSetShaderResources(0, 4, views);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[4] = {};
+            context->PSSetShaderResources(0, 4, none);
+            state.Restore();
+        }
+
         // The lens flare, everything of it worked out for each pixel from where the light is: in the picture's height
         // units, from its centre (x across times the aspect). (Two literals: MSVC takes at most 16 KB in one.)
         constexpr char FLARE_SHADER[] = R"(
@@ -2874,6 +3286,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 DrawScreenBlur(swapChain);
                 if (!flareBlurred)
                     DrawLensFlare(swapChain);
+                DrawLensDirt(swapChain);
                 DrawShutter(swapChain);
             }
             catch (const std::exception& e)

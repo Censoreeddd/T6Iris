@@ -9,6 +9,8 @@
 #include "Components/CameraManager.hpp"
 #include "Components/CameraShake.hpp"
 #include "Components/LensFlare.hpp"
+#include "Components/LensDirt.hpp"
+#include "Utilities/PathUtils.hpp"
 #include "Components/Tracking.hpp"
 #include "UI/TrackTarget.hpp"
 #include "Components/KeyframeManager.hpp"
@@ -947,6 +949,104 @@ namespace IWXMVM::UI
         CameraShake::SetSettings(settings);
     }
 
+    // The Lens Dirt section (with Features_LensFlare): its kind (made, or an image), how much and where it's lit, and
+    // how it looks
+    void DrawLensDirt()
+    {
+        if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare))
+            return;
+        if (!ImGuiEx::Keyframeable::PanelSection(ICON_FA_DROPLET "  Lens Dirt", "lensdirt"))
+            return;
+        namespace Dirt = Components::LensDirt;
+        auto settings = Dirt::GetSettings();
+
+        const auto label = [](const char* text) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s", text);
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+        };
+        const auto slider = [&](const char* text, const char* id, float* value, float min, float max,
+                                const char* format = "%.2f") {
+            label(text);
+            ImGui::SliderFloat(id, value, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+        };
+        const auto heading = [](const char* text) {
+            ImGui::Dummy(ImVec2(0, 4));
+            ImGui::TextDisabled("%s", text);
+        };
+
+        ImGui::Checkbox("Enable##lensDirt", &settings.enabled);
+        ImGui::SetItemTooltip("Dirt on the lens, seen where bright light catches it");
+        ImGui::BeginDisabled(!settings.enabled);
+
+        label("Dirt");
+        if (ImGui::BeginCombo("##lensDirtStyle", Dirt::GetStyleName(settings.style)))
+        {
+            for (int style = 0; style < static_cast<int>(Dirt::Style::Count); ++style)
+            {
+                const auto value = static_cast<Dirt::Style>(style);
+                if (ImGui::Selectable(Dirt::GetStyleName(value), value == settings.style))
+                    settings.style = value;
+            }
+            ImGui::EndCombo();
+        }
+        if (settings.style == Dirt::Style::Image)
+        {
+            label("Image");
+            const auto name = settings.imagePath.empty()
+                                  ? std::string("Choose...")
+                                  : std::filesystem::path(settings.imagePath).filename().string();
+            if (ImGui::Button(std::format("{}##lensDirtImage", name).c_str(), ImVec2(-FLT_MIN, 0)))
+            {
+                if (const auto path = PathUtils::OpenFileDialog(
+                        false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                        "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
+                    settings.imagePath = path->string();
+            }
+            ImGui::SetItemTooltip("%s", settings.imagePath.empty()
+                                            ? "A lens dirt texture: the dirt light on black (it fills the picture)"
+                                            : settings.imagePath.c_str());
+        }
+
+        slider("Amount", "##lensDirtAmount", &settings.amount, 0, 4);
+        ImGui::SetItemTooltip("How bright the dirt is where it's lit");
+        slider("Threshold", "##lensDirtThreshold", &settings.threshold, 0, 0.98f);
+        ImGui::SetItemTooltip("How bright the picture is before it lights the dirt: lower, and more lights it");
+        slider("Spread", "##lensDirtSpread", &settings.spread, 0, 1);
+        ImGui::SetItemTooltip("How far from a bright spot the dirt is lit");
+        label("Tint");
+        ImGui::ColorEdit3("##lensDirtTint", glm::value_ptr(settings.tint), ImGuiColorEditFlags_Float);
+
+        if (settings.style != Dirt::Style::Image)
+        {
+            heading("Look");
+            slider("Density", "##lensDirtDensity", &settings.density, 0, 1);
+            ImGui::SetItemTooltip("How much dirt there is");
+            slider("Size", "##lensDirtSize", &settings.size, 0.3f, 3, "%.2fx");
+            slider("Softness", "##lensDirtSoftness", &settings.softness, 0, 1);
+            ImGui::SetItemTooltip("How blurred the dirt is (it's out of focus, on the lens)");
+            label("Pattern");
+            ImGui::SliderInt("##lensDirtSeed", &settings.seed, 1, 100, "%d", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetItemTooltip("Another scattering of the same dirt");
+        }
+        else
+        {
+            slider("Softness", "##lensDirtSoftness", &settings.softness, 0, 1);
+            ImGui::SetItemTooltip("How blurred the image is");
+        }
+
+        heading("Lens Flare");
+        slider("Flare Light", "##lensDirtFlare", &settings.flareLight, 0, 3);
+        ImGui::SetItemTooltip("How much the Lens Flare's light lights the dirt around it (none while the flare's off "
+                              "or hidden; Bright Lights' flares light it as bright parts do)");
+        slider("Flare Spread", "##lensDirtFlareSpread", &settings.flareSpread, 0.05f, 1.5f);
+        ImGui::SetItemTooltip("How far from the flare's light the dirt is lit");
+
+        ImGui::EndDisabled();
+        Dirt::SetSettings(settings);
+    }
+
     // The Lens Flare section (Features_LensFlare): where its light is (the sun, or a pin picked on the picture), a
     // look to start from, and each part's amount, size and colour; Intensity and the pin are keyed on the timeline
     void DrawLensFlare()
@@ -1159,6 +1259,7 @@ namespace IWXMVM::UI
         DrawAutoEase();
         DrawCameraShake();
         DrawLensFlare();
+        DrawLensDirt();
 
         ImGui::End();
     }

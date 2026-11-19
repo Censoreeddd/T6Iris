@@ -122,6 +122,7 @@
     <ClCompile Include="src\Components\LensFlare.cpp" />
     <ClCompile Include="src\Components\Tracking.cpp" />
     <ClCompile Include="src\Components\SkyReplace.cpp" />
+    <ClCompile Include="src\Components\LensDirt.cpp" />
     <ClCompile Include="src\Utilities\HdrImage.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
@@ -288,6 +289,7 @@
     <ClInclude Include="src\Components\LensFlare.hpp" />
     <ClInclude Include="src\Components\Tracking.hpp" />
     <ClInclude Include="src\Components\SkyReplace.hpp" />
+    <ClInclude Include="src\Components\LensDirt.hpp" />
     <ClInclude Include="src\Utilities\HdrImage.hpp" />
     <ClInclude Include="src\UI\TrackTarget.hpp" />
     <ClInclude Include="src\Types\ScreenTrack.hpp" />
