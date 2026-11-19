@@ -600,7 +600,7 @@ float4 ps(VS_OUTPUT input) : SV_Target
 
 // The lens: each pixel's blur from its depth (a circle of confusion), gathered from rings of taps shaped as the
 // aperture; a tap counts when its own blur reaches this pixel or it's farther, so a sharp thing in front doesn't
-// smear over what's behind it. Bright taps weigh more, so highlights spread into discs.
+// smear over what's behind it. Highlights spread into discs.
 // the radius in pixels of a thin lens's circle of confusion at depth d focused at s: f^2 / (N (S - f)) on the sensor
 // (S in mm, the game's units taken as inches) times |d - s| / d
 float lensScale(float s)
@@ -667,6 +667,23 @@ float signedCoc(float d, float s, float scale)
     return clamp(scale * (d - s) / d, -maxRadius, maxRadius);
 }
 
+// Highlights: the picture's light taken as brighter the brighter it is (as the scene's own was, before the picture
+// clipped it) for the blur, and back after: a small light spreads into a bright disc, while blurring evenly (a bright
+// sky doesn't swallow what's in front of it, as weighing bright taps more did). c / (1 - k L), back by e / (1 + k L').
+float highlightK()
+{
+    return 0.9f * (1.0f - exp(-highlights * 0.9f));
+}
+float3 expandLight(float3 c)
+{
+    float l = min(dot(c, float3(0.2126f, 0.7152f, 0.0722f)), 1.0f);
+    return c / max(1.0f - highlightK() * l, 0.02f);
+}
+float3 compressLight(float3 e)
+{
+    return e / (1.0f + highlightK() * max(dot(e, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f));
+}
+
 float4 lensPrepare(VS_OUTPUT input) : SV_Target
 {
     float s = focusNow();
@@ -693,7 +710,7 @@ float4 lensPrepare(VS_OUTPUT input) : SV_Target
         color += colors[j] * w;
         total += w;
     }
-    return float4(color / max(total, 1.0f), nearest);
+    return float4(expandLight(color / max(total, 1.0f)), nearest);
 }
 
 // the most blur (either way) of a tile's 8 x 8 half size pixels
@@ -723,32 +740,24 @@ float lensTileDilate(VS_OUTPUT input) : SV_Target
     return most;
 }
 
-float highlightWeight(float3 color)
-{
-    float bright = saturate((dot(color, float3(0.2126f, 0.7152f, 0.0722f)) - 0.6f) / 0.4f);
-    return 1.0f + highlights * 8.0f * bright * bright;
-}
-
 // The gather: rings of taps shaped as the aperture, out to the most blur that can reach this pixel; a tap counts as
 // much as its blur covers this pixel (softly, at its edge), a farther one's no more than twice this pixel's own (what's
 // behind doesn't spread over a sharper thing in front) or, under a nearer blur, as far as that blur (the near thing's
-// edge shows what's behind it); one that doesn't count adds the colour so far. Bright taps
-// weigh more, so highlights spread into discs. Its alpha: how much a nearer blur is over this pixel.
+// edge shows what's behind it); one that doesn't count adds the colour so far. (Highlights: the light expanded, above.) Its alpha: how much a nearer blur is over this pixel.
 float4 lensGather(VS_OUTPUT input) : SV_Target
 {
     float4 centre = halfSize.Load(int3(input.pos.xy, 0));
     float own = abs(centre.w);
     float search = max(own, tiles.Load(int3(int2(input.pos.xy) / 8, 0)));
     if (search < 1.5f)
-        return float4(centre.rgb, 0.0f);
+        return float4(compressLight(centre.rgb), 0.0f);
 
     // (rings about 2.5 half size pixels apart, at most 8: 288 taps, on a quarter of the pixels)
     int rings = (int)clamp(ceil(search / 5.0f), 2.0f, 8.0f);
     float jitter = noise(input.pos.xy) * 6.28318531f;
     float shift = noise(input.pos.yx + 17.0f) - 0.5f;
-    float weight0 = highlightWeight(centre.rgb);
-    float3 color = centre.rgb * weight0;
-    float total = weight0;
+    float3 color = centre.rgb;
+    float total = 1.0f;
     float nearer = 0.0f;
     float taps = 0.0f;
     [loop] for (int ring = 1; ring <= rings; ++ring)
@@ -770,14 +779,13 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
                 size = centre.w < -1.0f ? own : min(size, own * 2.0f);
             // (against the ring's radius, not the tap's distance: the aperture's corners are its own)
             float covers = saturate((size - ringRadius) * 0.5f + 0.5f);
-            float w = lerp(1.0f, highlightWeight(tap.rgb), covers);
-            color += (tap.rgb * covers + (color / total) * (1.0f - covers)) * w;
-            total += w;
+            color += tap.rgb * covers + (color / total) * (1.0f - covers);
+            total += 1.0f;
             nearer += (tap.w < centre.w - 1.0f && tap.w < -1.0f) ? covers : 0.0f;
             taps += 1.0f;
         }
     }
-    return float4(color / total, saturate(nearer / max(taps, 1.0f) * 2.0f));
+    return float4(compressLight(color / total), saturate(nearer / max(taps, 1.0f) * 2.0f));
 }
 
 float4 lensComposite(VS_OUTPUT input) : SV_Target
