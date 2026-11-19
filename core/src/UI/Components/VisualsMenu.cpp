@@ -7,6 +7,7 @@
 #include "Utilities/PathUtils.hpp"
 #include "Components/KeyframeSerializer.hpp"
 #include "Components/Tracking.hpp"
+#include "Utilities/MathUtils.hpp"
 
 #include "UI/UIManager.hpp"
 #include "UI/Components/GameView.hpp"
@@ -61,7 +62,10 @@ namespace IWXMVM::UI
                 recentPresets.push_back({path.filename().string(), path});
         }
 
-        Events::RegisterListener(EventType::OnRenderGameView, [this]() { DrawFocusPin(); });
+        Events::RegisterListener(EventType::OnRenderGameView, [this]() {
+            DrawFocusPin();
+            DrawSunAim();
+        });
 
         quality = Components::QualityLogic::FromJson(PreferencesConfiguration::Get().quality);
         Components::TexturePack::SetOn(quality.texturePack);
@@ -956,6 +960,118 @@ namespace IWXMVM::UI
     }
 
     // The pin over the game view while the Lens rows are shown, and a pick there while Pick Focus waits for one
+    glm::vec3 VisualsMenu::ToSun() const
+    {
+        auto toSun = MathUtils::AnglesToAxis(visuals.sunDirection)[0];
+        return toSun.z < 0.0f ? -toSun : toSun;
+    }
+
+    glm::vec3 VisualsMenu::SunAngles(glm::vec3 toSun) const
+    {
+        // (the map's angles give the light's way, down, when their forward is down: kept so)
+        const bool lightsWay = MathUtils::AnglesToAxis(defaultVisuals.sunDirection)[0].z < 0.0f;
+        const auto forward = lightsWay ? -toSun : toSun;
+        const float pitch = -glm::degrees(std::asin(std::clamp(forward.z, -1.0f, 1.0f)));
+        const float yaw = glm::degrees(std::atan2(forward.y, forward.x));
+        return {pitch, yaw, visuals.sunDirection.z};
+    }
+
+    void VisualsMenu::DrawSunAim()
+    {
+        const bool shown = ImGui::GetFrameCount() - sunRowsShownAt <= 2;
+        const auto view = Components::Tracking::GetView();
+        if (!shown || !view || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+        {
+            aimingSun = draggingSun = false;
+            return;
+        }
+        const auto gameView = UIManager::Get().GetUIComponent<GameView>(Component::Component::GameView);
+        const auto position = gameView->GetViewportPosition();
+        const auto size = gameView->GetViewportSize();
+        if (size.x <= 0 || size.y <= 0)
+            return;
+        auto* drawList = ImGui::GetWindowDrawList();
+        const auto mouse = ImGui::GetIO().MousePos;
+
+        // aiming: the sun follows the mouse while it's held on the picture, a key (or a step) on letting go
+        if (aimingSun)
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+            {
+                aimingSun = draggingSun = false;
+                return;
+            }
+            const bool over = mouse.x >= position.x && mouse.y >= position.y && mouse.x < position.x + size.x &&
+                              mouse.y < position.y + size.y && !gameView->IsMouseOverOverlay();
+            if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                draggingSun = true;
+            if (draggingSun)
+            {
+                const glm::vec2 uv(std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f),
+                                   std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f));
+                const auto point = Components::Tracking::Unproject(uv, 1000.0f, *view);
+                visuals.sunDirection = SunAngles(glm::normalize(point - view->position));
+                UpdateSun();
+                if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                {
+                    draggingSun = false;
+                    aimingSun = false;
+                    ImGuiEx::Keyframeable::KeyValueHere(
+                        Components::KeyframeManager::Get().GetProperty(Property::SunLightDirection),
+                        Types::KeyframeValue(visuals.sunDirection), "Aim the Sun");
+                    NameChange("aim the sun", "Sun aimed");
+                }
+            }
+            if (over || draggingSun)
+            {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+                const auto color = IM_COL32(255, 230, 150, 230);
+                drawList->AddLine(mouse - ImVec2(14, 0), mouse + ImVec2(15, 0), color, 1.5f);
+                drawList->AddLine(mouse - ImVec2(0, 14), mouse + ImVec2(0, 15), color, 1.5f);
+                drawList->AddText(mouse + ImVec2(12, 10), color, draggingSun ? "let go to place it" : "drag the sun");
+            }
+        }
+
+        // where the sun is: its disc and rays, or an arrow at the edge toward it (behind or off the picture)
+        const auto toSun = ToSun();
+        const auto color = ImGui::GetColorU32(ImVec4(std::min(visuals.sunColor.x, 1.0f) * 0.5f + 0.5f,
+                                                     std::min(visuals.sunColor.y, 1.0f) * 0.5f + 0.5f,
+                                                     std::min(visuals.sunColor.z, 1.0f) * 0.5f + 0.5f, 0.95f));
+        const auto shadow = IM_COL32(0, 0, 0, 140);
+        const auto projected = Components::Tracking::Project(view->position + toSun * 10000.0f, *view);
+        const ImVec2 middle = position + size * 0.5f;
+        if (projected && projected->uv.x >= 0.0f && projected->uv.x <= 1.0f && projected->uv.y >= 0.0f &&
+            projected->uv.y <= 1.0f)
+        {
+            const ImVec2 at = position + ImVec2(projected->uv.x * size.x, projected->uv.y * size.y);
+            drawList->AddLine(middle, at, IM_COL32(255, 255, 255, 50), 1.0f);
+            drawList->AddCircle(at, 9.0f, shadow, 24, 4.0f);
+            drawList->AddCircle(at, 9.0f, color, 24, 2.0f);
+            for (int i = 0; i < 8; ++i)
+            {
+                const float a = i * 0.785398f;
+                const ImVec2 d(std::cos(a), std::sin(a));
+                drawList->AddLine(at + d * 13.0f, at + d * 19.0f, color, 2.0f);
+            }
+        }
+        else
+        {
+            // toward it on the picture's plane (its direction in the view's left and up)
+            const glm::vec2 way(-glm::dot(toSun, view->axis[1]), -glm::dot(toSun, view->axis[2]));
+            if (glm::length(way) < 0.0001f)
+                return;
+            const auto unit = glm::normalize(way);
+            const float reach = std::min(std::abs(size.x * 0.5f / std::max(std::abs(unit.x), 0.0001f)),
+                                         std::abs(size.y * 0.5f / std::max(std::abs(unit.y), 0.0001f))) -
+                                24.0f;
+            const ImVec2 tip = middle + ImVec2(unit.x, unit.y) * reach;
+            const ImVec2 side(-unit.y * 8.0f, unit.x * 8.0f);
+            const ImVec2 back = tip - ImVec2(unit.x, unit.y) * 14.0f;
+            drawList->AddTriangleFilled(tip, back + side, back - side, color);
+            drawList->AddText(back - ImVec2(unit.x, unit.y) * 18.0f - ImVec2(14.0f, 7.0f), color, "sun");
+        }
+    }
+
     void VisualsMenu::DrawFocusPin()
     {
         auto& dof = visuals.dof;
@@ -1534,22 +1650,104 @@ namespace IWXMVM::UI
             return;
         }
 
+        sunRowsShownAt = ImGui::GetFrameCount();
         modified = ImGuiEx::Keyframeable::ColorEdit3("Color", glm::value_ptr(visuals.sunColor),
                                                      Types::KeyframeablePropertyType::SunLightColor,
                                                      defaultVisuals.sunColor, "Sun Color") ||
                    modified;
 
+        // the color from a temperature, as Blender's blackbody (warm low, blue high)
+        {
+            Types::KeyframeValue value(visuals.sunColor);
+            if (ImGuiEx::Keyframeable::Row("Temperature", Types::KeyframeablePropertyType::SunLightColor, value,
+                                           [&](const char* id, Types::KeyframeValue& edited) {
+                                               if (!ImGuiEx::DragSlider(id, &sunTemperature, 1000.0f, 12000.0f,
+                                                                        "%.0f K", {.resetValue = 5500.0f}))
+                                                   return false;
+                                               edited.vector3 = Components::VisualsLogic::Blackbody(sunTemperature);
+                                               return true;
+                                           },
+                                           "Sun Color"))
+            {
+                visuals.sunColor = value.vector3;
+                modified = true;
+            }
+            ImGui::SetItemTooltip("Sets the Color from a temperature: 1900 K candle, 3000 K sunrise, 5500 K midday, "
+                                  "6500 K overcast, 10000 K blue sky");
+        }
+
         // (a map's sun is 13 or 14: the bar goes to twice the map's)
         const auto brightest = Components::VisualsLogic::GetSunBrightnessMax(defaultVisuals.sunBrightness);
-        modified = ImGuiEx::Keyframeable::SliderFloat("Brightness", &visuals.sunBrightness, 0, brightest,
+        modified = ImGuiEx::Keyframeable::SliderFloat("Strength", &visuals.sunBrightness, 0, brightest,
                                                       Types::KeyframeablePropertyType::SunLightBrightness, "%.2f",
-                                                      {.resetValue = defaultVisuals.sunBrightness}, "Sun Brightness") ||
+                                                      {.resetValue = defaultVisuals.sunBrightness}, "Sun Strength") ||
                    modified;
 
-        modified = ImGuiEx::Keyframeable::SliderFloat3("Direction", glm::value_ptr(visuals.sunDirection), -360.0f,
-                                                       360.0f, Types::KeyframeablePropertyType::SunLightDirection,
-                                                       "%.1f", defaultVisuals.sunDirection, "Sun Direction") ||
-                   modified;
+        // the direction as elevation (above the horizon) and rotation (round it), as Blender's sun is aimed
+        {
+            const auto toSun = ToSun();
+            float elevation = glm::degrees(std::asin(std::clamp(toSun.z, -1.0f, 1.0f)));
+            float rotation = glm::degrees(std::atan2(toSun.y, toSun.x));
+            if (rotation < 0.0f)
+                rotation += 360.0f;
+            const auto directionOf = [&](float e, float r) {
+                const float pitch = glm::radians(e), yaw = glm::radians(r);
+                return SunAngles({std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)});
+            };
+            Types::KeyframeValue value(visuals.sunDirection);
+            bool turned = ImGuiEx::Keyframeable::Row("Elevation", Types::KeyframeablePropertyType::SunLightDirection,
+                                                     value,
+                                                     [&](const char* id, Types::KeyframeValue& edited) {
+                                                         if (!ImGuiEx::DragSlider(id, &elevation, -10.0f, 90.0f,
+                                                                                  "%.1f\xC2\xB0"))
+                                                             return false;
+                                                         edited.vector3 = directionOf(elevation, rotation);
+                                                         return true;
+                                                     },
+                                                     "Sun Direction");
+            ImGui::SetItemTooltip("How high the sun is: 0 on the horizon (long shadows), 90 straight above");
+            turned = ImGuiEx::Keyframeable::Row("Rotation", Types::KeyframeablePropertyType::SunLightDirection, value,
+                                                [&](const char* id, Types::KeyframeValue& edited) {
+                                                    if (!ImGuiEx::DragSlider(id, &rotation, 0.0f, 360.0f,
+                                                                             "%.1f\xC2\xB0"))
+                                                        return false;
+                                                    edited.vector3 = directionOf(elevation, rotation);
+                                                    return true;
+                                                },
+                                                "Sun Direction") ||
+                     turned;
+            ImGui::SetItemTooltip("Which way the sun is, round the horizon");
+            if (turned)
+            {
+                visuals.sunDirection = value.vector3;
+                modified = true;
+            }
+
+            // aimed from the view
+            const auto view = Components::Tracking::GetView();
+            const float third = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f;
+            if (ImGui::Button(aimingSun ? ICON_FA_CROSSHAIRS " Drag on Picture..." : ICON_FA_CROSSHAIRS " Aim on Picture",
+                              ImVec2(third, 0)))
+                aimingSun = !aimingSun;
+            ImGui::SetItemTooltip("Then drag on the picture to where the sun should be (Escape to stop)");
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!view);
+            const auto aim = [&](glm::vec3 direction, const char* step) {
+                visuals.sunDirection = SunAngles(glm::normalize(direction));
+                ImGuiEx::Keyframeable::KeyValueHere(
+                    Components::KeyframeManager::Get().GetProperty(Types::KeyframeablePropertyType::SunLightDirection),
+                    Types::KeyframeValue(visuals.sunDirection), step);
+                modified = true;
+            };
+            if (ImGui::Button("From Camera", ImVec2(third, 0)) && view)
+                aim(-view->axis[0], "Aim the Sun");
+            ImGui::SetItemTooltip("The sun behind the camera: it lights what you see head on");
+            ImGui::SameLine();
+            if (ImGui::Button("Into Camera", ImVec2(third, 0)) && view)
+                aim(view->axis[0], "Aim the Sun");
+            ImGui::SetItemTooltip("The sun in the middle of the view: backlight, and the lens flare's sun there");
+            ImGui::EndDisabled();
+        }
 
         // (a game whose sky turns: the sky with the sun, as its picture of the sun's place)
         if (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_SkyRotation)

@@ -501,4 +501,24 @@ namespace IWXMVM::Components::VisualsLogic
         std::ranges::sort(ended.settings);
         return ended;
     }
+
+    glm::vec3 Blackbody(float kelvin)
+    {
+        const float t = std::clamp(kelvin, 1000.0f, 40000.0f) / 100.0f;
+        float r, g, b;
+        if (t <= 66.0f)
+        {
+            r = 255.0f;
+            g = 99.4708025861f * std::log(t) - 161.1195681661f;
+            b = t <= 19.0f ? 0.0f : 138.5177312231f * std::log(t - 10.0f) - 305.0447927307f;
+        }
+        else
+        {
+            r = 329.698727446f * std::pow(t - 60.0f, -0.1332047592f);
+            g = 288.1221695283f * std::pow(t - 60.0f, -0.0755148492f);
+            b = 255.0f;
+        }
+        glm::vec3 color(std::clamp(r, 0.0f, 255.0f), std::clamp(g, 0.0f, 255.0f), std::clamp(b, 0.0f, 255.0f));
+        return color / std::max({color.x, color.y, color.z, 1.0f});
+    }
 }  // namespace IWXMVM::Components::VisualsLogic

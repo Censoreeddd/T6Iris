@@ -83,6 +83,17 @@ namespace IWXMVM::UI
         // Track's pick on the picture (a player, or a spot of the map once its depth is read)
         TrackPicker focusPicker;
         void RenderSun();
+        // The sun aimed on the picture as Blender's is in its view: where it is drawn (a marker, or an arrow at the
+        // edge toward it), and while aiming, dragged to where it should be
+        void DrawSunAim();
+        int sunRowsShownAt = -100;  // the frame the Sun rows were drawn last
+        bool aimingSun = false;
+        bool draggingSun = false;
+        float sunTemperature = 5500.0f;  // Kelvin, as the Temperature row last set the color
+        // the sun's direction from where it is (unit, toward it), as the game's angles: kept as the map's are (some
+        // give the way the light goes, the opposite)
+        glm::vec3 SunAngles(glm::vec3 toSun) const;
+        glm::vec3 ToSun() const;
         // The Quality section (Features_ShadowQuality): Shadow distance, a setting of
         // the tab (keyed and in presets), the same while working and while Record runs; Shadow quality this PC's, with
         // a value for each (Components::QualityLogic); with Features_SurfaceDepth, Surface depth's On or Off, its Depth

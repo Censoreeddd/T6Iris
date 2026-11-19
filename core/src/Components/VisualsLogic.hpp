@@ -134,4 +134,8 @@ namespace IWXMVM::Components::VisualsLogic
        private:
         std::optional<Step> step;
     };
+
+    // The color of a blackbody at a temperature (Kelvin, 1000 to 40000), its brightest channel 1, as Blender's
+    // Blackbody node gives a light's (Tanner Helland's fit)
+    glm::vec3 Blackbody(float kelvin);
 }  // namespace IWXMVM::Components::VisualsLogic
