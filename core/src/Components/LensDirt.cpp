@@ -28,6 +28,29 @@ namespace IWXMVM::Components::LensDirt
         }
     }
 
+    const char* GetBlendName(Blend blend)
+    {
+        switch (blend)
+        {
+            case Blend::Add:
+                return "Add";
+            case Blend::Screen:
+                return "Screen";
+            case Blend::Lighten:
+                return "Lighten";
+            case Blend::Overlay:
+                return "Overlay";
+            case Blend::SoftLight:
+                return "Soft Light";
+            case Blend::ColorDodge:
+                return "Color Dodge";
+            case Blend::Multiply:
+                return "Multiply";
+            default:
+                return "?";
+        }
+    }
+
     Settings GetSettings()
     {
         std::lock_guard lock(mutex);

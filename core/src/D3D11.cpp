@@ -1838,6 +1838,7 @@ cbuffer Dirt : register(b0)
     float3 flareColor; float flareSpread;
     float hide; float lightDepth; float zNear; float depthMode;
     float imageAspect; float softness; float hasGlow; float hasDepth;
+    float blendMode; float imageRotation; float imageScale; float unused0;  // the image's: radians, times
 };
 Texture2D frame : register(t0);
 Texture2D glow : register(t1);
@@ -1895,10 +1896,14 @@ float3 dirt(float2 uv)
     {
         if (hasImage < 0.5f)
             return 0.0f.xxx;
-        // the image covering the picture (cropped, not stretched)
-        float2 q = uv - 0.5f;
-        if (imageAspect > aspect) q.x *= aspect / imageAspect; else q.y *= imageAspect / aspect;
-        return image.SampleLevel(linearSampler, q + 0.5f, softness * 3.0f).rgb;
+        // the image covering the picture (cropped, not stretched), turned and scaled about its centre; black beyond it
+        float2 a = (uv - 0.5f) * float2(aspect, 1.0f);
+        float c = cos(imageRotation), s = sin(imageRotation);
+        a = float2(a.x * c - a.y * s, a.x * s + a.y * c) / max(imageScale, 0.05f);
+        float2 cover = imageAspect > aspect ? float2(imageAspect, 1.0f) : float2(aspect, aspect / imageAspect);
+        float2 at = a / cover + 0.5f;
+        float inside = all(at >= 0.0f) && all(at <= 1.0f) ? 1.0f : 0.0f;
+        return image.SampleLevel(linearSampler, at, softness * 3.0f).rgb * inside;
     }
     float2 p = (uv - 0.5f) * float2(aspect, 1.0f) + seed * 0.137f;
     float scale = 1.0f / max(size, 0.05f);
@@ -1964,8 +1969,34 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
         float falloff = exp(-dot(d, d) / max(flareSpread * flareSpread, 0.0001f));
         lit += flareColor * flareStrength * falloff * flareSeen();
     }
-    float3 result = dirt(input.uv) * lit * tint * amount;
-    return float4(original + result, 1.0f);
+    float3 layer = max(dirt(input.uv) * lit * tint * amount, 0.0f);
+    float3 o = saturate(original);
+    float3 l = saturate(layer);
+    float3 color;
+    if (blendMode < 0.5f)
+        color = original + layer;                                   // Add
+    else if (blendMode < 1.5f)
+        color = 1.0f - (1.0f - o) * (1.0f - l);                     // Screen
+    else if (blendMode < 2.5f)
+        color = max(original, layer);                               // Lighten
+    else if (blendMode < 3.5f)
+    {
+        // Overlay: the dirt lightening the picture's contrast (none where it isn't lit)
+        float3 b = 0.5f + 0.5f * l;
+        color = o < 0.5f ? 2.0f * o * b : 1.0f - 2.0f * (1.0f - o) * (1.0f - b);
+    }
+    else if (blendMode < 4.5f)
+    {
+        // Soft Light (as Photoshop's), the same
+        float3 b = 0.5f + 0.5f * l;
+        color = b < 0.5f ? o - (1.0f - 2.0f * b) * o * (1.0f - o)
+                         : o + (2.0f * b - 1.0f) * ((o < 0.25f ? ((16.0f * o - 12.0f) * o + 4.0f) * o : sqrt(o)) - o);
+    }
+    else if (blendMode < 5.5f)
+        color = o / max(1.0f - l * 0.95f, 0.05f);                   // Color Dodge
+    else
+        color = original * (1.0f - l);                              // Multiply: the dirt dark where it's lit
+    return float4(color, 1.0f);
 }
 )";
 
@@ -1994,6 +2025,10 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
             float softness;
             float hasGlow;
             float hasDepth;
+            float blendMode;
+            float imageRotation;
+            float imageScale;
+            float unused0;
         };
         static_assert(sizeof(DirtConstants) % 16 == 0);
 
@@ -2148,6 +2183,9 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
                 dirtImageHeight ? static_cast<float>(dirtImageWidth) / static_cast<float>(dirtImageHeight) : 1.0f;
             constants.softness = std::clamp(s.softness, 0.0f, 1.0f);
             constants.hasGlow = hasGlow ? 1.0f : 0.0f;
+            constants.blendMode = static_cast<float>(static_cast<int>(s.blend));
+            constants.imageRotation = s.imageRotation * 3.14159265f / 180.0f;
+            constants.imageScale = std::max(s.imageScale, 0.05f);
 
             // the lens flare's light, while there's a flare
             ID3D11ShaderResourceView* depthView = nullptr;

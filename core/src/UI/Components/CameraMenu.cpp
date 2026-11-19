@@ -1007,7 +1007,25 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip("%s", settings.imagePath.empty()
                                             ? "A lens dirt texture: the dirt light on black (it fills the picture)"
                                             : settings.imagePath.c_str());
+            slider("Rotation", "##lensDirtRotation", &settings.imageRotation, -180, 180, "%.0f\xC2\xB0");
+            slider("Scale", "##lensDirtScale", &settings.imageScale, 0.25f, 4, "%.2fx");
+            ImGui::SetItemTooltip("1 fills the picture; smaller leaves black (no dirt) round it");
         }
+
+        label("Blend Mode");
+        if (ImGui::BeginCombo("##lensDirtBlend", Dirt::GetBlendName(settings.blend)))
+        {
+            for (int blend = 0; blend < static_cast<int>(Dirt::Blend::Count); ++blend)
+            {
+                const auto value = static_cast<Dirt::Blend>(blend);
+                if (ImGui::Selectable(Dirt::GetBlendName(value), value == settings.blend))
+                    settings.blend = value;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("How the dirt goes over the picture: Add and Screen brighten (Screen more gently), "
+                              "Lighten only where the dirt is brighter, Overlay and Soft Light add contrast, Color Dodge "
+                              "burns bright, Multiply darkens (grime)");
 
         slider("Amount", "##lensDirtAmount", &settings.amount, 0, 4);
         ImGui::SetItemTooltip("How bright the dirt is where it's lit");

@@ -18,11 +18,28 @@ namespace IWXMVM::Components::LensDirt
     };
     const char* GetStyleName(Style style);
 
+    // how it's put over the picture
+    enum class Blend
+    {
+        Add,
+        Screen,
+        Lighten,
+        Overlay,
+        SoftLight,
+        ColorDodge,
+        Multiply,  // dark where it's lit
+        Count,
+    };
+    const char* GetBlendName(Blend blend);
+
     struct Settings
     {
         bool enabled = false;
         Style style = Style::Grime;
         std::string imagePath;  // Image: dirt, light on black (as dirt textures are)
+        float imageRotation = 0.0f;  // Image: degrees, about the picture's centre
+        float imageScale = 1.0f;     // Image: times the size that fills the picture
+        Blend blend = Blend::Add;
         float amount = 1.0f;     // how bright the dirt is where it's lit
         float threshold = 0.6f;  // 0 to 1: how bright the picture is before it lights the dirt
         float spread = 0.5f;     // 0 to 1: how far from a bright spot the dirt is lit
