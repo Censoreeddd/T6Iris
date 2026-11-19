@@ -12,6 +12,7 @@
 #include "Components/LensFlare.hpp"
 #include "Components/Tracking.hpp"
 #include "Components/SkyReplace.hpp"
+#include "Utilities/HdrImage.hpp"
 #include "UI/UIManager.hpp"
 #include "Utilities/HookManager.hpp"
 
@@ -104,6 +105,7 @@ namespace IWXMVM::D3D11
         ID3D11ShaderResourceView* skyImageView = nullptr;
         std::string skyImagePath;  // the one loaded (or tried)
         UINT skyImageWidth = 0, skyImageHeight = 0;
+        bool skyImageHdr = false;  // linear light (an HDRI): exposed and tone mapped
 
         // The lens flare (Components::LensFlare): drawn added to the frame
         bool flareTried = false;
@@ -1397,8 +1399,8 @@ cbuffer Sky : register(b0)
     float saturation; float opacity; float feather; float imageAspect;  // feather in pixels; width / height
     float2 pixel; float lod; float softness;
     float3 top; float hasImage;
-    float3 horizonColor; float unused0;
-    float3 bottom; float unused1;
+    float3 horizonColor; float hdr;     // the image is linear light (an HDRI)
+    float3 bottom; float exposure;      // its exposure (stops)
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -1453,6 +1455,13 @@ float4 sky(VS_OUTPUT input) : SV_Target
         float upward = pitch / max(photoWidth / max(imageAspect, 0.01f), 0.01f);
         color = image.SampleLevel(photoSampler, float2(across, 1.0f - upward), lod).rgb;
     }
+    // an HDRI: exposed, tone mapped (ACES, fitted) and to the picture's gamma
+    if (hdr > 0.5f && kind < 0.5f)
+    {
+        float3 x = max(color, 0.0f) * exp2(exposure);
+        x = saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f));
+        color = pow(x, 1.0f / 2.2f);
+    }
     float grey = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
     color = lerp(grey.xxx, color, saturation) * tint * brightness;
     return float4(lerp(original, color, mask * opacity), 1.0f);
@@ -1483,9 +1492,9 @@ float4 sky(VS_OUTPUT input) : SV_Target
             float top[3];
             float hasImage;
             float horizonColor[3];
-            float unused0;
+            float hdr;
             float bottom[3];
-            float unused1;
+            float exposure;
         };
         static_assert(sizeof(SkyConstants) % 16 == 0);
 
@@ -1547,8 +1556,51 @@ float4 sky(VS_OUTPUT input) : SV_Target
             SafeRelease(skyImageView);
             SafeRelease(skyImage);
             skyImageWidth = skyImageHeight = 0;
+            skyImageHdr = false;
             if (path.empty())
                 return;
+            // an HDRI (.hdr, .exr): read here into a 16 bit float texture, at most 8192 across, with its mips
+            if (HdrImage::IsHdr(path))
+            {
+                std::string error;
+                auto image = HdrImage::Load(std::filesystem::path(path), error);
+                if (!image)
+                {
+                    LOG_ERROR("Couldn't read the sky's image {}: {}", path, error);
+                    return;
+                }
+                const auto read = std::make_pair(image->width, image->height);
+                HdrImage::ShrinkTo(*image, 8192);
+                std::vector<std::uint16_t> halves(image->rgba.size());
+                for (std::size_t i = 0; i < halves.size(); ++i)
+                    halves[i] = HdrImage::ToHalf(image->rgba[i]);
+                D3D11_TEXTURE2D_DESC desc{};
+                desc.Width = image->width;
+                desc.Height = image->height;
+                desc.MipLevels = 0;
+                desc.ArraySize = 1;
+                desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                desc.SampleDesc.Count = 1;
+                desc.Usage = D3D11_USAGE_DEFAULT;
+                desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+                desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+                if (FAILED(device->CreateTexture2D(&desc, nullptr, &skyImage)) ||
+                    FAILED(device->CreateShaderResourceView(skyImage, nullptr, &skyImageView)))
+                {
+                    LOG_ERROR("Couldn't make a {}x{} texture for the sky", image->width, image->height);
+                    SafeRelease(skyImageView);
+                    SafeRelease(skyImage);
+                    return;
+                }
+                context->UpdateSubresource(skyImage, 0, nullptr, halves.data(), image->width * 8, 0);
+                context->GenerateMips(skyImageView);
+                skyImageWidth = image->width;
+                skyImageHeight = image->height;
+                skyImageHdr = true;
+                LOG_INFO("Loaded the sky's HDR image {} ({}x{}, used at {}x{})", path, read.first, read.second,
+                         skyImageWidth, skyImageHeight);
+                return;
+            }
             // (the file's bytes to D3DX, as the texture pack's are: its defaults make every mip)
             std::ifstream file(std::filesystem::path(path), std::ios::binary);
             const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -1636,6 +1688,8 @@ float4 sky(VS_OUTPUT input) : SV_Target
             constants.pixel[0] = 1.0f / width;
             constants.pixel[1] = 1.0f / height;
             constants.softness = std::max(s.horizonSoftness, 0.01f);
+            constants.hdr = skyImageHdr ? 1.0f : 0.0f;
+            constants.exposure = s.exposure;
             // the image's mip for a screen pixel's share of it (across the view)
             if (skyImageWidth)
             {

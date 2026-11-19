@@ -1408,11 +1408,20 @@ namespace IWXMVM::UI
             {
                 if (const auto path = PathUtils::OpenFileDialog(
                         false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
-                        "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff\0All Files\0*.*\0", "png"))
+                        "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds;*.hdr;*.exr\0HDRIs\0*.hdr;*.exr\0All Files\0*.*\0",
+                        "png"))
                     settings.imagePath = path->string();
             }
-            ImGui::SetItemTooltip("%s", settings.imagePath.empty() ? "A PNG, JPEG, BMP or TIFF"
+            ImGui::SetItemTooltip("%s", settings.imagePath.empty() ? "A PNG, JPEG, BMP, TIFF or DDS, or an HDRI (.hdr, .exr)"
                                                                    : settings.imagePath.c_str());
+            // an HDRI's exposure, before it's tone mapped to the picture
+            const auto extension = std::filesystem::path(settings.imagePath).extension().string();
+            if (extension == ".hdr" || extension == ".exr" || extension == ".HDR" || extension == ".EXR")
+            {
+                slider("Exposure", "##skyExposure", &settings.exposure, -8, 8, "%+.1f stops");
+                ImGui::SetItemTooltip("An HDRI is brighter than a screen shows: this sets how bright, before it's "
+                                      "tone mapped");
+            }
             label("Kind of Image");
             constexpr std::array MAPPINGS = {"360\xC2\xB0 panorama", "Photo"};
             int mapping = static_cast<int>(settings.mapping);

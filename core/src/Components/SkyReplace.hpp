@@ -29,6 +29,7 @@ namespace IWXMVM::Components::SkyReplace
         float drift = 0.0f;       // degrees a second of the film, as clouds move
         float horizon = 0.0f;     // degrees: the image's horizon raised (or lowered)
         float photoWidth = 120.0f;  // Photo: degrees across
+        float exposure = 0.0f;      // an HDRI's (.hdr, .exr), in stops: brighter up
 
         float brightness = 1.0f;
         float saturation = 1.0f;
