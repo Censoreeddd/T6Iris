@@ -19,7 +19,7 @@ namespace IWXMVM::Components::Lens
         Projection projection = Projection::Rectilinear;
         float focalLength = 35.0f;  // mm (Rectilinear)
         bool setsFov = true;        // Rectilinear: the field of view from the focal length (else the camera's)
-        float fisheyeFov = 150.0f;  // degrees across the picture (or the circle, Circular)
+        float fisheyeFov = 130.0f;  // degrees across the picture (or the circle, Circular): to 130 it fills the corners
         bool circular = false;      // Fisheye: the whole circle in the picture's height, black round it
         float distortion = 0.0f;    // Rectilinear: -1 pincushion to 1 barrel
         float chromatic = 0.0f;     // 0 to 1: colour fringes toward the edges
