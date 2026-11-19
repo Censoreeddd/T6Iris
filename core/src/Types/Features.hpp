@@ -71,9 +71,5 @@ namespace IWXMVM::Types
         // The Actors tab's lights can cast shadows (one spot at a time) and have their highlights (specular) set: the
         // game's renderer is told both (T5's Lights.cpp)
         Features_LightShadows = 1 << 18,
-
-        // The Look tab's ReShade values and techniques can be keyed (Components::ReShadeKeys); without it they are only
-        // set from the editor, as ReShade's own menu does
-        Features_ReShadeKeys = 1 << 19,
     };
 }  // namespace IWXMVM::Types

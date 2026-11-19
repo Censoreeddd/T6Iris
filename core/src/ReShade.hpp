@@ -101,9 +101,6 @@ namespace IWXMVM::ReShade
 
     // Registers with ReShade when the game has it (from D3D9::Initialize)
     void Initialize();
-    // (with the add-on registered) its effects' events; let go of with ShutdownEffects (their values back first)
-    void RegisterEffectEvents();
-    void ShutdownEffects();
 
     // A D3D11 game's frame as ReShade presents it (D3D11.cpp): before its effects (its add-on event present), after
     // them (reshade_finish_effects, which doesn't come while they're off or loading), and after its own overlay
@@ -116,8 +113,8 @@ namespace IWXMVM::ReShade
         AfterOverlay,
     };
     using PresentHandler = void (*)(PresentStage stage, void* swapChain);
-    // Registers with ReShade for those events, and its effects' values and techniques (the Look tab's section and its
-    // keys, BeforePresent each frame before its effects); false when it didn't take the mod as an add-on
+    // Registers with ReShade for those events only (none of the effects' values or keys); false when it didn't take
+    // the mod as an add-on
     bool InitializeForPresent(PresentHandler handler);
     void ShutdownForPresent();
     // (render thread, at the frame's EndScene, before ReShade's Present draws the effects) the frame's values: those
@@ -154,8 +151,6 @@ namespace IWXMVM::ReShade
     Status GetStatus();
     std::shared_ptr<const Effects> GetEffects();  // nothing until the runtime came
     Values GetValues();
-    // the editor shows the values now: they're read back for it (each frame's read costs a call for each value)
-    void WantValues();
 
     // A drawn frame's values (render thread, in BeforePresent): called before the effects draw, it holds the values
     // keys give this frame with Hold and HoldTechnique; what it held the frame before and doesn't now gets the preset's
