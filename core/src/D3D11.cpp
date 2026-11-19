@@ -11,6 +11,10 @@
 #include "Components/Playback.hpp"
 #include "Components/LensFlare.hpp"
 #include "Components/Tracking.hpp"
+#include "Components/SkyReplace.hpp"
+
+#include <wincodec.h>
+#pragma comment(lib, "windowscodecs.lib")
 #include "UI/UIManager.hpp"
 #include "Utilities/HookManager.hpp"
 
@@ -91,6 +95,18 @@ namespace IWXMVM::D3D11
         std::optional<glm::vec2> trackedFocus;
         float trackedFocusDepth = 0.0f;
         ID3D11SamplerState* pointSampler = nullptr;
+
+        // The sky (Components::SkyReplace): its shader, and the image loaded (again when its path changes)
+        bool skyTried = false;
+        ID3D11VertexShader* skyVertexShader = nullptr;
+        ID3D11PixelShader* skyPixelShader = nullptr;
+        ID3D11Buffer* skyConstants = nullptr;
+        ID3D11SamplerState* skyPanoramaSampler = nullptr;  // wrapped across, clamped up and down
+        ID3D11SamplerState* skyPhotoSampler = nullptr;     // mirrored across, clamped up and down
+        ID3D11Texture2D* skyImage = nullptr;
+        ID3D11ShaderResourceView* skyImageView = nullptr;
+        std::string skyImagePath;  // the one loaded (or tried)
+        UINT skyImageWidth = 0, skyImageHeight = 0;
 
         // The lens flare (Components::LensFlare): drawn added to the frame
         bool flareTried = false;
@@ -280,6 +296,20 @@ namespace IWXMVM::D3D11
             shutterTried = false;
         }
 
+        void ReleaseSky()
+        {
+            SafeRelease(skyVertexShader);
+            SafeRelease(skyPixelShader);
+            SafeRelease(skyConstants);
+            SafeRelease(skyPanoramaSampler);
+            SafeRelease(skyPhotoSampler);
+            SafeRelease(skyImageView);
+            SafeRelease(skyImage);
+            skyImagePath.clear();
+            skyImageWidth = skyImageHeight = 0;
+            skyTried = false;
+        }
+
         void ReleaseFlare()
         {
             SafeRelease(flareVertexShader);
@@ -311,6 +341,7 @@ namespace IWXMVM::D3D11
             ReleaseScreenBlur();
             ReleaseShutter();
             ReleaseFlare();
+            ReleaseSky();
             SafeRelease(opaqueBlendState);
             SafeRelease(gameViewShader);
             gameViewShaderTried = false;
@@ -1352,6 +1383,343 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
 
             // (the copy isn't left bound, which the game's next frame could otherwise find)
             context->PSSetShaderResources(0, 5, none);
+            state.Restore();
+        }
+
+        // The sky: each pixel's direction from the view, the image's place for it (a panorama's, or a photo's from the
+        // horizon up) or the gradient's colour, where the depth buffer has nothing; softly at the edges (the part of a
+        // few taps around that are the sky)
+        constexpr char SKY_SHADER[] = R"(
+cbuffer Sky : register(b0)
+{
+    float3 forward; float tanX;
+    float3 left; float tanY;
+    float3 up; float kind;          // 0 the image, 1 the gradient
+    float mapping; float rotation; float horizon; float photoWidth;   // 0 panorama, 1 photo; radians
+    float3 tint; float brightness;
+    float saturation; float opacity; float feather; float imageAspect;  // feather in pixels; width / height
+    float2 pixel; float lod; float softness;
+    float3 top; float hasImage;
+    float3 horizonColor; float unused0;
+    float3 bottom; float unused1;
+};
+Texture2D frame : register(t0);
+Texture2D<float> depthBuffer : register(t1);
+Texture2D image : register(t2);
+SamplerState pointSampler : register(s0);
+SamplerState panoramaSampler : register(s1);
+SamplerState photoSampler : register(s2);
+struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+VS_OUTPUT vs(uint id : SV_VertexID)
+{
+    VS_OUTPUT output;
+    output.uv = float2((id << 1) & 2, id & 2);
+    output.pos = float4(output.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return output;
+}
+float isSky(float2 uv)
+{
+    float z = depthBuffer.SampleLevel(pointSampler, saturate(uv), 0);
+    return (z >= 1.0f || z <= 0.0f) ? 1.0f : 0.0f;
+}
+float4 sky(VS_OUTPUT input) : SV_Target
+{
+    float3 original = frame.SampleLevel(pointSampler, input.uv, 0).rgb;
+    float mask = 0.0f;
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+            mask += isSky(input.uv + float2(x, y) * pixel * feather);
+    mask /= 9.0f;
+    if (mask <= 0.0f)
+        return float4(original, 1.0f);
+
+    float3 direction = normalize(forward - (input.uv.x * 2.0f - 1.0f) * tanX * left + (1.0f - input.uv.y * 2.0f) * tanY * up);
+    float yaw = atan2(direction.y, direction.x) + rotation;
+    float pitch = asin(clamp(direction.z, -1.0f, 1.0f)) - horizon;
+    float3 color;
+    if (kind > 0.5f || hasImage < 0.5f)
+    {
+        // the gradient: the horizon's colour, to the top's above and the bottom's below
+        float rise = pitch / 1.5707963f;
+        float blendUp = pow(saturate(rise / max(softness, 0.01f) * 0.35f), 0.6f);
+        float blendDown = saturate(-rise / max(softness, 0.01f));
+        color = rise >= 0.0f ? lerp(horizonColor, top, blendUp) : lerp(horizonColor, bottom, blendDown);
+    }
+    else if (mapping < 0.5f)
+    {
+        float2 uv = float2(frac(0.5f - yaw / 6.28318531f), 0.5f - pitch / 3.14159265f);
+        color = image.SampleLevel(panoramaSampler, uv, lod).rgb;
+    }
+    else
+    {
+        float across = yaw / max(photoWidth, 0.01f) + 0.5f;
+        float upward = pitch / max(photoWidth / max(imageAspect, 0.01f), 0.01f);
+        color = image.SampleLevel(photoSampler, float2(across, 1.0f - upward), lod).rgb;
+    }
+    float grey = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
+    color = lerp(grey.xxx, color, saturation) * tint * brightness;
+    return float4(lerp(original, color, mask * opacity), 1.0f);
+}
+)";
+
+        struct SkyConstants
+        {
+            float forward[3];
+            float tanX;
+            float left[3];
+            float tanY;
+            float up[3];
+            float kind;
+            float mapping;
+            float rotation;
+            float horizon;
+            float photoWidth;
+            float tint[3];
+            float brightness;
+            float saturation;
+            float opacity;
+            float feather;
+            float imageAspect;
+            float pixel[2];
+            float lod;
+            float softness;
+            float top[3];
+            float hasImage;
+            float horizonColor[3];
+            float unused0;
+            float bottom[3];
+            float unused1;
+        };
+        static_assert(sizeof(SkyConstants) % 16 == 0);
+
+        bool MakeSky()
+        {
+            if (std::exchange(skyTried, true))
+                return skyPixelShader != nullptr;
+            const auto compile = [](const char* entry, const char* target, ID3DBlob*& code) {
+                ID3DBlob* errors = nullptr;
+                const auto result = D3DCompile(SKY_SHADER, sizeof(SKY_SHADER) - 1, "Sky", nullptr, nullptr, entry,
+                                               target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                if (FAILED(result))
+                    LOG_ERROR("Couldn't compile the sky's {} ({})", entry,
+                              errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+                SafeRelease(errors);
+                return SUCCEEDED(result);
+            };
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* pixelCode = nullptr;
+            bool made = compile("vs", "vs_4_0", vertexCode) && compile("sky", "ps_4_0", pixelCode);
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &skyVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(),
+                                                               nullptr, &skyPixelShader));
+            SafeRelease(vertexCode);
+            SafeRelease(pixelCode);
+            D3D11_BUFFER_DESC constantsDesc{};
+            constantsDesc.ByteWidth = sizeof(SkyConstants);
+            constantsDesc.Usage = D3D11_USAGE_DYNAMIC;
+            constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            constantsDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &skyConstants));
+            D3D11_SAMPLER_DESC samplerDesc{};
+            samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+            samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+            samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+            samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+            samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+            made = made && SUCCEEDED(device->CreateSamplerState(&samplerDesc, &skyPanoramaSampler));
+            samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_MIRROR;
+            made = made && SUCCEEDED(device->CreateSamplerState(&samplerDesc, &skyPhotoSampler));
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make the sky; it isn't drawn");
+                ReleaseSky();
+                skyTried = true;
+            }
+            return made;
+        }
+
+        // The sky's image read with WIC (PNG, JPEG, BMP, TIFF...) into a texture with its mips; none when it can't be
+        std::optional<std::pair<std::vector<std::uint8_t>, std::pair<UINT, UINT>>> ReadImage(const std::string& path)
+        {
+            const auto result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            const bool uninitialize = SUCCEEDED(result);
+            IWICImagingFactory* factory = nullptr;
+            IWICBitmapDecoder* decoder = nullptr;
+            IWICBitmapFrameDecode* frame = nullptr;
+            IWICFormatConverter* converter = nullptr;
+            std::optional<std::pair<std::vector<std::uint8_t>, std::pair<UINT, UINT>>> image;
+            const auto wide = std::filesystem::path(path).wstring();
+            if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                           IID_PPV_ARGS(&factory))) &&
+                SUCCEEDED(factory->CreateDecoderFromFilename(wide.c_str(), nullptr, GENERIC_READ,
+                                                             WICDecodeMetadataCacheOnLoad, &decoder)) &&
+                SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(factory->CreateFormatConverter(&converter)) &&
+                SUCCEEDED(converter->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr,
+                                                0.0, WICBitmapPaletteTypeCustom)))
+            {
+                UINT width = 0, height = 0;
+                converter->GetSize(&width, &height);
+                if (width > 0 && height > 0 && width <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION &&
+                    height <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+                {
+                    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * height * 4);
+                    if (SUCCEEDED(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(pixels.size()),
+                                                        pixels.data())))
+                        image = std::make_pair(std::move(pixels), std::make_pair(width, height));
+                }
+            }
+            SafeRelease(converter);
+            SafeRelease(frame);
+            SafeRelease(decoder);
+            SafeRelease(factory);
+            if (uninitialize)
+                CoUninitialize();
+            return image;
+        }
+
+        void LoadSkyImage(const std::string& path)
+        {
+            if (path == skyImagePath)
+                return;
+            skyImagePath = path;
+            SafeRelease(skyImageView);
+            SafeRelease(skyImage);
+            skyImageWidth = skyImageHeight = 0;
+            if (path.empty())
+                return;
+            const auto image = ReadImage(path);
+            if (!image)
+            {
+                LOG_ERROR("Couldn't read the sky's image {}", path);
+                return;
+            }
+            const auto [width, height] = image->second;
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = width;
+            desc.Height = height;
+            desc.MipLevels = 0;
+            desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+            desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+            if (FAILED(device->CreateTexture2D(&desc, nullptr, &skyImage)) ||
+                FAILED(device->CreateShaderResourceView(skyImage, nullptr, &skyImageView)))
+            {
+                LOG_ERROR("Couldn't make a {}x{} texture for the sky", width, height);
+                SafeRelease(skyImage);
+                return;
+            }
+            context->UpdateSubresource(skyImage, 0, nullptr, image->first.data(), width * 4, 0);
+            context->GenerateMips(skyImageView);
+            skyImageWidth = width;
+            skyImageHeight = height;
+            LOG_INFO("Loaded the sky's image {} ({}x{})", path, width, height);
+        }
+
+        ID3D11ShaderResourceView* UsableDepth(ID3D11ShaderResourceView* const* where, const char* kind);
+
+        // The sky drawn into the frame's back buffer, while it's on and the view and the depth buffer are known
+        void DrawSky(IDXGISwapChain* swapChain)
+        {
+            if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_SkyReplace) ||
+                Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            const auto s = Components::SkyReplace::GetSettings();
+            if (!s.enabled || s.opacity <= 0.0f)
+                return;
+            const auto view = Components::Tracking::GetView();
+            ID3D11ShaderResourceView* depthView = UsableDepth(Components::LensFlare::GetDepthBuffer().first, "depth buffer");
+            if (!view || !depthView)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur() || !MakeSky())
+                return;
+            LoadSkyImage(s.kind == Components::SkyReplace::Kind::Image ? s.imagePath : std::string());
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied)
+                return;
+            const float width = static_cast<float>(blurFrameDesc.Width);
+            const float height = static_cast<float>(std::max(blurFrameDesc.Height, 1u));
+
+            SkyConstants constants{};
+            for (int i = 0; i < 3; ++i)
+            {
+                constants.forward[i] = view->axis[0][i];
+                constants.left[i] = view->axis[1][i];
+                constants.up[i] = view->axis[2][i];
+                constants.tint[i] = s.tint[i];
+                constants.top[i] = s.top[i];
+                constants.horizonColor[i] = s.horizonColor[i];
+                constants.bottom[i] = s.bottom[i];
+            }
+            constants.tanX = view->tanHalfFovX;
+            constants.tanY = view->tanHalfFovY;
+            constants.kind = s.kind == Components::SkyReplace::Kind::Gradient ? 1.0f : 0.0f;
+            constants.mapping = s.mapping == Components::SkyReplace::Mapping::Photo ? 1.0f : 0.0f;
+            const float seconds = static_cast<float>(Components::Playback::GetTimelineTick()) / 1000.0f;
+            constants.rotation = (s.rotation + s.drift * seconds) * 3.14159265f / 180.0f;
+            constants.horizon = s.horizon * 3.14159265f / 180.0f;
+            constants.photoWidth = std::max(s.photoWidth, 1.0f) * 3.14159265f / 180.0f;
+            constants.brightness = std::max(s.brightness, 0.0f);
+            constants.saturation = std::max(s.saturation, 0.0f);
+            constants.opacity = std::clamp(s.opacity, 0.0f, 1.0f);
+            constants.feather = std::max(s.feather, 0.0f);
+            constants.hasImage = skyImageView ? 1.0f : 0.0f;
+            constants.imageAspect =
+                skyImageHeight ? static_cast<float>(skyImageWidth) / static_cast<float>(skyImageHeight) : 1.0f;
+            constants.pixel[0] = 1.0f / width;
+            constants.pixel[1] = 1.0f / height;
+            constants.softness = std::max(s.horizonSoftness, 0.01f);
+            // the image's mip for a screen pixel's share of it (across the view)
+            if (skyImageWidth)
+            {
+                const float viewAngle = 2.0f * std::atan(view->tanHalfFovX);
+                const float imageAngle = s.mapping == Components::SkyReplace::Mapping::Photo
+                                             ? constants.photoWidth
+                                             : 6.28318531f;
+                const float texelsPerPixel = static_cast<float>(skyImageWidth) * viewAngle / imageAngle / width;
+                constants.lod = std::max(std::log2(std::max(texelsPerPixel, 1e-6f)), 0.0f);
+            }
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(skyConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(skyConstants, 0);
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            const float factor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, factor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(skyVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetShader(skyPixelShader, nullptr, 0);
+            ID3D11SamplerState* samplers[3] = {pointSampler, skyPanoramaSampler, skyPhotoSampler};
+            context->PSSetSamplers(0, 3, samplers);
+            context->PSSetConstantBuffers(0, 1, &skyConstants);
+            ID3D11ShaderResourceView* views[3] = {blurFrameView, depthView, skyImageView};
+            context->PSSetShaderResources(0, 3, views);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[3] = {};
+            context->PSSetShaderResources(0, 3, none);
             state.Restore();
         }
 
@@ -2425,6 +2793,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             {
                 if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
                     ProbeRequestedDepth();
+                DrawSky(swapChain);
                 // (the flare first when the depth of field blurs it too)
                 const bool flareBlurred = Components::LensFlare::GetSettings().blurredByDepthOfField;
                 if (flareBlurred)

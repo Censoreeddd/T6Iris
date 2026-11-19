@@ -249,6 +249,8 @@ namespace IWXMVM::Components::VisualsLogic
                 return "reshade";
             case Section::DepthOfField:
                 return "dof";
+            case Section::Sky:
+                return "sky";
         }
         return "";
     }

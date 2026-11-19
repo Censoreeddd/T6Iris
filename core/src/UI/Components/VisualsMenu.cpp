@@ -3,6 +3,8 @@
 #include "Mod.hpp"
 #include "D3D11.hpp"
 #include "UI/TrackTarget.hpp"
+#include "Components/SkyReplace.hpp"
+#include "Utilities/PathUtils.hpp"
 #include "Components/KeyframeSerializer.hpp"
 #include "Components/Tracking.hpp"
 
@@ -185,6 +187,7 @@ namespace IWXMVM::UI
             RenderFilmtweaks();
             RenderReShade();
             RenderDOF();
+            RenderSky();
 
             TrackEdit(frameStart, presetBefore);
             EndEditWhenIdle();
@@ -1353,6 +1356,112 @@ namespace IWXMVM::UI
         }
 
         EndSection(Section::DepthOfField);
+    }
+
+    // The Sky section (Features_SkyReplace): the mod's sky in place of the map's, from an image or a gradient
+    void VisualsMenu::RenderSky()
+    {
+        if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_SkyReplace))
+            return;
+        using Components::VisualsLogic::Section;
+        namespace Sky = Components::SkyReplace;
+        auto settings = Sky::GetSettings();
+        bool reset = false;
+        const bool open = DrawSection(Section::Sky, ICON_FA_CLOUD "  Sky", "Back to the map's sky", &reset);
+        if (reset)
+        {
+            settings = Sky::Settings{};
+            Sky::SetSettings(settings);
+        }
+        if (!open)
+            return;
+
+        const auto label = [](const char* text) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s", text);
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+        };
+        const auto slider = [&](const char* text, const char* id, float* value, float min, float max,
+                                const char* format = "%.2f") {
+            label(text);
+            ImGui::SliderFloat(id, value, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+        };
+
+        ImGui::Checkbox("Replace the Sky##sky", &settings.enabled);
+        ImGui::SetItemTooltip("Draws this sky where the map's is (wherever nothing is in front)");
+        ImGui::BeginDisabled(!settings.enabled);
+
+        label("Sky");
+        constexpr std::array KINDS = {"An image", "A gradient"};
+        int kind = static_cast<int>(settings.kind);
+        if (ImGui::Combo("##skyKind", &kind, KINDS.data(), static_cast<int>(KINDS.size())))
+            settings.kind = static_cast<Sky::Kind>(kind);
+
+        if (settings.kind == Sky::Kind::Image)
+        {
+            label("Image");
+            const auto name = settings.imagePath.empty()
+                                  ? std::string("Choose...")
+                                  : std::filesystem::path(settings.imagePath).filename().string();
+            if (ImGui::Button(std::format("{}##skyImage", name).c_str(), ImVec2(-FLT_MIN, 0)))
+            {
+                if (const auto path = PathUtils::OpenFileDialog(
+                        false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                        "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff\0All Files\0*.*\0", "png"))
+                    settings.imagePath = path->string();
+            }
+            ImGui::SetItemTooltip("%s", settings.imagePath.empty() ? "A PNG, JPEG, BMP or TIFF"
+                                                                   : settings.imagePath.c_str());
+            label("Kind of Image");
+            constexpr std::array MAPPINGS = {"360\xC2\xB0 panorama", "Photo"};
+            int mapping = static_cast<int>(settings.mapping);
+            if (ImGui::Combo("##skyMapping", &mapping, MAPPINGS.data(), static_cast<int>(MAPPINGS.size())))
+                settings.mapping = static_cast<Sky::Mapping>(mapping);
+            ImGui::SetItemTooltip("A panorama covers the whole sky (2:1, equirectangular); a photo stands on the "
+                                  "horizon, mirrored round");
+            if (settings.mapping == Sky::Mapping::Photo)
+                slider("Photo Width", "##skyPhotoWidth", &settings.photoWidth, 20, 360, "%.0f\xC2\xB0");
+        }
+        else
+        {
+            label("Start from");
+            if (ImGui::BeginCombo("##skyGradient", "..."))
+            {
+                const auto names = Sky::GetGradientNames();
+                for (std::size_t i = 0; i < names.size(); ++i)
+                    if (ImGui::Selectable(names[i]))
+                        settings = Sky::ApplyGradient(settings, i);
+                ImGui::EndCombo();
+            }
+            label("Top");
+            ImGui::ColorEdit3("##skyTop", glm::value_ptr(settings.top), ImGuiColorEditFlags_Float);
+            label("Horizon");
+            ImGui::ColorEdit3("##skyHorizon", glm::value_ptr(settings.horizonColor), ImGuiColorEditFlags_Float);
+            label("Below");
+            ImGui::ColorEdit3("##skyBottom", glm::value_ptr(settings.bottom), ImGuiColorEditFlags_Float);
+            slider("Softness", "##skySoftness", &settings.horizonSoftness, 0.02f, 1.0f);
+        }
+
+        ImGui::Dummy(ImVec2(0, 4));
+        slider("Rotation", "##skyRotation", &settings.rotation, -180, 180, "%.0f\xC2\xB0");
+        slider("Drift", "##skyDrift", &settings.drift, -10, 10, "%.2f\xC2\xB0/s");
+        ImGui::SetItemTooltip("Keeps turning it as the film plays, as clouds move");
+        slider("Horizon Height", "##skyHorizonHeight", &settings.horizon, -30, 30, "%.1f\xC2\xB0");
+
+        ImGui::Dummy(ImVec2(0, 4));
+        slider("Brightness", "##skyBrightness", &settings.brightness, 0, 3);
+        slider("Saturation", "##skySaturation", &settings.saturation, 0, 2);
+        label("Tint");
+        ImGui::ColorEdit3("##skyTint", glm::value_ptr(settings.tint), ImGuiColorEditFlags_Float);
+        slider("Opacity", "##skyOpacity", &settings.opacity, 0, 1);
+        ImGui::SetItemTooltip("0 the map's sky, 1 this one");
+        slider("Edge Softness", "##skyFeather", &settings.feather, 0, 4, "%.1f px");
+        ImGui::SetItemTooltip("How softly it meets what's in front of it");
+
+        ImGui::EndDisabled();
+        Sky::SetSettings(settings);
+        EndSection(Section::Sky);
     }
 
     void VisualsMenu::RenderSun()

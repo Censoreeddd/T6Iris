@@ -67,6 +67,7 @@ namespace IWXMVM::UI
         void SetHiddenMapEffects(const std::string& level, const std::set<std::string>& hidden);
         void RenderDOF();
         bool RenderLens();
+        void RenderSky();
         // the Lens's focus pin over the game view, and picking it there (OnRenderGameView)
         void DrawFocusPin();
         int lensRowsShownAt = -100;  // the frame the Lens rows were drawn last

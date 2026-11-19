@@ -63,5 +63,9 @@ namespace IWXMVM::Types
         // The Camera tab's Lens Flare: the game says where the sun is on the picture and gives its depth buffer
         // (Components::LensFlare), the mod draws the flare over the frame (D3D11)
         Features_LensFlare = 1 << 16,
+
+        // The Look tab's Sky: the mod's sky in place of the map's where the depth buffer has nothing, turned with the
+        // view the game reports (Components::SkyReplace, Components::Tracking)
+        Features_SkyReplace = 1 << 17,
     };
 }  // namespace IWXMVM::Types

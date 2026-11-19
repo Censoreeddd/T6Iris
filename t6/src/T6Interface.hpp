@@ -148,7 +148,8 @@ namespace IWXMVM::T6
                                                 Types::Features_FilmtweakRanges |
                                                 Types::Features_FilmtweakBrightness | Types::Features_ScreenBlur |
                                                 Types::Features_LensBlur | Types::Features_Shutter |
-                                                Types::Features_CameraShake | Types::Features_LensFlare);
+                                                Types::Features_CameraShake | Types::Features_LensFlare |
+                                                Types::Features_SkyReplace);
         }
 
         // ---- Window, device, input ---------------------------------------------------------------------------------
