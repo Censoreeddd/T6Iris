@@ -154,6 +154,8 @@ namespace IWXMVM::ReShade
     Status GetStatus();
     std::shared_ptr<const Effects> GetEffects();  // nothing until the runtime came
     Values GetValues();
+    // the editor shows the values now: they're read back for it (each frame's read costs a call for each value)
+    void WantValues();
 
     // A drawn frame's values (render thread, in BeforePresent): called before the effects draw, it holds the values
     // keys give this frame with Hold and HoldTechnique; what it held the frame before and doesn't now gets the preset's

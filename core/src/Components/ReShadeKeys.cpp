@@ -61,6 +61,12 @@ namespace IWXMVM::Components::ReShadeKeys
                 return;
             auto& keyframeManager = KeyframeManager::Get();
             bound.clear();
+            // (a game whose ReShade values aren't keyed: no properties for them, nothing for the frames to hold)
+            if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_ReShadeKeys))
+            {
+                boundGeneration = effects.generation;
+                return;
+            }
             for (std::size_t i = 0; i < effects.techniques.size(); ++i)
             {
                 const auto type = RuntimeProperties::Register(ReShadeLogic::Describe(effects.techniques[i]));

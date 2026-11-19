@@ -2184,6 +2184,79 @@ namespace IWXMVM::UI
             if (!keyed && value != preset)
                 ReShadeKeys::ChangePreset(uniform.id, false, preset, value, "change " + name);
         }
+
+        // A value as ReShade's own menu sets it, without keys: the preset's, changed in it
+        void DrawReShadePlainValue(const ReShade::Uniform& uniform, const ReShade::Value& preset,
+                                   const std::string& effectName)
+        {
+            using namespace Components;
+            const auto name = std::format("{} {}", effectName, uniform.label);
+            const auto id = "##" + uniform.id;
+            auto value = preset;
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(uniform.label.c_str());
+            ImGui::SameLine(ImGui::GetWindowWidth() * 0.55f);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            switch (uniform.kind)
+            {
+                case ReShade::Kind::Slider:
+                case ReShade::Kind::Drag:
+                {
+                    const auto [low, high] = ReShadeLogic::GetSliderRange(uniform, preset[0], preset[0]);
+                    const auto format = GetReShadeFormat(uniform, preset[0]);
+                    ImGuiEx::DragSlider(id.c_str(), &value[0], low, high, format.c_str(), {.resetValue = preset[0]});
+                    break;
+                }
+                case ReShade::Kind::Bool:
+                {
+                    bool on = value[0] >= 0.5f;
+                    if (ImGui::Checkbox(id.c_str(), &on))
+                        value[0] = on ? 1.0f : 0.0f;
+                    break;
+                }
+                case ReShade::Kind::List:
+                {
+                    const auto last = static_cast<long>(uniform.items.size()) - 1;
+                    const auto item = static_cast<std::size_t>(std::clamp(std::lround(value[0]), 0l, std::max(last, 0l)));
+                    if (!uniform.items.empty() && ImGui::BeginCombo(id.c_str(), uniform.items[item].c_str()))
+                    {
+                        for (std::size_t i = 0; i < uniform.items.size(); ++i)
+                            if (ImGui::Selectable(uniform.items[i].c_str(), i == item) && i != item)
+                                value[0] = static_cast<float>(i);
+                        ImGui::EndCombo();
+                    }
+                    break;
+                }
+                case ReShade::Kind::Color:
+                    ImGui::ColorEdit3(id.c_str(), value.data(), ImGuiColorEditFlags_Float);
+                    break;
+                case ReShade::Kind::Vector:
+                {
+                    const auto count = static_cast<int>(std::min(uniform.components, 3u));
+                    const auto [low, high] = ReShadeLogic::GetSliderRange(
+                        uniform, std::max({preset[0], preset[1], preset[2]}), std::max({preset[0], preset[1], preset[2]}));
+                    const auto format = GetReShadeFormat(uniform, 0.0f);
+                    ImGui::PushID(id.c_str());
+                    ImGui::PushMultiItemsWidths(count, ImGui::CalcItemWidth());
+                    for (int i = 0; i < count; ++i)
+                    {
+                        if (i > 0)
+                            ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+                        ImGui::PushID(i);
+                        ImGuiEx::DragSlider("##component", &value[i], low, high, format.c_str(),
+                                            {.resetValue = preset[i]});
+                        ImGui::PopID();
+                        ImGui::PopItemWidth();
+                    }
+                    ImGui::PopID();
+                    break;
+                }
+            }
+            if (!uniform.tooltip.empty())
+                ImGui::SetItemTooltip("%s", uniform.tooltip.c_str());
+            if (value != preset)
+                ReShadeKeys::ChangePreset(uniform.id, false, preset, value, "change " + name);
+        }
     }  // namespace
 
     void VisualsMenu::SetReShadeFoldOpen(const std::string& techniqueId, bool open)
@@ -2220,6 +2293,8 @@ namespace IWXMVM::UI
         const auto keyedIds = GetKeyedReShadeIds();
         bool reset = false;
         const bool open = DrawSection(Section::ReShade, RESHADE_HEADER, "Back to the preset's", &reset);
+        if (open)
+            ReShade::WantValues();
         if (reset)
         {
             // (the keys of effects that aren't loaded are kept: they have their own fold)
@@ -2309,11 +2384,12 @@ namespace IWXMVM::UI
     {
         using namespace Components;
         const auto& technique = effects.techniques[fold.technique];
-        const auto property = FindReShadeProperty(technique.id);
-        if (!property)
+        const bool keysAllowed = Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_ReShadeKeys;
+        const auto property = keysAllowed ? FindReShadeProperty(technique.id) : nullptr;
+        if (keysAllowed && !property)
             return;
         auto& keyframeManager = KeyframeManager::Get();
-        const bool keyed = !keyframeManager.GetKeyframes(*property).empty();
+        const bool keyed = property && !keyframeManager.GetKeyframes(*property).empty();
         const bool presetOn = fold.technique < values.presetOn.size() && values.presetOn[fold.technique];
         const bool on =
             keyed ? KeyframeLogic::GetStepValue(
@@ -2355,9 +2431,12 @@ namespace IWXMVM::UI
         ImGuiEx::Keyframeable::Record("visuals.reshade.on." + technique.id);
         ImGui::SetItemTooltip("%s", keyed ? "Keyed at the playhead" : "On or off in the preset");
         ImGui::SameLine();
-        ImGuiEx::Keyframeable::Diamond(*property, Types::KeyframeValue(on ? 1.0f : 0.0f), onName.c_str(),
-                                       ImGui::GetFontSize() * 1.5f);
-        ImGui::SameLine();
+        if (property)
+        {
+            ImGuiEx::Keyframeable::Diamond(*property, Types::KeyframeValue(on ? 1.0f : 0.0f), onName.c_str(),
+                                           ImGui::GetFontSize() * 1.5f);
+            ImGui::SameLine();
+        }
         ImGui::AlignTextToFramePadding();
         // the name, then the file at the right when both fit; a name longer than the line ends with "..." and shows
         // whole in a tooltip
@@ -2399,13 +2478,16 @@ namespace IWXMVM::UI
         for (const auto index : fold.uniforms)
         {
             const auto& uniform = effects.uniforms[index];
-            const auto valueProperty = FindReShadeProperty(uniform.id);
-            if (!valueProperty || index >= values.preset.size())
+            const auto valueProperty = keysAllowed ? FindReShadeProperty(uniform.id) : nullptr;
+            if ((keysAllowed && !valueProperty) || index >= values.preset.size())
                 continue;
             if (uniform.category != category && !uniform.category.empty())
                 ImGui::TextDisabled("%s", uniform.category.c_str());
             category = uniform.category;
-            DrawReShadeValue(uniform, *valueProperty, values.preset[index], technique.label);
+            if (valueProperty)
+                DrawReShadeValue(uniform, *valueProperty, values.preset[index], technique.label);
+            else
+                DrawReShadePlainValue(uniform, values.preset[index], technique.label);
         }
         ImGui::Unindent(indent);
         ImGui::Dummy(ImVec2(0.0f, 4.0f));

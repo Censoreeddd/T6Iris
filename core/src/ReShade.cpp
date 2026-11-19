@@ -29,6 +29,8 @@ namespace IWXMVM::ReShade
     namespace
     {
         HMODULE module = nullptr;
+        // when the editor last showed the values (WantValues): read back for it only while it does
+        std::atomic<std::uint64_t> valuesWantedAt = 0;
         std::atomic<Status> status = Status::NotFound;
 
         // what other threads read and ask for
@@ -690,7 +692,19 @@ namespace IWXMVM::ReShade
                     runtime->save_current_preset();
             }
 
-            // the values for the other threads
+            // the values for the other threads: read back (a call into ReShade for each value) only while the editor
+            // shows them, every few frames, or when they're new or were just changed
+            {
+                bool fresh = false;
+                {
+                    std::lock_guard lock(mutex);
+                    fresh = values.generation != now->generation;
+                }
+                const bool shown = GetTickCount64() - valuesWantedAt.load() < 500;
+                const bool changedNow = !askedValues.empty() || !askedTechniques.empty() || !asMenu.empty();
+                if (!fresh && !changedNow && !(shown && frame % 3 == 0))
+                    return;
+            }
             Values read;
             read.generation = now->generation;
             read.preset.reserve(uniforms.size());
@@ -958,6 +972,11 @@ namespace IWXMVM::ReShade
     void BeforePresent()
     {
         ApplyFrame();
+    }
+
+    void WantValues()
+    {
+        valuesWantedAt = GetTickCount64();
     }
 
     void OnDeviceReset()
