@@ -1218,19 +1218,33 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
             probePending = false;
 
             const auto previousMode = depthMode;
-            const bool linearHasDepth =
-                hasLinear && std::ranges::any_of(samples, [](const auto& sample) { return sample[0] > 0.0f; });
-            if (linearHasDepth || !hasHardware)
+            // the depth buffer whenever there is one: the game fills its linear depth for some things only (those its
+            // own effects need, such as what a light lights), and what it leaves empty would read as nearest
+            if (!hasHardware)
             {
-                depthMode = 0;
+                depthMode = hasLinear ? 0 : depthMode;
             }
             else
             {
+                // reversed or not by the sky (nothing drawn): exactly 1 in a depth buffer, exactly 0 in a reversed one;
+                // with no sky in the probe, by where most of the picture is (each kind's far half), else as it was
+                int ones = 0, zeros = 0;
                 std::array<float, DEPTH_SAMPLES> raw{};
                 for (std::size_t i = 0; i < raw.size(); ++i)
+                {
                     raw[i] = samples[i][1];
-                std::ranges::nth_element(raw, raw.begin() + raw.size() / 2);
-                depthMode = raw[raw.size() / 2] > 0.5f ? 1 : 2;
+                    ones += raw[i] >= 1.0f ? 1 : 0;
+                    zeros += raw[i] <= 0.0f ? 1 : 0;
+                }
+                if (ones != zeros)
+                {
+                    depthMode = ones > zeros ? 1 : 2;
+                }
+                else if (depthMode != 1 && depthMode != 2)
+                {
+                    std::ranges::nth_element(raw, raw.begin() + raw.size() / 2);
+                    depthMode = raw[raw.size() / 2] > 0.5f ? 1 : 2;
+                }
             }
             if (depthMode != previousMode && previousMode != -1)
                 LOG_INFO("The lens blur now reads {}", depthMode == 0   ? "the game's linear depth"
@@ -1398,7 +1412,7 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
                 }
                 ReadProbe(depthView != nullptr, hardwareView != nullptr, blur.pointX, blur.pointY);
                 if (depthMode == -1)
-                    depthMode = depthView ? 0 : 1;
+                    depthMode = hardwareView ? 1 : 0;
                 // (a recording never has the focus tint)
                 if (Components::CaptureManager::Get().IsCapturing())
                     blur.showFocus = false;
