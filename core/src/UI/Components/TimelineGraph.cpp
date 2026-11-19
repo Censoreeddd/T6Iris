@@ -450,7 +450,12 @@ namespace IWXMVM::UI::TimelineGraph
 
             // the tracks (or the whole timeline), Fit and close, at its right
             const auto buttonSize = ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight());
-            ImGui::SetCursorScreenPos(ImVec2(right - buttonSize.x * 3 - style.ItemSpacing.x * 2, top));
+            ImGui::SetCursorScreenPos(ImVec2(right - buttonSize.x * 4 - style.ItemSpacing.x * 3, top));
+            if (ImGui::Button(ICON_FA_BEZIER_CURVE "##curves", buttonSize))
+                ToggleEasePanel();
+            ImGui::SetItemTooltip("Curves: ease the selected keys with a curve you shape or pick (as Flow does)");
+            legend.emplace_back("curves", ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()));
+            ImGui::SameLine();
             if (ImGui::Button(full ? ICON_FA_BARS "##tracks" : ICON_FA_MAXIMIZE "##full", buttonSize))
                 full = !full;
             ImGui::SetItemTooltip(full ? "Show the tracks above the graph" : "The graph in place of the tracks (After "
@@ -1266,5 +1271,303 @@ namespace IWXMVM::UI::TimelineGraph
     std::vector<std::pair<std::string, ImRect>> GetLegend()
     {
         return legend;
+    }
+
+    namespace
+    {
+        // the Curves panel: open, and its curve (cubic-bezier x1, y1, x2, y2: the first handle from the start, the
+        // second from the end, time across and the way to the next value up)
+        bool easePanelOpen = false;
+        std::array<float, 4> ease = {0.42f, 0.0f, 0.58f, 1.0f};
+        int easeHandleHeld = -1;
+
+        struct EasePreset
+        {
+            const char* name;
+            std::array<float, 4> curve;
+        };
+        // the easings (easings.net's cubic-beziers), as Flow has them
+        constexpr std::array<EasePreset, 25> EASE_PRESETS = {{
+            {"linear", {1 / 3.0f, 1 / 3.0f, 2 / 3.0f, 2 / 3.0f}},
+            {"easeIn", {0.42f, 0.0f, 1.0f, 1.0f}},
+            {"easeOut", {0.0f, 0.0f, 0.58f, 1.0f}},
+            {"ease", {0.42f, 0.0f, 0.58f, 1.0f}},
+            {"quadIn", {0.11f, 0.0f, 0.5f, 0.0f}},
+            {"quadOut", {0.5f, 1.0f, 0.89f, 1.0f}},
+            {"quad", {0.45f, 0.0f, 0.55f, 1.0f}},
+            {"cubicIn", {0.32f, 0.0f, 0.67f, 0.0f}},
+            {"cubicOut", {0.33f, 1.0f, 0.68f, 1.0f}},
+            {"cubic", {0.65f, 0.0f, 0.35f, 1.0f}},
+            {"quartIn", {0.5f, 0.0f, 0.75f, 0.0f}},
+            {"quartOut", {0.25f, 1.0f, 0.5f, 1.0f}},
+            {"quart", {0.76f, 0.0f, 0.24f, 1.0f}},
+            {"quintIn", {0.64f, 0.0f, 0.78f, 0.0f}},
+            {"quintOut", {0.22f, 1.0f, 0.36f, 1.0f}},
+            {"quint", {0.83f, 0.0f, 0.17f, 1.0f}},
+            {"expoIn", {0.7f, 0.0f, 0.84f, 0.0f}},
+            {"expoOut", {0.16f, 1.0f, 0.3f, 1.0f}},
+            {"expo", {0.87f, 0.0f, 0.13f, 1.0f}},
+            {"circIn", {0.55f, 0.0f, 1.0f, 0.45f}},
+            {"circOut", {0.0f, 0.55f, 0.45f, 1.0f}},
+            {"circ", {0.85f, 0.0f, 0.15f, 1.0f}},
+            {"backIn", {0.36f, 0.0f, 0.66f, -0.56f}},
+            {"backOut", {0.34f, 1.56f, 0.64f, 1.0f}},
+            {"back", {0.68f, -0.6f, 0.32f, 1.6f}},
+        }};
+
+        ImVec2 BezierPoint(const std::array<float, 4>& curve, float u)
+        {
+            const float v = 1.0f - u;
+            const float b1 = 3 * v * v * u, b2 = 3 * v * u * u, b3 = u * u * u;
+            return ImVec2(b1 * curve[0] + b2 * curve[2] + b3, b1 * curve[1] + b2 * curve[3] + b3);
+        }
+
+        // a curve drawn in a rectangle (its values from -0.25 to 1.25 up it when tall, as they reach)
+        void DrawEaseCurve(ImDrawList* drawList, const ImRect& rect, const std::array<float, 4>& curve, ImU32 color,
+                           float thickness, float lowY, float highY)
+        {
+            const auto toScreen = [&](ImVec2 p) {
+                return ImVec2(rect.Min.x + p.x * rect.GetWidth(),
+                              rect.Max.y - (p.y - lowY) / (highY - lowY) * rect.GetHeight());
+            };
+            std::array<ImVec2, 41> line{};
+            for (int i = 0; i <= 40; ++i)
+                line[i] = toScreen(BezierPoint(curve, i / 40.0f));
+            drawList->AddPolyline(line.data(), static_cast<int>(line.size()), color, 0, thickness);
+        }
+
+        // The selected keys' stretches (each from a selected key to the next one when that is selected too, or the
+        // one key's out when it's the only one of its property) shaped as the curve: each value's handles reach as
+        // the curve's do, its slope its rise over its run times the stretch's change of value
+        void ApplyEase(const std::array<float, 4>& curve)
+        {
+            auto& keyframeManager = KeyframeManager::Get();
+            std::map<Types::KeyframeablePropertyType, std::set<std::int32_t>> byProperty;
+            for (const auto& item : TimelineSelection::Get())
+                if (item.kind == TimelineSelection::Kind::Key)
+                    byProperty[static_cast<Types::KeyframeablePropertyType>(item.owner)].insert(
+                        static_cast<std::int32_t>(item.id));
+            const float x1 = std::clamp(curve[0], 0.01f, 0.99f), x2 = std::clamp(curve[2], 0.01f, 0.99f);
+            bool any = false;
+            Components::UndoHistory::Get().BeginGroup("apply the curve");
+            for (const auto& [type, ids] : byProperty)
+            {
+                if (!keyframeManager.HasProperty(type) || KeyframeLogic::IsStepped(type))
+                    continue;
+                const auto& property = PropertyOf(type);
+                const auto& keys = keyframeManager.GetKeyframes(property);
+                const auto count = std::min<std::size_t>(static_cast<std::size_t>(property.GetValueCount()), 7);
+                std::vector<std::vector<float>> componentValues;
+                for (std::size_t c = 0; c < count; ++c)
+                    componentValues.push_back(GetKeyValues(keys, property.valueType, static_cast<std::uint32_t>(c)));
+                std::map<std::int32_t, Types::Keyframe> changed;
+                const auto take = [&](std::size_t k) -> Types::Keyframe& {
+                    return changed.try_emplace(keys[k].id, keys[k]).first->second;
+                };
+                for (std::size_t k = 0; k + 1 < keys.size(); ++k)
+                {
+                    if (!ids.contains(keys[k].id) || (!ids.contains(keys[k + 1].id) && ids.size() > 1))
+                        continue;
+                    const double span = static_cast<double>(keys[k + 1].tick) - keys[k].tick;
+                    if (span <= 0.0)
+                        continue;
+                    auto& from = take(k);
+                    auto& to = take(k + 1);
+                    from.handleOut.set = to.handleIn.set = true;
+                    from.handleOut.influence = x1;
+                    to.handleIn.influence = 1.0f - x2;
+                    for (std::size_t c = 0; c < count; ++c)
+                    {
+                        const double change = componentValues[c][k + 1] - componentValues[c][k];
+                        from.handleOut.slope[c] = static_cast<float>(curve[1] * change / (x1 * span));
+                        to.handleIn.slope[c] = static_cast<float>((1.0f - curve[3]) * change / ((1.0f - x2) * span));
+                    }
+                    from.easeOut = to.easeIn = 0.0f;
+                    from.autoEaseOut = to.autoEaseIn = false;
+                    if (from.interpolation == Types::KeyInterpolation::Hold)
+                        from.interpolation = Types::KeyInterpolation::Smooth;
+                }
+                if (changed.empty())
+                    continue;
+                std::vector<Types::Keyframe> list;
+                for (auto& [id, key] : changed)
+                    list.push_back(key);
+                keyframeManager.ChangeKeyframes(property, std::move(list), "apply the curve");
+                any = true;
+            }
+            Components::UndoHistory::Get().EndGroup();
+            if (!any)
+                Toasts::Show("Select the keys to ease (two or more in a row, or one for the stretch after it)");
+        }
+
+        // the curve of the first selected stretch, read back from its handles (by its first value that changes)
+        std::optional<std::array<float, 4>> ReadEase()
+        {
+            auto& keyframeManager = KeyframeManager::Get();
+            for (const auto& item : TimelineSelection::Get())
+            {
+                if (item.kind != TimelineSelection::Kind::Key)
+                    continue;
+                const auto type = static_cast<Types::KeyframeablePropertyType>(item.owner);
+                if (!keyframeManager.HasProperty(type))
+                    continue;
+                const auto& property = PropertyOf(type);
+                const auto& keys = keyframeManager.GetKeyframes(property);
+                const auto it = std::ranges::find(keys, static_cast<std::int32_t>(item.id), &Types::Keyframe::id);
+                if (it == keys.end() || it + 1 == keys.end())
+                    continue;
+                const auto k = static_cast<std::size_t>(it - keys.begin());
+                const double span = static_cast<double>(keys[k + 1].tick) - keys[k].tick;
+                for (std::uint32_t c = 0; c < static_cast<std::uint32_t>(property.GetValueCount()) && span > 0.0; ++c)
+                {
+                    const auto values = GetKeyValues(keys, property.valueType, c);
+                    const double change = values[k + 1] - values[k];
+                    if (std::abs(change) < 1e-6)
+                        continue;
+                    const auto out = KeyframeLogic::GetHandle(keys, values, k, c, false);
+                    const auto in = KeyframeLogic::GetHandle(keys, values, k + 1, c, true);
+                    return std::array<float, 4>{static_cast<float>(out.influence),
+                                                static_cast<float>(out.slope * out.influence * span / change),
+                                                static_cast<float>(1.0 - in.influence),
+                                                static_cast<float>(1.0 - in.slope * in.influence * span / change)};
+                }
+            }
+            return std::nullopt;
+        }
+    }  // namespace
+
+    bool IsEasePanelOpen()
+    {
+        return easePanelOpen;
+    }
+
+    void ToggleEasePanel()
+    {
+        easePanelOpen = !easePanelOpen;
+    }
+
+    void DrawEasePanel()
+    {
+        if (!easePanelOpen)
+            return;
+        const float em = ImGui::GetFontSize();
+        ImGui::SetNextWindowSize(ImVec2(em * 34.0f, em * 17.5f), ImGuiCond_FirstUseEver);
+        if (!ImGui::Begin(ICON_FA_BEZIER_CURVE " Curves##easePanel", &easePanelOpen, ImGuiWindowFlags_NoCollapse))
+        {
+            ImGui::End();
+            return;
+        }
+        const auto& style = ImGui::GetStyle();
+        auto* drawList = ImGui::GetWindowDrawList();
+
+        // the curve, its handles dragged (the values from -0.25 to 1.25 up it, so a back's overshoot shows)
+        const float side = std::min(ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2.2f,
+                                    ImGui::GetContentRegionAvail().x * 0.45f);
+        const auto origin = ImGui::GetCursorScreenPos();
+        const ImRect box(origin, origin + ImVec2(std::max(side, 80.0f), std::max(side, 80.0f)));
+        ImGui::InvisibleButton("##easeCanvas", box.GetSize());
+        constexpr float LOW = -0.25f, HIGH = 1.25f;
+        const auto toScreen = [&](float x, float y) {
+            return ImVec2(box.Min.x + x * box.GetWidth(), box.Max.y - (y - LOW) / (HIGH - LOW) * box.GetHeight());
+        };
+        const auto frameBg = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
+        drawList->AddRectFilled(box.Min, box.Max,
+                                ImGui::GetColorU32(ImVec4(frameBg.x * 0.7f, frameBg.y * 0.7f, frameBg.z * 0.7f, 1.0f)));
+        for (int i = 0; i <= 4; ++i)
+        {
+            const float f = i / 4.0f;
+            drawList->AddLine(toScreen(f, LOW), toScreen(f, HIGH), IM_COL32(255, 255, 255, i % 4 ? 14 : 30));
+            drawList->AddLine(toScreen(0, f), toScreen(1, f), IM_COL32(255, 255, 255, i % 4 ? 14 : 30));
+        }
+        const auto start = toScreen(0, 0), end = toScreen(1, 1);
+        const auto first = toScreen(ease[0], ease[1]), second = toScreen(ease[2], ease[3]);
+        const auto handleColor = IM_COL32(250, 190, 60, 255);
+        drawList->AddLine(start, first, handleColor, 1.5f);
+        drawList->AddLine(end, second, handleColor, 1.5f);
+        DrawEaseCurve(drawList, ImRect(toScreen(0, LOW), toScreen(1, HIGH)), ease, IM_COL32_WHITE, 2.5f, LOW, HIGH);
+        // (the box's own corners are the curve's ends: LOW to HIGH up it)
+        drawList->AddCircleFilled(first, 6.0f, handleColor);
+        drawList->AddCircleFilled(second, 6.0f, handleColor);
+        drawList->AddCircleFilled(start, 3.5f, IM_COL32(200, 200, 200, 255));
+        drawList->AddCircleFilled(end, 3.5f, IM_COL32(200, 200, 200, 255));
+        const auto mouse = ImGui::GetMousePos();
+        if (ImGui::IsItemActivated())
+        {
+            const auto distance = [&](ImVec2 p) { return std::hypot(p.x - mouse.x, p.y - mouse.y); };
+            easeHandleHeld = distance(first) <= distance(second) ? 0 : 1;
+        }
+        if (ImGui::IsItemActive() && easeHandleHeld >= 0)
+        {
+            const float x = std::clamp((mouse.x - box.Min.x) / box.GetWidth(), 0.0f, 1.0f);
+            const float y = LOW + (box.Max.y - mouse.y) / box.GetHeight() * (HIGH - LOW);
+            ease[easeHandleHeld * 2] = x;
+            ease[easeHandleHeld * 2 + 1] = std::clamp(y, -1.0f, 2.0f);
+        }
+        else
+        {
+            easeHandleHeld = -1;
+        }
+
+        // its numbers, and what to do with it
+        ImGui::SetNextItemWidth(box.GetWidth());
+        ImGui::DragFloat4("##easeNumbers", ease.data(), 0.005f, -1.0f, 2.0f, "%.2f");
+        ImGui::SetItemTooltip("x1, y1, x2, y2 (as CSS's cubic-bezier)");
+        const float half = (box.GetWidth() - style.ItemSpacing.x) / 2.0f;
+        if (ImGui::Button(ICON_FA_ARROW_RIGHT_TO_BRACKET " From Selection", ImVec2(half, 0)))
+        {
+            if (const auto read = ReadEase())
+                ease = *read;
+            else
+                Toasts::Show("Select a key with one after it to read its curve");
+        }
+        ImGui::SetItemTooltip("The curve of the first selected stretch");
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.05f, 1.0f));
+        if (ImGui::Button("APPLY", ImVec2(half, 0)))
+            ApplyEase(ease);
+        ImGui::PopStyleColor(2);
+        ImGui::SetItemTooltip("Eases the stretches between the selected keys with this curve (one key: the stretch "
+                              "after it)");
+
+        // the easings, as thumbnails at the right
+        ImGui::SetCursorScreenPos(ImVec2(box.Max.x + style.ItemSpacing.x * 2, origin.y));
+        ImGui::BeginChild("##easePresets", ImVec2(0, 0));
+        const float thumb = em * 3.2f;
+        const int perRow = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + style.ItemSpacing.x) /
+                                                        (thumb + style.ItemSpacing.x)));
+        for (std::size_t i = 0; i < EASE_PRESETS.size(); ++i)
+        {
+            const auto& preset = EASE_PRESETS[i];
+            if (i % perRow != 0)
+                ImGui::SameLine();
+            ImGui::BeginGroup();
+            const auto at = ImGui::GetCursorScreenPos();
+            const bool chosen = preset.curve == ease;
+            if (ImGui::InvisibleButton(preset.name, ImVec2(thumb, thumb)))
+                ease = preset.curve;
+            const bool hovered = ImGui::IsItemHovered();
+            auto* list = ImGui::GetWindowDrawList();
+            list->AddRectFilled(at, at + ImVec2(thumb, thumb),
+                                ImGui::GetColorU32(chosen    ? ImGuiCol_ButtonActive
+                                                   : hovered ? ImGuiCol_ButtonHovered
+                                                             : ImGuiCol_FrameBg),
+                                3.0f);
+            const float pad = thumb * 0.18f;
+            DrawEaseCurve(list, ImRect(at + ImVec2(pad, pad), at + ImVec2(thumb - pad, thumb - pad)), preset.curve,
+                          ImGui::GetColorU32(ImGuiCol_Text), 1.5f, -0.25f, 1.25f);
+            const auto textWidth = ImGui::CalcTextSize(preset.name).x * 0.8f;
+            ImGui::SetCursorScreenPos(at + ImVec2((thumb - textWidth) / 2.0f, thumb + 1.0f));
+            ImGui::SetWindowFontScale(0.8f);
+            ImGui::TextDisabled("%s", preset.name);
+            ImGui::SetWindowFontScale(1.0f);
+            ImGui::EndGroup();
+            ImGui::SetItemTooltip("%s: %.2f, %.2f, %.2f, %.2f (double-click to apply)", preset.name, preset.curve[0],
+                                  preset.curve[1], preset.curve[2], preset.curve[3]);
+            if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                ApplyEase(preset.curve);
+        }
+        ImGui::EndChild();
+        ImGui::End();
     }
 }  // namespace IWXMVM::UI::TimelineGraph

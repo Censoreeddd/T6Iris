@@ -46,6 +46,13 @@ namespace IWXMVM::UI::TimelineGraph
     void Draw(const Frame& frame);
     bool IsDragging();
 
+    // The Curves panel (as Flow's, After Effects): an ease curve of the stretches between the selected keys, shaped
+    // by its two handles or picked from the easings (ease, quad, cubic... in, out and both), applied to them as the
+    // keys' Bezier handles. Drawn by the timeline each frame while it's open.
+    bool IsEasePanelOpen();
+    void ToggleEasePanel();
+    void DrawEasePanel();
+
     // One value of a property, in the graph
     struct Curve
     {

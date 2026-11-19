@@ -1232,6 +1232,8 @@ namespace IWXMVM::UI
         }
         ImGui::EndDisabled();
         DrawTransportPopups();
+        // (its own window, over the editor)
+        TimelineGraph::DrawEasePanel();
     }
 
     void TimelineFrame::DrawGraphSplitter(float top, float height, float available)
