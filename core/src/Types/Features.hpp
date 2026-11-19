@@ -67,5 +67,9 @@ namespace IWXMVM::Types
         // The Look tab's Sky: the mod's sky in place of the map's where the depth buffer has nothing, turned with the
         // view the game reports (Components::SkyReplace, Components::Tracking)
         Features_SkyReplace = 1 << 17,
+
+        // The Actors tab's lights can cast shadows (one spot at a time) and have their highlights (specular) set: the
+        // game's renderer is told both (T5's Lights.cpp)
+        Features_LightShadows = 1 << 18,
     };
 }  // namespace IWXMVM::Types

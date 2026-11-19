@@ -6789,30 +6789,34 @@ namespace IWXMVM::UI
                                     {.flags = ImGuiSliderFlags_AlwaysClamp});
                 ImGuiEx::Keyframeable::Record("actors.light.softness");
                 ImGui::SetItemTooltip("How much of its edge fades");
-                BeginLightRow("Shadows");
-                if (const auto picked = ButtonRow(
-                        "##lightShadows",
-                        {{ICON_FA_CIRCLE_XMARK, "Off", "Casts none", false, !light.shadows, "actors.light.shadows.off"},
-                         {ICON_FA_CIRCLE_HALF_STROKE, "On", "One spot casts shadows at a time", false, light.shadows,
-                          "actors.light.shadows.on"}}))
-                    light.shadows = *picked == 1;
-                if (LightLogic::LosesShadows(Components::Actors::GetActors(), actor.id,
-                                             Components::Playback::GetActorTick()))
+                // (shadows and highlights where the game's renderer takes them; BO2's lights don't yet)
+                if (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LightShadows)
                 {
-                    BeginLightRow("");
-                    ImGui::TextColored(Theme::Misfit(), "Off: one at a time");
-                    ImGuiEx::Keyframeable::Record("actors.light.shadows.lost");
-                }
-                const bool advanced = ImGui::TreeNodeEx("Advanced##lightAdvanced", ImGuiTreeNodeFlags_SpanAvailWidth);
-                ImGuiEx::Keyframeable::Record("actors.light.advanced");
-                if (advanced)
-                {
-                    BeginLightRow("Highlights");
-                    ImGuiEx::DragSlider("##lightHighlights", &light.highlights, 0.0f, LightLogic::MAX_HIGHLIGHTS,
-                                        "%.2f", {.resetValue = 1.0f, .flags = ImGuiSliderFlags_AlwaysClamp});
-                    ImGuiEx::Keyframeable::Record("actors.light.highlights");
-                    ImGui::SetItemTooltip("How strong its highlights are");
-                    ImGui::TreePop();
+                    BeginLightRow("Shadows");
+                    if (const auto picked = ButtonRow(
+                            "##lightShadows",
+                            {{ICON_FA_CIRCLE_XMARK, "Off", "Casts none", false, !light.shadows, "actors.light.shadows.off"},
+                             {ICON_FA_CIRCLE_HALF_STROKE, "On", "One spot casts shadows at a time", false, light.shadows,
+                              "actors.light.shadows.on"}}))
+                        light.shadows = *picked == 1;
+                    if (LightLogic::LosesShadows(Components::Actors::GetActors(), actor.id,
+                                                 Components::Playback::GetActorTick()))
+                    {
+                        BeginLightRow("");
+                        ImGui::TextColored(Theme::Misfit(), "Off: one at a time");
+                        ImGuiEx::Keyframeable::Record("actors.light.shadows.lost");
+                    }
+                    const bool advanced = ImGui::TreeNodeEx("Advanced##lightAdvanced", ImGuiTreeNodeFlags_SpanAvailWidth);
+                    ImGuiEx::Keyframeable::Record("actors.light.advanced");
+                    if (advanced)
+                    {
+                        BeginLightRow("Highlights");
+                        ImGuiEx::DragSlider("##lightHighlights", &light.highlights, 0.0f, LightLogic::MAX_HIGHLIGHTS,
+                                            "%.2f", {.resetValue = 1.0f, .flags = ImGuiSliderFlags_AlwaysClamp});
+                        ImGuiEx::Keyframeable::Record("actors.light.highlights");
+                        ImGui::SetItemTooltip("How strong its highlights are");
+                        ImGui::TreePop();
+                    }
                 }
             }
         }
