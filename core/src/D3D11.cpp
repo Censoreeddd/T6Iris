@@ -2766,7 +2766,12 @@ float visibility()
                 continue;
             }
             float z = depthBuffer.SampleLevel(pointSampler, uv, 0);
-            seen += (z >= 1.0f || z <= 0.0f) ? 1.0f : 0.0f;
+            bool sky = z >= 1.0f || z <= 0.0f;
+            // a spot of the map (not the sun): seen where nothing is nearer than it (a little give, for the surface
+            // it's on)
+            float distance = depthMode > 1.5f ? zNear / max(z, 0.0000001f) : zNear / max(1.0f - z, 0.0000001f);
+            bool behind = lightDepth < 900000.0f && distance >= lightDepth * 0.95f - 4.0f;
+            seen += (sky || behind) ? 1.0f : 0.0f;
         }
     }
     return seen / 25.0f;

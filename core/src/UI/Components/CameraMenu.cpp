@@ -1219,6 +1219,8 @@ namespace IWXMVM::UI
                 ImGui::TextDisabled("(none picked yet)");
             else if (!Components::Tracking::Project(settings.track))
                 ImGui::TextDisabled("(not in view)");
+            ImGui::Checkbox("Hide behind things##lensFlare", &settings.hideBehind);
+            ImGui::SetItemTooltip("Fades out as walls, players and the like come in front of the spot");
         }
         else
         {

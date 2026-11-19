@@ -221,8 +221,8 @@ namespace IWXMVM::Components::LensFlare
             return std::nullopt;
         using Type = Types::KeyframeablePropertyType;
         frame.settings.intensity = Keyed(Type::LensFlareIntensity, frame.settings.intensity, tick);
-        // (a spot picked is where the user put the light, and the lights found are there: nothing hides them)
-        if (frame.settings.source != Source::Sun)
+        // (the lights found are on the picture: nothing hides them; a spot picked is hidden by what's in front of it)
+        if (frame.settings.source == Source::Auto)
             frame.settings.hideBehind = false;
         // (Auto's lights are found on the picture as it's drawn)
         if (frame.settings.source == Source::Auto)
