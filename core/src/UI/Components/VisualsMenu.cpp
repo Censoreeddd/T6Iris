@@ -138,6 +138,23 @@ namespace IWXMVM::UI
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
 
+            // a project's depth of field, once the tab has its map's settings
+            if (pendingDepthOfField && visualsInitialized)
+            {
+                for (const auto& [dvar, values] : pendingDepthOfField->items())
+                {
+                    const auto setting = Components::VisualsLogic::FindSetting(dvar);
+                    if (!setting || !values.is_array() || values.size() < setting->valueCount)
+                        continue;
+                    std::array<float, 4> read{};
+                    for (std::size_t i = 0; i < setting->valueCount && i < read.size(); ++i)
+                        read[i] = values[i].is_number() ? values[i].get<float>() : 0.0f;
+                    setting->read(visuals, read.data());
+                }
+                pendingDepthOfField.reset();
+                UpdateDof();
+            }
+
             ApplyKeyed();
             UpdateShadows();
             UpdateSurfaces();
@@ -2434,6 +2451,26 @@ namespace IWXMVM::UI
         UpdateSun();
         UpdateFilmtweaks();
         UpdateHudInfo();
+    }
+
+    nlohmann::json VisualsMenu::WriteDepthOfField() const
+    {
+        auto saved = nlohmann::json::object();
+        for (const auto& setting : Components::VisualsLogic::GetSettings())
+        {
+            if (!setting.dvar.starts_with("r_dof"))
+                continue;
+            std::array<float, 4> values{};
+            setting.write(visuals, values.data());
+            saved[std::string(setting.dvar)] = std::vector<float>(values.begin(), values.begin() + setting.valueCount);
+        }
+        return saved;
+    }
+
+    void VisualsMenu::ReadDepthOfField(const nlohmann::json& saved)
+    {
+        if (saved.is_object())
+            pendingDepthOfField = saved;
     }
 
     void VisualsMenu::LoadPreset(Preset preset)

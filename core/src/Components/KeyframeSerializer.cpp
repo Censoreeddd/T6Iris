@@ -2,6 +2,7 @@
 #include "KeyframeSerializer.hpp"
 #include "LensFlare.hpp"
 #include "Tracking.hpp"
+#include "ProjectEffects.hpp"
 
 #include "nlohmann/json.hpp"
 
@@ -40,6 +41,11 @@ namespace IWXMVM::Components
     constexpr std::string_view NODE_BONE_CAMERA = "boneCamera";
     // what the lens's Track focus and the lens flare follow (Types::ScreenTrack), and the flare's light
     constexpr std::string_view NODE_TRACKING = "tracking";
+    // the effects' settings (Components::ProjectEffects; older builds skip them)
+    constexpr std::string_view NODE_EFFECTS = "effects";
+    // the effects as last written or read, so a change of them is saved too (WriteRecentIfChanged)
+    std::string lastEffects;
+    std::mutex effectsMutex;
     // the bullet time spans (older builds skip them, and play what is keyed after a span
     // that much early)
     constexpr std::string_view NODE_FROZEN_SPANS = "frozenSpans";
@@ -178,6 +184,13 @@ namespace IWXMVM::Components
             rootNode[NODE_TRACKING] = {{"focus", Tracking::ToJson(Tracking::GetFocusTrack())},
                                        {"flare", Tracking::ToJson(flare.track)},
                                        {"flareLight", magic_enum::enum_name(flare.source)}};
+        }
+
+        {
+            const auto effects = ProjectEffects::Write();
+            rootNode[NODE_EFFECTS] = effects;
+            std::lock_guard lock(effectsMutex);
+            lastEffects = effects.dump();
         }
 
         json spans = json::array();
@@ -368,6 +381,13 @@ namespace IWXMVM::Components
             // (a demo's own file without them leaves the defaults a demo starts with, see BoneCamera::Initialize)
             if (rootNode.contains(NODE_BONE_CAMERA))
                 GetBoneCamera().SetSettings(ReadBoneCamera(rootNode[NODE_BONE_CAMERA]));
+            // the effects' settings (a file from before leaves them as they are)
+            if (rootNode.contains(NODE_EFFECTS))
+            {
+                ProjectEffects::Read(rootNode[NODE_EFFECTS]);
+                std::lock_guard lock(effectsMutex);
+                lastEffects = rootNode[NODE_EFFECTS].dump();
+            }
             // what's followed: the file's, or nothing for one from before (the flare's light kept then)
             {
                 const auto tracking = rootNode.value(NODE_TRACKING, nlohmann::json::object());
@@ -417,6 +437,26 @@ namespace IWXMVM::Components
 
     void KeyframeSerializer::WriteRecentIfChanged(bool now)
     {
+        // the effects changed since they were last written or read (looked at each second): saved as keys are
+        if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
+        {
+            static auto lookedAt = std::chrono::steady_clock::now();
+            if (now || std::chrono::steady_clock::now() - lookedAt >= std::chrono::seconds(1))
+            {
+                lookedAt = std::chrono::steady_clock::now();
+                const auto effects = ProjectEffects::Write().dump();
+                bool changed = false;
+                {
+                    std::lock_guard lock(effectsMutex);
+                    if (lastEffects.empty())
+                        lastEffects = effects;  // (what a demo starts with isn't a change)
+                    else
+                        changed = effects != lastEffects;
+                }
+                if (changed)
+                    WriteRecentSoon();
+            }
+        }
         {
             std::lock_guard lock(recentMutex);
             if (!recentChangedAt ||
@@ -431,6 +471,10 @@ namespace IWXMVM::Components
 
     void KeyframeSerializer::ReadRecent()
     {
+        {
+            std::lock_guard lock(effectsMutex);
+            lastEffects.clear();
+        }
         auto path = GetRecentKeyframesPath() / std::format("{:X}.json", GetDemoNameHash());
         if (std::filesystem::exists(path))
         {

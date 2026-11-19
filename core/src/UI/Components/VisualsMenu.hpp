@@ -2,6 +2,7 @@
 #include "UI/TrackTarget.hpp"
 #include <set>
 #include "UI/UIComponent.hpp"
+#include "nlohmann/json.hpp"
 #include "glm/vec3.hpp"
 #include "Types/dof.hpp"
 #include "Types/Filmtweaks.hpp"
@@ -39,6 +40,10 @@ namespace IWXMVM::UI
         void ShowRow(Types::KeyframeablePropertyType type);
         // opens or closes a section, saved in config.json
         void SetSectionOpen(Components::VisualsLogic::Section section, bool open);
+        // The depth of field's settings as the project saves them ({dvar: [values]}), and set from a project's once
+        // the tab has its map's (the next frame in a demo)
+        nlohmann::json WriteDepthOfField() const;
+        void ReadDepthOfField(const nlohmann::json& saved);
 
        private:
         struct Preset
@@ -47,6 +52,7 @@ namespace IWXMVM::UI
             std::filesystem::path path;
         };
         std::vector<Preset> recentPresets;
+        std::optional<nlohmann::json> pendingDepthOfField;
 
         void Initialize() final;
         // A section's band: folds, as config.json's lookSectionsOpen has it; says whether
