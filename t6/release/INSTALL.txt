@@ -1,0 +1,55 @@
+T6iris - Iris Studio for Black Ops II (Redacted)
+================================================
+
+A movie-making editor for Black Ops II films (theater demos): free, dolly and orbit
+cameras, keyframes, depth of field with bokeh, lens flares, lens dirt, camera
+lenses and shake, sky replacement, colour grading and recording to video.
+
+
+INSTALL
+-------
+
+1. Close the game.
+2. Copy the "Plugins" folder from this zip into your Black Ops II folder (the one
+   with t6mp.exe / the Redacted client), and let it merge with the Plugins folder
+   that's already there.
+
+   You should end up with:
+       <Black Ops II>\Plugins\T6iris.Red32n
+       <Black Ops II>\Plugins\T6iris\ffmpeg.exe
+
+3. Start the game with Redacted as usual.
+
+
+USE
+---
+
+- Press F1 to show or hide the editor.
+- Open the Demo tab and press PLAY on a film, or start one from the game's Theater.
+- Recordings go to <Black Ops II>\iris\recordings unless you pick another folder in
+  the Record tab. Your settings and keyframes are kept in <Black Ops II>\iris too.
+
+
+IF IT DOESN'T SHOW UP
+---------------------
+
+- Check that T6iris.Red32n is directly inside the Plugins folder (not in a
+  subfolder of it).
+- Install the DirectX End-User Runtime (June 2010) from Microsoft:
+  https://www.microsoft.com/en-us/download/details.aspx?id=8109
+  Most Black Ops II installs already have it.
+
+
+UNINSTALL
+---------
+
+Delete Plugins\T6iris.Red32n and the Plugins\T6iris folder.
+
+
+LICENSE
+-------
+
+T6iris is free software under the GNU General Public License v3 (LICENSE.txt).
+Its source code is at: SOURCE_URL
+The libraries it uses and their licenses are listed in THIRD-PARTY.txt and the
+licenses folder.

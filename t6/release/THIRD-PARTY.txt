@@ -1,0 +1,22 @@
+T6iris is based on Iris Studio, a fork of IWXMVM (GPL-3.0). It includes:
+
+  Dear ImGui              MIT              https://github.com/ocornut/imgui
+  spdlog                  MIT              https://github.com/gabime/spdlog
+  JSON for Modern C++     MIT              https://github.com/nlohmann/json
+  GLM                     MIT / Happy Bunny https://github.com/g-truc/glm
+  magic_enum              MIT              https://github.com/Neargye/magic_enum
+  MinHook                 BSD-2-Clause     https://github.com/TsudaKageyu/minhook
+  incbin                  Unlicense        https://github.com/graphitemaster/incbin
+  tinyobjloader           MIT              https://github.com/tinyobjloader/tinyobjloader
+  IconFontCppHeaders      zlib             https://github.com/juliettef/IconFontCppHeaders
+  Font Awesome (font)     SIL OFL 1.1      https://fontawesome.com
+  Rubik (font)            SIL OFL 1.1      https://fonts.google.com/specimen/Rubik
+  ReShade add-on API      BSD-3-Clause     https://github.com/crosire/reshade
+  tinyexr                 BSD-3-Clause     https://github.com/syoyo/tinyexr
+  miniz                   MIT              https://github.com/richgel999/miniz
+
+Their license texts are in the licenses folder.
+
+Plugins\T6iris\ffmpeg.exe is FFmpeg (https://ffmpeg.org), licensed under the GPL v3,
+built by Gyan Doshi (https://www.gyan.dev/ffmpeg/builds/). Its source code is at
+https://github.com/FFmpeg/FFmpeg and the build's at https://github.com/GyanD/codexffmpeg.

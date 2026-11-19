@@ -687,12 +687,16 @@ namespace IWXMVM::Components
         }
     }
 
-    // where Iris Studio puts the FFmpeg it downloads, its folder before Iris Studio, else where the codmvm launcher
-    // puts it; codmvm's place when none has it
+    // where Iris Studio puts the FFmpeg it downloads, its folder before Iris Studio, where the codmvm launcher puts it,
+    // else the one a release of the plugin brings (the game's Plugins\T6iris, or beside the game); codmvm's place when
+    // none has it
     std::filesystem::path GetFFmpegPath()
     {
-        const auto places = Setup::FFmpegPlaces(std::filesystem::path(getenv("LOCALAPPDATA")),
-                                                std::filesystem::path(getenv("APPDATA")));
+        auto places = Setup::FFmpegPlaces(std::filesystem::path(getenv("LOCALAPPDATA")),
+                                          std::filesystem::path(getenv("APPDATA")));
+        const auto game = std::filesystem::path(PathUtils::GetCurrentGameDirectory());
+        places.insert(places.end() - 1, game / "Plugins" / "T6iris" / "ffmpeg.exe");
+        places.insert(places.end() - 1, game / "ffmpeg.exe");
         std::error_code error;
         for (const auto& place : places)
             if (std::filesystem::exists(place, error))
