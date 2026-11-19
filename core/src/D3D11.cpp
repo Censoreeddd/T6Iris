@@ -59,10 +59,17 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* lensPixelShader = nullptr;  // the composite
         ID3D11PixelShader* lensPrepareShader = nullptr;
         ID3D11PixelShader* lensGatherShader = nullptr;
+        ID3D11PixelShader* lensTileMaxShader = nullptr;
+        ID3D11PixelShader* lensTileDilateShader = nullptr;
         ID3D11Texture2D* lensHalfTextures[2]{};
         ID3D11RenderTargetView* lensHalfTargets[2]{};
         ID3D11ShaderResourceView* lensHalfViews[2]{};
         UINT lensHalfWidth = 0, lensHalfHeight = 0;
+        // the most blur of each 8 x 8 tile of the half size pixels, and of what reaches each
+        ID3D11Texture2D* lensTileTextures[2]{};
+        ID3D11RenderTargetView* lensTileTargets[2]{};
+        ID3D11ShaderResourceView* lensTileViews[2]{};
+        UINT lensTileWidth = 0, lensTileHeight = 0;
         // Follow Pin's smoothed focus: two 1 x 1 textures, each frame's step drawn from one into the other
         ID3D11PixelShader* focusStepShader = nullptr;
         ID3D11Texture2D* focusTextures[2]{};
@@ -248,6 +255,8 @@ namespace IWXMVM::D3D11
             SafeRelease(lensPixelShader);
             SafeRelease(lensPrepareShader);
             SafeRelease(lensGatherShader);
+            SafeRelease(lensTileMaxShader);
+            SafeRelease(lensTileDilateShader);
             for (int i = 0; i < 2; ++i)
             {
                 SafeRelease(lensHalfViews[i]);
@@ -255,6 +264,13 @@ namespace IWXMVM::D3D11
                 SafeRelease(lensHalfTextures[i]);
             }
             lensHalfWidth = lensHalfHeight = 0;
+            for (int i = 0; i < 2; ++i)
+            {
+                SafeRelease(lensTileViews[i]);
+                SafeRelease(lensTileTargets[i]);
+                SafeRelease(lensTileTextures[i]);
+            }
+            lensTileWidth = lensTileHeight = 0;
             SafeRelease(focusStepShader);
             for (int i = 0; i < 2; ++i)
             {
@@ -630,10 +646,14 @@ float4 probe(VS_OUTPUT input) : SV_Target
                   0.0f);
 }
 
-// The lens in three passes, the blur at half the size (a quarter of the pixels): each half size pixel's colour and
-// signed blur (nearer than the focus negative), then the gather of them, then each full size pixel between itself
-// and the blur by how blurred it is
-Texture2D<float4> halfSize : register(t4);
+// The lens in five passes, the blur at half the size (a quarter of the pixels): each half size pixel's colour and
+// signed blur (nearer than the focus negative); the most blur in each 8 x 8 tile of them, then in reach of each tile
+// (how far a blur can come from); the gather; and each full size pixel between itself and the blur by how blurred it
+// is and how much of a nearer blur is over it, the blur read from the half size pixels at its own depth (no halo of
+// what's sharp round it)
+Texture2D<float4> halfSize : register(t4);     // the gather's: the prepared; the composite's: the gathered
+Texture2D<float4> preparedHalf : register(t5); // the composite's: the prepared (its blurs)
+Texture2D<float> tiles : register(t6);         // the most blur of each tile (the dilate's: before reach)
 
 float focusNow()
 {
@@ -651,45 +671,113 @@ float4 lensPrepare(VS_OUTPUT input) : SV_Target
 {
     float s = focusNow();
     float scale = lensScale(s);
-    // (the four pixels' colour averaged, the nearest one's depth: a near thing's edge keeps its blur)
-    float3 color = frame.SampleLevel(clampSampler, input.uv, 0).rgb;
+    // the four pixels' nearest blur (a near thing's edge keeps it), and the colour of those of them at that blur (a
+    // near thing's colour isn't mixed with what's behind it)
     float2 half_ = pixel * 0.5f;
-    float d = min(min(sceneDepth(input.uv + float2(-half_.x, -half_.y)), sceneDepth(input.uv + float2(half_.x, -half_.y))),
-                  min(sceneDepth(input.uv + float2(-half_.x, half_.y)), sceneDepth(input.uv + float2(half_.x, half_.y))));
-    return float4(color, signedCoc(d, s, scale));
+    float2 offsets[4] = {float2(-half_.x, -half_.y), float2(half_.x, -half_.y), float2(-half_.x, half_.y),
+                         float2(half_.x, half_.y)};
+    float cocs[4];
+    float3 colors[4];
+    float nearest = 1000000.0f;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        cocs[i] = signedCoc(sceneDepth(input.uv + offsets[i]), s, scale);
+        colors[i] = frame.SampleLevel(pointSampler, input.uv + offsets[i], 0).rgb;
+        nearest = min(nearest, cocs[i]);
+    }
+    float3 color = 0.0f;
+    float total = 0.0f;
+    [unroll] for (int j = 0; j < 4; ++j)
+    {
+        float w = abs(cocs[j] - nearest) <= 1.0f + 0.15f * abs(nearest) ? 1.0f : 0.0f;
+        color += colors[j] * w;
+        total += w;
+    }
+    return float4(color / max(total, 1.0f), nearest);
 }
 
+// the most blur (either way) of a tile's 8 x 8 half size pixels
+float lensTileMax(VS_OUTPUT input) : SV_Target
+{
+    int2 first = int2(input.pos.xy) * 8;
+    float most = 0.0f;
+    [loop] for (int y = 0; y < 8; ++y)
+        [unroll] for (int x = 0; x < 8; ++x)
+            most = max(most, abs(halfSize.Load(int3(first + int2(x, y), 0)).w));
+    return most;
+}
+
+// the most blur that reaches a tile: of the tiles about it, those whose blur comes as far (a tile 16 full size pixels)
+float lensTileDilate(VS_OUTPUT input) : SV_Target
+{
+    int2 tile = int2(input.pos.xy);
+    int reach = (int)min(ceil(maxRadius / 16.0f) + 1.0f, 16.0f);
+    float most = 0.0f;
+    [loop] for (int y = -reach; y <= reach; ++y)
+        [loop] for (int x = -reach; x <= reach; ++x)
+        {
+            float blur = tiles.Load(int3(tile + int2(x, y), 0));
+            float away = max(max(abs(x), abs(y)) - 1, 0) * 16.0f;
+            most = blur > away ? max(most, blur) : most;
+        }
+    return most;
+}
+
+float highlightWeight(float3 color)
+{
+    float bright = saturate((dot(color, float3(0.2126f, 0.7152f, 0.0722f)) - 0.6f) / 0.4f);
+    return 1.0f + highlights * 8.0f * bright * bright;
+}
+
+// The gather: rings of taps shaped as the aperture, out to the most blur that can reach this pixel; a tap counts as
+// much as its blur covers this pixel (softly, at its edge), a farther one's no more than twice this pixel's own (what's
+// behind doesn't spread over a sharper thing in front) or, under a nearer blur, as far as that blur (the near thing's
+// edge shows what's behind it); one that doesn't count adds the colour so far. Bright taps
+// weigh more, so highlights spread into discs. Its alpha: how much a nearer blur is over this pixel.
 float4 lensGather(VS_OUTPUT input) : SV_Target
 {
-    float4 centre = halfSize.SampleLevel(pointSampler, input.uv, 0);
-    float radius = abs(centre.w);
-    if (radius < 1.0f)
-        return float4(centre.rgb, radius);
+    float4 centre = halfSize.Load(int3(input.pos.xy, 0));
+    float own = abs(centre.w);
+    float search = max(own, tiles.Load(int3(int2(input.pos.xy) / 8, 0)));
+    if (search < 1.5f)
+        return float4(centre.rgb, 0.0f);
 
-    // (rings about 3 half size pixels apart, at most 8: 288 taps, on a quarter of the pixels)
-    int rings = (int)clamp(ceil(radius / 6.0f), 2.0f, 8.0f);
+    // (rings about 2.5 half size pixels apart, at most 8: 288 taps, on a quarter of the pixels)
+    int rings = (int)clamp(ceil(search / 5.0f), 2.0f, 8.0f);
     float jitter = noise(input.pos.xy) * 6.28318531f;
-    float3 color = centre.rgb;
-    float total = 1.0f;
+    float shift = noise(input.pos.yx + 17.0f) - 0.5f;
+    float weight0 = highlightWeight(centre.rgb);
+    float3 color = centre.rgb * weight0;
+    float total = weight0;
+    float nearer = 0.0f;
+    float taps = 0.0f;
     [loop] for (int ring = 1; ring <= rings; ++ring)
     {
         int count = ring * 8;
-        float ringRadius = radius * ring / rings;
+        float ringRadius = search * (ring + shift * 0.5f) / rings;
         [loop] for (int i = 0; i < count; ++i)
         {
             float angle = (i + 0.5f * (ring & 1)) * 6.28318531f / count + jitter;
             float distance = ringRadius * apertureShape(angle);
             float2 uv = input.uv + float2(cos(angle), sin(angle)) * distance * pixel;
-            float4 tap = halfSize.SampleLevel(pointSampler, uv, 0);
-            // (a tap counts when its own blur reaches here, or it's farther)
-            float reach = (abs(tap.w) >= distance - 1.0f || tap.w >= centre.w) ? 1.0f : 0.0f;
-            float bright = saturate((dot(tap.rgb, float3(0.2126f, 0.7152f, 0.0722f)) - 0.6f) / 0.4f);
-            float weight = reach * (1.0f + highlights * 8.0f * bright * bright);
-            color += tap.rgb * weight;
-            total += weight;
+            // (its colour blended between the pixels about it, so a small light isn't missed between taps; its blur
+            // the one pixel's: a blend of two blurs is neither)
+            float4 tap = float4(halfSize.SampleLevel(clampSampler, uv, 0).rgb, halfSize.SampleLevel(pointSampler, uv, 0).w);
+            float size = abs(tap.w);
+            // (a farther thing shows through a nearer blur as far as that blur's own, and spreads over a sharper
+            // thing no more than twice its blur)
+            if (tap.w > centre.w)
+                size = centre.w < -1.0f ? own : min(size, own * 2.0f);
+            // (against the ring's radius, not the tap's distance: the aperture's corners are its own)
+            float covers = saturate((size - ringRadius) * 0.5f + 0.5f);
+            float w = lerp(1.0f, highlightWeight(tap.rgb), covers);
+            color += (tap.rgb * covers + (color / total) * (1.0f - covers)) * w;
+            total += w;
+            nearer += (tap.w < centre.w - 1.0f && tap.w < -1.0f) ? covers : 0.0f;
+            taps += 1.0f;
         }
     }
-    return float4(color / total, radius);
+    return float4(color / total, saturate(nearer / max(taps, 1.0f) * 2.0f));
 }
 
 float4 lensComposite(VS_OUTPUT input) : SV_Target
@@ -707,8 +795,28 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
         float grey = dot(sharp, float3(0.2126f, 0.7152f, 0.0722f));
         return float4(lerp(grey.xxx, tint * (0.35f + grey), 0.65f), 1.0f);
     }
-    float4 blurred = halfSize.SampleLevel(clampSampler, input.uv, 0);
-    return float4(lerp(sharp, blurred.rgb, saturate((radius - 0.5f) / 1.5f)), 1.0f);
+    // the four half size pixels about this one, each as much as its blur is this pixel's (bilinear otherwise)
+    float signedRadius = signedCoc(centreDepth, s, lensScale(s));
+    float width_, height_;
+    halfSize.GetDimensions(width_, height_);
+    float2 at = input.uv * float2(width_, height_) - 0.5f;
+    int2 base = int2(floor(at));
+    float2 f = at - base;
+    float3 color = 0.0f;
+    float total = 0.0f;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        int2 o = int2(i & 1, i >> 1);
+        int2 texel = clamp(base + o, int2(0, 0), int2(width_, height_) - 1);
+        float bilinear = (o.x ? f.x : 1.0f - f.x) * (o.y ? f.y : 1.0f - f.y);
+        float blur = preparedHalf.Load(int3(texel, 0)).w;
+        float w = bilinear / (1.0f + abs(blur - signedRadius) * 0.5f) + 0.0001f;
+        color += halfSize.Load(int3(texel, 0)).rgb * w;
+        total += w;
+    }
+    float nearer = halfSize.SampleLevel(clampSampler, input.uv, 0).a;
+    float amount = max(saturate((radius - 0.5f) / 1.5f), nearer);
+    return float4(lerp(sharp, color / total, amount), 1.0f);
 }
 )";
 
@@ -759,22 +867,36 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
             // (the lens without its own: the others still work)
             ID3DBlob* prepareCode = nullptr;
             ID3DBlob* gatherCode = nullptr;
-            if (made && CompileBlurShader("lensComposite", "ps_4_0", lensCode) &&
-                CompileBlurShader("lensPrepare", "ps_4_0", prepareCode) &&
-                CompileBlurShader("lensGather", "ps_4_0", gatherCode) &&
-                (FAILED(device->CreatePixelShader(lensCode->GetBufferPointer(), lensCode->GetBufferSize(), nullptr,
-                                                  &lensPixelShader)) ||
-                 FAILED(device->CreatePixelShader(prepareCode->GetBufferPointer(), prepareCode->GetBufferSize(),
-                                                  nullptr, &lensPrepareShader)) ||
-                 FAILED(device->CreatePixelShader(gatherCode->GetBufferPointer(), gatherCode->GetBufferSize(), nullptr,
-                                                  &lensGatherShader))))
+            ID3DBlob* tileMaxCode = nullptr;
+            ID3DBlob* tileDilateCode = nullptr;
+            if (made)
             {
-                LOG_ERROR("Couldn't make the lens blur's pixel shaders");
-                SafeRelease(lensPixelShader);
+                const bool compiled = CompileBlurShader("lensComposite", "ps_4_0", lensCode) &&
+                                      CompileBlurShader("lensPrepare", "ps_4_0", prepareCode) &&
+                                      CompileBlurShader("lensGather", "ps_4_0", gatherCode) &&
+                                      CompileBlurShader("lensTileMax", "ps_4_0", tileMaxCode) &&
+                                      CompileBlurShader("lensTileDilate", "ps_4_0", tileDilateCode);
+                if (!compiled ||
+                    FAILED(device->CreatePixelShader(lensCode->GetBufferPointer(), lensCode->GetBufferSize(), nullptr,
+                                                     &lensPixelShader)) ||
+                    FAILED(device->CreatePixelShader(prepareCode->GetBufferPointer(), prepareCode->GetBufferSize(),
+                                                     nullptr, &lensPrepareShader)) ||
+                    FAILED(device->CreatePixelShader(gatherCode->GetBufferPointer(), gatherCode->GetBufferSize(),
+                                                     nullptr, &lensGatherShader)) ||
+                    FAILED(device->CreatePixelShader(tileMaxCode->GetBufferPointer(), tileMaxCode->GetBufferSize(),
+                                                     nullptr, &lensTileMaxShader)) ||
+                    FAILED(device->CreatePixelShader(tileDilateCode->GetBufferPointer(),
+                                                     tileDilateCode->GetBufferSize(), nullptr, &lensTileDilateShader)))
+                {
+                    LOG_ERROR("Couldn't make the lens blur's pixel shaders");
+                    SafeRelease(lensPixelShader);
+                }
             }
             SafeRelease(lensCode);
             SafeRelease(prepareCode);
             SafeRelease(gatherCode);
+            SafeRelease(tileMaxCode);
+            SafeRelease(tileDilateCode);
             // (Follow Pin's smoothing: without it the lens focuses on its Focus Distance only)
             ID3DBlob* stepCode = nullptr;
             if (made && CompileBlurShader("focusStep", "ps_4_0", stepCode))
@@ -906,6 +1028,30 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
                     return false;
                 }
             }
+            const UINT tileWidth = (halfWidth + 7) / 8, tileHeight = (halfHeight + 7) / 8;
+            for (int i = 0; i < 2; ++i)
+            {
+                SafeRelease(lensTileViews[i]);
+                SafeRelease(lensTileTargets[i]);
+                SafeRelease(lensTileTextures[i]);
+            }
+            D3D11_TEXTURE2D_DESC tileDesc = desc;
+            tileDesc.Width = tileWidth;
+            tileDesc.Height = tileHeight;
+            tileDesc.Format = DXGI_FORMAT_R16_FLOAT;
+            for (int i = 0; i < 2; ++i)
+            {
+                if (FAILED(device->CreateTexture2D(&tileDesc, nullptr, &lensTileTextures[i])) ||
+                    FAILED(device->CreateRenderTargetView(lensTileTextures[i], nullptr, &lensTileTargets[i])) ||
+                    FAILED(device->CreateShaderResourceView(lensTileTextures[i], nullptr, &lensTileViews[i])))
+                {
+                    LOG_ERROR("Couldn't make the lens blur's {}x{} tiles", tileWidth, tileHeight);
+                    SafeRelease(lensHalfViews[0]);
+                    return false;
+                }
+            }
+            lensTileWidth = tileWidth;
+            lensTileHeight = tileHeight;
             lensHalfWidth = halfWidth;
             lensHalfHeight = halfHeight;
             return true;
@@ -1380,37 +1526,61 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
                 context->OMSetRenderTargets(1, &backBufferView, nullptr);
             }
 
-            ID3D11ShaderResourceView* none[5] = {};
-            ID3D11ShaderResourceView* views[5] = {blurFrameView, depthView, focusView, hardwareView, nullptr};
-            // the lens: its colour and blur at half the size, then the gather of them (not for Show Focus's tint)
+            ID3D11ShaderResourceView* none[7] = {};
+            ID3D11ShaderResourceView* views[7] = {blurFrameView, depthView, focusView, hardwareView, nullptr, nullptr,
+                                                  nullptr};
+            // the lens: its colour and blur at half the size, the most blur of each tile and what reaches it, then the
+            // gather (not for Show Focus's tint)
             if (blur.type == ScreenBlur::LENS && !blur.showFocus)
             {
                 D3D11_VIEWPORT halfViewport{0.0f, 0.0f, static_cast<float>(lensHalfWidth),
                                             static_cast<float>(lensHalfHeight), 0.0f, 1.0f};
+                D3D11_VIEWPORT tileViewport{0.0f, 0.0f, static_cast<float>(lensTileWidth),
+                                            static_cast<float>(lensTileHeight), 0.0f, 1.0f};
+                ID3D11RenderTargetView* noTarget = nullptr;
                 context->RSSetViewports(1, &halfViewport);
                 context->OMSetRenderTargets(1, &lensHalfTargets[0], nullptr);
-                context->PSSetShaderResources(0, 5, views);
+                context->PSSetShaderResources(0, 7, views);
                 context->PSSetShader(lensPrepareShader, nullptr, 0);
                 context->Draw(3, 0);
 
-                context->OMSetRenderTargets(1, &lensHalfTargets[1], nullptr);
+                context->OMSetRenderTargets(1, &noTarget, nullptr);
                 views[4] = lensHalfViews[0];
-                context->PSSetShaderResources(0, 5, views);
+                context->RSSetViewports(1, &tileViewport);
+                context->OMSetRenderTargets(1, &lensTileTargets[0], nullptr);
+                context->PSSetShaderResources(0, 7, views);
+                context->PSSetShader(lensTileMaxShader, nullptr, 0);
+                context->Draw(3, 0);
+
+                context->OMSetRenderTargets(1, &noTarget, nullptr);
+                views[6] = lensTileViews[0];
+                context->OMSetRenderTargets(1, &lensTileTargets[1], nullptr);
+                context->PSSetShaderResources(0, 7, views);
+                context->PSSetShader(lensTileDilateShader, nullptr, 0);
+                context->Draw(3, 0);
+
+                context->OMSetRenderTargets(1, &noTarget, nullptr);
+                views[6] = lensTileViews[1];
+                context->RSSetViewports(1, &halfViewport);
+                context->OMSetRenderTargets(1, &lensHalfTargets[1], nullptr);
+                context->PSSetShaderResources(0, 7, views);
                 context->PSSetShader(lensGatherShader, nullptr, 0);
                 context->Draw(3, 0);
-                context->PSSetShaderResources(0, 5, none);
+                context->PSSetShaderResources(0, 7, none);
 
                 context->RSSetViewports(1, &viewport);
                 context->OMSetRenderTargets(1, &backBufferView, nullptr);
                 views[4] = lensHalfViews[1];
+                views[5] = lensHalfViews[0];
+                views[6] = nullptr;
             }
 
             context->PSSetShader(blur.type == ScreenBlur::LENS ? lensPixelShader : blurPixelShader, nullptr, 0);
-            context->PSSetShaderResources(0, 5, views);
+            context->PSSetShaderResources(0, 7, views);
             context->Draw(3, 0);
 
             // (the copy isn't left bound, which the game's next frame could otherwise find)
-            context->PSSetShaderResources(0, 5, none);
+            context->PSSetShaderResources(0, 7, none);
             state.Restore();
         }
 
