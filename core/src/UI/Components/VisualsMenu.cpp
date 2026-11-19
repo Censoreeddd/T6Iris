@@ -2743,9 +2743,15 @@ namespace IWXMVM::UI
     nlohmann::json VisualsMenu::WriteDepthOfField() const
     {
         auto saved = nlohmann::json::object();
+        auto& keyframeManager = Components::KeyframeManager::Get();
         for (const auto& setting : Components::VisualsLogic::GetSettings())
         {
             if (!setting.dvar.starts_with("r_dof"))
+                continue;
+            // (one with keys is the keys' as the film plays: not saved here, or it would count as changed each
+            // moment and the project be written again and again)
+            if (setting.property && keyframeManager.HasProperty(*setting.property) &&
+                !keyframeManager.GetKeyframes(keyframeManager.GetProperty(*setting.property)).empty())
                 continue;
             std::array<float, 4> values{};
             setting.write(visuals, values.data());

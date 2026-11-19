@@ -827,6 +827,8 @@ namespace IWXMVM::T6::Theater
         // Dragging the timeline asks for one seek after another: a second one within SCRUB_GAP_MS of the last makes
         // it a drag until SCRUB_GAP_MS after the last, during which the film is shown as it goes (IsScrubbing)
         constexpr std::uint64_t SCRUB_GAP_MS = 400;
+        // while dragged, how far before the film's time a seek is before it goes back
+        constexpr std::int32_t SCRUB_BACK_MS = 60;
         std::atomic<std::uint64_t> lastSeekAskedAt = 0;
         std::atomic<std::int32_t> lastSeekAsked = -1;
         std::atomic<std::uint64_t> scrubUntil = 0;
@@ -999,8 +1001,11 @@ namespace IWXMVM::T6::Theater
             {
                 // a seek that goes back can only be sent every so often (dragging asks every frame); one that goes
                 // forward just moves the target
-                // (any time before the film's: a node's or a key's exact millisecond is asked for)
-                const bool back = requested < time;
+                // (any time before the film's for a seek on its own: a node's or a key's exact millisecond is asked
+                // for; while the timeline is dragged, only a time well before it, or each frame's few milliseconds
+                // past the drag would send the film back, to its start when that's before its first snapshot)
+                const bool dragged = now < scrubUntil.load();
+                const bool back = requested < time - (dragged ? SCRUB_BACK_MS : 0);
                 if (!back || now - lastJumpSent >= SEEK_INTERVAL_MS)
                 {
                     pendingSeek = -1;
