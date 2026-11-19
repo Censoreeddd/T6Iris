@@ -1385,7 +1385,7 @@ namespace IWXMVM::UI
             // (the Blur section's settings are its own to reset)
             const auto kept = visuals.dof;
             visuals.dof = defaultVisuals.dof;
-            visuals.dof.screenBlur = kept.GetScreenBlur();
+            visuals.dof.screenBlur = static_cast<float>(kept.GetScreenBlur());
             visuals.dof.blurStrength = kept.blurStrength;
             visuals.dof.blurAngle = kept.blurAngle;
             visuals.dof.blurCenterX = kept.blurCenterX;
