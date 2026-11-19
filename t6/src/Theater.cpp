@@ -123,6 +123,10 @@ namespace IWXMVM::T6::Theater
         std::int32_t seekTarget = 0;
         std::uint64_t seekStepStarted = 0;  // when the jump was sent, or when the film last moved while forwarding
         std::int32_t seekLastTime = 0;
+        // the timescale forwarding set last, and the film's milliseconds a frame moves at a timescale of 1 (measured
+        // as it plays on), so the last step lands on the target's millisecond rather than up to a frame past it
+        float seekScale = 1.0f;
+        float msPerFrame = 16.0f;
         std::uint64_t lastJumpSent = 0;
         // the last jump went to the film's start (demo_jumptostart), which may be after the target
         bool jumpedToStart = false;
@@ -995,7 +999,8 @@ namespace IWXMVM::T6::Theater
             {
                 // a seek that goes back can only be sent every so often (dragging asks every frame); one that goes
                 // forward just moves the target
-                const bool back = requested < time - SEEK_TOLERANCE_MS;
+                // (any time before the film's: a node's or a key's exact millisecond is asked for)
+                const bool back = requested < time;
                 if (!back || now - lastJumpSent >= SEEK_INTERVAL_MS)
                 {
                     pendingSeek = -1;
@@ -1092,6 +1097,7 @@ namespace IWXMVM::T6::Theater
                             seekLastTime = time;
                         }
                         SetPause(false);
+                        seekScale = 1.0f;
                         SetTimescale(1.0f);
                         return true;
                     }
@@ -1103,6 +1109,7 @@ namespace IWXMVM::T6::Theater
                         seekLastTime = time;
                     }
                     SetPause(false);
+                    seekScale = 1.0f;
                     SetTimescale(1.0f);
                     return true;
 
@@ -1138,13 +1145,15 @@ namespace IWXMVM::T6::Theater
                         FinishSeek("the theater didn't go back");
                         return false;
                     }
-                    if (remaining <= SEEK_TOLERANCE_MS)
+                    if (remaining <= 0)
                     {
-                        FinishSeek("there");
+                        FinishSeek(remaining == 0 ? "there" : "just past");
                         return false;
                     }
                     if (time != seekLastTime)
                     {
+                        if (time > seekLastTime && seekScale > 0.0f)
+                            msPerFrame = std::clamp(static_cast<float>(time - seekLastTime) / seekScale, 1.0f, 100.0f);
                         seekLastTime = time;
                         seekStepStarted = now;
                     }
@@ -1154,9 +1163,13 @@ namespace IWXMVM::T6::Theater
                         return false;
                     }
 
-                    // fast while far, then down to normal speed for the last SLOWDOWN_MS of film
+                    // fast while far, then down to normal speed for the last SLOWDOWN_MS of film, and the last frame
+                    // slowed to land on the target (a millisecond a frame at least, so the film still moves)
                     SetPause(false);
-                    SetTimescale(std::clamp(static_cast<float>(remaining) / SLOWDOWN_MS, 1.0f, MAX_SEEK_SPEED));
+                    seekScale = std::clamp(static_cast<float>(remaining) / SLOWDOWN_MS, 1.0f, MAX_SEEK_SPEED);
+                    if (msPerFrame * seekScale > static_cast<float>(remaining))
+                        seekScale = static_cast<float>(remaining) / msPerFrame;
+                    SetTimescale(seekScale);
                     return true;
                 }
             }
