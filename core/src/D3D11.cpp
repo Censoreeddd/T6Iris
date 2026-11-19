@@ -3817,6 +3817,8 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                         }
                         reshadeFrameAt = GetTickCount64();
                         BeginFrame(chain);
+                        // (the frame's ReShade values, the UI's and its keys', before it draws its effects)
+                        ReShade::BeforePresent();
                         break;
                     }
                     case ReShade::PresentStage::AfterEffects:
@@ -3879,6 +3881,9 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         {
             // (whichever it's called on: with ReShade the game's is ReShade's, and this may be either)
             ReleaseBackBufferView();
+            // (ReShade loads its effects again at the new size)
+            if (reshadePresent)
+                ReShade::OnDeviceReset();
             return ResizeBuffers(swapChain, bufferCount, width, height, format, flags);
         }
 

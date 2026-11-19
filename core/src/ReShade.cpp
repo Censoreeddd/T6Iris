@@ -870,6 +870,9 @@ namespace IWXMVM::ReShade
         reshade::register_event<reshade::addon_event::reshade_finish_effects>(&OnFinishEffects);
         reshade::register_event<reshade::addon_event::reshade_present>(&OnReShadePresent);
         LOG_INFO("ReShade: registered for its present; recordings have its effects, the editor is drawn after them");
+        // and its effects' values and techniques, for the Look tab's ReShade section and its keys (the same add-on)
+        module = presentModule;
+        RegisterEffectEvents();
         return true;
     }
 
@@ -877,6 +880,8 @@ namespace IWXMVM::ReShade
     {
         if (!presentHandler.exchange(nullptr))
             return;
+        // (the preset's own values back, and its effects' events let go, before the add-on)
+        ShutdownEffects();
         reshade::unregister_event<reshade::addon_event::present>(&OnPresent);
         reshade::unregister_event<reshade::addon_event::reshade_finish_effects>(&OnFinishEffects);
         reshade::unregister_event<reshade::addon_event::reshade_present>(&OnReShadePresent);
@@ -893,6 +898,11 @@ namespace IWXMVM::ReShade
             LOG_WARN("ReShade: it didn't take the mod as an add-on, so its values can't be keyed");
             return;
         }
+        RegisterEffectEvents();
+    }
+
+    void RegisterEffectEvents()
+    {
         reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&OnDestroyEffectRuntime);
         reshade::register_event<reshade::addon_event::reshade_begin_effects>(&OnBeginEffects);
         reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(&OnReloadedEffects);
@@ -906,6 +916,14 @@ namespace IWXMVM::ReShade
     }
 
     void Shutdown()
+    {
+        if (status == Status::NotFound)
+            return;
+        ShutdownEffects();
+        reshade::unregister_addon(module);
+    }
+
+    void ShutdownEffects()
     {
         if (status == Status::NotFound)
             return;
@@ -932,7 +950,6 @@ namespace IWXMVM::ReShade
         reshade::unregister_event<reshade::addon_event::reshade_reorder_techniques>(&OnReorderTechniques);
         reshade::unregister_event<reshade::addon_event::reshade_set_uniform_value>(&OnSetUniformValue);
         reshade::unregister_event<reshade::addon_event::reshade_set_technique_state>(&OnSetTechniqueState);
-        reshade::unregister_addon(module);
         runtime = nullptr;
         status = Status::NotFound;
         LOG_INFO("ReShade: unregistered");
