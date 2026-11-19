@@ -10,6 +10,7 @@
 #include "Components/CameraShake.hpp"
 #include "Components/LensFlare.hpp"
 #include "Components/LensDirt.hpp"
+#include "Components/Lens.hpp"
 #include "Utilities/PathUtils.hpp"
 #include "Components/Tracking.hpp"
 #include "UI/TrackTarget.hpp"
@@ -895,6 +896,93 @@ namespace IWXMVM::UI
         ImGui::PopTextWrapPos();
     }
 
+    // The Lens section (with Features_LensFlare): a lens to start from (a fisheye, 14 to 135 mm), its focal length and
+    // how it bends the picture, its fringes and corners
+    void DrawLens()
+    {
+        if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare))
+            return;
+        if (!ImGuiEx::Keyframeable::PanelSection(ICON_FA_CIRCLE_DOT "  Lens", "lens"))
+            return;
+        namespace Lens = Components::Lens;
+        auto settings = Lens::GetSettings();
+
+        const auto label = [](const char* text) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s", text);
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+        };
+        const auto slider = [&](const char* text, const char* id, float* value, float min, float max,
+                                const char* format = "%.2f", ImGuiSliderFlags flags = 0) {
+            label(text);
+            ImGui::SliderFloat(id, value, min, max, format, ImGuiSliderFlags_AlwaysClamp | flags);
+        };
+
+        ImGui::Checkbox("Enable##lens", &settings.enabled);
+        ImGui::SetItemTooltip("The editor's cameras see through this lens (not the game's own view)");
+        ImGui::BeginDisabled(!settings.enabled);
+
+        // the lenses as buttons, two rows
+        const auto presets = Lens::GetPresets();
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const int perRow = 5;
+        const float buttonWidth = (ImGui::GetContentRegionAvail().x - spacing * (perRow - 1)) / perRow;
+        for (std::size_t i = 0; i < presets.size(); ++i)
+        {
+            if (i % perRow != 0)
+                ImGui::SameLine();
+            const bool chosen = presets[i].projection == settings.projection &&
+                                (presets[i].projection == Lens::Projection::Fisheye ||
+                                 std::abs(presets[i].focalLength - settings.focalLength) < 0.5f);
+            if (chosen)
+                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            if (ImGui::Button(std::format("{}##lensPreset{}", presets[i].name, i).c_str(), ImVec2(buttonWidth, 0)))
+                settings = Lens::ApplyPreset(settings, i);
+            if (chosen)
+                ImGui::PopStyleColor();
+        }
+
+        label("Kind");
+        constexpr std::array PROJECTIONS = {"Rectilinear", "Fisheye"};
+        int projection = static_cast<int>(settings.projection);
+        if (ImGui::Combo("##lensProjection", &projection, PROJECTIONS.data(), static_cast<int>(PROJECTIONS.size())))
+            settings.projection = static_cast<Lens::Projection>(projection);
+        ImGui::SetItemTooltip("Rectilinear keeps straight lines straight (most lenses); a fisheye bends the whole "
+                              "picture round, for a very wide view");
+
+        if (settings.projection == Lens::Projection::Rectilinear)
+        {
+            slider("Focal Length", "##lensFocal", &settings.focalLength, 8, 300,
+                   std::format("%.0f mm ({:.0f}\xC2\xB0)", Lens::FovOf(settings.focalLength)).c_str(),
+                   ImGuiSliderFlags_Logarithmic);
+            ImGui::SetItemTooltip("On a full frame camera: shorter is wider, longer zooms in");
+            ImGui::Checkbox("Sets the Field of View##lensSetsFov", &settings.setsFov);
+            ImGui::SetItemTooltip("The field of view from the focal length, in place of the camera's own (its keys); "
+                                  "off, the lens only bends and marks the picture");
+            slider("Distortion", "##lensDistortion", &settings.distortion, -1, 1);
+            ImGui::SetItemTooltip("Above 0 barrel (wide lenses: the middle bulges), below 0 pincushion (long lenses)");
+        }
+        else
+        {
+            slider("Field of View", "##lensFisheyeFov", &settings.fisheyeFov, 100, 220, "%.0f\xC2\xB0");
+            ImGui::SetItemTooltip("How much the fisheye sees across the picture (or the circle). The game draws at "
+                                  "most 160\xC2\xB0, so past that the edges go black");
+            ImGui::Checkbox("Circular##lensCircular", &settings.circular);
+            ImGui::SetItemTooltip("The whole circle of the fisheye in the picture, black round it");
+        }
+
+        slider("Color Fringing", "##lensChromatic", &settings.chromatic, 0, 1);
+        ImGui::SetItemTooltip("Red and blue edges toward the sides of the picture (chromatic aberration)");
+        slider("Vignette", "##lensVignette", &settings.vignette, 0, 1);
+        ImGui::SetItemTooltip("Darker corners");
+        ImGui::Checkbox("Depth of Field uses this lens##lensDof", &settings.depthOfField);
+        ImGui::SetItemTooltip("The Depth of Field's focal length is this lens's, so the blur matches it");
+
+        ImGui::EndDisabled();
+        Lens::SetSettings(settings);
+    }
+
     // The Camera Shake section (Features_CameraShake): its style, how strong and fast, and how much it turns and moves;
     // Intensity, Rotation and Position are keyed on the timeline
     void DrawCameraShake()
@@ -1273,6 +1361,7 @@ namespace IWXMVM::UI
             }
         }
 
+        DrawLens();
         DrawCampath();
         DrawAutoEase();
         DrawCameraShake();

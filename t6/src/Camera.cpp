@@ -10,6 +10,7 @@
 #include "Components/CameraManager.hpp"
 #include "Components/CameraShake.hpp"
 #include "Components/LensFlare.hpp"
+#include "Components/Lens.hpp"
 #include "Components/Tracking.hpp"
 #include "Functions.hpp"
 #include "Components/KeyframeManager.hpp"
@@ -228,12 +229,15 @@ namespace IWXMVM::T6::Camera
 
             WriteView(refdef, cg, position, rotation);
 
-            // the FOV across, and the height as the game had it for its own view: the picture's shape stays the game's
-            // (the refdef's width and height aren't known to be what they're taken for, and gave the wrong shape)
+            // the FOV across (the lens's when it sets one: its focal length's, or as wide as a fisheye needs), and the
+            // height as the game had it for its own view: the picture's shape stays the game's (the refdef's width and
+            // height aren't known to be what they're taken for, and gave the wrong shape)
             if (fov > 1.0f && fov < 179.0f && refdef.tanHalfFovX > 0.0f && refdef.tanHalfFovY > 0.0f)
             {
                 const auto aspect = refdef.tanHalfFovY / refdef.tanHalfFovX;
                 refdef.tanHalfFovX = std::tan(glm::radians(fov) * 0.5f);
+                if (const auto lens = Components::Lens::RenderTanHalfX(aspect))
+                    refdef.tanHalfFovX = *lens;
                 refdef.tanHalfFovY = refdef.tanHalfFovX * aspect;
             }
         }

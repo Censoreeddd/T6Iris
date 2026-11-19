@@ -13,6 +13,7 @@
 #include "Components/Tracking.hpp"
 #include "Components/SkyReplace.hpp"
 #include "Components/LensDirt.hpp"
+#include "Components/Lens.hpp"
 #include "Utilities/HdrImage.hpp"
 #include "UI/UIManager.hpp"
 #include "Utilities/HookManager.hpp"
@@ -114,6 +115,11 @@ namespace IWXMVM::D3D11
         std::string skyImagePath;  // the one loaded (or tried)
         UINT skyImageWidth = 0, skyImageHeight = 0;
         bool skyImageHdr = false;  // linear light (an HDRI): exposed and tone mapped
+
+        // The lens (Components::Lens): its shader, drawn last over the frame
+        bool lensTried = false;
+        ID3D11PixelShader* lensBendShader = nullptr;
+        ID3D11Buffer* lensBendConstants = nullptr;
 
         // The lens dirt (Components::LensDirt): its shader, the frame copied with its mips (blurred, for the light on
         // it) and the image loaded (again when its path changes)
@@ -339,6 +345,13 @@ namespace IWXMVM::D3D11
             skyTried = false;
         }
 
+        void ReleaseLens()
+        {
+            SafeRelease(lensBendShader);
+            SafeRelease(lensBendConstants);
+            lensTried = false;
+        }
+
         void ReleaseDirt()
         {
             SafeRelease(dirtPixelShader);
@@ -386,6 +399,7 @@ namespace IWXMVM::D3D11
             ReleaseFlare();
             ReleaseSky();
             ReleaseDirt();
+            ReleaseLens();
             SafeRelease(opaqueBlendState);
             SafeRelease(gameViewShader);
             gameViewShaderTried = false;
@@ -1445,6 +1459,9 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
             // the lens's circle of confusion (the shader's lensScale and coc), as a radius in pixels of a 24 mm tall
             // full frame
             {
+                // (the lens's, when it's on and the depth of field takes it)
+                if (const auto lens = Components::Lens::GetSettings(); lens.enabled && lens.depthOfField)
+                    blur.focalLength = Components::Lens::EquivalentFocalLength(lens);
                 constants.focalLength = std::clamp(blur.focalLength, 1.0f, 2000.0f);
                 constants.fNumber = std::max(blur.aperture, 0.5f);
                 constants.focus = std::max(blur.focusDistance, 0.001f);
@@ -2439,6 +2456,189 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
             context->Draw(3, 0);
             ID3D11ShaderResourceView* none[4] = {};
             context->PSSetShaderResources(0, 4, none);
+            state.Restore();
+        }
+
+        // The lens: each pixel's place in the frame as the game drew it (rectilinear, at the view the lens set): a
+        // rectilinear lens's bend (r (1 + k r^2), scaled so the picture stays filled), or a fisheye's (equisolid: the
+        // angle off the middle from the distance, then where that angle is in the game's view); red and blue a little
+        // apart toward the edges, and the corners darker
+        constexpr char LENS_SHADER[] = R"(
+cbuffer Lens : register(b0)
+{
+    float aspect;      // height / width
+    float projection;  // 0 rectilinear, 1 fisheye
+    float bend;        // rectilinear: k
+    float fit;         // rectilinear: what the bend is divided by, so the picture stays filled
+    float halfView;    // fisheye: half its view across (or the circle's), radians
+    float renderTan;   // fisheye: tan(half the view across) the game drew
+    float circular;
+    float chromatic;
+    float vignette;
+    float2 pixel;
+    float unused0;
+};
+Texture2D frame : register(t0);
+SamplerState linearSampler : register(s0);
+struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+
+// where to read for a point (half widths from the middle, y the same units), and how much of it is there (0 beyond)
+float3 source(float2 p)
+{
+    if (projection < 0.5f)
+    {
+        float2 q = p * (1.0f + bend * dot(p, p)) / fit;
+        return float3(0.5f + 0.5f * q.x, 0.5f + 0.5f * q.y / aspect, 1.0f);
+    }
+    float unit = circular > 0.5f ? aspect : 1.0f;
+    float r = length(p);
+    float s = r / unit * sin(halfView * 0.5f);
+    float shown = (circular > 0.5f ? 1.0f - smoothstep(unit - 1.5f * pixel.x * 2.0f, unit, r) : 1.0f) *
+                  (1.0f - smoothstep(0.985f, 1.0f, s));
+    float theta = 2.0f * asin(min(s, 0.9999f));
+    float2 direction = r > 0.0f ? p / r : float2(0.0f, 0.0f);
+    float2 q = direction * tan(min(theta, 1.5533f)) / renderTan;
+    // (the game's view ends at its edges: what's beyond them fades out)
+    float2 edge = abs(q) / float2(1.0f, aspect);
+    shown *= 1.0f - smoothstep(0.995f, 1.0f, max(edge.x, edge.y));
+    return float3(0.5f + 0.5f * q.x, 0.5f + 0.5f * q.y / aspect, shown);
+}
+float4 lensBend(VS_OUTPUT input) : SV_Target
+{
+    float2 p = (input.uv * 2.0f - 1.0f) * float2(1.0f, aspect);
+    float spread = chromatic * 0.012f;
+    float3 r = source(p * (1.0f + spread));
+    float3 g = source(p);
+    float3 b = source(p * (1.0f - spread));
+    float3 color = float3(frame.SampleLevel(linearSampler, r.xy, 0).r * r.z, frame.SampleLevel(linearSampler, g.xy, 0).g * g.z,
+                          frame.SampleLevel(linearSampler, b.xy, 0).b * b.z);
+    // the corners darker (as cos^4 of a wide lens's angle, eased)
+    float corner = dot(p, p) / (1.0f + aspect * aspect);
+    color *= lerp(1.0f, saturate(1.0f - corner * corner * 1.2f) * (1.0f - 0.35f * corner), vignette);
+    return float4(color, 1.0f);
+}
+)";
+
+        struct LensConstants
+        {
+            float aspect;
+            float projection;
+            float bend;
+            float fit;
+            float halfView;
+            float renderTan;
+            float circular;
+            float chromatic;
+            float vignette;
+            float pixel[2];
+            float unused0;
+        };
+        static_assert(sizeof(LensConstants) % 16 == 0);
+
+        bool MakeLens()
+        {
+            if (std::exchange(lensTried, true))
+                return lensBendShader != nullptr;
+            ID3DBlob* code = nullptr;
+            ID3DBlob* errors = nullptr;
+            bool made = SUCCEEDED(D3DCompile(LENS_SHADER, sizeof(LENS_SHADER) - 1, "Lens", nullptr, nullptr, "lensBend",
+                                             "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors));
+            if (!made)
+                LOG_ERROR("Couldn't compile the lens ({})",
+                          errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+            SafeRelease(errors);
+            made = made && SUCCEEDED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
+                                                               &lensBendShader));
+            SafeRelease(code);
+            D3D11_BUFFER_DESC constantsDesc{};
+            constantsDesc.ByteWidth = sizeof(LensConstants);
+            constantsDesc.Usage = D3D11_USAGE_DYNAMIC;
+            constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            constantsDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &lensBendConstants));
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make the lens; it isn't drawn");
+                ReleaseLens();
+                lensTried = true;
+            }
+            return made;
+        }
+
+        // The lens drawn over the frame's back buffer, while it's on and bends or marks the picture
+        void DrawLens(IDXGISwapChain* swapChain)
+        {
+            if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare) ||
+                Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            const auto s = Components::Lens::GetSettings();
+            if (!s.enabled)
+                return;
+            const bool fisheye = s.projection == Components::Lens::Projection::Fisheye;
+            if (!fisheye && std::abs(s.distortion) < 0.001f && s.chromatic <= 0.0f && s.vignette <= 0.0f)
+                return;
+            // (the fisheye's bend needs the view the game drew for it)
+            const auto view = Components::Tracking::GetView();
+            if (fisheye && !view)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur() || !MakeLens())
+                return;
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied)
+                return;
+            const float width = static_cast<float>(blurFrameDesc.Width);
+            const float height = static_cast<float>(std::max(blurFrameDesc.Height, 1u));
+
+            LensConstants constants{};
+            constants.aspect = height / width;
+            constants.projection = fisheye ? 1.0f : 0.0f;
+            // (a quarter of the bend at the slider's end: k up to 0.25 barrel, down to -0.25 pincushion)
+            constants.bend = std::clamp(s.distortion, -1.0f, 1.0f) * 0.25f;
+            const float a2 = constants.aspect * constants.aspect;
+            constants.fit = std::max({1.0f + constants.bend, 1.0f + constants.bend * a2,
+                                      1.0f + constants.bend * (1.0f + a2), 0.05f});
+            constants.halfView = glm::radians(std::clamp(s.fisheyeFov, 60.0f, 220.0f)) * 0.5f;
+            constants.renderTan = view ? std::max(view->tanHalfFovX, 0.01f) : 1.0f;
+            constants.circular = s.circular ? 1.0f : 0.0f;
+            constants.chromatic = std::clamp(s.chromatic, 0.0f, 1.0f);
+            constants.vignette = std::clamp(s.vignette, 0.0f, 1.0f);
+            constants.pixel[0] = 1.0f / width;
+            constants.pixel[1] = 1.0f / height;
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(lensBendConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(lensBendConstants, 0);
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            const float factor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, factor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(blurVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetShader(lensBendShader, nullptr, 0);
+            context->PSSetSamplers(0, 1, &blurSampler);
+            context->PSSetConstantBuffers(0, 1, &lensBendConstants);
+            context->PSSetShaderResources(0, 1, &blurFrameView);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none = nullptr;
+            context->PSSetShaderResources(0, 1, &none);
             state.Restore();
         }
 
@@ -3521,6 +3721,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 if (!flareBlurred)
                     DrawLensFlare(swapChain);
                 DrawLensDirt(swapChain);
+                DrawLens(swapChain);
                 DrawShutter(swapChain);
             }
             catch (const std::exception& e)
