@@ -7,6 +7,7 @@
 #include "Utilities/PathUtils.hpp"
 #include "Components/KeyframeSerializer.hpp"
 #include "Components/Tracking.hpp"
+#include "Components/Lens.hpp"
 #include "Utilities/MathUtils.hpp"
 
 #include "UI/UIManager.hpp"
@@ -1007,8 +1008,9 @@ namespace IWXMVM::UI
                 draggingSun = true;
             if (draggingSun)
             {
-                const glm::vec2 uv(std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f),
-                                   std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f));
+                const glm::vec2 uv = Components::Lens::PictureToRender(
+                    glm::vec2(std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f),
+                              std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f)));
                 const auto point = Components::Tracking::Unproject(uv, 1000.0f, *view);
                 visuals.sunDirection = SunAngles(glm::normalize(point - view->position));
                 UpdateSun();
@@ -1118,8 +1120,13 @@ namespace IWXMVM::UI
                 else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
                     pickingFocus = false;
-                    dof.focusPointX = std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f);
-                    dof.focusPointY = std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f);
+                    // (where it is in the picture the game drew, under the lens's bend)
+                    const auto picked = glm::clamp(
+                        Components::Lens::PictureToRender(glm::vec2((mouse.x - position.x) / size.x,
+                                                                    (mouse.y - position.y) / size.y)),
+                        glm::vec2(0.0f), glm::vec2(1.0f));
+                    dof.focusPointX = picked.x;
+                    dof.focusPointY = picked.y;
                     auto& keyframes = Components::KeyframeManager::Get();
                     ImGuiEx::Keyframeable::KeyValueHere(keyframes.GetProperty(Property::DepthOfFieldFocusPointX),
                                                         Types::KeyframeValue(dof.focusPointX), "Pick Focus");

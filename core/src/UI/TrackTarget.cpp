@@ -4,6 +4,7 @@
 #include "Mod.hpp"
 #include "Components/BoneCameraLogic.hpp"
 #include "Components/Tracking.hpp"
+#include "Components/Lens.hpp"
 #include "D3D11.hpp"
 
 namespace IWXMVM::UI
@@ -99,6 +100,8 @@ namespace IWXMVM::UI
 
     void TrackPicker::Begin(glm::vec2 uv, const std::string& bone, bool spotsOnly)
     {
+        // (where the click is in the picture the game drew, under the lens's bend)
+        uv = Components::Lens::PictureToRender(uv);
         result.reset();
         waiting.reset();
         // the nearest player or actor: by the bone followed, or its middle (within a little of the click)

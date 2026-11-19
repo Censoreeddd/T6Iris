@@ -98,6 +98,7 @@ namespace IWXMVM::D3D11
         glm::vec2 probedAt{-1.0f};
         // a spot asked for (RequestDepthAt), none while nothing is
         std::optional<glm::vec2> depthRequest;
+        std::uint64_t lastProbeSent = 0;  // when a probe was drawn last (the lens's, a pick's or a look at the depth)
         // the lens's focus following something: where it is on the picture, and its last depth (kept while it's gone)
         std::optional<glm::vec2> trackedFocus;
         float trackedFocusDepth = 0.0f;
@@ -656,8 +657,23 @@ float4 probe(VS_OUTPUT input) : SV_Target
     int index = (int)input.pos.x;
     float2 uv = index == 0 ? pin : (index == 1 ? float2(0.5f, 0.5f)
                                                : float2(0.125f + 0.25f * ((index - 2) % 4), 0.125f + 0.25f * ((index - 2) / 4)));
-    return float4(depth.SampleLevel(pointSampler, uv, 0), hardwareDepth.SampleLevel(pointSampler, uv, 0), sceneDepth(uv),
-                  0.0f);
+    float distance = sceneDepth(uv);
+    // the pin's: the nearest thing within a few pixels of it (a click on a thin thing or its edge takes it, not what's
+    // behind it)
+    if (index == 0)
+    {
+        float width, height;
+        hardwareDepth.GetDimensions(width, height);
+        float2 step = 1.5f / max(float2(width, height), 1.0f);
+        [unroll] for (int y = -2; y <= 2; ++y)
+            [unroll] for (int x = -2; x <= 2; ++x)
+            {
+                float around = sceneDepth(saturate(uv + float2(x, y) * step));
+                if (around > 0.0f)
+                    distance = distance > 0.0f ? min(distance, around) : around;
+            }
+    }
+    return float4(depth.SampleLevel(pointSampler, uv, 0), hardwareDepth.SampleLevel(pointSampler, uv, 0), distance, 0.0f);
 }
 
 // The lens in five passes, the blur at half the size (a quarter of the pixels): each half size pixel's colour and
@@ -1240,24 +1256,30 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
             }
             else
             {
-                // reversed or not by the sky (nothing drawn): exactly 1 in a depth buffer, exactly 0 in a reversed one;
-                // with no sky in the probe, by where most of the picture is (each kind's far half), else as it was
+                // reversed or not by what's drawn: a depth buffer's values are near 1 for all but what's a few units
+                // from the camera (1 - zNear / d), a reversed one's near 0 (zNear / d), so the middle of the samples
+                // that aren't the sky says which; with only the sky in them, by the sky (exactly 1, or exactly 0
+                // reversed); else as it was
                 int ones = 0, zeros = 0;
-                std::array<float, DEPTH_SAMPLES> raw{};
-                for (std::size_t i = 0; i < raw.size(); ++i)
+                std::vector<float> drawn;
+                for (std::size_t i = 0; i < DEPTH_SAMPLES; ++i)
                 {
-                    raw[i] = samples[i][1];
-                    ones += raw[i] >= 1.0f ? 1 : 0;
-                    zeros += raw[i] <= 0.0f ? 1 : 0;
+                    const float z = samples[i][1];
+                    if (z >= 1.0f)
+                        ++ones;
+                    else if (z <= 0.0f)
+                        ++zeros;
+                    else
+                        drawn.push_back(z);
                 }
-                if (ones != zeros)
+                if (!drawn.empty())
+                {
+                    std::ranges::nth_element(drawn, drawn.begin() + drawn.size() / 2);
+                    depthMode = drawn[drawn.size() / 2] > 0.5f ? 1 : 2;
+                }
+                else if (ones != zeros)
                 {
                     depthMode = ones > zeros ? 1 : 2;
-                }
-                else if (depthMode != 1 && depthMode != 2)
-                {
-                    std::ranges::nth_element(raw, raw.begin() + raw.size() / 2);
-                    depthMode = raw[raw.size() / 2] > 0.5f ? 1 : 2;
                 }
             }
             if (depthMode != previousMode && previousMode != -1)
@@ -1319,15 +1341,20 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
                 std::lock_guard lock(probeMutex);
                 request = depthRequest;
             }
-            if (!request)
+            // with nothing asked for, a look at the depth now and then (when no other probe looked lately), so
+            // what reads it without the lens (the flare's distances, a pick) knows which kind it is
+            const bool modeOnly = !request;
+            if (modeOnly && GetTickCount64() - lastProbeSent < 1000)
                 return;
             const auto [where, zNear] = Components::LensFlare::GetDepthBuffer();
             ID3D11ShaderResourceView* hardwareView = UsableDepth(where, "depth buffer");
             if (!hardwareView || !MakeScreenBlur() || !probeShader)
                 return;
-            ReadProbe(false, true, request->x, request->y);
+            ReadProbe(false, true, request ? request->x : 0.5f, request ? request->y : 0.5f);
             if (probePending)
                 return;
+            if (!request)
+                request = glm::vec2(0.5f);
             if (depthMode == -1)
                 depthMode = 1;
 
@@ -1369,7 +1396,9 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
             context->PSSetShaderResources(0, 4, none);
             context->CopyResource(probeStaging, probeTexture);
             probePending = true;
-            probingAt = *request;
+            // (a look at the depth's kind is no spot's distance)
+            probingAt = modeOnly ? glm::vec2(-1.0f) : *request;
+            lastProbeSent = GetTickCount64();
             state.Restore();
         }
 
@@ -1565,6 +1594,7 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
                 context->CopyResource(probeStaging, probeTexture);
                 probePending = true;
                 probingAt = glm::vec2(blur.pointX, blur.pointY);
+                lastProbeSent = GetTickCount64();
                 context->RSSetViewports(1, &viewport);
                 context->OMSetRenderTargets(1, &backBufferView, nullptr);
             }

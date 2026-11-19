@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "Lens.hpp"
+#include "Tracking.hpp"
 
 namespace IWXMVM::Components::Lens
 {
@@ -103,5 +104,33 @@ namespace IWXMVM::Components::Lens
                 needY = std::max(needY, t * std::abs(direction.y));
             }
         return std::min(std::max(needX, needY / std::max(aspect, 0.01f)), std::tan(MAX_RENDER_HALF));
+    }
+
+    glm::vec2 PictureToRender(glm::vec2 uv)
+    {
+        const auto settings = GetSettings();
+        const bool fisheye = settings.projection == Projection::Fisheye;
+        if (!settings.enabled || (!fisheye && std::abs(settings.distortion) < 0.001f))
+            return uv;
+        const auto view = Tracking::GetView();
+        const float aspect = view && view->tanHalfFovX > 0.0f ? view->tanHalfFovY / view->tanHalfFovX : 9.0f / 16.0f;
+        const glm::vec2 p((uv.x * 2.0f - 1.0f), (uv.y * 2.0f - 1.0f) * aspect);
+        glm::vec2 q;
+        if (!fisheye)
+        {
+            const float bend = std::clamp(settings.distortion, -1.0f, 1.0f) * 0.25f;
+            const float a2 = aspect * aspect;
+            const float fit = std::max({1.0f + bend, 1.0f + bend * a2, 1.0f + bend * (1.0f + a2), 0.05f});
+            q = p * (1.0f + bend * glm::dot(p, p)) / fit;
+        }
+        else
+        {
+            const auto angle = FisheyeAngle(settings, p, aspect);
+            const float r = glm::length(p);
+            if (!angle || r <= 0.0f || !view)
+                return uv;
+            q = p / r * std::tan(std::min(*angle, 1.5533f)) / std::max(view->tanHalfFovX, 0.01f);
+        }
+        return {0.5f + 0.5f * q.x, 0.5f + 0.5f * q.y / aspect};
     }
 }  // namespace IWXMVM::Components::Lens

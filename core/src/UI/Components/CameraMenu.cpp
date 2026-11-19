@@ -1173,9 +1173,9 @@ namespace IWXMVM::UI
             ImGui::SetNextItemWidth(-FLT_MIN);
         };
         const auto slider = [&](const char* text, const char* id, float* value, float min, float max,
-                                const char* format = "%.2f") {
+                                const char* format = "%.2f", ImGuiSliderFlags flags = 0) {
             label(text);
-            ImGui::SliderFloat(id, value, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat(id, value, min, max, format, ImGuiSliderFlags_AlwaysClamp | flags);
         };
         const auto heading = [](const char* text) {
             ImGui::Dummy(ImVec2(0, 4));
@@ -1251,10 +1251,28 @@ namespace IWXMVM::UI
         slider("Flicker Speed", "##flareFlickerSpeed", &settings.flickerSpeed, 0.5f, 30, "%.1f Hz");
 
         heading("Depth");
-        slider("Max Distance", "##flareMaxDistance", &settings.maxDistance, 0, 10000, settings.maxDistance <= 0.0f ? "No limit" : "%.0f");
-        ImGui::SetItemTooltip("Lights farther than this fade out (the sun and the sky count as far away)");
+        // how far the light is now, so what these do can be seen (they change the flare as the camera moves closer
+        // or away)
+        if (settings.source == LensFlare::Source::Tracked)
+        {
+            if (const auto frame = LensFlare::GetFrame(Playback::GetTimelineTick()); frame && frame->light)
+                ImGui::TextDisabled("The spot is %.0f units away (a flare's own size at 500)", frame->lightDepth);
+        }
+        else if (settings.source == LensFlare::Source::Sun)
+        {
+            ImGui::TextDisabled("The sun is as far as it gets: a Max Distance hides it");
+        }
+        else
+        {
+            ImGui::TextDisabled("Each light's distance is read from the picture");
+        }
+        slider("Max Distance", "##flareMaxDistance", &settings.maxDistance, 0, 10000,
+               settings.maxDistance <= 0.0f ? "No limit" : "%.0f units", ImGuiSliderFlags_Logarithmic);
+        ImGui::SetItemTooltip("Lights farther than this fade out (from 70% of it), so a flare fades as the camera "
+                              "moves away from its light");
         slider("Size by Distance", "##flareSizeByDistance", &settings.sizeByDistance, 0, 1);
-        ImGui::SetItemTooltip("How much farther lights get smaller flares, and nearer ones bigger");
+        ImGui::SetItemTooltip("Lights nearer than 500 units get bigger flares, farther ones smaller (to 2x and a "
+                              "quarter): the flare grows as the camera comes closer");
         ImGui::Checkbox("Blurred by Depth of Field##lensFlare", &settings.blurredByDepthOfField);
         ImGui::SetItemTooltip("The Look tab's depth of field blurs the flare as it blurs what's around the light");
 

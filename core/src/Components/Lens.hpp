@@ -52,4 +52,9 @@ namespace IWXMVM::Components::Lens
     // The fisheye's angle (radians) at a point of the picture, in units of half its width (y in the same units), or
     // none outside what it shows (beyond the circle)
     std::optional<float> FisheyeAngle(const Settings& settings, glm::vec2 point, float aspect);
+
+    // A point of the picture as shown (bent by the lens) to where it is in the picture the game drew (what the depth,
+    // the view's projections and the effects before the lens use), as the lens's shader reads it; unchanged without a
+    // bend
+    glm::vec2 PictureToRender(glm::vec2 uv);
 }  // namespace IWXMVM::Components::Lens
