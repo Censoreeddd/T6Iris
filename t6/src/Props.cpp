@@ -859,7 +859,7 @@ namespace IWXMVM::T6::Props
             const char* name;
             const char* group;
         };
-        constexpr std::array<PackInfo, 8> PACKS = {{
+        constexpr std::array<PackInfo, 7> PACKS = {{
             {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
             {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
             {"faction_pla_mp", "PLA", "Multiplayer"},
@@ -867,7 +867,6 @@ namespace IWXMVM::T6::Props
             {"faction_cd_mp", "Cordis Die", "Multiplayer"},
             {"faction_fbi_mp", "FBI", "Multiplayer"},
             {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
-            {"common", "Campaign animations (common)", "Campaign"},
         }};
         std::mutex packMutex;
         std::string requestedPack;  // under packMutex
@@ -922,9 +921,82 @@ namespace IWXMVM::T6::Props
         }
     }  // namespace
 
+    namespace
+    {
+        // A pack whose load never finished hung the game (the campaign's did, as a film played): its name is written
+        // to a file in the game's folder as it starts loading, and the file goes once it's loaded. Found there as
+        // the game starts again, that pack is left out from then on, kept in a second file.
+        std::filesystem::path GameFolder()
+        {
+            char path[MAX_PATH]{};
+            GetModuleFileNameA(nullptr, path, MAX_PATH);
+            return std::filesystem::path(path).parent_path();
+        }
+        std::filesystem::path PendingFile()
+        {
+            return GameFolder() / "T6iris-pack-loading.txt";
+        }
+        std::filesystem::path FrozeFile()
+        {
+            return GameFolder() / "T6iris-packs-that-froze.txt";
+        }
+
+        std::vector<std::string> ReadLines(const std::filesystem::path& path)
+        {
+            std::vector<std::string> lines;
+            std::ifstream file(path);
+            for (std::string line; std::getline(file, line);)
+            {
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+                    line.pop_back();
+                if (!line.empty())
+                    lines.push_back(line);
+            }
+            return lines;
+        }
+
+        // the packs that froze the game, read once (and the one that was loading as it last closed added)
+        const std::vector<std::string>& FrozenPacks()
+        {
+            static const auto packs = [] {
+                std::error_code error;
+                auto frozen = ReadLines(FrozeFile());
+                for (const auto& pack : ReadLines(PendingFile()))
+                {
+                    LOG_WARN("T6: the pack {} was loading as the game last closed; it's left out from now on (delete "
+                             "{} to try it again)",
+                             pack, FrozeFile().string());
+                    if (std::ranges::find(frozen, pack) == frozen.end())
+                    {
+                        frozen.push_back(pack);
+                        std::ofstream(FrozeFile(), std::ios::app) << pack << "\n";
+                    }
+                }
+                std::filesystem::remove(PendingFile(), error);
+                return frozen;
+            }();
+            return packs;
+        }
+
+        void MarkLoading(const std::string& pack)
+        {
+            std::error_code error;
+            if (pack.empty())
+                std::filesystem::remove(PendingFile(), error);
+            else
+                std::ofstream(PendingFile(), std::ios::trunc) << pack << "\n";
+        }
+    }  // namespace
+
     void LoadPack(const std::string& zone)
     {
         LOG_INFO("T6: the pack {} is asked for", zone);
+        // (only the catalog's packs: one a scene saved before may be one left out since, as the campaign's is)
+        if (!zone.empty() && std::ranges::none_of(PACKS, [&](const auto& pack) { return pack.zone == zone; }))
+        {
+            LOG_WARN("T6: the pack {} isn't one that loads, so it's not loaded", zone);
+            return;
+        }
         std::lock_guard lock(packMutex);
         requestedPack = zone;
     }
@@ -939,6 +1011,13 @@ namespace IWXMVM::T6::Props
         {
             std::lock_guard lock(packMutex);
             wanted = std::exchange(requestedPack, {});
+        }
+        if (!wanted.empty() && std::ranges::find(FrozenPacks(), wanted) != FrozenPacks().end())
+        {
+            LOG_WARN("T6: the pack {} froze the game before, so it's not loaded", wanted);
+            packError = std::format("{} froze the game before, so it's left out", wanted);
+            BuildCatalog();
+            return;
         }
         if (!wanted.empty() && (!loadingPack.empty() || wanted == loadedPack))
             LOG_INFO("T6: the pack {} isn't loaded now: {}", wanted,
@@ -970,6 +1049,7 @@ namespace IWXMVM::T6::Props
             loadingFrames = 0;
             LOG_INFO("T6: loading the zone {} for actors ({} zones loaded before)", wanted,
                      *reinterpret_cast<const std::int32_t*>(GetGameAddresses().g_zoneCount()));
+            MarkLoading(wanted);
             QueueZone(wanted);
             LOG_INFO("T6: the zone {} is queued", wanted);
             BuildCatalog();
@@ -991,6 +1071,7 @@ namespace IWXMVM::T6::Props
             LOG_INFO("T6: the zone {} brought {} assets in {} frames", loadingPack,
                      static_cast<std::int64_t>(assets) - static_cast<std::int64_t>(assetsBefore), loadingFrames);
             const auto pack = std::exchange(loadingPack, {});
+            MarkLoading({});
             BuildCatalog();
             packBusy = false;
             const auto catalog = Components::Actors::GetCatalog();
@@ -1019,6 +1100,8 @@ namespace IWXMVM::T6::Props
         loggedFirst = false;
         loadingPack.clear();
         packBusy = false;
+        // (a pack that was loading as the game last closed: found now, before one loads)
+        FrozenPacks();
         BuildCatalog();
     }
 
