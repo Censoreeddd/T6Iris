@@ -80,6 +80,14 @@ namespace IWXMVM::T6::Props
             std::uint8_t* anims = nullptr;
             void* tree = nullptr;
             std::vector<float> lastWeights;
+            // its guns' camos: a WeaponCamo, its set, and the DObj's models (bits) it's on
+            struct Camo
+            {
+                const std::uint8_t* camo;
+                std::int32_t set;
+                std::uint32_t mask;
+            };
+            std::vector<Camo> camos;
         };
         std::map<std::uint32_t, Drawn> drawnModels;  // by actor id
         std::map<std::uint32_t, std::vector<std::string>> failedModels;  // by actor id: what wasn't found
@@ -88,6 +96,10 @@ namespace IWXMVM::T6::Props
         constexpr std::int32_t ASSET_TYPE_XANIMPARTS = 4;
         constexpr std::size_t PARTS_NUM_FRAMES = 0xE, PARTS_LOOP = 0x10, PARTS_DELTA = 0x11, PARTS_FRAMERATE = 0x30;
         constexpr std::size_t PARTS_SIZE = 0x68;  // the whole XAnimParts
+        // WeaponCamo: the images its materials have where a camo goes, and its sets of a camo's images (20 bytes:
+        // solid, pattern, the pattern's offset and scale); GfxImage's name
+        constexpr std::size_t CAMO_SOLID_BASE = 4, CAMO_PATTERN_BASE = 8, CAMO_SETS = 12, CAMO_SET_COUNT = 16,
+                              CAMO_SET_SIZE = 20, IMAGE_NAME = 72;
         constexpr std::uint32_t MAX_ROOT_MOTION_STEPS = 64;
         std::map<std::string, const std::uint8_t*, std::less<>> animationParts;
         // the models loaded, by name; with animationParts, what the browser's previews read on the render thread:
@@ -756,7 +768,7 @@ namespace IWXMVM::T6::Props
             }
             if (found == drawnModels.end())
             {
-                if (names.empty() || names.size() > 24)
+                if (names.empty() || names.size() > 48)
                     return;
                 // (one of another map's stays out: the catalog says, without going through the assets each frame)
                 const auto catalog = Components::Actors::GetCatalog();
@@ -773,10 +785,34 @@ namespace IWXMVM::T6::Props
                 std::vector<std::int32_t> made(names.size(), -1);
                 std::vector<std::uint32_t> firstBone(models.size(), 0);
                 std::vector<std::pair<std::uint16_t, std::size_t>> hides;
+                struct CamoEntry
+                {
+                    const std::uint8_t* camo;
+                    std::int32_t set;
+                    std::size_t entry;
+                };
+                std::vector<CamoEntry> camos;
                 typedef std::uint32_t(__cdecl * SL_GetString_t)(const char* text);
                 const auto SL_GetString = reinterpret_cast<SL_GetString_t>(GetGameAddresses().SL_GetString());
                 for (std::size_t i = 0; i < names.size(); ++i)
                 {
+                    // ("~camo^set^entry": a camo's set on an entry's model, the camo its WeaponCamo)
+                    if (names[i].starts_with('~'))
+                    {
+                        std::vector<std::string> fields;
+                        for (std::size_t from = 1;;)
+                        {
+                            const auto caret = names[i].find('^', from);
+                            fields.push_back(names[i].substr(from, caret == std::string::npos ? caret : caret - from));
+                            if (caret == std::string::npos)
+                                break;
+                            from = caret + 1;
+                        }
+                        if (fields.size() == 3)
+                            camos.push_back({reinterpret_cast<const std::uint8_t*>(std::stoull(fields[0])),
+                                             std::stoi(fields[1]), std::stoul(fields[2])});
+                        continue;
+                    }
                     // ("!tag^entry": a tag of an entry's model hidden, the tag's script string)
                     if (names[i].starts_with('!'))
                     {
@@ -905,6 +941,20 @@ namespace IWXMVM::T6::Props
                     }
                 }
                 found = drawnModels.emplace(key, Drawn{names, *handle, obj}).first;
+                // (the camos, a mask of the DObj's models each)
+                for (const auto& camo : camos)
+                {
+                    if (camo.entry >= made.size() || made[camo.entry] < 0)
+                        continue;
+                    const auto mask = 1u << made[camo.entry];
+                    const auto same = std::ranges::find_if(found->second.camos, [&](const Drawn::Camo& c) {
+                        return c.camo == camo.camo && c.set == camo.set;
+                    });
+                    if (same != found->second.camos.end())
+                        same->mask |= mask;
+                    else
+                        found->second.camos.push_back({camo.camo, camo.set, mask});
+                }
                 found->second.animations = animations;
                 // (what bones its animations move, the first time each is in a tree: for working out the upper body
                 // ones' legs)
@@ -964,8 +1014,32 @@ namespace IWXMVM::T6::Props
                                                        int c, int d, void* e, float f, float scale, int g);
             const glm::vec3 lighting = origin + lightingOffset;
             const float zeros[2] = {};
+            // (its camos, for this frame: the images where a camo goes replaced by the set's, and the pattern's offset
+            // and scale, as the client does a player's gun's)
+            std::int32_t overrides = -1;
+            for (const auto& camo : drawn.camos)
+            {
+                const auto sets = *reinterpret_cast<const std::uint8_t* const*>(camo.camo + CAMO_SETS);
+                const auto setCount = *reinterpret_cast<const std::uint32_t*>(camo.camo + CAMO_SET_COUNT);
+                if (!sets || camo.set < 0 || static_cast<std::uint32_t>(camo.set) >= setCount)
+                    continue;
+                const auto set = sets + camo.set * CAMO_SET_SIZE;
+                typedef bool(__cdecl * R_AddImageOverride_t)(std::uint32_t mask, const void* from, const void* to,
+                                                            std::int32_t* slot);
+                typedef bool(__cdecl * R_AddConstOverride_t)(std::uint32_t mask, std::uint32_t code, float x, float y,
+                                                            float z, float w, std::int32_t* slot);
+                const auto imageOverride = reinterpret_cast<R_AddImageOverride_t>(GetGameAddresses().R_AddImageOverride());
+                const auto constOverride = reinterpret_cast<R_AddConstOverride_t>(GetGameAddresses().R_AddConstOverride());
+                const auto image = [](const std::uint8_t* at) { return *reinterpret_cast<const void* const*>(at); };
+                if (image(set) && image(camo.camo + CAMO_SOLID_BASE))
+                    imageOverride(camo.mask, image(camo.camo + CAMO_SOLID_BASE), image(set), &overrides);
+                if (image(set + 4) && image(camo.camo + CAMO_PATTERN_BASE))
+                    imageOverride(camo.mask, image(camo.camo + CAMO_PATTERN_BASE), image(set + 4), &overrides);
+                const auto values = reinterpret_cast<const float*>(set + 8);
+                constOverride(camo.mask, 0xB5, values[0], values[1], values[2], 1.0f, &overrides);
+            }
             reinterpret_cast<R_AddDObjToScene_t>(GetGameAddresses().R_AddDObjToScene())(
-                drawn.obj, entity, drawn.handle, 0, &lighting.x, &zeros[0], &zeros[1], -1, -1, nullptr, 0.0f,
+                drawn.obj, entity, drawn.handle, 0, &lighting.x, &zeros[0], &zeros[1], -1, overrides, nullptr, 0.0f,
                 std::max(scale, 0.01f), 0);
             drawn.drawn = true;
 
@@ -1548,7 +1622,10 @@ namespace IWXMVM::T6::Props
         // hides are hidden, and an attachment brings a model of its own and hides or shows tags of the gun's
         constexpr std::int32_t ASSET_TYPE_WEAPON = 25;
         constexpr std::size_t VARIANT_WEAPDEF = 8, VARIANT_ATTACHMENTS = 24, VARIANT_UNIQUES = 28,
-                              VARIANT_HIDE_TAGS = 36, WEAPDEF_WORLD_MODEL = 916;
+                              VARIANT_HIDE_TAGS = 36, VARIANT_ATTACH_WORLD_MODEL = 44, VARIANT_ATTACH_WORLD_TAG = 52,
+                              VARIANT_ATTACH_WORLD_OFFSETS = 152, VARIANT_ATTACH_WORLD_ROTATIONS = 344,
+                              WEAPDEF_WORLD_MODEL = 916;
+        constexpr std::size_t UNIQUE_CAMO = 164, UNIQUE_DISABLE_BASE_ATTACHMENT = 168, UNIQUE_DISABLE_BASE_CLIP = 169;
         constexpr std::size_t UNIQUE_HIDE_TAGS = 36, UNIQUE_WORLD_MODEL = 52, UNIQUE_WORLD_MODEL_ADDITIONAL = 56,
                               UNIQUE_WORLD_MODEL_TAG = 64, UNIQUE_OFFSETS = 80, UNIQUE_ROTATIONS = 104,
                               UNIQUE_ADD_OFFSETS = 128, UNIQUE_ADD_ROTATIONS = 152;
@@ -1561,12 +1638,23 @@ namespace IWXMVM::T6::Props
             std::int32_t point = 0;
             const std::uint8_t* unique = nullptr;  // the gun's own of it
         };
+        // a model of its own a gun has on it, as a sniper's scope or a magazine
+        struct WeaponPart
+        {
+            std::string model, tag;
+            std::array<float, 3> offsets{}, rotations{};
+            bool clip = false;
+        };
         struct WeaponInfo
         {
-            std::vector<std::uint16_t> hideTags;  // what its variant hides
+            std::vector<std::uint16_t> hideTags;  // what it hides with no attachment
             std::vector<WeaponAttachmentInfo> attachments;
+            std::vector<WeaponPart> parts;
+            const std::uint8_t* camo = nullptr;  // its WeaponCamo
         };
         std::map<std::string, WeaponInfo, std::less<>> weaponInfo;  // by world model, on the game's thread
+        // the catalog's camos' sets (its camo 0 none, -1)
+        std::vector<std::int32_t> camoSetIndex;
 
         std::vector<std::uint16_t> ReadTags(const std::uint8_t* at)
         {
@@ -1603,6 +1691,32 @@ namespace IWXMVM::T6::Props
                 if (!info.attachments.empty())
                     return;
                 info.hideTags = ReadTags(variant + VARIANT_HIDE_TAGS);
+                // (and what it hides with no attachment, as a SCAR-H its sights when off)
+                if (const auto none = uniques[0])
+                {
+                    for (const auto tag : ReadTags(none + UNIQUE_HIDE_TAGS))
+                        if (std::ranges::find(info.hideTags, tag) == info.hideTags.end())
+                            info.hideTags.push_back(tag);
+                    info.camo = *reinterpret_cast<const std::uint8_t* const*>(none + UNIQUE_CAMO);
+                }
+                // its models of its own (scopes, magazines)
+                const auto partModels = *reinterpret_cast<const std::uint8_t* const* const*>(variant + VARIANT_ATTACH_WORLD_MODEL);
+                const auto partTags = *reinterpret_cast<const char* const* const*>(variant + VARIANT_ATTACH_WORLD_TAG);
+                for (std::size_t i = 0; partModels && i < 8; ++i)
+                {
+                    const auto partName = partModels[i] ? *reinterpret_cast<const char* const*>(partModels[i]) : nullptr;
+                    if (!partName)
+                        continue;
+                    WeaponPart part{.model = partName,
+                                    .tag = partTags && partTags[i] && *partTags[i] ? partTags[i] : "tag_weapon"};
+                    for (std::size_t axis = 0; axis < 3; ++axis)
+                    {
+                        part.offsets[axis] = reinterpret_cast<const float*>(variant + VARIANT_ATTACH_WORLD_OFFSETS)[i * 3 + axis];
+                        part.rotations[axis] = reinterpret_cast<const float*>(variant + VARIANT_ATTACH_WORLD_ROTATIONS)[i * 3 + axis];
+                    }
+                    part.clip = part.model.find("_mag_") != std::string::npos || part.model.find("clip") != std::string::npos;
+                    info.parts.push_back(std::move(part));
+                }
                 for (std::size_t type = 1; type < MAX_ATTACHMENTS; ++type)
                 {
                     const auto attachment = attachments[type];
@@ -1650,16 +1764,23 @@ namespace IWXMVM::T6::Props
         // The entries Draw takes for a gun on a tag of the body (models[0]) with its attachments: "model@tag", its
         // attachments' "model@tag^parent^x^y^z^pitch^yaw^roll" on it, and "!tag^model" for each of its tags hidden
         void AddWeapon(std::vector<std::string>& models, const std::string& gun, const std::vector<std::string>& chosen,
-                       const char* tag)
+                       std::int32_t camo, const char* tag)
         {
             const auto gunIndex = models.size();
             models.push_back(gun + "@" + tag);
+            // (the camo's set of the gun's WeaponCamo, by the catalog's camo)
+            const std::int32_t set =
+                camo > 0 && static_cast<std::size_t>(camo) < camoSetIndex.size() ? camoSetIndex[camo] : -1;
             const auto info = weaponInfo.find(gun);
             if (info == weaponInfo.end())
                 return;
+            // (its camo on it, and on the parts of its attachments that have the gun's camo)
+            if (set >= 0 && info->second.camo)
+                models.push_back(std::format("~{}^{}^{}", reinterpret_cast<std::uintptr_t>(info->second.camo), set, gunIndex));
             // what's hidden: its variant's, with what its attachments hide too and less what they show
             std::set<std::uint16_t> base(info->second.hideTags.begin(), info->second.hideTags.end()), hidden = base,
                 shown;
+            bool withoutBase = false, withoutClip = false;
             for (const auto& name : chosen)
             {
                 const auto attachment =
@@ -1667,6 +1788,9 @@ namespace IWXMVM::T6::Props
                 if (attachment == info->second.attachments.end())
                     continue;
                 const auto unique = attachment->unique;
+                withoutBase |= unique[UNIQUE_DISABLE_BASE_ATTACHMENT] != 0;
+                withoutClip |= unique[UNIQUE_DISABLE_BASE_CLIP] != 0;
+                const bool gunsCamo = *reinterpret_cast<const std::uint8_t* const*>(unique + UNIQUE_CAMO) == info->second.camo;
                 const auto tags = ReadTags(unique + UNIQUE_HIDE_TAGS);
                 const std::set<std::uint16_t> own(tags.begin(), tags.end());
                 for (const auto t : own)
@@ -1689,7 +1813,22 @@ namespace IWXMVM::T6::Props
                     const auto r = reinterpret_cast<const float*>(unique + rotations);
                     models.push_back(std::format("{}@{}^{}^{}^{}^{}^{}^{}^{}", modelName, on, gunIndex, o[0], o[1], o[2],
                                                  r[0], r[1], r[2]));
+                    if (set >= 0 && gunsCamo && info->second.camo)
+                        models.push_back(std::format("~{}^{}^{}", reinterpret_cast<std::uintptr_t>(info->second.camo),
+                                                     set, models.size() - 1));
                 }
+            }
+            // its own models (a sniper's scope, unless an optic takes its place; its magazine, unless one does)
+            for (const auto& part : info->second.parts)
+            {
+                if (part.clip ? withoutClip : withoutBase)
+                    continue;
+                models.push_back(std::format("{}@{}^{}^{}^{}^{}^{}^{}^{}", part.model, part.tag, gunIndex, part.offsets[0],
+                                             part.offsets[1], part.offsets[2], part.rotations[0], part.rotations[1],
+                                             part.rotations[2]));
+                if (set >= 0 && info->second.camo)
+                    models.push_back(std::format("~{}^{}^{}", reinterpret_cast<std::uintptr_t>(info->second.camo), set,
+                                                 models.size() - 1));
             }
             for (const auto t : hidden)
                 if (!shown.contains(t))
@@ -1699,6 +1838,44 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 20> CAMO_NAMES{{
+            {"devgru", "DEVGRU"}, {"atacs", "A-TACS AU"}, {"erdl", "ERDL"}, {"siberia", "Siberia"},
+            {"choco", "Choco"}, {"tiger_blue", "Blue Tiger"}, {"bloodshot", "Bloodshot"},
+            {"ghostex_delta6", "Ghostex: Delta 6"}, {"kryptek_typhon", "Kryptek: Typhon"}, {"blossom", "Cherry Blossom"},
+            {"artofwar", "Art of War"}, {"ronin", "Ronin"}, {"skulls", "Skulls"}, {"bo2collectors", "CE Digital"},
+            {"elite", "Elite Member"},
+            {"sahara", "Sahara"}, {"urban_russia", "Urban Russia"}, {"flecktarn", "Flecktarn"}, {"flora", "Flora"},
+            {"tiger_jungle", "Jungle Tiger"},
+        }};
+
+        std::string CamoDisplayName(const std::string& name)
+        {
+            const auto named = std::ranges::find(CAMO_NAMES, name, &std::pair<std::string_view, std::string_view>::first);
+            if (named != CAMO_NAMES.end())
+                return std::string(named->second);
+            std::string display = name;
+            for (auto& c : display)
+                c = c == '_' ? ' ' : c;
+            if (!display.empty())
+                display[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(display[0])));
+            return display;
+        }
+
+        // a swatch's colour, near the camo's main one
+        std::uint32_t CamoColor(const std::string& display)
+        {
+            constexpr std::array<std::pair<std::string_view, std::uint32_t>, 14> COLORS{{
+                {"DEVGRU", 0x6B6B5A}, {"A-TACS", 0x9A8A6A}, {"ERDL", 0x5E6B3C}, {"Siberia", 0xC8CCD0},
+                {"Choco", 0x8A6A44}, {"Blue Tiger", 0x2E4A7A}, {"Bloodshot", 0x8A1E1E}, {"Ghostex", 0x6E7266},
+                {"Kryptek", 0x5A5F5A}, {"Tiger", 0x6A7A3A}, {"Nevada", 0xB49A6E}, {"Sahara", 0xC8A878},
+                {"Urban", 0x7A7A80}, {"Flecktarn", 0x4E5A3A},
+            }};
+            for (const auto& [name, color] : COLORS)
+                if (display.find(name) != std::string::npos)
+                    return color;
+            return 0x7A7A7A;
+        }
+
         // The guns actors hold: the world models of the weapons the game has loaded (t6_wpn_<kind>_<gun>_world, not
         // their attachments' or scopes' pieces), as a loadout catalog of weapons named by those models, without
         // attachments or camos
@@ -1791,6 +1968,33 @@ namespace IWXMVM::T6::Props
                         catalog->variants.push_back(
                             {.name = model + "+" + pair[0] + "+" + pair[1], .weapon = model, .attachments = pair});
                     }
+                }
+            }
+            // the camos: the sets of a gun's WeaponCamo (every gun's have them in the same order), by their solid
+            // image's name (t6_camo_<name>_solid), those without images left out; camo 0 none
+            camoSetIndex = {-1};
+            catalog->camos.push_back({.displayName = "None", .color = 0x5A5A5A});
+            if (const auto first = std::ranges::find_if(weaponInfo, [](const auto& entry) { return entry.second.camo; });
+                first != weaponInfo.end())
+            {
+                const auto camo = first->second.camo;
+                const auto sets = *reinterpret_cast<const std::uint8_t* const*>(camo + CAMO_SETS);
+                const auto count = *reinterpret_cast<const std::uint32_t*>(camo + CAMO_SET_COUNT);
+                for (std::uint32_t set = 0; sets && set < count && set < 64; ++set)
+                {
+                    const auto solid = *reinterpret_cast<const std::uint8_t* const*>(sets + set * CAMO_SET_SIZE);
+                    const auto pattern = *reinterpret_cast<const std::uint8_t* const*>(sets + set * CAMO_SET_SIZE + 4);
+                    const auto named = pattern ? pattern : solid;
+                    const auto imageName = named ? *reinterpret_cast<const char* const*>(named + IMAGE_NAME) : nullptr;
+                    if (!imageName)
+                        continue;
+                    std::string display(imageName);
+                    for (const auto part : {"t6_camo_", "_pattern", "_solid"})
+                        if (const auto at = display.find(part); at != std::string::npos)
+                            display.erase(at, std::string_view(part).size());
+                    display = CamoDisplayName(display);
+                    camoSetIndex.push_back(static_cast<std::int32_t>(set));
+                    catalog->camos.push_back({.displayName = display, .color = CamoColor(display)});
                 }
             }
             // by category in the kinds' order, then by name
@@ -2139,9 +2343,9 @@ namespace IWXMVM::T6::Props
             // (its gun in its right hand and the one on its back, by their world models)
             auto models = actor.models;
             if (!actor.weapon.empty())
-                AddWeapon(models, actor.weapon, actor.attachments, "tag_weapon_right");
+                AddWeapon(models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
             if (!actor.stowedWeapon.empty())
-                AddWeapon(models, actor.stowedWeapon, actor.stowedAttachments, "tag_stowed_back");
+                AddWeapon(models, actor.stowedWeapon, actor.stowedAttachments, actor.stowedCamo, "tag_stowed_back");
             Draw(actor.id, models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
                  glm::vec3(0.0f, 0.0f, 40.0f), &shown);
         }

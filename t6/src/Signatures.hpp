@@ -159,6 +159,15 @@ namespace IWXMVM::T6::Signatures
         // database thread; the film's map comes through it even when another plugin (Redacted's ZonePlugin) calls
         // DB_LoadXAssets past a hook at its start
         Sig("?? ?? ?? ?? ?? ?? 40 53 55 8B 6C 24 10 75 0F 68", GAType::Code, 0) > DB_QueueZones;
+        // A weapon's camo as the client draws a player's (0x481090, through 0x437760): for this frame, an image of the
+        // models of a mask (bits of a DObj's models) replaced by another, R_AddImageOverride(mask, from, to, &slot)
+        // (0x726660), and a constant of their materials set, R_AddConstOverride(mask, code, x, y, z, w, &slot)
+        // (0x726830; 0xB5 the camo pattern's offset and scale); the slot, -1 to start a list, goes to
+        // R_AddDObjToScene as its ninth argument
+        Sig("?? ?? ?? ?? ?? 4C 24 0C 8B 54 24 08 50 8B 44 24 08 51 52 6A 00 50 E8 ?? ?? ?? ?? 83 C4 14 C3 CC 56 57 8B 7C 24 10",
+            GAType::Code, 0)
+            > R_AddImageOverride;
+        Sig("?? ?? ?? ?? ?? 0F 10 44 24 18 8B 4C 24 08 8B 54 24 04 50 83 EC 10", GAType::Code, 0) > R_AddConstOverride;
         Sig("8D 2C FF 8D 2C ED ?? ?? ?? ?? 8D 64 24", GAType::Data, 6, Lambda::DereferenceAddress) > g_zoneFlags;
         // R_AddOmniLightToScene(origin, radius, r, g, b, intensity) (0x726F00): what the effects add their lights with
         Sig("?? ?? ?? ?? ?? F8 83 EC 0C 80 3D ?? ?? ?? ?? 00 56 0F 84 ?? ?? ?? ?? 83 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? "
