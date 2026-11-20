@@ -5,6 +5,16 @@ A movie-making editor for Black Ops II films (theater demos): free, dolly and or
 cameras, keyframes, depth of field with bokeh, lens flares, lens dirt, camera
 lenses and shake, sky replacement, colour grading and recording to video.
 
+New in 1.1 (a test release): actors and props in your films.
+- Add actors (any multiplayer character, body and head) and props (the map's models);
+  move and turn them with the gizmo (click one; R switches move/rotate).
+- Animations: every multiplayer full-body animation, and the campaign's (from
+  T6iris-campaign-animations.bin), with a preview as you browse; paths to walk on.
+- Guns in the hand and on the back, with their attachments and multiplayer camos.
+- Events on the timeline: shots (muzzle flash, sound, casing), hits (blood) and
+  effects on a bone; show and hide.
+- More characters from the other factions (Actors > Look > More characters...).
+
 
 INSTALL
 -------
@@ -14,9 +24,13 @@ INSTALL
    with t6mp.exe / the Redacted client), and let it merge with the Plugins folder
    that's already there.
 
+   Also copy T6iris-campaign-animations.bin into your Black Ops II folder itself
+   (next to t6mp.exe), for the campaign's animations.
+
    You should end up with:
        <Black Ops II>\Plugins\T6iris.Red32n
        <Black Ops II>\Plugins\T6iris\ffmpeg.exe
+       <Black Ops II>\T6iris-campaign-animations.bin
 
 3. Start the game with Redacted as usual.
 
@@ -40,10 +54,31 @@ IF IT DOESN'T SHOW UP
   Most Black Ops II installs already have it.
 
 
+KNOWN LIMITS (TEST RELEASE)
+---------------------------
+
+- Actors' Look event (turning the head), shot tracers and bullet impacts, and
+  effect actors added on their own don't play yet.
+- An effect on an actor plays where the bone is when it goes off; it doesn't
+  follow the bone after.
+- Gold, Diamond and the other special camos aren't there yet; a camo shows once
+  the game has loaded its images.
+
+
+REPORTING A PROBLEM
+-------------------
+
+Send the file <Black Ops II>\IWXMVM.log (and IWXMVM.1.log if there is one) with
+what you did just before it went wrong. If the game froze or crashed, send it
+before starting the game again: each start begins a new log.
+
+
 UNINSTALL
 ---------
 
-Delete Plugins\T6iris.Red32n and the Plugins\T6iris folder.
+Delete Plugins\T6iris.Red32n, the Plugins\T6iris folder and
+T6iris-campaign-animations.bin. The T6iris-*.txt files the game folder may have
+are T6iris's settings for packs; they can go too.
 
 
 LICENSE
