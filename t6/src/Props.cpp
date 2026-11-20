@@ -569,6 +569,34 @@ namespace IWXMVM::T6::Props
                 std::free(drawn.anims);
         }
 
+        // DObjs no longer drawn, freed a few frames on (one freed while the renderer may still have it from the frame
+        // before, as a gun or a look changed, could hang the game with several actors): each with the frames since
+        std::vector<std::pair<Drawn, int>> retired;
+        constexpr int RETIRE_FRAMES = 4;
+
+        void Retire(const Drawn& drawn)
+        {
+            // (one the game freed itself, with its map, has nothing to wait for)
+            if (drawn.obj && GetClientDObj(drawn.handle) == drawn.obj)
+                retired.emplace_back(drawn, 0);
+            else
+                Release(drawn);
+        }
+
+        void FreeRetired(bool all)
+        {
+            std::erase_if(retired, [&](auto& entry) {
+                if (!all && ++entry.second < RETIRE_FRAMES)
+                    return false;
+                LOG_DEBUG("T6: freeing {} on handle {:#x}, retired {} frames ago",
+                          entry.first.models.empty() ? "a DObj" : entry.first.models.front(), entry.first.handle,
+                          entry.second);
+                Release(entry.first);
+                LOG_DEBUG("T6: freed handle {:#x}", entry.first.handle);
+                return true;
+            });
+        }
+
         // The animations of a person's tree: a root blending them, each entry given its parts (as XAnimCreate does
         // with the parts it finds by name: the entry's first u16 1, the next 0, the parts at +0xC)
         std::uint8_t* CreateAnimations(const std::vector<std::string>& names)
@@ -762,7 +790,7 @@ namespace IWXMVM::T6::Props
                 (found->second.models != names || GetClientDObj(found->second.handle) != found->second.obj ||
                  (shown && lacks(found->second)) || (!shown && found->second.tree)))
             {
-                Release(found->second);
+                Retire(found->second);
                 drawnModels.erase(found);
                 found = drawnModels.end();
             }
@@ -1333,6 +1361,7 @@ namespace IWXMVM::T6::Props
     {
         // (the game freed the DObjs with the last map)
         drawnModels.clear();
+        retired.clear();
         failedModels.clear();
         sceneGeneration.reset();
         loggedFirst = false;
@@ -2268,6 +2297,8 @@ namespace IWXMVM::T6::Props
         // (none while a pack loads: the models and animations of the one before go)
         if (!loadingPack.empty())
             return;
+        // (those retired long enough, before this frame's are drawn)
+        FreeRetired(false);
         if (const auto generation = Components::Actors::GetGeneration(); sceneGeneration != generation)
         {
             sceneGeneration = generation;
@@ -2361,7 +2392,7 @@ namespace IWXMVM::T6::Props
             const bool gone = !drawn.drawn;
             drawn.drawn = false;
             if (gone)
-                Release(drawn);
+                Retire(drawn);
             return gone;
         });
     }
@@ -2371,6 +2402,7 @@ namespace IWXMVM::T6::Props
         for (const auto& [key, drawn] : drawnModels)
             Release(drawn);
         drawnModels.clear();
+        FreeRetired(true);
     }
 
     std::optional<Types::AnimationPose> GetAnimationPose(std::string_view animation, std::string_view model, float time)
