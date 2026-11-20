@@ -87,6 +87,13 @@ namespace IWXMVM::T6::Signatures
         Sig("68 00 80 18 00 53 E8 ?? ?? ?? ?? 89 04 BD ?? ?? ?? ?? 33 C0 89 06", GAType::Data, 14,
             Lambda::DereferenceAddress)
             > cgEntities;
+        // the backend's frame data (0x341D404, backEndData: the frame being drawn and shown; the frontend's is the
+        // pointer before it, 0x341D400, swapped at 0x7108E0 between two of 0x48BF00 bytes from 0x3A8E800). Its views at
+        // +0x474210 (GfxViewInfo, 0xC50 bytes each, its GfxViewParms first: R_SetupViewParms, 0x730C30), their count at
+        // +0x474208
+        Sig("A1 ?? ?? ?? ?? 81 40 18 00 04 00 00 F3 0F 10 44 24 2C 8B 44 24 28", GAType::Data, 1,
+            Lambda::DereferenceAddress)
+            > backEndData;
         // props (Props.cpp)
         // Com_ClientDObjCreate(models, numModels, tree, handle, localClientNum) (0x565FF0): a DObj of the models on
         // a client handle (one of 0x701 a local client has, 0x262D1C0), through DObjCreate (0x8DB490, 160 bones at

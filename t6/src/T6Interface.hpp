@@ -243,6 +243,40 @@ namespace IWXMVM::T6
 
         // The timeline runs from the film's start (0) to its end, in ms of film time. Called every frame; the file is
         // read once per film.
+        // The view the frame on the screen was drawn from: the backend's first view of the frame it draws (its
+        // GfxViewParms: the projection at +0x40, its first value 1 / tan(fov x / 2); the origin at +0x100, the axes,
+        // forward, left and up, from +0x110). The game draws a frame from the camera of a frame or two before, so
+        // what's drawn over the view (the gizmo, the rings) goes by this, not the camera as it is now.
+        std::optional<Types::DrawnView> GetDrawnView() override
+        {
+            if (GetGameState() != Types::GameState::InDemo)
+                return std::nullopt;
+            const auto data = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().backEndData());
+            if (!data)
+                return std::nullopt;
+            constexpr std::size_t VIEW_INFOS = 0x474210, VIEW_INFO_COUNT = 0x474208;
+            const auto views = *reinterpret_cast<const std::uint8_t* const*>(data + VIEW_INFOS);
+            const auto count = *reinterpret_cast<const std::int32_t*>(data + VIEW_INFO_COUNT);
+            if (!views || count <= 0)
+                return std::nullopt;
+            const auto floats = reinterpret_cast<const float*>(views);
+            const auto at = [&](std::size_t offset) {
+                return glm::make_vec3(reinterpret_cast<const float*>(views + offset));
+            };
+            const auto inverseTan = floats[0x40 / 4];
+            const auto origin = at(0x100), forward = at(0x110), up = at(0x128);
+            const bool sane = std::isfinite(inverseTan) && inverseTan > 0.01f && std::isfinite(origin.x) &&
+                              std::isfinite(origin.y) && std::isfinite(origin.z) &&
+                              std::abs(glm::length(forward) - 1.0f) < 0.01f && std::abs(glm::length(up) - 1.0f) < 0.01f;
+            if (!sane)
+                return std::nullopt;
+            // (another view than the camera's, as a scene in a menu: the camera's own then)
+            if (const auto& camera = Components::CameraManager::Get().GetActiveCamera();
+                camera && glm::distance(camera->GetPosition(), origin) > 2000.0f)
+                return std::nullopt;
+            return Types::DrawnView{origin, forward, up, glm::degrees(std::atan(1.0f / inverseTan) * 2.0f)};
+        }
+
         Types::DemoInfo GetDemoInfo() override
         {
             Types::DemoInfo info{};
