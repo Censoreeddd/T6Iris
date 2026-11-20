@@ -82,7 +82,8 @@ namespace IWXMVM::T6::Props
 
         // the animations loaded (XAnimParts: numframes at +0xE, loop at +0x10, framerate at +0x30, as T5's), by name
         constexpr std::int32_t ASSET_TYPE_XANIMPARTS = 4;
-        constexpr std::size_t PARTS_NUM_FRAMES = 0xE, PARTS_LOOP = 0x10, PARTS_FRAMERATE = 0x30;
+        constexpr std::size_t PARTS_NUM_FRAMES = 0xE, PARTS_LOOP = 0x10, PARTS_DELTA = 0x11, PARTS_FRAMERATE = 0x30;
+        constexpr std::uint32_t MAX_ROOT_MOTION_STEPS = 64;
         std::map<std::string, const std::uint8_t*, std::less<>> animationParts;
 
         float GetDuration(const std::uint8_t* parts)
@@ -238,6 +239,56 @@ namespace IWXMVM::T6::Props
                     debugNames[FIRST_CLIP_INDEX + i] = *reinterpret_cast<const char* const*>(parts);
             }
             return anims;
+        }
+
+        void GetRelDelta(std::uint8_t* anims, std::uint32_t index, float (&rotation)[2], float (&translation)[3],
+                         float from, float to)
+        {
+            typedef void(__cdecl * XAnimGetRelDelta_t)(void* anims, std::uint32_t index, float* rotation,
+                                                       float* translation, float startTime, float endTime);
+            reinterpret_cast<XAnimGetRelDelta_t>(GetGameAddresses().XAnimGetRelDelta())(anims, index, rotation,
+                                                                                         translation, from, to);
+        }
+
+        // How far each animation moves the root in one play (x forward, y to the left), which paths are walked at
+        // and the legs' animations played as fast as: from the game's delta, measured in a tree's animations made of
+        // them for it (as T5's actors measure them)
+        void MeasureMotions(const std::vector<std::string>& names)
+        {
+            if (names.empty())
+                return;
+            const auto anims = CreateAnimations(names);
+            if (!anims)
+                return;
+            for (std::size_t i = 0; i < names.size(); ++i)
+            {
+                float rotation[2] = {}, translation[3] = {};
+                if (*(animationParts.at(names[i]) + PARTS_DELTA))
+                    GetRelDelta(anims, FIRST_CLIP_INDEX + static_cast<std::uint32_t>(i), rotation, translation, 0.0f,
+                                1.0f);
+                Components::Actors::SetAnimationMotion(names[i], {translation[0], translation[1]});
+            }
+            std::free(anims);
+        }
+
+        // and how an animation moves the root through a play, for clips that move the actor by it
+        std::shared_ptr<const ActorLogic::RootMotion> MeasureRootMotion(std::uint8_t* anims, std::uint32_t index,
+                                                                        const std::uint8_t* parts)
+        {
+            auto motion = std::make_shared<ActorLogic::RootMotion>();
+            const auto frames = *reinterpret_cast<const std::uint16_t*>(parts + PARTS_NUM_FRAMES);
+            const auto steps = std::clamp<std::uint32_t>(frames, 1, MAX_ROOT_MOTION_STEPS);
+            float turned = 0.0f;
+            for (std::uint32_t step = 0; step <= steps; ++step)
+            {
+                float rotation[2] = {}, translation[3] = {};
+                GetRelDelta(anims, index, rotation, translation, 0.0f, static_cast<float>(step) / steps);
+                // the turn is a quaternion about z (the sine and cosine of half of it), unwrapped from step to step
+                const auto yaw = glm::degrees(2.0f * std::atan2(rotation[0], rotation[1]));
+                turned += std::remainder(yaw - turned, 360.0f);
+                motion->samples.emplace_back(translation[0], translation[1], turned);
+            }
+            return motion;
         }
 
         // where an animation is at a time in seconds, from 0 to 1: looping, or held at its last frame
@@ -435,6 +486,15 @@ namespace IWXMVM::T6::Props
                 found->second.animations = animations;
                 found->second.anims = anims;
                 found->second.tree = tree;
+                // (how the moving ones move the root through a play, the first time one is in a tree)
+                for (std::size_t i = 0; anims && i < animations.size(); ++i)
+                {
+                    const auto parts = animationParts.at(animations[i]);
+                    if (*(parts + PARTS_DELTA) && !Components::Actors::GetAnimationRootMotion(animations[i]))
+                        Components::Actors::SetAnimationRootMotion(
+                            animations[i],
+                            MeasureRootMotion(anims, FIRST_CLIP_INDEX + static_cast<std::uint32_t>(i), parts));
+                }
                 LOG_DEBUG("T6: made {} ({} bones in all) on handle {:#x}, {} animations", names.front(), bones,
                           *handle, animations.size());
             }
@@ -565,6 +625,33 @@ namespace IWXMVM::T6::Props
                                            .family = family});
         });
         std::ranges::sort(catalog->animations, {}, &Types::ActorCatalog::Animation::name);
+        // (how far each of the people's moves in a play, measured in trees of 48 at a time)
+        {
+            std::vector<std::string> batch;
+            std::size_t measured = 0;
+            for (const auto& animation : catalog->animations)
+            {
+                if (animation.family != Types::AnimationFamily::MpPlayer &&
+                    animation.family != Types::AnimationFamily::SpHuman && animation.family != Types::AnimationFamily::Dog)
+                    continue;
+                if (Components::Actors::GetAnimationMotion(animation.name))
+                    continue;
+                batch.push_back(animation.name);
+                if (batch.size() == MAX_ANIMATIONS)
+                {
+                    MeasureMotions(batch);
+                    measured += batch.size();
+                    batch.clear();
+                }
+            }
+            MeasureMotions(batch);
+            measured += batch.size();
+            if (const auto run = Components::Actors::GetAnimationMotion("pb_combatrun_forward_loop"))
+                LOG_INFO("T6: measured how {} animations move; pb_combatrun_forward_loop {:.1f} forward, {:.1f} left",
+                         measured, run->x, run->y);
+            else
+                LOG_INFO("T6: measured how {} animations move", measured);
+        }
         LOG_INFO("T6: {} models loaded for props, {} of them the map's (zone {}); {} character models, {} characters, "
                  "{} animations",
                  catalog->props.size(), catalog->mapProps.size(), mapZone ? std::to_string(*mapZone) : "not found",
