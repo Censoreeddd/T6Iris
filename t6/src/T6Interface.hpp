@@ -14,6 +14,7 @@
 #include "Filmtweaks.hpp"
 #include "Camera.hpp"
 #include "Bones.hpp"
+#include "Props.hpp"
 
 // Black Ops II multiplayer (t6mp) on the Redacted LAN client.
 //
@@ -247,6 +248,11 @@ namespace IWXMVM::T6
         // GfxViewParms: the projection at +0x40, its first value 1 / tan(fov x / 2); the origin at +0x100, the axes,
         // forward, left and up, from +0x110). The game draws a frame from the camera of a frame or two before, so
         // what's drawn over the view (the gizmo, the rings) goes by this, not the camera as it is now.
+        void LoadContentPack(const std::string& name) override
+        {
+            Props::LoadPack(name);
+        }
+
         std::optional<Types::DrawnView> GetDrawnView() override
         {
             if (GetGameState() != Types::GameState::InDemo)

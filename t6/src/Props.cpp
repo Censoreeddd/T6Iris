@@ -527,6 +527,90 @@ namespace IWXMVM::T6::Props
         }
     }  // namespace
 
+    namespace
+    {
+        // The packs: zones of the game's loaded with its loadzone command (0x7FDEC0: what it loaded before, with the
+        // same flag 0x1000000, goes as it loads one, DB_LoadXAssets 0x4174B0 at once), for more characters and their
+        // animations: multiplayer's other factions, the campaign's and Zombies' common animations
+        struct PackInfo
+        {
+            const char* zone;
+            const char* name;
+            const char* group;
+        };
+        constexpr std::array<PackInfo, 9> PACKS = {{
+            {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
+            {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
+            {"faction_pla_mp", "PLA", "Multiplayer"},
+            {"faction_isa_mp", "ISA", "Multiplayer"},
+            {"faction_cd_mp", "Cordis Die", "Multiplayer"},
+            {"faction_fbi_mp", "FBI", "Multiplayer"},
+            {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
+            {"common", "Campaign animations (common)", "Campaign"},
+            {"common_zm", "Zombies animations (common)", "Zombies"},
+        }};
+        std::mutex packMutex;
+        std::string requestedPack;  // under packMutex
+        std::string loadedPack, loadingPack, packError;
+        int loadingFrames = 0;
+        std::size_t countBefore = 0;
+
+        void BuildCatalog();
+    }  // namespace
+
+    void LoadPack(const std::string& zone)
+    {
+        std::lock_guard lock(packMutex);
+        requestedPack = zone;
+    }
+
+    void Update()
+    {
+        if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+            return;
+        // a load asked for: the actors' DObjs freed first (the pack before goes, with models they may be of), then
+        // the command, which loads it as the game runs it, on a frame soon
+        std::string wanted;
+        {
+            std::lock_guard lock(packMutex);
+            wanted = std::exchange(requestedPack, {});
+        }
+        if (!wanted.empty() && loadingPack.empty() && wanted != loadedPack)
+        {
+            const auto catalog = Components::Actors::GetCatalog();
+            countBefore = catalog ? catalog->props.size() + catalog->animations.size() : 0;
+            ReleaseAll();
+            animationParts.clear();
+            loadingPack = wanted;
+            packError.clear();
+            loadingFrames = 0;
+            LOG_INFO("T6: loading the zone {} for actors", wanted);
+            Functions::Cbuf_AddText("loadzone " + wanted);
+            BuildCatalog();
+            return;
+        }
+        // (a few frames on, the command has run: what's loaded now is the catalog)
+        if (!loadingPack.empty() && ++loadingFrames >= 5)
+        {
+            const auto pack = std::exchange(loadingPack, {});
+            BuildCatalog();
+            const auto catalog = Components::Actors::GetCatalog();
+            const auto count = catalog ? catalog->props.size() + catalog->animations.size() : 0;
+            if (count <= countBefore)
+            {
+                packError = std::format("{} didn't load anything new", pack);
+                loadedPack.clear();
+                LOG_WARN("T6: the zone {} brought no models or animations", pack);
+            }
+            else
+            {
+                loadedPack = pack;
+                LOG_INFO("T6: the zone {} is loaded: {} more models and animations", pack, count - countBefore);
+            }
+            BuildCatalog();
+        }
+    }
+
     void OnFilmStarted()
     {
         // (the game freed the DObjs with the last map)
@@ -534,8 +618,26 @@ namespace IWXMVM::T6::Props
         failedModels.clear();
         sceneGeneration.reset();
         loggedFirst = false;
+        loadingPack.clear();
+        BuildCatalog();
+    }
 
+    namespace
+    {
+    void BuildCatalog()
+    {
         auto catalog = std::make_shared<Types::ActorCatalog>();
+        for (const auto& pack : PACKS)
+            catalog->packs.push_back({pack.zone, pack.name, pack.group});
+        catalog->loadedPack = loadedPack;
+        catalog->loadingPack = loadingPack;
+        catalog->packError = packError;
+        // (nothing of the zones while one loads)
+        if (!loadingPack.empty())
+        {
+            Components::Actors::SetCatalog(std::move(catalog));
+            return;
+        }
         std::optional<std::uint8_t> mapZone;
         ForEachAsset([&](const XAssetEntry& entry) {
             if (entry.type == ASSET_TYPE_CLIPMAP_MP && !mapZone)
@@ -664,9 +766,13 @@ namespace IWXMVM::T6::Props
             LOG_DEBUG("T6: character model {} ({} bones)", model.name, model.bones);
         Components::Actors::SetCatalog(std::move(catalog));
     }
+    }  // namespace
 
     void AddToScene()
     {
+        // (none while a pack loads: the models and animations of the one before go)
+        if (!loadingPack.empty())
+            return;
         if (const auto generation = Components::Actors::GetGeneration(); sceneGeneration != generation)
         {
             sceneGeneration = generation;

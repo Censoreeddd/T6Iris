@@ -17,4 +17,8 @@ namespace IWXMVM::T6::Props
     void AddToScene();
     // the props' DObjs freed, as the mod unloads (main thread)
     void ReleaseAll();
+    // A pack of more characters and animations (a zone of the catalog's packs) loaded in place of the one before, soon
+    // (any thread); Update loads it, on the game's thread each frame of a film, and the catalog says once it has
+    void LoadPack(const std::string& zone);
+    void Update();
 }  // namespace IWXMVM::T6::Props

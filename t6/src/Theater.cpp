@@ -1332,6 +1332,7 @@ namespace IWXMVM::T6::Theater
                     Components::Playback::TogglePaused();
             }
         }
+        Props::Update();
         UpdateHud(playing);
 
         // (the file found after the wait: the length is told then)
