@@ -115,10 +115,15 @@ namespace IWXMVM::GFX
 
         void ResetSelection()
         {
+            viewPickedActor = std::nullopt;
             selectedNodeId = std::nullopt;
             heldAxis = std::nullopt;
             gizmoTarget = GizmoTarget::None;
         }
+
+        // (D3D11's overlay) the actor or prop last clicked in the view: its gizmo shows then alone, not for one only
+        // selected in the list or just added
+        std::optional<std::uint32_t> viewPickedActor;
 
         GizmoMode GetGizmoMode() const { return gizmoMode; }
         void SetGizmoMode(GizmoMode mode) { gizmoMode = mode; }

@@ -258,7 +258,15 @@ namespace IWXMVM::T6
             const auto views = *reinterpret_cast<const std::uint8_t* const*>(data + VIEW_INFOS);
             const auto count = *reinterpret_cast<const std::int32_t*>(data + VIEW_INFO_COUNT);
             if (!views || count <= 0)
+            {
+                static std::uint64_t loggedAt = 0;
+                if (const auto now = GetTickCount64(); now - loggedAt > 3000)
+                {
+                    loggedAt = now;
+                    LOG_DEBUG("T6: no drawn view (views {}, {} of them)", static_cast<const void*>(views), count);
+                }
                 return std::nullopt;
+            }
             const auto floats = reinterpret_cast<const float*>(views);
             const auto at = [&](std::size_t offset) {
                 return glm::make_vec3(reinterpret_cast<const float*>(views + offset));
@@ -269,12 +277,37 @@ namespace IWXMVM::T6
                               std::isfinite(origin.y) && std::isfinite(origin.z) &&
                               std::abs(glm::length(forward) - 1.0f) < 0.01f && std::abs(glm::length(up) - 1.0f) < 0.01f;
             if (!sane)
+            {
+                static std::uint64_t loggedAt = 0;
+                if (const auto now = GetTickCount64(); now - loggedAt > 3000)
+                {
+                    loggedAt = now;
+                    LOG_DEBUG("T6: the drawn view doesn't look like one (1/tan {}, origin ({}, {}, {}), forward {}, up {})",
+                              inverseTan, origin.x, origin.y, origin.z, glm::length(forward), glm::length(up));
+                }
                 return std::nullopt;
+            }
             // (another view than the camera's, as a scene in a menu: the camera's own then)
             if (const auto& camera = Components::CameraManager::Get().GetActiveCamera();
                 camera && glm::distance(camera->GetPosition(), origin) > 2000.0f)
                 return std::nullopt;
-            return Types::DrawnView{origin, forward, up, glm::degrees(std::atan(1.0f / inverseTan) * 2.0f)};
+            const auto inverseTanY = floats[0x54 / 4];
+            Types::DrawnView view{origin, forward, up, glm::degrees(std::atan(1.0f / inverseTan) * 2.0f)};
+            if (std::isfinite(inverseTanY) && inverseTanY > 0.01f)
+                view.tanHalfFovY = 1.0f / inverseTanY;
+            // (now and then, to compare it with the camera's)
+            static std::uint64_t loggedAt = 0;
+            if (const auto now = GetTickCount64(); now - loggedAt > 3000)
+            {
+                loggedAt = now;
+                const auto& camera = Components::CameraManager::Get().GetActiveCamera();
+                const auto at = camera ? camera->GetPosition() : glm::vec3(0.0f);
+                LOG_DEBUG("T6: drawn view of {} at ({:.1f}, {:.1f}, {:.1f}), the camera at ({:.1f}, {:.1f}, {:.1f}); "
+                          "tan x {:.4f} y {:.4f}, the window {:.0f}x{:.0f}",
+                          count, origin.x, origin.y, origin.z, at.x, at.y, at.z, 1.0f / inverseTan, view.tanHalfFovY,
+                          ImGui::GetMainViewport()->Size.x, ImGui::GetMainViewport()->Size.y);
+            }
+            return view;
         }
 
         Types::DemoInfo GetDemoInfo() override

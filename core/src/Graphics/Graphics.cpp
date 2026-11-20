@@ -264,8 +264,12 @@ namespace IWXMVM::GFX
 
     glm::mat4 GetProjectionMatrix()
     {
-        const auto aspectRatio = ImGui::GetMainViewport()->Size.x / ImGui::GetMainViewport()->Size.y;
-        const auto tanHalfFovX = glm::tan(glm::radians(GetFrameView().fov) * 0.5f);
+        const auto frame = GetFrameView();
+        auto aspectRatio = ImGui::GetMainViewport()->Size.x / ImGui::GetMainViewport()->Size.y;
+        const auto tanHalfFovX = glm::tan(glm::radians(frame.fov) * 0.5f);
+        // (a game that tells how tall its view was drawn: its own, which needn't be the window's shape)
+        if (frame.tanHalfFovY > 0.0f)
+            aspectRatio = tanHalfFovX / frame.tanHalfFovY;
         const auto tanHalfFovY = tanHalfFovX * (1.0f / aspectRatio);
         const auto fovY = glm::atan(tanHalfFovY) * 2.0f;
         const auto znear = Mod::GetGameInterface()->GetDvar("r_znear").value().value->floating_point;
@@ -1857,7 +1861,8 @@ namespace IWXMVM::GFX
 
             // its gizmo, worked out before the click on another actor so a click on a handle isn't one on it
             std::optional<int> hoveredHandle;
-            if (chosen && onActors && chosen->movement != Types::ActorMovement::Attached)
+            if (chosen && onActors && chosen->movement != Types::ActorMovement::Attached &&
+                viewPickedActor == chosen->id)
             {
                 gizmoShown = true;
                 const bool prop = chosen->placedProp.has_value();
@@ -1996,8 +2001,9 @@ namespace IWXMVM::GFX
             if (hovered && !hoveredHandle && !heldAxis)
             {
                 if (Input::KeyDown(ImGuiKey_MouseLeft) && !objectHoveredThisFrame &&
-                    (selectedActor != hovered || gizmoTarget != GizmoTarget::Actor))
+                    (selectedActor != hovered || gizmoTarget != GizmoTarget::Actor || viewPickedActor != hovered))
                 {
+                    viewPickedActor = *hovered;
                     Components::Actors::Select(*hovered);
                     gizmoTarget = GizmoTarget::Actor;
                     UI::UIManager::Get().ShowPicked(UI::PanelLogic::Kind::Actor);

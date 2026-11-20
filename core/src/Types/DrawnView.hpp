@@ -12,5 +12,7 @@ namespace IWXMVM::Types
         // what the game's projection does with depth, for what is drawn to compare with the frame's (0: nothing known)
         float depthScale = 0.0f;
         float depthOffset = 0.0f;
+        // tan of half its height's field of view, for a game whose picture's shape isn't the window's (0: unknown)
+        float tanHalfFovY = 0.0f;
     };
 }  // namespace IWXMVM::Types
