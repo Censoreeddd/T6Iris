@@ -2433,9 +2433,18 @@ namespace IWXMVM::T6::Props
                     const bool hit = event.type == Types::ActorEventType::Hit;
                     const auto name = event.effect.empty() ? (hit ? std::string(DEFAULT_HIT_EFFECT) : std::string())
                                                            : event.effect;
-                    const auto def = effectDefs.find(name);
+                    // (another game's name, as the death's blood a Hit dies with: BO2's without its _mp, else its
+                    // blood)
+                    auto def = effectDefs.find(name);
+                    if (def == effectDefs.end() && name.ends_with("_mp"))
+                        def = effectDefs.find(std::string_view(name).substr(0, name.size() - 3));
+                    if (def == effectDefs.end() && hit)
+                        def = effectDefs.find(DEFAULT_HIT_EFFECT);
                     if (def == effectDefs.end())
+                    {
+                        LOG_DEBUG("T6: actor {}'s event has the effect {}, which the game hasn't", actor.id, name);
                         break;
+                    }
                     const auto tag = event.tag.empty() ? (hit ? DEFAULT_HIT_TAG : DEFAULT_EFFECT_TAG) : event.tag.c_str();
                     float axis[3][3]{}, origin[3]{};
                     if (!GetTag(drawn, tag, axis, origin))
@@ -2506,9 +2515,12 @@ namespace IWXMVM::T6::Props
                 layers, [](const std::string&) { return PoseLogic::SpineKind::AtRest; });
             // (the animation browser's preview on the selected actor: the animation alone, playing from when it was
             // first hovered, over and over)
-            if (previewing && Components::Actors::GetSelected() == actor.id && animationParts.contains(*previewing))
+            // (once hovered a moment: going down the list doesn't make the actor's tree again for each one passed)
+            constexpr std::uint64_t PREVIEW_DELAY = 250;
+            if (previewing && Components::Actors::GetSelected() == actor.id && animationParts.contains(*previewing) &&
+                GetTickCount64() - previewStart >= PREVIEW_DELAY)
             {
-                const auto elapsed = static_cast<float>(GetTickCount64() - previewStart) / 1000.0f;
+                const auto elapsed = static_cast<float>(GetTickCount64() - previewStart - PREVIEW_DELAY) / 1000.0f;
                 shown.animations = {{.animation = *previewing, .time = elapsed, .weight = 1.0f}};
                 // (an upper body one over the legs' idle, as a clip of it plays)
                 if (previewing->starts_with("pt_") && animationParts.contains("pb_stand_alert"))
