@@ -1698,8 +1698,12 @@ namespace IWXMVM::T6::Props
             std::vector<WeaponAttachmentInfo> attachments;
             std::vector<WeaponPart> parts;
             const std::uint8_t* camo = nullptr;  // its WeaponCamo
+            const std::uint8_t* def = nullptr;   // its WeaponDef
         };
         std::map<std::string, WeaponInfo, std::less<>> weaponInfo;  // by world model, on the game's thread
+        // the effects by name, from the game's FX assets (33), for actors' events
+        constexpr std::int32_t ASSET_TYPE_FX = 33;
+        std::map<std::string, const void*, std::less<>> effectDefs;
         // the catalog's camos' sets (its camo 0 none, -1)
         std::vector<std::int32_t> camoSetIndex;
 
@@ -1738,6 +1742,7 @@ namespace IWXMVM::T6::Props
                 if (!info.attachments.empty())
                     return;
                 info.hideTags = ReadTags(variant + VARIANT_HIDE_TAGS);
+                info.def = def;
                 // (and what it hides with no attachment, as a SCAR-H its sights when off)
                 if (const auto none = uniques[0])
                 {
@@ -2104,6 +2109,16 @@ namespace IWXMVM::T6::Props
                 mapNames.emplace(name);
         });
         catalog->props.assign(names.begin(), names.end());
+        // the effects, for actors' events
+        effectDefs.clear();
+        ForEachAsset([&](const XAssetEntry& entry) {
+            if (entry.type != ASSET_TYPE_FX)
+                return;
+            if (const auto name = GetAssetName(entry); name && *name && *name != ',')
+                effectDefs.emplace(name, entry.header);
+        });
+        for (const auto& [name, def] : effectDefs)
+            catalog->effects.push_back(name);
         ReadWeapons();
         Components::Loadouts::SetCatalog(MakeWeaponCatalog(names));
         // the characters' models, and a character of each body (a full body on its own, a body with a head of the
@@ -2310,6 +2325,123 @@ namespace IWXMVM::T6::Props
     }
     }  // namespace
 
+    namespace
+    {
+        // Actors' events as the timeline plays past them (a jump, or more than a second at once, plays none): a shot's
+        // muzzle flash, sound and casing from its gun (an attachment's own, as a suppressor's), and a hit's or an
+        // effect's effect on a bone; effects by name, from the game's FX assets (33)
+        constexpr std::uint32_t MAX_EVENT_STEP = 1000;
+        constexpr auto DEFAULT_HIT_EFFECT = "impacts/fx_flesh_hit";
+        constexpr auto DEFAULT_HIT_TAG = "j_spine4";
+        constexpr auto DEFAULT_EFFECT_TAG = "tag_origin";
+        constexpr std::size_t WEAPDEF_WORLD_FLASH = 0x70, WEAPDEF_FIRE_SOUND = 0xB0, WEAPDEF_WORLD_SHELL = 0x1D4;
+        constexpr std::size_t UNIQUE_SOUND_OVERRIDES = 0xFC, UNIQUE_FIRE_SOUND = 0x100, UNIQUE_WORLD_FLASH = 0x140;
+        std::optional<std::uint32_t> eventTick;
+
+        std::uint32_t ScriptString(const char* text)
+        {
+            typedef std::uint32_t(__cdecl * SL_GetString_t)(const char* text);
+            return reinterpret_cast<SL_GetString_t>(GetGameAddresses().SL_GetString())(text) & 0xFFFF;
+        }
+
+        // a bone of a drawn actor in the world: its place and axes; none for a bone it hasn't
+        bool GetTag(const Drawn& drawn, const char* tag, float (&axis)[3][3], float (&origin)[3])
+        {
+            typedef int(__cdecl * CG_DObjGetWorldTagMatrix_t)(void* pose, void* obj, std::uint32_t tagName,
+                                                               float (*axis)[3], float* origin);
+            const auto entity = GetEntity(drawn.handle);
+            return entity && drawn.obj &&
+                   reinterpret_cast<CG_DObjGetWorldTagMatrix_t>(GetGameAddresses().CG_DObjGetWorldTagMatrix())(
+                       entity, drawn.obj, ScriptString(tag), axis, origin) != 0;
+        }
+
+        void PlayEffect(const void* def, const float (&origin)[3], const float (&axis)[3][3])
+        {
+            if (!def)
+                return;
+            typedef std::int32_t(__cdecl * FX_PlayOrientedEffect_t)(std::int32_t localClientNum, const void* def,
+                                                                    std::int32_t startTime, const float* origin,
+                                                                    const float (*axis)[3], float scale, std::int32_t);
+            const auto cg = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+            if (!cg)
+                return;
+            const auto time = *reinterpret_cast<const std::int32_t*>(cg + 0x4808C);
+            reinterpret_cast<FX_PlayOrientedEffect_t>(GetGameAddresses().FX_PlayOrientedEffect())(0, def, time, origin,
+                                                                                                 axis, 1.0f, 0);
+        }
+
+        void PlaySound(const char* alias, const float (&origin)[3])
+        {
+            if (!alias || !*alias)
+                return;
+            typedef std::int32_t(__cdecl * CG_PlaySoundAlias_t)(std::int32_t localClientNum, std::int32_t entnum,
+                                                                const float* origin, std::int32_t, std::int32_t,
+                                                                float volume, std::uint32_t aliasHash);
+            typedef std::uint32_t(__cdecl * SND_HashName_t)(const char* name);
+            const auto& addresses = GetGameAddresses();
+            reinterpret_cast<CG_PlaySoundAlias_t>(addresses.CG_PlaySoundAlias())(
+                0, 0x3FE, origin, 0, 0, 1.0f, reinterpret_cast<SND_HashName_t>(addresses.SND_HashName())(alias));
+        }
+
+        // a shot of the actor's gun: its flash and sound at its muzzle, its casing from its ejection port
+        void Fire(const Types::Actor& actor, const Drawn& drawn)
+        {
+            const auto info = weaponInfo.find(actor.weapon);
+            if (info == weaponInfo.end() || !info->second.def)
+                return;
+            const auto def = info->second.def;
+            const void* flash = *reinterpret_cast<const void* const*>(def + WEAPDEF_WORLD_FLASH);
+            const char* sound = *reinterpret_cast<const char* const*>(def + WEAPDEF_FIRE_SOUND);
+            for (const auto& name : actor.attachments)
+            {
+                const auto attachment = std::ranges::find(info->second.attachments, name, &WeaponAttachmentInfo::name);
+                if (attachment == info->second.attachments.end())
+                    continue;
+                if (const auto own = *reinterpret_cast<const void* const*>(attachment->unique + UNIQUE_WORLD_FLASH))
+                    flash = own;
+                const auto ownSound = *reinterpret_cast<const char* const*>(attachment->unique + UNIQUE_FIRE_SOUND);
+                if (*reinterpret_cast<const std::int32_t*>(attachment->unique + UNIQUE_SOUND_OVERRIDES) && ownSound &&
+                    *ownSound)
+                    sound = ownSound;
+            }
+            float axis[3][3]{}, origin[3]{};
+            if (GetTag(drawn, "tag_flash", axis, origin))
+            {
+                PlayEffect(flash, origin, axis);
+                PlaySound(sound, origin);
+            }
+            if (GetTag(drawn, "tag_brass", axis, origin))
+                PlayEffect(*reinterpret_cast<const void* const*>(def + WEAPDEF_WORLD_SHELL), origin, axis);
+        }
+
+        void PlayEvent(const Types::Actor& actor, const Drawn& drawn, const Types::ActorEvent& event)
+        {
+            switch (event.type)
+            {
+                case Types::ActorEventType::Fire:
+                    Fire(actor, drawn);
+                    break;
+                case Types::ActorEventType::Hit:
+                case Types::ActorEventType::Effect:
+                {
+                    const bool hit = event.type == Types::ActorEventType::Hit;
+                    const auto name = event.effect.empty() ? (hit ? std::string(DEFAULT_HIT_EFFECT) : std::string())
+                                                           : event.effect;
+                    const auto def = effectDefs.find(name);
+                    if (def == effectDefs.end())
+                        break;
+                    const auto tag = event.tag.empty() ? (hit ? DEFAULT_HIT_TAG : DEFAULT_EFFECT_TAG) : event.tag.c_str();
+                    float axis[3][3]{}, origin[3]{};
+                    if (GetTag(drawn, tag, axis, origin))
+                        PlayEffect(def->second, origin, axis);
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+    }  // namespace
+
     void AddToScene()
     {
         // (none while a pack loads: the models and animations of the one before go)
@@ -2325,6 +2457,10 @@ namespace IWXMVM::T6::Props
 
         const auto tick = Components::Playback::GetActorTick();
         const auto keysTick = Components::Playback::GetTimelineTick();
+        // (the events passed since the frame before, as the timeline plays on)
+        const bool playEvents = eventTick && tick > *eventTick && tick - *eventTick <= MAX_EVENT_STEP;
+        const auto eventsFrom = eventTick.value_or(tick);
+        eventTick = tick;
         for (const auto& actor : scene)
         {
             if (!actor.placedProp || actor.hidden || tick < actor.placedProp->start || tick >= actor.placedProp->end)
@@ -2397,6 +2533,10 @@ namespace IWXMVM::T6::Props
                 AddWeapon(models, actor.stowedWeapon, actor.stowedAttachments, actor.stowedCamo, "tag_stowed_back");
             Draw(actor.id, models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
                  glm::vec3(0.0f, 0.0f, 40.0f), &shown);
+            if (playEvents)
+                if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
+                    for (const auto& fired : Components::Actors::GetFiredEvents(actor, eventsFrom, tick))
+                        PlayEvent(actor, drawn->second, *fired.event);
         }
 
         // the browser's preview, in front of the camera as a prop put in the scene goes

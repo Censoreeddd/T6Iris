@@ -168,6 +168,16 @@ namespace IWXMVM::T6::Signatures
             GAType::Code, 0)
             > R_AddImageOverride;
         Sig("?? ?? ?? ?? ?? 0F 10 44 24 18 8B 4C 24 08 8B 54 24 04 50 83 EC 10", GAType::Code, 0) > R_AddConstOverride;
+        // actors' events: FX_PlayOrientedEffect(localClientNum, def, startTime, origin, axis[3][3], 1.0f, 0)
+        // (0x67F2D0) as the client script's playfx plays one (0x6C0FB0), with cg's time (*0x113F18C, +0x4808C);
+        // CG_PlaySoundAlias(localClientNum, entnum, origin, 0, 0, volume, aliasHash) (0x58E920) as its playsound
+        // does (0x7BEDB0), the alias's name hashed by SND_HashName (0x58A9D0)
+        Sig("?? ?? ?? ?? ?? 0F 10 44 24 18 56 57 50 51 8B 4C 24 24 F3 0F 11 04 24", GAType::Code, 0)
+            > FX_PlayOrientedEffect;
+        Sig("A1 ?? ?? ?? ?? 8B 98 8C 80 04 00 6A 01 6A 01 E8", GAType::Data, 1, Lambda::DereferenceAddress) > cgArray;
+        Sig("8D 4C 24 28 23 C1 50 68 FE 03 00 00 56 ?? ?? ?? ?? ?? 50", GAType::Code, 13, Lambda::FollowCall)
+            > CG_PlaySoundAlias;
+        Sig("?? ?? ?? ?? ?? 85 ED 74 51 80 7D 00 00 74 4B 8B C5 8D 50 01", GAType::Code, 0) > SND_HashName;
         Sig("8D 2C FF 8D 2C ED ?? ?? ?? ?? 8D 64 24", GAType::Data, 6, Lambda::DereferenceAddress) > g_zoneFlags;
         // R_AddOmniLightToScene(origin, radius, r, g, b, intensity) (0x726F00): what the effects add their lights with
         Sig("?? ?? ?? ?? ?? F8 83 EC 0C 80 3D ?? ?? ?? ?? 00 56 0F 84 ?? ?? ?? ?? 83 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? "
