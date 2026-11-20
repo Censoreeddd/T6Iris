@@ -408,6 +408,57 @@ namespace IWXMVM::T6::Props
             return a + (b - a) * t;
         }
 
+        // the body's bones at a frame of a decoded animation, composed into the model's space
+        Types::AnimationPose PoseAt(const DecodedPose& decoded, const ModelView& body, float frame)
+        {
+            auto bones = GetRestBones(body);
+            for (std::uint32_t b = 0; b < body.numBones; ++b)
+            {
+                if (decoded.rotations[b])
+                    bones[b].rotation = ToQuat(Sample(*decoded.rotations[b], frame, true));
+                if (decoded.translations[b])
+                    bones[b].translation += glm::vec3(Sample(*decoded.translations[b], frame, false));
+            }
+            Types::AnimationPose pose{.names = std::vector<std::string>(body.numBones), .duration = decoded.duration};
+            PoseLogic::Compose(bones, pose);
+            return pose;
+        }
+
+        // Why an animation can't be one a person plays (none for one that can): its data doesn't decode, it moves
+        // few of a body's bones (another skeleton's, as the vehicles' and turrets'), or the body it poses is broken
+        // up or thrown far off (an animation of another rig, or one the game only blends into others)
+        std::optional<std::string_view> WhyUnusable(const std::uint8_t* parts, const ModelView& body)
+        {
+            const auto decoded = Decode(parts, body);
+            if (!decoded)
+                return "its data doesn't decode";
+            const auto moved = std::ranges::count_if(decoded->rotations, [](const auto& track) { return track.has_value(); });
+            if (moved < 20)
+                return "it moves few of a body's bones";
+            for (const float time : {0.0f, 0.5f, 1.0f})
+            {
+                const auto pose = PoseAt(*decoded, body, time * decoded->numFrames);
+                float low = FLT_MAX, high = -FLT_MAX, reach = 0.0f;
+                for (const auto& position : pose.positions)
+                {
+                    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))
+                        return "it poses the body with bones nowhere";
+                    low = std::min(low, position.z);
+                    high = std::max(high, position.z);
+                }
+                // (the spread of the body around its own middle: a person's is within a few feet of it)
+                glm::vec3 middle{};
+                for (const auto& position : pose.positions)
+                    middle += position;
+                middle /= static_cast<float>(std::max<std::size_t>(pose.positions.size(), 1));
+                for (const auto& position : pose.positions)
+                    reach = std::max(reach, glm::length(position - middle));
+                if (high - low < 3.0f || high - low > 160.0f || reach > 160.0f)
+                    return "it poses the body broken up";
+            }
+            return std::nullopt;
+        }
+
         std::optional<std::uint32_t> sceneGeneration;
         std::vector<Types::Actor> scene;
         bool loggedFirst = false;
@@ -1210,6 +1261,9 @@ namespace IWXMVM::T6::Props
             if (std::string_view(name).find("gunner") != std::string_view::npos ||
                 std::string_view(name).starts_with("pt_") || *(parts + 0x23) == 1)
                 return;
+            // (nor asset type 0's: the vehicles' riders' and the zipline's, 80 frames of placeholder each)
+            if (*(parts + 0x23) == 0)
+                return;
             // (nor the first person arms' vm_ ones, nor the zombies')
             {
                 std::string lower(name);
@@ -1251,6 +1305,48 @@ namespace IWXMVM::T6::Props
         });
         std::ranges::sort(catalog->animations, {}, &Types::ActorCatalog::Animation::name);
         LOG_INFO("T6: {} animations left out as streamed and not in memory", streamedLeftOut);
+        // (those a person can't play, tried on a character's body: left out of the browser)
+        {
+            const auto reference = std::ranges::find_if(catalog->models, [](const auto& model) {
+                return model.kind == Types::ActorCatalog::ModelKind::FullBody ||
+                       model.kind == Types::ActorCatalog::ModelKind::Body;
+            });
+            const auto pointer = reference != catalog->models.end() ? modelPointers.find(reference->name)
+                                                                     : modelPointers.end();
+            const auto body = pointer != modelPointers.end() ? ViewModel(pointer->second) : std::nullopt;
+            if (body)
+            {
+                std::map<std::string, std::string_view> unusable;
+                std::size_t tried = 0;
+                for (const auto& animation : catalog->animations)
+                {
+                    if (animation.family != Types::AnimationFamily::MpPlayer &&
+                        animation.family != Types::AnimationFamily::SpHuman)
+                        continue;
+                    ++tried;
+                    if (const auto why = WhyUnusable(animationParts.at(animation.name), *body))
+                        unusable.emplace(animation.name, *why);
+                }
+                // (most of them failing would be the check's fault, not theirs: then all are kept)
+                if (unusable.size() * 2 > tried)
+                    LOG_WARN("T6: {} of {} animations looked unplayable on {}, so none are left out", unusable.size(),
+                             tried, reference->name);
+                else
+                {
+                    for (const auto& [name, why] : unusable)
+                    {
+                        LOG_DEBUG("T6: animation {} left out: {}", name, why);
+                        animationParts.erase(name);
+                    }
+                    std::erase_if(catalog->animations,
+                                  [&](const auto& animation) { return unusable.contains(animation.name); });
+                    LOG_INFO("T6: {} of {} animations left out as ones a person can't play (tried on {})",
+                             unusable.size(), tried, reference->name);
+                }
+            }
+            else
+                LOG_WARN("T6: no character's body to try the animations on");
+        }
         // (how far each of the people's moves in a play, measured in trees of 48 at a time)
         {
             std::vector<std::string> batch;
@@ -1427,16 +1523,7 @@ namespace IWXMVM::T6::Props
         const auto& decoded = *it->second;
 
         const float frame = std::clamp(time, 0.0f, 1.0f) * decoded.numFrames;
-        auto bones = GetRestBones(*body);
-        for (std::uint32_t b = 0; b < body->numBones; ++b)
-        {
-            if (decoded.rotations[b])
-                bones[b].rotation = ToQuat(Sample(*decoded.rotations[b], frame, true));
-            if (decoded.translations[b])
-                bones[b].translation += glm::vec3(Sample(*decoded.translations[b], frame, false));
-        }
-        Types::AnimationPose pose{.names = std::vector<std::string>(body->numBones), .duration = decoded.duration};
-        PoseLogic::Compose(bones, pose);
+        auto pose = PoseAt(decoded, *body, frame);
         // (tags far off a bone with nothing below them would draw as long lines out of the body: left out)
         constexpr float HELPER_TAG_DISTANCE = 25.0f;
         std::vector<bool> hasChildren(body->numBones);
