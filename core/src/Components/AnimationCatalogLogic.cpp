@@ -484,6 +484,8 @@ namespace IWXMVM::AnimationCatalogLogic
             const auto& entry = catalog.entries[i];
             Listed listed{.name = entry.name, .entry = &entry, .index = i, .kind = entry.kind};
             listed.loaded = game.FindAnimation(entry.name);
+            if (game.listsOnlyLoaded && !listed.loaded)
+                continue;
             listed.category = categoryOf(entry.name, entry.kind, &entry);
             listed.heading = headingOfEntry(entry);
             listed.lowerName = Lower(entry.name);

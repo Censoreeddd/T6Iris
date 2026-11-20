@@ -158,6 +158,9 @@ namespace IWXMVM::Types
         // which tools/t5-characters/setup.ps1 builds), and why it can't
         bool animationStore = false;
         std::string animationStoreError;
+        // whether the browser lists only the animations the game has loaded, not those of the catalog of every
+        // animation it hasn't (that catalog is another game's: BO2's names aren't in it, and its own can't play)
+        bool listsOnlyLoaded = false;
         // the most bones an actor's models and the gun in its hand may have together (see ActorLogic::FitBones), 0 for
         // no limit
         std::uint32_t maxBones = 0;

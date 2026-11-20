@@ -1169,6 +1169,7 @@ namespace IWXMVM::T6::Props
     {
         std::unique_lock lock(catalogMutex);
         auto catalog = std::make_shared<Types::ActorCatalog>();
+        catalog->listsOnlyLoaded = true;
         for (const auto& pack : PACKS)
             catalog->packs.push_back({pack.zone, pack.name, pack.group});
         catalog->loadedPack = loadedPack;
