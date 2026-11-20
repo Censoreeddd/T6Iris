@@ -87,6 +87,21 @@ namespace IWXMVM::T6::Signatures
         Sig("68 00 80 18 00 53 E8 ?? ?? ?? ?? 89 04 BD ?? ?? ?? ?? 33 C0 89 06", GAType::Data, 14,
             Lambda::DereferenceAddress)
             > cgEntities;
+        // props (Props.cpp)
+        // Com_ClientDObjCreate(models, numModels, tree, handle, localClientNum) (0x565FF0): a DObj of the models on
+        // a client handle (one of 0x701 a local client has, 0x262D1C0), through DObjCreate (0x8DB490, 160 bones at
+        // most)
+        Sig("?? ?? ?? ?? ?? ?? 53 8B 5C 24 18 55 56 57 C6 44 24 10 00", GAType::Code, 0) > Com_ClientDObjCreate;
+        // Com_SafeClientDObjFree(handle, localClientNum) (0x5D26B0): frees that DObj, under the DObjs' lock (0x16)
+        Sig("?? ?? ?? ?? ?? C0 01 07 00 00 56 8B 74 24 08 6A 16", GAType::Code, 0) > Com_SafeClientDObjFree;
+        // R_AddDObjToScene(obj, pose, entnum, renderFlags, lightingOrigin, float*, float*, -1, -1, 0, 0.0f, scale, 0)
+        // (0x7269C0): a DObj drawn this frame, once an entity number (0x35A9114 the scene's index of each)
+        Sig("?? ?? ?? ?? ?? ?? 83 EC 08 53 8B 5C 24 18 ?? ?? ?? ?? 00 66 39 04 59", GAType::Code, 0)
+            > R_AddDObjToScene;
+        // the assets' hash table (0x131D740, 0x9600 chains) and their entries (0x14342E0, 16 bytes each), as a zone's
+        // assets are freed (0x7FE4D0)
+        Sig("BD ?? ?? ?? ?? 83 C4 04 C7 86 ?? ?? ?? ?? FF FF FF FF", GAType::Data, 1) > db_hashTable;
+        Sig("C1 E6 04 81 C6 ?? ?? ?? ?? 0F B6 4E 08 3B 4C 24 1C", GAType::Data, 5) > g_assetEntryPool;
         // R_AddOmniLightToScene(origin, radius, r, g, b, intensity) (0x726F00): what the effects add their lights with
         Sig("?? ?? ?? ?? ?? F8 83 EC 0C 80 3D ?? ?? ?? ?? 00 56 0F 84 ?? ?? ?? ?? 83 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? "
             "0F 57 C9 F3 0F 10 45 0C 0F 2F C8",

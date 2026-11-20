@@ -74,8 +74,7 @@ namespace IWXMVM::T6::Lights
 
     void OnFilmStarted()
     {
-        if (!Components::Actors::GetCatalog())
-            Components::Actors::SetCatalog(std::make_shared<Types::ActorCatalog>());
+        // (the catalog is the props', Props::OnFilmStarted)
         followed.clear();
     }
 
