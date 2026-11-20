@@ -1,6 +1,8 @@
 #include "StdInclude.hpp"
 #include "Props.hpp"
 
+#include <shared_mutex>
+
 #include "Addresses.hpp"
 #include "Functions.hpp"
 #include "Components/Actors.hpp"
@@ -85,6 +87,11 @@ namespace IWXMVM::T6::Props
         constexpr std::size_t PARTS_NUM_FRAMES = 0xE, PARTS_LOOP = 0x10, PARTS_DELTA = 0x11, PARTS_FRAMERATE = 0x30;
         constexpr std::uint32_t MAX_ROOT_MOTION_STEPS = 64;
         std::map<std::string, const std::uint8_t*, std::less<>> animationParts;
+        // the models loaded, by name; with animationParts, what the browser's previews read on the render thread:
+        // changed under catalogMutex alone (and not read while a pack loads)
+        std::map<std::string, const std::uint8_t*, std::less<>> modelPointers;
+        std::shared_mutex catalogMutex;
+        std::atomic<bool> packBusy = false;
 
         float GetDuration(const std::uint8_t* parts)
         {
@@ -118,6 +125,289 @@ namespace IWXMVM::T6::Props
         // the animation browser's preview, and when it started
         std::optional<std::string> previewedAnimation;
         std::uint64_t previewStart = 0;
+
+        // ---- The animation browser's previews: an animation's data decoded (laid out as T5's and IW3's, see T5's
+        // AnimationPose.cpp; XAnimParts: its streams' counts at +4, the bones' counts by part type at +0x18,
+        // randomDataShortCount +0x28, indexCount +0x2C, the bones' names +0x40, the streams from +0x44, the indices
+        // +0x5C) and posed on a model's bones at rest (XModel: its bones' names at +8, parents +0xC, rotations +0x10
+        // and translations +0x14 of the bones after its roots, with a stride worked out from the model)
+        enum PartType
+        {
+            PART_TYPE_NO_QUAT,
+            PART_TYPE_HALF_QUAT,
+            PART_TYPE_FULL_QUAT,
+            PART_TYPE_HALF_QUAT_NO_SIZE,
+            PART_TYPE_FULL_QUAT_NO_SIZE,
+            PART_TYPE_SMALL_TRANS,
+            PART_TYPE_TRANS,
+            PART_TYPE_TRANS_NO_SIZE,
+            PART_TYPE_NO_TRANS,
+            PART_TYPE_ALL,
+        };
+
+        struct Track
+        {
+            std::vector<std::uint16_t> frames;
+            std::vector<glm::vec4> values;
+        };
+        struct DecodedPose
+        {
+            std::uint16_t numFrames = 0;
+            float duration = 0.0f;
+            std::vector<std::optional<Track>> rotations, translations;  // by bone of the body
+        };
+        std::map<std::pair<std::string, std::string>, std::optional<DecodedPose>> decodedPoses;  // under poseMutex
+        std::mutex poseMutex;
+
+        template <typename T>
+        struct Stream
+        {
+            const T* data;
+            std::size_t count;
+            std::size_t position = 0;
+            bool Take(std::size_t n, const T*& out)
+            {
+                if (!data || position + n > count)
+                    return false;
+                out = data + position;
+                position += n;
+                return true;
+            }
+        };
+
+        template <typename T>
+        T Read(const std::uint8_t* base, std::size_t offset)
+        {
+            T value;
+            std::memcpy(&value, base + offset, sizeof(T));
+            return value;
+        }
+
+        struct ModelView
+        {
+            std::uint32_t numBones = 0, numRootBones = 0;
+            const std::uint16_t* boneNames = nullptr;
+            const std::uint8_t* parentList = nullptr;
+            const std::int16_t* quats = nullptr;  // 4 each
+            const float* trans = nullptr;
+            std::size_t transStride = 3;  // floats
+        };
+
+        glm::quat ToQuat(const glm::vec4& q)
+        {
+            return glm::normalize(glm::quat(q.w, q.x, q.y, q.z));
+        }
+
+        std::vector<PoseLogic::LocalBone> GetRestBones(const ModelView& model)
+        {
+            std::vector<PoseLogic::LocalBone> bones(model.numBones);
+            for (std::uint32_t b = model.numRootBones; b < model.numBones; ++b)
+            {
+                const auto i = b - model.numRootBones;
+                const auto q = model.quats + i * 4;
+                const auto t = model.trans + i * model.transStride;
+                bones[b] = {.rotation = ToQuat(glm::vec4(q[0], q[1], q[2], q[3])),
+                            .translation = glm::vec3(t[0], t[1], t[2]),
+                            .parent = static_cast<std::int32_t>(b) - model.parentList[i]};
+            }
+            return bones;
+        }
+
+        // the model's fields, its translations' stride the one that stands it up as a body stands (the highest bone
+        // 40 to 90 units above the lowest, everything within 200 units), else 3
+        std::optional<ModelView> ViewModel(const std::uint8_t* model)
+        {
+            ModelView view{.numBones = model[4],
+                           .numRootBones = model[5],
+                           .boneNames = Read<const std::uint16_t*>(model, 8),
+                           .parentList = Read<const std::uint8_t*>(model, 0xC),
+                           .quats = Read<const std::int16_t*>(model, 0x10),
+                           .trans = Read<const float*>(model, 0x14)};
+            if (!view.boneNames || view.numBones == 0 || view.numRootBones > view.numBones ||
+                (view.numBones > view.numRootBones && (!view.parentList || !view.quats || !view.trans)))
+                return std::nullopt;
+            for (const std::size_t stride : {std::size_t{3}, std::size_t{4}})
+            {
+                view.transStride = stride;
+                Types::AnimationPose pose{};
+                PoseLogic::Compose(GetRestBones(view), pose);
+                float low = FLT_MAX, high = -FLT_MAX, reach = 0.0f;
+                bool finite = true;
+                for (const auto& position : pose.positions)
+                {
+                    finite &= std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z);
+                    low = std::min(low, position.z);
+                    high = std::max(high, position.z);
+                    reach = std::max(reach, glm::length(position));
+                }
+                if (finite && high - low > 40.0f && high - low < 90.0f && reach < 200.0f)
+                    return view;
+            }
+            view.transStride = 3;
+            return view;
+        }
+
+        std::optional<DecodedPose> Decode(const std::uint8_t* parts, const ModelView& body)
+        {
+            const auto numFrames = Read<std::uint16_t>(parts, PARTS_NUM_FRAMES);
+            const auto framerate = Read<float>(parts, PARTS_FRAMERATE);
+            if (numFrames == 0 || framerate <= 0.0f)
+                return std::nullopt;
+            std::array<std::uint8_t, 10> boneCount{};
+            std::memcpy(boneCount.data(), parts + 0x18, boneCount.size());
+            const auto names = Read<const std::uint16_t*>(parts, 0x40);
+            Stream<std::uint8_t> dataByte{Read<const std::uint8_t*>(parts, 0x44), Read<std::uint16_t>(parts, 4)};
+            Stream<std::int16_t> dataShort{Read<const std::int16_t*>(parts, 0x48), Read<std::uint16_t>(parts, 6)};
+            Stream<float> dataInt{Read<const float*>(parts, 0x4C), Read<std::uint16_t>(parts, 8)};
+            Stream<std::int16_t> randomDataShort{Read<const std::int16_t*>(parts, 0x50), Read<std::uint32_t>(parts, 0x28)};
+            Stream<std::uint8_t> randomDataByte{Read<const std::uint8_t*>(parts, 0x54), Read<std::uint16_t>(parts, 0xA)};
+            const bool longFrames = numFrames >= 256;
+            Stream<std::uint16_t> indices{longFrames ? Read<const std::uint16_t*>(parts, 0x5C) : nullptr,
+                                          longFrames ? Read<std::uint32_t>(parts, 0x2C) : 0};
+            if (!names)
+                return std::nullopt;
+
+            DecodedPose decoded{.numFrames = numFrames,
+                                .duration = numFrames / framerate,
+                                .rotations = std::vector<std::optional<Track>>(body.numBones),
+                                .translations = std::vector<std::optional<Track>>(body.numBones)};
+            const auto count = boneCount[PART_TYPE_ALL];
+            std::vector<std::int32_t> bodyBones(count, -1);
+            for (std::uint32_t i = 0; i < count; ++i)
+                for (std::uint32_t b = 0; b < body.numBones; ++b)
+                    if (body.boneNames[b] == names[i])
+                        bodyBones[i] = static_cast<std::int32_t>(b);
+
+            const auto readKeys = [&](Track& track) {
+                const std::int16_t* keyCount;
+                if (!dataShort.Take(1, keyCount))
+                    return false;
+                const std::size_t last = static_cast<std::uint16_t>(*keyCount);
+                if (!longFrames)
+                {
+                    const std::uint8_t* frames;
+                    if (!dataByte.Take(last + 1, frames))
+                        return false;
+                    track.frames.assign(frames, frames + last + 1);
+                    return true;
+                }
+                const std::uint16_t* frames;
+                if (last >= 64)
+                {
+                    const std::int16_t* table;
+                    if (!dataShort.Take(((last - 1) >> 8) + 2, table) || !indices.Take(last + 1, frames))
+                        return false;
+                }
+                else
+                {
+                    const std::int16_t* shorts;
+                    if (!dataShort.Take(last + 1, shorts))
+                        return false;
+                    frames = reinterpret_cast<const std::uint16_t*>(shorts);
+                }
+                track.frames.assign(frames, frames + last + 1);
+                return true;
+            };
+            const auto store = [&](bool rotation, std::uint32_t animBone, Track&& track) {
+                if (animBone < bodyBones.size() && bodyBones[animBone] >= 0)
+                    (rotation ? decoded.rotations : decoded.translations)[bodyBones[animBone]] = std::move(track);
+            };
+
+            std::uint32_t bone = boneCount[PART_TYPE_NO_QUAT];
+            for (const auto type : {PART_TYPE_HALF_QUAT, PART_TYPE_FULL_QUAT})
+            {
+                const std::size_t components = type == PART_TYPE_HALF_QUAT ? 2 : 4;
+                for (std::uint32_t i = 0; i < boneCount[type]; ++i, ++bone)
+                {
+                    Track track;
+                    if (!readKeys(track))
+                        return std::nullopt;
+                    for (std::size_t k = 0; k < track.frames.size(); ++k)
+                    {
+                        const std::int16_t* q;
+                        if (!randomDataShort.Take(components, q))
+                            return std::nullopt;
+                        track.values.push_back(components == 2 ? glm::vec4(0, 0, q[0], q[1]) / 32767.0f
+                                                               : glm::vec4(q[0], q[1], q[2], q[3]) / 32767.0f);
+                    }
+                    store(true, bone, std::move(track));
+                }
+            }
+            for (const auto type : {PART_TYPE_HALF_QUAT_NO_SIZE, PART_TYPE_FULL_QUAT_NO_SIZE})
+            {
+                const std::size_t components = type == PART_TYPE_HALF_QUAT_NO_SIZE ? 2 : 4;
+                for (std::uint32_t i = 0; i < boneCount[type]; ++i, ++bone)
+                {
+                    const std::int16_t* q;
+                    if (!dataShort.Take(components, q))
+                        return std::nullopt;
+                    Track track{.frames = {0}};
+                    track.values.push_back(components == 2 ? glm::vec4(0, 0, q[0], q[1]) / 32767.0f
+                                                           : glm::vec4(q[0], q[1], q[2], q[3]) / 32767.0f);
+                    store(true, bone, std::move(track));
+                }
+            }
+            for (const auto type : {PART_TYPE_SMALL_TRANS, PART_TYPE_TRANS})
+            {
+                for (std::uint32_t i = 0; i < boneCount[type]; ++i)
+                {
+                    const std::uint8_t* animBone;
+                    Track track;
+                    const float* minsAndSize;
+                    if (!dataByte.Take(1, animBone) || !readKeys(track) || !dataInt.Take(6, minsAndSize))
+                        return std::nullopt;
+                    const glm::vec3 mins(minsAndSize[0], minsAndSize[1], minsAndSize[2]);
+                    const glm::vec3 size(minsAndSize[3], minsAndSize[4], minsAndSize[5]);
+                    for (std::size_t k = 0; k < track.frames.size(); ++k)
+                    {
+                        glm::vec3 steps;
+                        if (type == PART_TYPE_SMALL_TRANS)
+                        {
+                            const std::uint8_t* v;
+                            if (!randomDataByte.Take(3, v))
+                                return std::nullopt;
+                            steps = {v[0], v[1], v[2]};
+                        }
+                        else
+                        {
+                            const std::int16_t* v;
+                            if (!randomDataShort.Take(3, v))
+                                return std::nullopt;
+                            steps = {static_cast<std::uint16_t>(v[0]), static_cast<std::uint16_t>(v[1]),
+                                     static_cast<std::uint16_t>(v[2])};
+                        }
+                        track.values.emplace_back(mins + size * steps, 0.0f);
+                    }
+                    store(false, *animBone, std::move(track));
+                }
+            }
+            for (std::uint32_t i = 0; i < boneCount[PART_TYPE_TRANS_NO_SIZE]; ++i)
+            {
+                const std::uint8_t* animBone;
+                const float* t;
+                if (!dataByte.Take(1, animBone) || !dataInt.Take(3, t))
+                    return std::nullopt;
+                store(false, *animBone, Track{.frames = {0}, .values = {glm::vec4(t[0], t[1], t[2], 0)}});
+            }
+            return decoded;
+        }
+
+        glm::vec4 Sample(const Track& track, float frame, bool rotation)
+        {
+            const auto next = std::upper_bound(track.frames.begin(), track.frames.end(), frame);
+            if (next == track.frames.begin())
+                return track.values.front();
+            if (next == track.frames.end())
+                return track.values.back();
+            const auto i = static_cast<std::size_t>(next - track.frames.begin());
+            const float t = (frame - track.frames[i - 1]) / static_cast<float>(track.frames[i] - track.frames[i - 1]);
+            auto a = track.values[i - 1];
+            auto b = track.values[i];
+            if (rotation && glm::dot(a, b) < 0.0f)
+                b = -b;
+            return a + (b - a) * t;
+        }
+
         std::optional<std::uint32_t> sceneGeneration;
         std::vector<Types::Actor> scene;
         bool loggedFirst = false;
@@ -592,7 +882,12 @@ namespace IWXMVM::T6::Props
             assetsBefore = assetsSeen = CountAssets();
             steadyChecks = 0;
             ReleaseAll();
-            animationParts.clear();
+            packBusy = true;
+            {
+                std::unique_lock lock(catalogMutex);
+                animationParts.clear();
+                modelPointers.clear();
+            }
             loadingPack = wanted;
             packError.clear();
             loadingFrames = 0;
@@ -615,6 +910,7 @@ namespace IWXMVM::T6::Props
                      static_cast<std::int64_t>(assets) - static_cast<std::int64_t>(assetsBefore), loadingFrames);
             const auto pack = std::exchange(loadingPack, {});
             BuildCatalog();
+            packBusy = false;
             const auto catalog = Components::Actors::GetCatalog();
             const auto count = catalog ? catalog->props.size() + catalog->animations.size() : 0;
             if (count <= countBefore)
@@ -640,6 +936,7 @@ namespace IWXMVM::T6::Props
         sceneGeneration.reset();
         loggedFirst = false;
         loadingPack.clear();
+        packBusy = false;
         BuildCatalog();
     }
 
@@ -654,6 +951,7 @@ namespace IWXMVM::T6::Props
 
     void BuildCatalog()
     {
+        std::unique_lock lock(catalogMutex);
         auto catalog = std::make_shared<Types::ActorCatalog>();
         for (const auto& pack : PACKS)
             catalog->packs.push_back({pack.zone, pack.name, pack.group});
@@ -673,6 +971,8 @@ namespace IWXMVM::T6::Props
         });
         std::set<std::string> names, mapNames;
         std::map<std::string, std::uint32_t> bonesOf;
+        modelPointers.clear();
+        decodedPoses.clear();
         ForEachAsset([&](const XAssetEntry& entry) {
             if (entry.type != ASSET_TYPE_XMODEL)
                 return;
@@ -682,6 +982,7 @@ namespace IWXMVM::T6::Props
                 return;
             names.emplace(name);
             bonesOf[name] = CountBones(entry.header);
+            modelPointers[name] = static_cast<const std::uint8_t*>(entry.header);
             if (mapZone && entry.zoneIndex == *mapZone)
                 mapNames.emplace(name);
         });
@@ -894,5 +1195,60 @@ namespace IWXMVM::T6::Props
         for (const auto& [key, drawn] : drawnModels)
             Release(drawn);
         drawnModels.clear();
+    }
+
+    std::optional<Types::AnimationPose> GetAnimationPose(std::string_view animation, std::string_view model, float time)
+    {
+        // (none while a pack loads: the assets go and come)
+        if (packBusy)
+            return std::nullopt;
+        std::shared_lock lock(catalogMutex, std::try_to_lock);
+        if (!lock.owns_lock())
+            return std::nullopt;
+        const auto parts = animationParts.find(animation);
+        const auto found = modelPointers.find(model);
+        if (parts == animationParts.end() || found == modelPointers.end())
+            return std::nullopt;
+        const auto body = ViewModel(found->second);
+        if (!body)
+            return std::nullopt;
+
+        std::lock_guard poses(poseMutex);
+        const auto key = std::pair(std::string(animation), std::string(model));
+        auto it = decodedPoses.find(key);
+        if (it == decodedPoses.end())
+        {
+            if (decodedPoses.size() > 64)
+                decodedPoses.clear();
+            it = decodedPoses.emplace(key, Decode(parts->second, *body)).first;
+        }
+        if (!it->second)
+            return std::nullopt;
+        const auto& decoded = *it->second;
+
+        const float frame = std::clamp(time, 0.0f, 1.0f) * decoded.numFrames;
+        auto bones = GetRestBones(*body);
+        for (std::uint32_t b = 0; b < body->numBones; ++b)
+        {
+            if (decoded.rotations[b])
+                bones[b].rotation = ToQuat(Sample(*decoded.rotations[b], frame, true));
+            if (decoded.translations[b])
+                bones[b].translation += glm::vec3(Sample(*decoded.translations[b], frame, false));
+        }
+        Types::AnimationPose pose{.names = std::vector<std::string>(body->numBones), .duration = decoded.duration};
+        PoseLogic::Compose(bones, pose);
+        // (tags far off a bone with nothing below them would draw as long lines out of the body: left out)
+        constexpr float HELPER_TAG_DISTANCE = 25.0f;
+        std::vector<bool> hasChildren(body->numBones);
+        for (const auto parent : pose.parents)
+            if (parent >= 0)
+                hasChildren[parent] = true;
+        for (std::uint32_t b = body->numRootBones; b < body->numBones; ++b)
+        {
+            const auto t = body->trans + (b - body->numRootBones) * body->transStride;
+            if (!hasChildren[b] && glm::length(glm::vec3(t[0], t[1], t[2])) > HELPER_TAG_DISTANCE)
+                pose.parents[b] = -1;
+        }
+        return pose;
     }
 }  // namespace IWXMVM::T6::Props

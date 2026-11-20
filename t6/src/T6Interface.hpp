@@ -248,9 +248,10 @@ namespace IWXMVM::T6
         // GfxViewParms: the projection at +0x40, its first value 1 / tan(fov x / 2); the origin at +0x100, the axes,
         // forward, left and up, from +0x110). The game draws a frame from the camera of a frame or two before, so
         // what's drawn over the view (the gizmo, the rings) goes by this, not the camera as it is now.
-        bool PlaysAnimationPreviews() override
+        std::optional<Types::AnimationPose> GetAnimationPoseByName(std::string_view animation, std::string_view model,
+                                                                   float time) override
         {
-            return true;
+            return Props::GetAnimationPose(animation, model, time);
         }
 
         void LoadContentPack(const std::string& name) override

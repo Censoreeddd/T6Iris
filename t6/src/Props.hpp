@@ -1,5 +1,6 @@
 #pragma once
 #include "StdInclude.hpp"
+#include "Types/AnimationPose.hpp"
 
 // The Actors tab's props (models of the map on their own, Types::ActorPlacedProp) and its catalog of the models loaded.
 //
@@ -21,4 +22,7 @@ namespace IWXMVM::T6::Props
     // (any thread); Update loads it, on the game's thread each frame of a film, and the catalog says once it has
     void LoadPack(const std::string& zone);
     void Update();
+    // A loaded model in a loaded animation at a time from 0 to 1, decoded from the animation's data, for the animation
+    // browser's preview (GameInterface::GetAnimationPoseByName); none while a pack loads. Any thread.
+    std::optional<Types::AnimationPose> GetAnimationPose(std::string_view animation, std::string_view model, float time);
 }  // namespace IWXMVM::T6::Props
