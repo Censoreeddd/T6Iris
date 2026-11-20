@@ -143,6 +143,14 @@ namespace IWXMVM::T6::Signatures
             > db_hashTable;
         Sig("C1 E6 04 81 C6 ?? ?? ?? ?? 0F B6 4E 08 3B 4C 24 1C", GAType::Data, 5, Lambda::DereferenceAddress)
             > g_assetEntryPool;
+        // DB_LoadXAssets(zoneInfo {name, allocFlags, freeFlags}[], count, sync, 0) (0x4174B0): the actors' packs load
+        // with it as the loadzone command does (0x7FDEC0, 0x621B00), but not synced (the command waits for the zone
+        // with the renderer handed to a loading screen, and the game hung there in a film); the zones loaded, as it
+        // looks through them: their count (0x13DE624) and the flags of the first (0x170830C, 0x48 bytes each, the
+        // zone's name 64 bytes after its flags)
+        Sig("?? ?? ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 85 87 00 00 00 C6 05", GAType::Code, 0) > DB_LoadXAssets;
+        Sig("8B 3D ?? ?? ?? ?? 4F 8B 03 89 44 24 20 0F 88", GAType::Data, 2, Lambda::DereferenceAddress) > g_zoneCount;
+        Sig("8D 2C FF 8D 2C ED ?? ?? ?? ?? 8D 64 24", GAType::Data, 6, Lambda::DereferenceAddress) > g_zoneFlags;
         // R_AddOmniLightToScene(origin, radius, r, g, b, intensity) (0x726F00): what the effects add their lights with
         Sig("?? ?? ?? ?? ?? F8 83 EC 0C 80 3D ?? ?? ?? ?? 00 56 0F 84 ?? ?? ?? ?? 83 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? "
             "0F 57 C9 F3 0F 10 45 0C 0F 2F C8",

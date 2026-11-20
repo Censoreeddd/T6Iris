@@ -850,9 +850,9 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
-        // The packs: zones of the game's loaded with its loadzone command (0x7FDEC0: what it loaded before, with the
-        // same flag 0x1000000, goes as it loads one, DB_LoadXAssets 0x4174B0 at once), for more characters and their
-        // animations: multiplayer's other factions, the campaign's and Zombies' common animations
+        // The packs: zones of the game's loaded for more characters and their animations (multiplayer's other factions,
+        // the campaign's common animations), queued for the game's database thread (QueueZone) as the film plays on.
+        // Nothing is freed: a pack loaded stays, with the others, until the game closes.
         struct PackInfo
         {
             const char* zone;
@@ -883,6 +883,43 @@ namespace IWXMVM::T6::Props
         std::size_t CountAssets();
 
         void BuildCatalog();
+
+        // whether the game has a zone of that name loaded (or one it's loading), by its list of them
+        bool IsZoneLoaded(std::string_view zone)
+        {
+            const auto count = reinterpret_cast<const std::int32_t*>(GetGameAddresses().g_zoneCount());
+            const auto flags = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().g_zoneFlags());
+            if (!count || !flags || *count <= 0 || *count > 64)
+                return false;
+            for (std::int32_t i = 0; i < *count; ++i)
+            {
+                const auto name = reinterpret_cast<const char*>(flags + i * 0x48 + 4);
+                if (std::string_view(name, strnlen(name, 64)) == zone)
+                    return true;
+            }
+            return false;
+        }
+
+        // the zone queued for the game's database thread to load as the film plays on: allocated with the loadzone
+        // command's flag, nothing freed (freeing waits for the database, as a synced load does)
+        void QueueZone(const std::string& zone)
+        {
+            struct XZoneInfo
+            {
+                const char* name;
+                std::int32_t allocFlags;
+                std::int32_t freeFlags;
+            };
+            // (the name kept, should the database read it after the call)
+            static std::array<char, 64> name{};
+            std::ranges::fill(name, '\0');
+            std::copy_n(zone.data(), std::min(zone.size(), name.size() - 1), name.data());
+            XZoneInfo info{name.data(), 0x1000000, 0};
+            typedef void(__cdecl * DB_LoadXAssets_t)(XZoneInfo * zoneInfo, std::uint32_t count, std::int32_t sync,
+                                                     std::int32_t);
+            const auto DB_LoadXAssets = reinterpret_cast<DB_LoadXAssets_t>(GetGameAddresses().DB_LoadXAssets());
+            DB_LoadXAssets(&info, 1, 0, 0);
+        }
     }  // namespace
 
     void LoadPack(const std::string& zone)
@@ -906,6 +943,15 @@ namespace IWXMVM::T6::Props
         if (!wanted.empty() && (!loadingPack.empty() || wanted == loadedPack))
             LOG_INFO("T6: the pack {} isn't loaded now: {}", wanted,
                      loadingPack.empty() ? "it's loaded already" : "another is loading");
+        // (one the game has already, from before: the catalog has its models and animations)
+        if (!wanted.empty() && loadingPack.empty() && wanted != loadedPack && IsZoneLoaded(wanted))
+        {
+            LOG_INFO("T6: the zone {} is loaded already", wanted);
+            loadedPack = wanted;
+            packError.clear();
+            BuildCatalog();
+            return;
+        }
         if (!wanted.empty() && loadingPack.empty() && wanted != loadedPack)
         {
             const auto catalog = Components::Actors::GetCatalog();
@@ -922,8 +968,10 @@ namespace IWXMVM::T6::Props
             loadingPack = wanted;
             packError.clear();
             loadingFrames = 0;
-            LOG_INFO("T6: loading the zone {} for actors", wanted);
-            Functions::Cbuf_AddText("loadzone " + wanted);
+            LOG_INFO("T6: loading the zone {} for actors ({} zones loaded before)", wanted,
+                     *reinterpret_cast<const std::int32_t*>(GetGameAddresses().g_zoneCount()));
+            QueueZone(wanted);
+            LOG_INFO("T6: the zone {} is queued", wanted);
             BuildCatalog();
             return;
         }
@@ -935,6 +983,9 @@ namespace IWXMVM::T6::Props
             assetsSeen = assets;
             // (changed: the pack before may have had more)
             const bool changed = assets != assetsBefore;
+            if (loadingFrames % (PACK_CHECK_FRAMES * 20) == 0)
+                LOG_DEBUG("T6: the zone {} loading, {} frames on: {} assets ({} before), in the zones' list {}",
+                          loadingPack, loadingFrames, assets, assetsBefore, IsZoneLoaded(loadingPack));
             if (!(changed && steadyChecks >= 2) && loadingFrames < PACK_WAIT_FRAMES)
                 return;
             LOG_INFO("T6: the zone {} brought {} assets in {} frames", loadingPack,
