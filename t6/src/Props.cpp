@@ -1055,6 +1055,7 @@ namespace IWXMVM::T6::Props
         // the animations: how long, whether they loop, and what they're for by their names (the players' pb_ of the
         // whole body, pt_ of the torso; faces; dogs')
         animationParts.clear();
+        std::size_t streamedLeftOut = 0;
         ForEachAsset([&](const XAssetEntry& entry) {
             if (entry.type != ASSET_TYPE_XANIMPARTS)
                 return;
@@ -1066,6 +1067,22 @@ namespace IWXMVM::T6::Props
             // their own they do nothing)
             if (GetDuration(parts) < 0.05f)
                 return;
+            // (nor the mounted guns' gunners', which only the game's turrets blend into theirs; nor the additive ones,
+            // asset type 1 at +0x23, as the players' upper body pt_ ones, which only add to what the game's own trees
+            // show)
+            if (std::string_view(name).find("gunner") != std::string_view::npos ||
+                std::string_view(name).starts_with("pt_") || *(parts + 0x23) == 1)
+                return;
+            // (nor one streamed from the disk that isn't in memory, as the campaign's long scenes: its streams'
+            // pointers, from +0x44, empty with streamedFileSize at +0x14)
+            const auto streamed = *reinterpret_cast<const std::uint32_t*>(parts + 0x14);
+            const auto dataShort = *reinterpret_cast<const void* const*>(parts + 0x48);
+            const auto randomShort = *reinterpret_cast<const void* const*>(parts + 0x50);
+            if (streamed != 0 && !dataShort && !randomShort)
+            {
+                ++streamedLeftOut;
+                return;
+            }
             if (!animationParts.emplace(name, parts).second)
                 return;
             const std::string_view view(name);
@@ -1088,6 +1105,7 @@ namespace IWXMVM::T6::Props
                                            .family = family});
         });
         std::ranges::sort(catalog->animations, {}, &Types::ActorCatalog::Animation::name);
+        LOG_INFO("T6: {} animations left out as streamed and not in memory", streamedLeftOut);
         // (how far each of the people's moves in a play, measured in trees of 48 at a time)
         {
             std::vector<std::string> batch;
@@ -1120,7 +1138,8 @@ namespace IWXMVM::T6::Props
                  catalog->props.size(), catalog->mapProps.size(), mapZone ? std::to_string(*mapZone) : "not found",
                  catalog->models.size(), catalog->characters.size(), catalog->animations.size());
         for (const auto& animation : catalog->animations)
-            if (animation.family == Types::AnimationFamily::MpPlayer)
+            if (animation.family == Types::AnimationFamily::MpPlayer ||
+                animation.family == Types::AnimationFamily::SpHuman)
                 LOG_DEBUG("T6: animation {} ({:.2f} s{}, type {})", animation.name, animation.duration,
                           animation.loop ? ", loops" : "", *(animationParts.at(animation.name) + 0x23));
         for (const auto& model : catalog->models)
