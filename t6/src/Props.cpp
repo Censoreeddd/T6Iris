@@ -760,7 +760,7 @@ namespace IWXMVM::T6::Props
         // (and again once the game has freed it, as it frees the client's DObjs with a map)
         void Draw(std::uint32_t key, const std::vector<std::string>& names, glm::vec3 origin, glm::vec3 angles,
                   float scale, glm::vec3 lightingOffset = glm::vec3(0.0f, 0.0f, 32.0f),
-                  const ActorLogic::TreeWeights* shown = nullptr)
+                  const ActorLogic::TreeWeights* shown = nullptr, const std::vector<std::string>* upcoming = nullptr)
         {
             // the animations it shows: those its tree has, else the tree made again with them too
             std::vector<std::string> animations;
@@ -918,6 +918,12 @@ namespace IWXMVM::T6::Props
                 // (a person's tree of its animations: XAnimCreateTree, 0x5F3530)
                 typedef void*(__cdecl * XAnimCreateTree_t)(void* anims, Alloc_t alloc);
                 typedef void(__cdecl * XAnimFreeTree_t)(void* tree, Free_t free);
+                // (and those of its other clips, so a clip starting doesn't make the tree again then: an event at
+                // its start, as a death's hit, had no bones to go off at)
+                for (std::size_t i = 0; upcoming && i < upcoming->size() && animations.size() < MAX_ANIMATIONS; ++i)
+                    if (animationParts.contains((*upcoming)[i]) &&
+                        std::ranges::find(animations, (*upcoming)[i]) == animations.end())
+                        animations.push_back((*upcoming)[i]);
                 if (animations.size() > MAX_ANIMATIONS)
                     animations.resize(MAX_ANIMATIONS);
                 std::uint8_t* anims = nullptr;
@@ -2432,8 +2438,20 @@ namespace IWXMVM::T6::Props
                         break;
                     const auto tag = event.tag.empty() ? (hit ? DEFAULT_HIT_TAG : DEFAULT_EFFECT_TAG) : event.tag.c_str();
                     float axis[3][3]{}, origin[3]{};
-                    if (GetTag(drawn, tag, axis, origin))
-                        PlayEffect(def->second, origin, axis);
+                    if (!GetTag(drawn, tag, axis, origin))
+                    {
+                        // (a bone not found, as on a DObj made this frame: at the actor's chest, facing up)
+                        const auto entity = GetEntity(drawn.handle);
+                        if (!entity)
+                            break;
+                        std::memcpy(origin, entity + POSE_ORIGIN, sizeof(origin));
+                        origin[2] += hit ? 48.0f : 0.0f;
+                        axis[0][2] = 1.0f;
+                        axis[1][1] = 1.0f;
+                        axis[2][0] = -1.0f;
+                        LOG_DEBUG("T6: actor {}'s bone {} not found for its event; played at its place", actor.id, tag);
+                    }
+                    PlayEffect(def->second, origin, axis);
                     break;
                 }
                 default:
@@ -2531,8 +2549,19 @@ namespace IWXMVM::T6::Props
                 AddWeapon(models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
             if (!actor.stowedWeapon.empty())
                 AddWeapon(models, actor.stowedWeapon, actor.stowedAttachments, actor.stowedCamo, "tag_stowed_back");
+            // (its clips' animations, those starting soonest first)
+            std::vector<std::string> upcoming;
+            {
+                auto clips = actor.clips;
+                std::ranges::sort(clips, {}, [&](const Types::ActorClip& clip) {
+                    return clip.start + clip.length < tick ? std::numeric_limits<std::uint32_t>::max() : clip.start;
+                });
+                for (const auto& clip : clips)
+                    if (std::ranges::find(upcoming, clip.animation) == upcoming.end())
+                        upcoming.push_back(clip.animation);
+            }
             Draw(actor.id, models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
-                 glm::vec3(0.0f, 0.0f, 40.0f), &shown);
+                 glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
                     for (const auto& fired : Components::Actors::GetFiredEvents(actor, eventsFrom, tick))
