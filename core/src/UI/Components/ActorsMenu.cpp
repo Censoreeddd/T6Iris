@@ -2087,9 +2087,11 @@ namespace IWXMVM::UI
 
         // a dog has no face of a person's and holds nothing (what its clips do is the dogs' own), nor a killstreak
         const bool person = Components::Actors::GetActorKind(actor) == Types::ActorKind::Human;
+        const bool styles = (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_ActorStyles) != 0;
         if (person)
         {
-            RenderFacePaint(actor, catalog);
+            if (styles)
+                RenderFacePaint(actor, catalog);
             RenderWeapon(actor);
             RenderStowed(actor);
         }
@@ -5059,8 +5061,11 @@ namespace IWXMVM::UI
         }
         if (body.kind == Types::ActorKind::Human)
         {
-            RenderMovementSet(actor);
-            RenderStance(actor);
+            if (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_ActorStyles)
+            {
+                RenderMovementSet(actor);
+                RenderStance(actor);
+            }
         }
         if (actor.movement == Movement::Path)
         {
@@ -5899,7 +5904,8 @@ namespace IWXMVM::UI
             RenderVehicle(actor, body);
             return;
         }
-        if (body.kind == Types::ActorKind::Dog)
+        if (body.kind == Types::ActorKind::Dog ||
+            !(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_ActorStyles))
             return;
         RenderMovementSet(actor);
         RenderStance(actor);

@@ -538,7 +538,7 @@ namespace IWXMVM::T6::Props
             const char* name;
             const char* group;
         };
-        constexpr std::array<PackInfo, 9> PACKS = {{
+        constexpr std::array<PackInfo, 8> PACKS = {{
             {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
             {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
             {"faction_pla_mp", "PLA", "Multiplayer"},
@@ -546,7 +546,6 @@ namespace IWXMVM::T6::Props
             {"faction_cd_mp", "Cordis Die", "Multiplayer"},
             {"faction_fbi_mp", "FBI", "Multiplayer"},
             {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
-            {"common", "Campaign animations (common)", "Campaign"},
             {"common_zm", "Zombies animations (common)", "Zombies"},
         }};
         std::mutex packMutex;

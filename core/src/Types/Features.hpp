@@ -71,5 +71,8 @@ namespace IWXMVM::Types
         // The Actors tab's lights can cast shadows (one spot at a time) and have their highlights (specular) set: the
         // game's renderer is told both (T5's Lights.cpp)
         Features_LightShadows = 1 << 18,
+        // An actor's Style (whose walks and turns it goes with), Stance and Face paint: the AI's movement sets and
+        // the players' face paints BO1 has
+        Features_ActorStyles = 1 << 19,
     };
 }  // namespace IWXMVM::Types
