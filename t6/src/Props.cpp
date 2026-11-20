@@ -777,6 +777,34 @@ namespace IWXMVM::T6::Props
                 *reinterpret_cast<std::int32_t*>(entity + ENTITY_NUMBER) = *handle;
                 found = drawnModels.emplace(key, Drawn{names, *handle, obj}).first;
                 found->second.animations = animations;
+                // (what bones its animations move, the first time each is in a tree: for working out the upper body
+                // ones' legs)
+                for (const auto& name : animations)
+                {
+                    static std::set<std::string> described;
+                    if (!described.insert(name).second || described.size() > 200)
+                        continue;
+                    const auto parts = animationParts.at(name);
+                    const auto boneNames = *reinterpret_cast<const std::uint16_t* const*>(parts + 0x40);
+                    const auto count = *(parts + 0x18 + 9);
+                    typedef std::uint32_t(__cdecl * SL_FindString_t)(const char* text);
+                    const auto SL_FindString = reinterpret_cast<SL_FindString_t>(GetGameAddresses().SL_FindString());
+                    std::string has;
+                    for (const auto bone : {"j_mainroot", "pelvis", "torso_stabilizer", "j_spinelower", "j_hip_le",
+                                            "j_knee_le", "j_ankle_le", "j_neck", "j_wrist_ri", "tag_origin"})
+                    {
+                        const auto id = static_cast<std::uint16_t>(SL_FindString(bone) & 0xFFFF);
+                        const bool found = boneNames && id && std::find(boneNames, boneNames + count, id) !=
+                                                                  boneNames + count;
+                        has += std::format(" {}{}", found ? "+" : "-", bone);
+                    }
+                    std::array<std::uint8_t, 10> counts{};
+                    std::memcpy(counts.data(), parts + 0x18, counts.size());
+                    LOG_DEBUG("T6: {} moves {} bones ({} {} {} {} {} {} {} {} {}),{}; {} frames, asset type {}", name,
+                              count, counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6],
+                              counts[7], counts[8], has, *reinterpret_cast<const std::uint16_t*>(parts + 0xE),
+                              *(parts + 0x23));
+                }
                 found->second.anims = anims;
                 found->second.tree = tree;
                 // (how the moving ones move the root through a play, the first time one is in a tree)
@@ -1049,8 +1077,9 @@ namespace IWXMVM::T6::Props
                 kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::Dog;
             else if (view.starts_with("ai_") || view.starts_with("zombie") || view.starts_with("ch_"))
                 kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::SpHuman;
+            // (a pose of a single frame, as the mounted guns' aims, lasts a frame: the clips of it play it, held)
             catalog->animations.push_back({.name = name,
-                                           .duration = GetDuration(parts),
+                                           .duration = std::max(GetDuration(parts), 1.0f / 30.0f),
                                            .loop = *(parts + PARTS_LOOP) != 0,
                                            .kind = kind,
                                            .family = family});
@@ -1141,6 +1170,10 @@ namespace IWXMVM::T6::Props
             {
                 const auto elapsed = static_cast<float>(GetTickCount64() - previewStart) / 1000.0f;
                 shown.animations = {{.animation = *previewing, .time = elapsed, .weight = 1.0f}};
+                // (an upper body one over the legs' idle, as a clip of it plays)
+                if (previewing->starts_with("pt_") && animationParts.contains("pb_stand_alert"))
+                    shown.animations.push_back(
+                        {.animation = "pb_stand_alert", .time = elapsed, .weight = ActorLogic::LEGS_WEIGHT});
             }
             // (with no clip showing, a person stands in the players' idle, not its model's T of a rest pose)
             if (shown.animations.empty() && Components::Actors::GetActorKind(actor) == Types::ActorKind::Human)
