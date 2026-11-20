@@ -1298,6 +1298,11 @@ namespace IWXMVM::T6::Props
                 kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::Dog;
             else if (view.starts_with("ai_") || view.starts_with("zombie") || view.starts_with("ch_"))
                 kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::SpHuman;
+            // (only people's: not faces, animals, props' or vehicles')
+            if (family != Types::AnimationFamily::MpPlayer && family != Types::AnimationFamily::SpHuman)
+                return;
+            if (kind == Types::AnimationKind::Face)
+                return;
             catalog->animations.push_back({.name = name,
                                            .duration = GetDuration(parts),
                                            .loop = *(parts + PARTS_LOOP) != 0,

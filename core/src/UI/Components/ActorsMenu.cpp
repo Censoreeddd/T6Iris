@@ -837,6 +837,9 @@ namespace IWXMVM::UI
         if (category != "All" && category != "Favorites" && category != "Like this" &&
             (facesOnly || std::ranges::find(categories, category) == categories.end()))
             category = "All";
+        if (catalog.listsOnlyLoaded && !facesOnly &&
+            (category == "Faces" || category == "Animals" || category == "Props and vehicles"))
+            category = "All";
 
         // what is shown, and how many of each category would be with the other filters
         std::vector<std::string> words;
@@ -898,7 +901,15 @@ namespace IWXMVM::UI
             {
                 ImGui::Separator();
                 for (std::size_t i = 0; i < categories.size(); ++i)
+                {
+                    // (a game that lists only what it has, BO2: not the kinds of animation it has none of for people,
+                    // faces, animals, props and vehicles)
+                    if (catalog.listsOnlyLoaded &&
+                        (categories[i] == "Faces" || categories[i] == "Animals" ||
+                         categories[i] == "Props and vehicles" || counts[i] == 0))
+                        continue;
                     entry(categories[i], categories[i], counts[i]);
+                }
             }
         }
         ImGui::EndChild();
@@ -932,6 +943,12 @@ namespace IWXMVM::UI
             ImGuiEx::Keyframeable::Record("browser.from.anywhere");
             for (const auto& heading : listed.headings)
             {
+                // (a game that lists only what it has: the sources it has none from left out)
+                if (catalog.listsOnlyLoaded &&
+                    std::ranges::none_of(listed.animations, [&](const Listed& animation) {
+                        return listed.headings[animation.heading] == heading;
+                    }))
+                    continue;
                 if (ImGui::Selectable(heading.c_str(), from == heading))
                     from = heading;
                 ImGuiEx::Keyframeable::Record("browser.from." + Underscored(heading));
