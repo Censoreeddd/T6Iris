@@ -1222,7 +1222,7 @@ namespace IWXMVM::T6::Props
     namespace
     {
         // The campaign's animations, which the multiplayer game can't load from their zones (common.ff hung a film's
-        // loading): written from the zones on disk to an animation pack by tools/t6-animations (see its
+        // loading): written from the zones on disk to an animation pack by t6/tools/animations (see its
         // t6xanimpack.cpp for the format), read here once, and rebuilt in memory as the game's own XAnimParts (0x68
         // bytes: the layout at the top of this file) for actors to play as they play those the game has loaded.
         struct PackedAnimation
