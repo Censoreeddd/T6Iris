@@ -100,8 +100,10 @@ namespace IWXMVM::T6::Signatures
             > R_AddDObjToScene;
         // the assets' hash table (0x131D740, 0x9600 chains) and their entries (0x14342E0, 16 bytes each), as a zone's
         // assets are freed (0x7FE4D0)
-        Sig("BD ?? ?? ?? ?? 83 C4 04 C7 86 ?? ?? ?? ?? FF FF FF FF", GAType::Data, 1) > db_hashTable;
-        Sig("C1 E6 04 81 C6 ?? ?? ?? ?? 0F B6 4E 08 3B 4C 24 1C", GAType::Data, 5) > g_assetEntryPool;
+        Sig("BD ?? ?? ?? ?? 83 C4 04 C7 86 ?? ?? ?? ?? FF FF FF FF", GAType::Data, 1, Lambda::DereferenceAddress)
+            > db_hashTable;
+        Sig("C1 E6 04 81 C6 ?? ?? ?? ?? 0F B6 4E 08 3B 4C 24 1C", GAType::Data, 5, Lambda::DereferenceAddress)
+            > g_assetEntryPool;
         // R_AddOmniLightToScene(origin, radius, r, g, b, intensity) (0x726F00): what the effects add their lights with
         Sig("?? ?? ?? ?? ?? F8 83 EC 0C 80 3D ?? ?? ?? ?? 00 56 0F 84 ?? ?? ?? ?? 83 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? "
             "0F 57 C9 F3 0F 10 45 0C 0F 2F C8",

@@ -91,11 +91,13 @@ namespace IWXMVM::T6::Props
         {
             const auto hashTable = reinterpret_cast<const std::uint16_t*>(GetGameAddresses().db_hashTable());
             const auto entries = reinterpret_cast<const XAssetEntry*>(GetGameAddresses().g_assetEntryPool());
+            if (!hashTable || !entries)
+                return;
             for (std::size_t hash = 0; hash < DB_HASH_TABLE_SIZE; ++hash)
             {
                 // (a chain longer than the pool is one being changed as it's read)
                 std::size_t steps = 0;
-                for (auto index = hashTable[hash]; index != 0 && steps < 0x10000; index = entries[index].nextHash, ++steps)
+                for (auto index = hashTable[hash]; index != 0 && steps < 4096; index = entries[index].nextHash, ++steps)
                     if (entries[index].header)
                         visit(entries[index]);
             }
