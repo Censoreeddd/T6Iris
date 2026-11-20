@@ -102,6 +102,26 @@ namespace IWXMVM::T6::Signatures
         // CG_LocationalTrace(results, start, end, entity to skip, contents mask, 0, 0) (0x50B870): the client's trace,
         // as the client script's bullettrace (0x7CAF70) calls it; the results' fraction at +0x10
         Sig("?? ?? ?? ?? ?? 74 24 40 57 56 8D 4C 24 0C E8 ?? ?? ?? ?? 8B 44 24 4C", GAType::Code, 0) > CG_LocationalTrace;
+        // actors' animations (Props.cpp): XAnimCreateAnims(debugName, size, 0, Alloc) (0x5CDFE0) and XAnimBlend(anims,
+        // index, name, firstChild, numChildren, flags) (0x64F3C0), named by the strings they keep; XAnimCreateTree(anims,
+        // Alloc) (0x5F3530) as the client script's useanimtree (0x7C5890) calls it, and XAnimFreeTree(tree, Free(pointer,
+        // size)) (0x45B670); XAnimSetCompleteGoalWeight and XAnimSetGoalWeight(obj, index, weight, blendTime, rate,
+        // notifyName, notifyType, restart, -1) (0x5B8C00, 0x5ABDB0) as its setanim calls them (0x7C5D30), and
+        // XAnimSetTime(tree, index, time from 0 to 1, -1) (0x6D0C90) as its setanimtime does (0x7C70A0)
+        Sig("?? ?? ?? ?? ?? 55 56 57 8B 7C 24 18 8D 44 9B 05 C1 E7 04", GAType::Code, 0) > XAnimCreateAnims;
+        Sig("?? ?? ?? ?? ?? 8B 54 24 14 53 8B 5C 24 0C 55 8B 6C 24 0C", GAType::Code, 0) > XAnimBlend;
+        Sig("68 ?? ?? ?? ?? 53 ?? ?? ?? ?? ?? 50 57 89 86 EC 02 00 00 E8", GAType::Code, 6, Lambda::FollowCall)
+            > XAnimCreateTree;
+        Sig("?? ?? ?? ?? ?? 0F B7 46 04 66 85 C0 74 0A 50 56 E8 ?? ?? ?? ?? 83 C4 08 8B 44 24 0C", GAType::Code, 0)
+            > XAnimFreeTree;
+        Sig("8B 4C 24 20 51 83 EC 0C F3 0F 11 4C 24 08 F3 0F 10 4C 24 38 F3 0F ?? ?? ?? ?? ?? ?? ?? ?? 24 52 50 ?? ?? ?? "
+            "?? ?? EB 4B",
+            GAType::Code, 33, Lambda::FollowCall) > XAnimSetCompleteGoalWeight;
+        Sig("8B 4C 24 20 51 83 EC 0C F3 0F 11 4C 24 08 F3 0F 10 4C 24 38 F3 0F ?? ?? ?? ?? ?? ?? ?? ?? 24 52 50 ?? ?? ?? "
+            "?? ?? 83 C4 24",
+            GAType::Code, 33, Lambda::FollowCall) > XAnimSetGoalWeight;
+        Sig("F3 0F 10 44 24 0C 6A FF 51 ?? ?? ?? ?? 24 57 56 ?? ?? ?? ?? ?? 83 C4 10", GAType::Code, 16,
+            Lambda::FollowCall) > XAnimSetTime;
         // props (Props.cpp)
         // Com_ClientDObjCreate(models, numModels, tree, handle, localClientNum) (0x565FF0): a DObj of the models on
         // a client handle (one of 0x701 a local client has, 0x262D1C0), through DObjCreate (0x8DB490, 160 bones at

@@ -6,6 +6,8 @@
 #include "Components/Actors.hpp"
 #include "Components/Playback.hpp"
 #include "Components/Props.hpp"
+#include "Components/ActorLogic.hpp"
+#include "Components/PoseLogic.hpp"
 #include "Mod.hpp"
 
 namespace IWXMVM::T6::Props
@@ -68,9 +70,48 @@ namespace IWXMVM::T6::Props
             std::int32_t handle = 0;
             void* obj = nullptr;
             bool drawn = false;
+            // a person's animations: the tree's entries after its root, their parts, the tree, and the weights given
+            // to its entries the frame before
+            std::vector<std::string> animations;
+            std::uint8_t* anims = nullptr;
+            void* tree = nullptr;
+            std::vector<float> lastWeights;
         };
         std::map<std::uint32_t, Drawn> drawnModels;  // by actor id
         std::map<std::uint32_t, std::vector<std::string>> failedModels;  // by actor id: what wasn't found
+
+        // the animations loaded (XAnimParts: numframes at +0xE, loop at +0x10, framerate at +0x30, as T5's), by name
+        constexpr std::int32_t ASSET_TYPE_XANIMPARTS = 4;
+        constexpr std::size_t PARTS_NUM_FRAMES = 0xE, PARTS_LOOP = 0x10, PARTS_FRAMERATE = 0x30;
+        std::map<std::string, const std::uint8_t*, std::less<>> animationParts;
+
+        float GetDuration(const std::uint8_t* parts)
+        {
+            const auto frames = *reinterpret_cast<const std::uint16_t*>(parts + PARTS_NUM_FRAMES);
+            const auto rate = *reinterpret_cast<const float*>(parts + PARTS_FRAMERATE);
+            return rate > 0.0f && std::isfinite(rate) ? static_cast<float>(frames) / rate : 0.0f;
+        }
+
+        // the anim trees: XAnim_s (T6's, XAnimCreateAnims 0x5CDFE0: the debug name, its size, ... the debug names of
+        // its entries at +0x10, its entries of 16 bytes from +0x14), made and freed with these
+        constexpr std::size_t XANIM_ENTRIES = 0x14, XANIM_ENTRY_SIZE = 0x10, XANIM_ENTRY_PARTS = 0xC,
+                              XANIM_DEBUG_NAMES = 0x10;
+        constexpr std::uint32_t ROOT_INDEX = 0, FIRST_CLIP_INDEX = 1;
+        constexpr std::size_t MAX_ANIMATIONS = 48;
+        // XAnimSetGoalWeight takes a weight under 0.001 for 0: weights are given a hundred times as they are, the same
+        // to the game, which blends by their ratio (as T5's actors)
+        constexpr float WEIGHT_SCALE = 100.0f;
+
+        void* __cdecl Alloc(int size)
+        {
+            return std::calloc(1, static_cast<std::size_t>(size));
+        }
+        void __cdecl Free(void* pointer, int)
+        {
+            std::free(pointer);
+        }
+        typedef void*(__cdecl* Alloc_t)(int size);
+        typedef void(__cdecl* Free_t)(void* pointer, int size);
 
         std::optional<std::uint32_t> sceneGeneration;
         std::vector<Types::Actor> scene;
@@ -155,8 +196,111 @@ namespace IWXMVM::T6::Props
         void Release(const Drawn& drawn)
         {
             typedef void(__cdecl * Com_SafeClientDObjFree_t)(int handle, int localClientNum);
-            if (drawn.obj && GetClientDObj(drawn.handle) == drawn.obj)
+            typedef void(__cdecl * XAnimFreeTree_t)(void* tree, Free_t free);
+            const bool ours = drawn.obj && GetClientDObj(drawn.handle) == drawn.obj;
+            if (ours)
                 reinterpret_cast<Com_SafeClientDObjFree_t>(GetGameAddresses().Com_SafeClientDObjFree())(drawn.handle, 0);
+            // (the tree and its animations once the DObj is gone; with a DObj the game freed with its map they're
+            // left, as the game may have freed what they hold)
+            if (ours && drawn.tree)
+                reinterpret_cast<XAnimFreeTree_t>(GetGameAddresses().XAnimFreeTree())(drawn.tree, Free);
+            if (ours && drawn.anims)
+                std::free(drawn.anims);
+        }
+
+        // The animations of a person's tree: a root blending them, each entry given its parts (as XAnimCreate does
+        // with the parts it finds by name: the entry's first u16 1, the next 0, the parts at +0xC)
+        std::uint8_t* CreateAnimations(const std::vector<std::string>& names)
+        {
+            typedef std::uint8_t*(__cdecl * XAnimCreateAnims_t)(const char* debugName, std::uint32_t size,
+                                                               std::uint32_t, Alloc_t alloc);
+            typedef void(__cdecl * XAnimBlend_t)(void* anims, std::uint32_t index, const char* name,
+                                                 std::uint32_t firstChild, std::uint32_t numChildren,
+                                                 std::uint32_t flags);
+            const auto& addresses = GetGameAddresses();
+            const auto count = static_cast<std::uint32_t>(names.size());
+            const auto anims =
+                reinterpret_cast<XAnimCreateAnims_t>(addresses.XAnimCreateAnims())("actor", count + 1, 0, Alloc);
+            if (!anims)
+                return nullptr;
+            reinterpret_cast<XAnimBlend_t>(addresses.XAnimBlend())(anims, ROOT_INDEX, "root", FIRST_CLIP_INDEX, count,
+                                                                   0);
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                const auto entry = anims + XANIM_ENTRIES + (FIRST_CLIP_INDEX + i) * XANIM_ENTRY_SIZE;
+                const std::uint16_t animation = 1, children = 0;
+                std::memcpy(entry, &animation, sizeof(animation));
+                std::memcpy(entry + 2, &children, sizeof(children));
+                const auto parts = animationParts.at(names[i]);
+                std::memcpy(entry + XANIM_ENTRY_PARTS, &parts, sizeof(parts));
+                if (const auto debugNames = *reinterpret_cast<const char***>(anims + XANIM_DEBUG_NAMES))
+                    debugNames[FIRST_CLIP_INDEX + i] = *reinterpret_cast<const char* const*>(parts);
+            }
+            return anims;
+        }
+
+        // where an animation is at a time in seconds, from 0 to 1: looping, or held at its last frame
+        float GetAnimationTime(const std::uint8_t* parts, float time, bool loop)
+        {
+            const auto duration = GetDuration(parts);
+            if (duration <= 0.0f)
+                return 0.0f;
+            if (!loop)
+                return std::clamp(time / duration, 0.0f, 1.0f);
+            const auto wrapped = std::fmod(time, duration);
+            return (wrapped < 0.0f ? wrapped + duration : wrapped) / duration;
+        }
+
+        // Weighs the tree's entries by what the actor shows now and sets their times (as T5's actors: entries play
+        // at rate 0, so only the times set here move them; one shown before and not now is set to 0; the heaviest
+        // goes through the complete variant, which keeps the root weighed)
+        void Animate(Drawn& drawn, const ActorLogic::TreeWeights& shown)
+        {
+            typedef void(__cdecl * XAnimSetGoalWeight_t)(void* obj, std::uint32_t index, float weight,
+                                                         float blendTime, float rate, std::uint32_t notifyName,
+                                                         std::uint32_t notifyType, std::int32_t restart,
+                                                         std::int32_t);
+            typedef void(__cdecl * XAnimSetTime_t)(void* tree, std::uint32_t index, float time, std::int32_t);
+            const auto& addresses = GetGameAddresses();
+            const auto XAnimSetCompleteGoalWeight =
+                reinterpret_cast<XAnimSetGoalWeight_t>(addresses.XAnimSetCompleteGoalWeight());
+            const auto XAnimSetGoalWeight = reinterpret_cast<XAnimSetGoalWeight_t>(addresses.XAnimSetGoalWeight());
+            const auto XAnimSetTime = reinterpret_cast<XAnimSetTime_t>(addresses.XAnimSetTime());
+
+            const auto count = drawn.animations.size();
+            std::vector<float> weights(count, 0.0f), times(count, 0.0f);
+            for (const auto& entry : shown.animations)
+            {
+                const auto& name = entry.clip ? entry.clip->animation : entry.animation;
+                const auto at = std::ranges::find(drawn.animations, name);
+                if (at == drawn.animations.end())
+                    continue;
+                const auto position = static_cast<std::size_t>(at - drawn.animations.begin());
+                const auto parts = animationParts.at(name);
+                const bool loop = entry.clip ? entry.clip->loop : true;
+                times[position] = GetAnimationTime(parts, entry.time, loop);
+                weights[position] += entry.weight * WEIGHT_SCALE;
+            }
+            drawn.lastWeights.resize(count, 0.0f);
+            for (std::size_t position = 0; position < count; ++position)
+                if (weights[position] == 0.0f && drawn.lastWeights[position] != 0.0f)
+                    XAnimSetGoalWeight(drawn.obj, FIRST_CLIP_INDEX + static_cast<std::uint32_t>(position), 0.0f, 0.0f,
+                                       0.0f, 0, 0, 0, -1);
+            if (count > 0)
+            {
+                const auto heaviest =
+                    static_cast<std::size_t>(std::ranges::max_element(weights) - weights.begin());
+                for (std::size_t position = 0; position < count; ++position)
+                {
+                    if (weights[position] <= 0.0f)
+                        continue;
+                    const auto index = FIRST_CLIP_INDEX + static_cast<std::uint32_t>(position);
+                    (position == heaviest ? XAnimSetCompleteGoalWeight : XAnimSetGoalWeight)(
+                        drawn.obj, index, weights[position], 0.0f, 0.0f, 0, 0, 0, -1);
+                    XAnimSetTime(drawn.tree, index, times[position], -1);
+                }
+            }
+            drawn.lastWeights = std::move(weights);
         }
 
         // a handle no DObj of the game's has, and no prop's
@@ -176,11 +320,36 @@ namespace IWXMVM::T6::Props
         // Draws models (the first the body, the others sharing its bones) at a place, their DObj made the first time
         // (and again once the game has freed it, as it frees the client's DObjs with a map)
         void Draw(std::uint32_t key, const std::vector<std::string>& names, glm::vec3 origin, glm::vec3 angles,
-                  float scale, glm::vec3 lightingOffset = glm::vec3(0.0f, 0.0f, 32.0f))
+                  float scale, glm::vec3 lightingOffset = glm::vec3(0.0f, 0.0f, 32.0f),
+                  const ActorLogic::TreeWeights* shown = nullptr)
         {
+            // the animations it shows: those its tree has, else the tree made again with them too
+            std::vector<std::string> animations;
+            if (shown)
+            {
+                for (const auto& entry : shown->animations)
+                {
+                    const auto& name = entry.clip ? entry.clip->animation : entry.animation;
+                    if (animationParts.contains(name) && std::ranges::find(animations, name) == animations.end())
+                        animations.push_back(name);
+                }
+            }
             auto found = drawnModels.find(key);
+            const auto lacks = [&](const Drawn& drawn) {
+                return std::ranges::any_of(animations, [&](const std::string& name) {
+                    return std::ranges::find(drawn.animations, name) == drawn.animations.end();
+                });
+            };
+            if (found != drawnModels.end() && shown && lacks(found->second))
+            {
+                // (those it had as well, so the tree isn't made again each time the actor goes between two)
+                for (const auto& name : found->second.animations)
+                    if (animations.size() < MAX_ANIMATIONS && std::ranges::find(animations, name) == animations.end())
+                        animations.push_back(name);
+            }
             if (found != drawnModels.end() &&
-                (found->second.models != names || GetClientDObj(found->second.handle) != found->second.obj))
+                (found->second.models != names || GetClientDObj(found->second.handle) != found->second.obj ||
+                 (shown && lacks(found->second)) || (!shown && found->second.tree)))
             {
                 Release(found->second);
                 drawnModels.erase(found);
@@ -225,17 +394,48 @@ namespace IWXMVM::T6::Props
                     return;
                 failedModels.erase(key);
 
+                // (a person's tree of its animations: XAnimCreateTree, 0x5F3530)
+                typedef void*(__cdecl * XAnimCreateTree_t)(void* anims, Alloc_t alloc);
+                typedef void(__cdecl * XAnimFreeTree_t)(void* tree, Free_t free);
+                if (animations.size() > MAX_ANIMATIONS)
+                    animations.resize(MAX_ANIMATIONS);
+                std::uint8_t* anims = nullptr;
+                void* tree = nullptr;
+                if (shown && !animations.empty())
+                {
+                    anims = CreateAnimations(animations);
+                    tree = anims ? reinterpret_cast<XAnimCreateTree_t>(GetGameAddresses().XAnimCreateTree())(anims, Alloc)
+                                 : nullptr;
+                    if (!tree)
+                    {
+                        std::free(anims);
+                        anims = nullptr;
+                        animations.clear();
+                    }
+                }
+                else
+                    animations.clear();
+
                 typedef void*(__cdecl * Com_ClientDObjCreate_t)(DObjModel * models, std::uint16_t numModels, void* tree,
                                                                int handle, int localClientNum);
                 const auto obj = reinterpret_cast<Com_ClientDObjCreate_t>(GetGameAddresses().Com_ClientDObjCreate())(
-                    models.data(), count, nullptr, *handle, 0);
+                    models.data(), count, tree, *handle, 0);
                 if (!obj)
+                {
+                    if (tree)
+                        reinterpret_cast<XAnimFreeTree_t>(GetGameAddresses().XAnimFreeTree())(tree, Free);
+                    std::free(anims);
                     return;
+                }
                 const auto entity = GetEntity(*handle);
                 std::memset(entity, 0, ENTITY_SIZE);
                 *reinterpret_cast<std::int32_t*>(entity + ENTITY_NUMBER) = *handle;
                 found = drawnModels.emplace(key, Drawn{names, *handle, obj}).first;
-                LOG_DEBUG("T6: made {} ({} bones in all) on handle {:#x}", names.front(), bones, *handle);
+                found->second.animations = animations;
+                found->second.anims = anims;
+                found->second.tree = tree;
+                LOG_DEBUG("T6: made {} ({} bones in all) on handle {:#x}, {} animations", names.front(), bones,
+                          *handle, animations.size());
             }
 
             auto& drawn = found->second;
@@ -244,6 +444,8 @@ namespace IWXMVM::T6::Props
                 return;
             std::memcpy(entity + POSE_ORIGIN, &origin.x, sizeof(float) * 3);
             std::memcpy(entity + POSE_ANGLES, &angles.x, sizeof(float) * 3);
+            if (shown && drawn.tree)
+                Animate(drawn, *shown);
 
             // as the client's general entities are (0x7A1DD0): lit from a little above where it stands
             typedef void(__cdecl * R_AddDObjToScene_t)(void* obj, void* pose, int entnum, std::uint32_t renderFlags,
@@ -329,9 +531,47 @@ namespace IWXMVM::T6::Props
             catalog->characters.push_back(std::move(character));
         }
         catalog->mapProps.assign(mapNames.begin(), mapNames.end());
-        LOG_INFO("T6: {} models loaded for props, {} of them the map's (zone {}); {} character models, {} characters",
+
+        // the animations: how long, whether they loop, and what they're for by their names (the players' pb_ of the
+        // whole body, pt_ of the torso; faces; dogs')
+        animationParts.clear();
+        ForEachAsset([&](const XAssetEntry& entry) {
+            if (entry.type != ASSET_TYPE_XANIMPARTS)
+                return;
+            const auto name = GetAssetName(entry);
+            if (!name || !*name || *name == ',')
+                return;
+            const auto parts = static_cast<const std::uint8_t*>(entry.header);
+            if (!animationParts.emplace(name, parts).second)
+                return;
+            const std::string_view view(name);
+            auto kind = Types::AnimationKind::Other;
+            auto family = Types::AnimationFamily::Other;
+            if (view.find("face") != std::string_view::npos || view.starts_with("pf_"))
+                kind = Types::AnimationKind::Face, family = Types::AnimationFamily::Human;
+            else if (view.starts_with("pb_"))
+                kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::MpPlayer;
+            else if (view.starts_with("pt_"))
+                kind = Types::AnimationKind::Torso, family = Types::AnimationFamily::MpPlayer;
+            else if (view.find("dog") != std::string_view::npos)
+                kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::Dog;
+            else if (view.starts_with("ai_") || view.starts_with("zombie") || view.starts_with("ch_"))
+                kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::SpHuman;
+            catalog->animations.push_back({.name = name,
+                                           .duration = GetDuration(parts),
+                                           .loop = *(parts + PARTS_LOOP) != 0,
+                                           .kind = kind,
+                                           .family = family});
+        });
+        std::ranges::sort(catalog->animations, {}, &Types::ActorCatalog::Animation::name);
+        LOG_INFO("T6: {} models loaded for props, {} of them the map's (zone {}); {} character models, {} characters, "
+                 "{} animations",
                  catalog->props.size(), catalog->mapProps.size(), mapZone ? std::to_string(*mapZone) : "not found",
-                 catalog->models.size(), catalog->characters.size());
+                 catalog->models.size(), catalog->characters.size(), catalog->animations.size());
+        for (const auto& animation : catalog->animations)
+            if (animation.family == Types::AnimationFamily::MpPlayer)
+                LOG_DEBUG("T6: animation {} ({:.2f} s{})", animation.name, animation.duration,
+                          animation.loop ? ", loops" : "");
         for (const auto& model : catalog->models)
             LOG_DEBUG("T6: character model {} ({} bones)", model.name, model.bones);
         Components::Actors::SetCatalog(std::move(catalog));
@@ -356,15 +596,18 @@ namespace IWXMVM::T6::Props
             Draw(actor.id, {prop.model}, keyed.position, glm::vec3(prop.pitch, keyed.yaw, prop.roll), prop.scale);
         }
 
-        // the people (and the others with models): at their place, in their models' rest pose for now (no animations)
+        // the people (and the others with models): at their place, playing what their clips and legs show now
         for (const auto& actor : scene)
         {
             if (actor.placedProp || actor.light || actor.effect || actor.mortar || actor.models.empty() ||
                 !Components::Actors::IsVisible(actor, tick))
                 continue;
             const auto placement = Components::Actors::EvaluatePlacement(actor, tick);
+            const auto layers = Components::Actors::GetLayers(actor, tick, Components::Actors::GetBody(actor));
+            const auto shown = ActorLogic::WeighLayers(
+                layers, [](const std::string&) { return PoseLogic::SpineKind::AtRest; });
             Draw(actor.id, actor.models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
-                 glm::vec3(0.0f, 0.0f, 40.0f));
+                 glm::vec3(0.0f, 0.0f, 40.0f), &shown);
         }
 
         // the browser's preview, in front of the camera as a prop put in the scene goes
