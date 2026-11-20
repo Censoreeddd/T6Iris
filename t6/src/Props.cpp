@@ -1308,7 +1308,7 @@ namespace IWXMVM::T6::Props
             if (reader.Get<std::uint8_t>())
             {
                 const auto size = reader.Get<std::uint16_t>();
-                const auto small = reader.Get<std::uint8_t>();
+                const auto smallTrans = reader.Get<std::uint8_t>();
                 std::uint8_t* trans;
                 if (size == 0)
                 {
@@ -1324,10 +1324,10 @@ namespace IWXMVM::T6::Props
                         std::memcpy(trans + 4, bounds, 24);
                     if (const auto indices = reader.Take(count * indexSize))
                         std::memcpy(trans + 32, indices, count * indexSize);
-                    Store(trans, 28, TakeArray(reader, animation, count * 3 * (small ? 1 : 2)));
+                    Store(trans, 28, TakeArray(reader, animation, count * 3 * (smallTrans ? 1 : 2)));
                 }
                 Store(trans, 0, size);
-                Store(trans, 2, small);
+                Store(trans, 2, smallTrans);
                 Store(delta, 0, trans);
             }
             for (const std::size_t components : {std::size_t{2}, std::size_t{4}})

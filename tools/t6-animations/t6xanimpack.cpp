@@ -11,7 +11,7 @@
 //   u16 dataByteCount, dataShortCount, dataIntCount, randomDataByteCount, randomDataIntCount, numframes
 //   u8 loop, delta, delta3D, leftHandGripIK; u32 streamedFileSize; u8 boneCount[10], notifyCount, assetType,
 //   isDefault; u32 randomDataShortCount, indexCount; f32 framerate, frequency, primedLength, loopEntryTime
-//   boneCount[9] strings (the bones' names); notifyCount of (string name, f32 time)
+//   boneCount[9] strings (the bones' names); notifyCount (always 0: no notetracks) of (string name, f32 time)
 //   u8 dataByte[], i16 dataShort[], i32 dataInt[], i16 randomDataShort[], u8 randomDataByte[], i32 randomDataInt[]
 //   indexCount indices (u8 each below 256 frames, else u16)
 //   u8 hasDelta, then if so: the translation, the 2D and the 3D rotation, each u8 present, then u16 size, and
@@ -146,7 +146,9 @@ int main(int argc, char** argv)
             // only adds to others (aims, fire), nor the first person's arms' or the player's camera's)
             const std::string_view name(parts.name);
             if (parts.assetType == 1 || parts.assetType == 6 || name.starts_with("viewmodel_") ||
-                name.starts_with("vm_") || name.starts_with("player_"))
+                name.starts_with("vm_") || name.starts_with("player_") || name.starts_with("pf_") ||
+                name.starts_with("fp_") || name.find("face") != std::string_view::npos ||
+                name.find("firstperson") != std::string_view::npos)
                 continue;
             // (streamed from the disk, without its data in the zone)
             if (!parts.dataShort && !parts.randomDataShort && !parts.dataByte && parts.streamedFileSize)
@@ -167,7 +169,7 @@ int main(int argc, char** argv)
             Put(static_cast<std::uint8_t>(parts.bLeftHandGripIK));
             Put(parts.streamedFileSize);
             PutArray(parts.boneCount, PART_TYPE_COUNT);
-            Put(parts.notifyCount);
+            Put(static_cast<unsigned char>(0));  // (no notetracks: actors don't use them)
             Put(parts.assetType);
             Put(static_cast<std::uint8_t>(parts.isDefault));
             Put(parts.randomDataShortCount);
@@ -179,11 +181,6 @@ int main(int argc, char** argv)
             const auto& strings = (*zone)->m_script_strings;
             for (unsigned i = 0; i < parts.boneCount[PART_TYPE_ALL]; ++i)
                 PutString(parts.names ? std::string(strings.Value(parts.names[i])) : std::string());
-            for (unsigned i = 0; i < parts.notifyCount; ++i)
-            {
-                PutString(parts.notify ? std::string(strings.Value(parts.notify[i].name)) : std::string());
-                Put(parts.notify ? parts.notify[i].time : 0.0f);
-            }
             PutArray(parts.dataByte, parts.dataByteCount);
             PutArray(parts.dataShort, parts.dataShortCount);
             PutArray(parts.dataInt, parts.dataIntCount);
