@@ -109,6 +109,33 @@ namespace IWXMVM::UI
             .keywords = "corpses",
         });
 
+        // R: the gizmo turns what it's on, or (pressed again) moves it as it did before
+        Commands::Register({
+            .id = "gizmo.rotate",
+            .label = "Gizmo: turn / move",
+            .category = "Actors",
+            .defaults = {ImGuiKey_R},
+            .contexts = Bit(Context::Viewport) | Bit(Context::Global),
+            .unavailable = []() -> std::optional<std::string> {
+                if (!GFX::GraphicsManager::Get().IsGizmoShown())
+                    return "Select an actor, a prop, a light or a campath node first";
+                return std::nullopt;
+            },
+            .run =
+                [] {
+                    static auto moveMode = GFX::GizmoMode::TranslateGlobal;
+                    auto& graphics = GFX::GraphicsManager::Get();
+                    if (graphics.GetGizmoMode() == GFX::GizmoMode::Rotate)
+                        graphics.SetGizmoMode(moveMode);
+                    else
+                    {
+                        moveMode = graphics.GetGizmoMode();
+                        graphics.SetGizmoMode(GFX::GizmoMode::Rotate);
+                    }
+                },
+            .keywords = "rotate turn spin gizmo axis",
+        });
+
         // While Click to place is on: Enter or Escape stop it, Backspace removes the point placed last (the selected
         // one)
         Commands::Register({

@@ -117,7 +117,16 @@ namespace IWXMVM::UI
             drawList->AddText(ImFloor(min + (ImVec2(size, size) - iconSize) * 0.5f),
                               ImGui::GetColorU32(ImGuiCol_Text, alpha), button.icon);
             if (hovered)
-                ImGui::SetTooltip("%s", button.tooltip);
+            {
+                // (Turn's key, R unless changed)
+                const auto key = button.mode == GFX::GizmoMode::Rotate && !button.disabled
+                                     ? Commands::GetShortcut("gizmo.rotate")
+                                     : std::string();
+                if (key.empty())
+                    ImGui::SetTooltip("%s", button.tooltip);
+                else
+                    ImGui::SetTooltip("%s (%s)", button.tooltip, key.c_str());
+            }
 
             overlay.emplace_back(min, max);
             ImGuiEx::Keyframeable::RecordRect(button.name, min, max);
