@@ -96,9 +96,9 @@ namespace IWXMVM::T6::Signatures
             > backEndData;
         // which of the two the frontend fills (0x3A8E790, smpFrame, toggled at 0x7108E0: the backend draws the other),
         // the two's views (0x341D440, 0x3140 bytes, four GfxViewInfo, each buffer's), and the two buffers (0x3A8E800)
-        Sig("49 83 E1 01 40 25 01 00 00 80 89 0D ?? ?? ?? ??", GAType::Data, 12, Lambda::DereferenceAddress) > smpFrame;
-        Sig("69 C0 40 31 00 00 05 ?? ?? ?? ??", GAType::Data, 7, Lambda::DereferenceAddress) > frameViewInfos;
-        Sig("69 C0 00 BF 48 00 05 ?? ?? ?? ??", GAType::Data, 7, Lambda::DereferenceAddress) > frameDatas;
+        Sig("49 83 E1 01 40 25 01 00 00 80 89 0D ?? ?? ?? ?? 79", GAType::Data, 12, Lambda::DereferenceAddress) > smpFrame;
+        Sig("69 C0 40 31 00 00 05 ?? ?? ?? ?? 89", GAType::Data, 7, Lambda::DereferenceAddress) > frameViewInfos;
+        Sig("69 C0 00 BF 48 00 05 ?? ?? ?? ?? A3", GAType::Data, 7, Lambda::DereferenceAddress) > frameDatas;
         // props (Props.cpp)
         // Com_ClientDObjCreate(models, numModels, tree, handle, localClientNum) (0x565FF0): a DObj of the models on
         // a client handle (one of 0x701 a local client has, 0x262D1C0), through DObjCreate (0x8DB490, 160 bones at
