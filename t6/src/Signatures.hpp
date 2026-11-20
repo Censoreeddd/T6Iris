@@ -150,6 +150,10 @@ namespace IWXMVM::T6::Signatures
         // zone's name 64 bytes after its flags)
         Sig("?? ?? ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 85 87 00 00 00 C6 05", GAType::Code, 0) > DB_LoadXAssets;
         Sig("8B 3D ?? ?? ?? ?? 4F 8B 03 89 44 24 20 0F 88", GAType::Data, 2, Lambda::DereferenceAddress) > g_zoneCount;
+        // DB_QueueZones(zoneInfo[], count) (0x7FDDD0): what DB_LoadXAssets hands the zones it loads to, copied for the
+        // database thread; the film's map comes through it even when another plugin (Redacted's ZonePlugin) calls
+        // DB_LoadXAssets past a hook at its start
+        Sig("?? ?? ?? ?? ?? ?? 40 53 55 8B 6C 24 10 75 0F 68", GAType::Code, 0) > DB_QueueZones;
         Sig("8D 2C FF 8D 2C ED ?? ?? ?? ?? 8D 64 24", GAType::Data, 6, Lambda::DereferenceAddress) > g_zoneFlags;
         // R_AddOmniLightToScene(origin, radius, r, g, b, intensity) (0x726F00): what the effects add their lights with
         Sig("?? ?? ?? ?? ?? F8 83 EC 0C 80 3D ?? ?? ?? ?? 00 56 0F 84 ?? ?? ?? ?? 83 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? "

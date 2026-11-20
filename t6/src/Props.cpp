@@ -961,6 +961,8 @@ namespace IWXMVM::T6::Props
         typedef void(__cdecl * DB_LoadXAssets_t)(XZoneInfo * zoneInfo, std::uint32_t count, std::int32_t sync,
                                                  std::int32_t);
         DB_LoadXAssets_t DB_LoadXAssets_Trampoline = nullptr;
+        typedef void(__cdecl * DB_QueueZones_t)(XZoneInfo * zoneInfo, std::uint32_t count);
+        DB_QueueZones_t DB_QueueZones_Trampoline = nullptr;
 
         // The pack loaded with each film: the game loads it with the film's map, as it loads the map's zones (a
         // zone loaded as a film plays hung the game, or stopped the film), and frees it with the map. Kept in a
@@ -1052,42 +1054,49 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
-        // DB_LoadXAssets, hooked: the film's map loading (the zone of an mp_ map, not its loading screen's or patch's)
-        // brings the film's pack with it, allocated as the map is so the game frees it with the map
-        void __cdecl DB_LoadXAssets_Hook(XZoneInfo* zoneInfo, std::uint32_t count, std::int32_t sync, std::int32_t unknown)
+        // The zones the database is handed (DB_QueueZones, hooked): with the film's map (the zone of an mp_ map, not
+        // its loading screen's or patch's) comes the film's pack, allocated as the map is so the game frees it with
+        // the map
+        void __cdecl DB_QueueZones_Hook(XZoneInfo* zoneInfo, std::uint32_t count)
         {
             const XZoneInfo* level = nullptr;
             std::string names;
             for (std::uint32_t i = 0; zoneInfo && i < count && i < 32; ++i)
             {
                 const std::string_view name = zoneInfo[i].name ? zoneInfo[i].name : "";
-                names += std::format(" {}({:#x}, free {:#x})", name.empty() ? "-" : name, zoneInfo[i].allocFlags,
-                                     zoneInfo[i].freeFlags);
+                names += std::format(" {}({:#x})", name.empty() ? "-" : name, zoneInfo[i].allocFlags);
                 if (name.starts_with("mp_") && name.find("_load") == std::string_view::npos &&
                     name.find("_patch") == std::string_view::npos)
                     level = &zoneInfo[i];
             }
-            LOG_DEBUG("T6: the game loads zones{}{}", names, sync ? " (synced)" : "");
+            LOG_DEBUG("T6: the database is handed zones{}", names);
             std::string pack;
             {
                 std::lock_guard lock(filmPackMutex);
                 pack = filmPack;
             }
             if (level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
-                !IsZoneLoaded(pack) && count < 32)
+                !IsZoneLoaded(pack) && count < 16)
             {
-                // (the name kept, should the database read it after the call)
-                static std::array<char, 64> name{};
-                std::ranges::fill(name, '\0');
-                std::copy_n(pack.data(), std::min(pack.size(), name.size() - 1), name.data());
                 std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
-                zones.push_back({name.data(), level->allocFlags, 0});
+                zones.push_back({pack.c_str(), level->allocFlags, 0});
                 LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x})", pack, level->name,
                          level->allocFlags);
                 MarkLoading(pack);
-                DB_LoadXAssets_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()), sync, unknown);
+                // (the names are copied as it's handed them)
+                DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
                 return;
             }
+            DB_QueueZones_Trampoline(zoneInfo, count);
+        }
+
+        void __cdecl DB_LoadXAssets_Hook(XZoneInfo* zoneInfo, std::uint32_t count, std::int32_t sync, std::int32_t unknown)
+        {
+            std::string names;
+            for (std::uint32_t i = 0; zoneInfo && i < count && i < 32; ++i)
+                names += std::format(" {}({:#x}, free {:#x})", zoneInfo[i].name ? zoneInfo[i].name : "-",
+                                     zoneInfo[i].allocFlags, zoneInfo[i].freeFlags);
+            LOG_DEBUG("T6: the game loads zones{}{}", names, sync ? " (synced)" : "");
             DB_LoadXAssets_Trampoline(zoneInfo, count, sync, unknown);
         }
     }  // namespace
@@ -1102,6 +1111,8 @@ namespace IWXMVM::T6::Props
         LOG_INFO("T6: the pack loaded with films: {}", filmPack.empty() ? "none" : filmPack);
         HookManager::CreateHook(GetGameAddresses().DB_LoadXAssets(), reinterpret_cast<std::uintptr_t>(DB_LoadXAssets_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&DB_LoadXAssets_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().DB_QueueZones(), reinterpret_cast<std::uintptr_t>(DB_QueueZones_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&DB_QueueZones_Trampoline));
     }
 
     void LoadPack(const std::string& zone)
@@ -1176,6 +1187,13 @@ namespace IWXMVM::T6::Props
         // (a pack that was loading as the game last closed: found now; this film's loaded, if it did)
         FrozenPacks();
         MarkLoading({});
+        {
+            const auto load = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().DB_LoadXAssets());
+            const auto queue = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().DB_QueueZones());
+            LOG_DEBUG("T6: DB_LoadXAssets starts {:02x} {:02x} {:02x} {:02x} {:02x}, DB_QueueZones {:02x} {:02x} {:02x} "
+                      "{:02x} {:02x}",
+                      load[0], load[1], load[2], load[3], load[4], queue[0], queue[1], queue[2], queue[3], queue[4]);
+        }
         std::string pack;
         {
             std::lock_guard lock(filmPackMutex);
