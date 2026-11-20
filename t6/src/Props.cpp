@@ -756,7 +756,7 @@ namespace IWXMVM::T6::Props
             }
             if (found == drawnModels.end())
             {
-                if (names.empty() || names.size() > 8)
+                if (names.empty() || names.size() > 24)
                     return;
                 // (one of another map's stays out: the catalog says, without going through the assets each frame)
                 const auto catalog = Components::Actors::GetCatalog();
@@ -766,12 +766,30 @@ namespace IWXMVM::T6::Props
                 if (const auto failed = failedModels.find(key); failed != failedModels.end() && failed->second == names)
                     return;
                 failedModels[key] = names;
-                std::array<DObjModel, 8> models{};
+                std::array<DObjModel, 16> models{};
                 std::uint32_t bones = 0;
                 std::uint16_t count = 0;
+                // the DObj's model of each entry (none for one left off), and the tags to hide after
+                std::vector<std::int32_t> made(names.size(), -1);
+                std::vector<std::uint32_t> firstBone(models.size(), 0);
+                std::vector<std::pair<std::uint16_t, std::size_t>> hides;
+                typedef std::uint32_t(__cdecl * SL_GetString_t)(const char* text);
+                const auto SL_GetString = reinterpret_cast<SL_GetString_t>(GetGameAddresses().SL_GetString());
                 for (std::size_t i = 0; i < names.size(); ++i)
                 {
-                    // ("model@bone": one held on a bone of the first, as a gun in the right hand)
+                    // ("!tag^entry": a tag of an entry's model hidden, the tag's script string)
+                    if (names[i].starts_with('!'))
+                    {
+                        const auto caret = names[i].find('^');
+                        if (caret != std::string::npos)
+                            hides.emplace_back(static_cast<std::uint16_t>(std::stoul(names[i].substr(1, caret - 1))),
+                                               std::stoul(names[i].substr(caret + 1)));
+                        continue;
+                    }
+                    if (count >= models.size())
+                        break;
+                    // ("model@bone": one held on a bone of the first, as a gun in the right hand; "model@bone^entry
+                    // ^x^y^z^pitch^yaw^roll" on a bone of another entry's model, moved and turned from it)
                     const auto at = names[i].find('@');
                     const auto modelName = names[i].substr(0, at);
                     if (!std::ranges::binary_search(catalog->props, modelName))
@@ -796,15 +814,35 @@ namespace IWXMVM::T6::Props
                                  names.front(), bones + CountBones(model), MAX_DOBJ_BONES);
                         continue;
                     }
+                    models[count] = {};
                     models[count].model = model;
                     if (at != std::string::npos && i > 0)
                     {
-                        typedef std::uint32_t(__cdecl * SL_GetString_t)(const char* text);
-                        models[count].boneName = static_cast<std::uint16_t>(
-                            reinterpret_cast<SL_GetString_t>(GetGameAddresses().SL_GetString())(
-                                names[i].c_str() + at + 1) &
-                            0xFFFF);
+                        std::vector<std::string> fields;
+                        for (std::size_t from = at + 1;;)
+                        {
+                            const auto caret = names[i].find('^', from);
+                            fields.push_back(names[i].substr(from, caret == std::string::npos ? caret : caret - from));
+                            if (caret == std::string::npos)
+                                break;
+                            from = caret + 1;
+                        }
+                        models[count].boneName = static_cast<std::uint16_t>(SL_GetString(fields[0].c_str()) & 0xFFFF);
+                        if (fields.size() == 8)
+                        {
+                            const auto parent = std::stoul(fields[1]);
+                            if (parent >= made.size() || made[parent] < 0)
+                                continue;
+                            models[count].parentModel = static_cast<std::uint16_t>(made[parent]);
+                            for (std::size_t axis = 0; axis < 3; ++axis)
+                            {
+                                models[count].position[axis] = std::stof(fields[2 + axis]);
+                                models[count].angles[axis] = std::stof(fields[5 + axis]);
+                            }
+                        }
                     }
+                    made[i] = count;
+                    firstBone[count] = bones;
                     ++count;
                     bones += CountBones(model);
                 }
@@ -849,6 +887,23 @@ namespace IWXMVM::T6::Props
                 const auto entity = GetEntity(*handle);
                 std::memset(entity, 0, ENTITY_SIZE);
                 *reinterpret_cast<std::int32_t*>(entity + ENTITY_NUMBER) = *handle;
+                // (the tags hidden: bits of the DObj's hidePartBits, 0x5C, by the bones of its models one after another)
+                for (const auto& [tag, entry] : hides)
+                {
+                    if (entry >= made.size() || made[entry] < 0)
+                        continue;
+                    const auto modelIndex = static_cast<std::size_t>(made[entry]);
+                    const auto model = static_cast<const std::uint8_t*>(models[modelIndex].model);
+                    const auto boneNames = *reinterpret_cast<const std::uint16_t* const*>(model + 8);
+                    const auto modelBones = CountBones(model);
+                    for (std::uint32_t b = 0; boneNames && b < modelBones; ++b)
+                    {
+                        const auto bone = firstBone[modelIndex] + b;
+                        if (boneNames[b] == tag && bone < 160)
+                            reinterpret_cast<std::uint32_t*>(static_cast<std::uint8_t*>(obj) + 0x5C)[bone / 32] |=
+                                0x80000000u >> (bone % 32);
+                    }
+                }
                 found = drawnModels.emplace(key, Drawn{names, *handle, obj}).first;
                 found->second.animations = animations;
                 // (what bones its animations move, the first time each is in a tree: for working out the upper body
@@ -1487,6 +1542,163 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
+        // The weapons' parts, from the game's weapon assets (WeaponVariantDef, 25; WeaponAttachment, 29;
+        // WeaponAttachmentUnique, 30; offsets as OpenAssetTools' T6 structures lay them out on 32 bits): a gun's world
+        // model shows every part of its attachments (both grips of a gun with one, say) until the tags its variant
+        // hides are hidden, and an attachment brings a model of its own and hides or shows tags of the gun's
+        constexpr std::int32_t ASSET_TYPE_WEAPON = 25;
+        constexpr std::size_t VARIANT_WEAPDEF = 8, VARIANT_ATTACHMENTS = 24, VARIANT_UNIQUES = 28,
+                              VARIANT_HIDE_TAGS = 36, WEAPDEF_WORLD_MODEL = 916;
+        constexpr std::size_t UNIQUE_HIDE_TAGS = 36, UNIQUE_WORLD_MODEL = 52, UNIQUE_WORLD_MODEL_ADDITIONAL = 56,
+                              UNIQUE_WORLD_MODEL_TAG = 64, UNIQUE_OFFSETS = 80, UNIQUE_ROTATIONS = 104,
+                              UNIQUE_ADD_OFFSETS = 128, UNIQUE_ADD_ROTATIONS = 152;
+        constexpr std::size_t ATTACHMENT_POINT = 12;
+        constexpr std::size_t MAX_HIDE_TAGS = 32, MAX_ATTACHMENTS = 63;
+
+        struct WeaponAttachmentInfo
+        {
+            std::string name;  // acog
+            std::int32_t point = 0;
+            const std::uint8_t* unique = nullptr;  // the gun's own of it
+        };
+        struct WeaponInfo
+        {
+            std::vector<std::uint16_t> hideTags;  // what its variant hides
+            std::vector<WeaponAttachmentInfo> attachments;
+        };
+        std::map<std::string, WeaponInfo, std::less<>> weaponInfo;  // by world model, on the game's thread
+
+        std::vector<std::uint16_t> ReadTags(const std::uint8_t* at)
+        {
+            std::vector<std::uint16_t> tags;
+            const auto list = at ? *reinterpret_cast<const std::uint16_t* const*>(at) : nullptr;
+            for (std::size_t i = 0; list && i < MAX_HIDE_TAGS; ++i)
+                if (list[i])
+                    tags.push_back(list[i]);
+            return tags;
+        }
+
+        void ReadWeapons()
+        {
+            weaponInfo.clear();
+            ForEachAsset([&](const XAssetEntry& entry) {
+                if (entry.type != ASSET_TYPE_WEAPON)
+                    return;
+                const auto variant = static_cast<const std::uint8_t*>(entry.header);
+                const auto name = GetAssetName(entry);
+                if (!name)
+                    return;
+                const auto def = *reinterpret_cast<const std::uint8_t* const*>(variant + VARIANT_WEAPDEF);
+                const auto attachments = *reinterpret_cast<const std::uint8_t* const* const*>(variant + VARIANT_ATTACHMENTS);
+                const auto uniques = *reinterpret_cast<const std::uint8_t* const* const*>(variant + VARIANT_UNIQUES);
+                if (!def || !attachments || !uniques)
+                    return;
+                const auto worldModels = *reinterpret_cast<const std::uint8_t* const* const*>(def + WEAPDEF_WORLD_MODEL);
+                const auto worldModel = worldModels ? worldModels[0] : nullptr;
+                const auto modelName = worldModel ? *reinterpret_cast<const char* const*>(worldModel) : nullptr;
+                if (!modelName)
+                    return;
+                // (the gun's own variant, with its attachments: not one of its alternate modes', sf_ or gl_)
+                auto& info = weaponInfo[modelName];
+                if (!info.attachments.empty())
+                    return;
+                info.hideTags = ReadTags(variant + VARIANT_HIDE_TAGS);
+                for (std::size_t type = 1; type < MAX_ATTACHMENTS; ++type)
+                {
+                    const auto attachment = attachments[type];
+                    const auto unique = uniques[type];
+                    if (!attachment || !unique)
+                        continue;
+                    const auto attachmentName = *reinterpret_cast<const char* const*>(attachment);
+                    if (!attachmentName || *attachmentName == ',')
+                        continue;
+                    info.attachments.push_back({.name = attachmentName,
+                                                .point = *reinterpret_cast<const std::int32_t*>(attachment + ATTACHMENT_POINT),
+                                                .unique = unique});
+                }
+            });
+            std::erase_if(weaponInfo, [](const auto& entry) { return entry.second.attachments.empty(); });
+            LOG_INFO("T6: {} guns' attachments read", weaponInfo.size());
+        }
+
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 30> ATTACHMENT_NAMES{{
+            {"acog", "ACOG"}, {"acog_sniper", "ACOG"}, {"reflex", "Reflex"}, {"holo", "EOTech"},
+            {"dualoptic", "Hybrid Optic"}, {"mms", "Millimeter Scanner"}, {"rangefinder", "Target Finder"},
+            {"ir", "Dual Band"}, {"vzoom", "Variable Zoom"}, {"is", "Iron Sights"},
+            {"silencer", "Suppressor"}, {"silencer_smg", "Suppressor"}, {"extbarrel", "Long Barrel"},
+            {"grip", "Foregrip"}, {"gl", "Grenade Launcher"}, {"tacknife", "Tactical Knife"},
+            {"extclip", "Extended Clip"}, {"extclip_sniper", "Extended Clip"}, {"dualclip", "Fast Mag"},
+            {"fmj", "FMJ"}, {"steadyaim", "Laser Sight"}, {"steadyaim_smg", "Laser Sight"},
+            {"steadyaim_sniper", "Laser Sight"}, {"fastads", "Quickdraw"}, {"fastads_smg", "Quickdraw"},
+            {"stalker", "Stock"}, {"stalker_smg", "Stock"}, {"sf", "Select Fire"}, {"rf", "Rapid Fire"},
+            {"swayreduc", "Ballistics CPU"},
+        }};
+
+        std::string AttachmentDisplayName(std::string_view name)
+        {
+            const auto named = std::ranges::find(ATTACHMENT_NAMES, name, &std::pair<std::string_view, std::string_view>::first);
+            if (named != ATTACHMENT_NAMES.end())
+                return std::string(named->second);
+            std::string display(name);
+            for (auto& c : display)
+                c = c == '_' ? ' ' : c;
+            if (!display.empty())
+                display[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(display[0])));
+            return display;
+        }
+
+        // The entries Draw takes for a gun on a tag of the body (models[0]) with its attachments: "model@tag", its
+        // attachments' "model@tag^parent^x^y^z^pitch^yaw^roll" on it, and "!tag^model" for each of its tags hidden
+        void AddWeapon(std::vector<std::string>& models, const std::string& gun, const std::vector<std::string>& chosen,
+                       const char* tag)
+        {
+            const auto gunIndex = models.size();
+            models.push_back(gun + "@" + tag);
+            const auto info = weaponInfo.find(gun);
+            if (info == weaponInfo.end())
+                return;
+            // what's hidden: its variant's, with what its attachments hide too and less what they show
+            std::set<std::uint16_t> base(info->second.hideTags.begin(), info->second.hideTags.end()), hidden = base,
+                shown;
+            for (const auto& name : chosen)
+            {
+                const auto attachment =
+                    std::ranges::find(info->second.attachments, name, &WeaponAttachmentInfo::name);
+                if (attachment == info->second.attachments.end())
+                    continue;
+                const auto unique = attachment->unique;
+                const auto tags = ReadTags(unique + UNIQUE_HIDE_TAGS);
+                const std::set<std::uint16_t> own(tags.begin(), tags.end());
+                for (const auto t : own)
+                    hidden.insert(t);
+                for (const auto t : base)
+                    if (!own.contains(t))
+                        shown.insert(t);
+                // its models, on the gun's tag_weapon (or the tag it names) where it says
+                const auto modelTag = *reinterpret_cast<const char* const*>(unique + UNIQUE_WORLD_MODEL_TAG);
+                const std::string on = modelTag && *modelTag ? modelTag : "tag_weapon";
+                for (const auto [model, offsets, rotations] :
+                     {std::tuple{UNIQUE_WORLD_MODEL, UNIQUE_OFFSETS, UNIQUE_ROTATIONS},
+                      std::tuple{UNIQUE_WORLD_MODEL_ADDITIONAL, UNIQUE_ADD_OFFSETS, UNIQUE_ADD_ROTATIONS}})
+                {
+                    const auto xmodel = *reinterpret_cast<const std::uint8_t* const*>(unique + model);
+                    const auto modelName = xmodel ? *reinterpret_cast<const char* const*>(xmodel) : nullptr;
+                    if (!modelName)
+                        continue;
+                    const auto o = reinterpret_cast<const float*>(unique + offsets);
+                    const auto r = reinterpret_cast<const float*>(unique + rotations);
+                    models.push_back(std::format("{}@{}^{}^{}^{}^{}^{}^{}^{}", modelName, on, gunIndex, o[0], o[1], o[2],
+                                                 r[0], r[1], r[2]));
+                }
+            }
+            for (const auto t : hidden)
+                if (!shown.contains(t))
+                    models.push_back(std::format("!{}^{}", t, gunIndex));
+        }
+    }  // namespace
+
+    namespace
+    {
         // The guns actors hold: the world models of the weapons the game has loaded (t6_wpn_<kind>_<gun>_world, not
         // their attachments' or scopes' pieces), as a loadout catalog of weapons named by those models, without
         // attachments or camos
@@ -1557,6 +1769,29 @@ namespace IWXMVM::T6::Props
                                             .category = std::string(kind->category),
                                             .primary = kind->primary});
                 catalog->variants.push_back({.name = model, .weapon = model});
+                // (its attachments, one or two at a time, not two on the same place of the gun)
+                const auto info = weaponInfo.find(model);
+                if (info == weaponInfo.end())
+                    continue;
+                const auto& attachments = info->second.attachments;
+                for (std::size_t a = 0; a < attachments.size(); ++a)
+                {
+                    if (std::ranges::none_of(catalog->attachments,
+                                             [&](const auto& known) { return known.name == attachments[a].name; }))
+                        catalog->attachments.push_back(
+                            {.name = attachments[a].name, .displayName = AttachmentDisplayName(attachments[a].name)});
+                    catalog->variants.push_back(
+                        {.name = model + "+" + attachments[a].name, .weapon = model, .attachments = {attachments[a].name}});
+                    for (std::size_t b = a + 1; b < attachments.size(); ++b)
+                    {
+                        if (attachments[a].point == attachments[b].point && attachments[a].point != 0)
+                            continue;
+                        std::vector<std::string> pair{attachments[a].name, attachments[b].name};
+                        std::ranges::sort(pair);
+                        catalog->variants.push_back(
+                            {.name = model + "+" + pair[0] + "+" + pair[1], .weapon = model, .attachments = pair});
+                    }
+                }
             }
             // by category in the kinds' order, then by name
             const auto order = [&](const Types::LoadoutCatalog::Weapon& weapon) {
@@ -1618,6 +1853,7 @@ namespace IWXMVM::T6::Props
                 mapNames.emplace(name);
         });
         catalog->props.assign(names.begin(), names.end());
+        ReadWeapons();
         Components::Loadouts::SetCatalog(MakeWeaponCatalog(names));
         // the characters' models, and a character of each body (a full body on its own, a body with a head of the
         // same set: the names before "_body" or "_fb" alike)
@@ -1903,9 +2139,9 @@ namespace IWXMVM::T6::Props
             // (its gun in its right hand and the one on its back, by their world models)
             auto models = actor.models;
             if (!actor.weapon.empty())
-                models.push_back(actor.weapon + "@tag_weapon_right");
+                AddWeapon(models, actor.weapon, actor.attachments, "tag_weapon_right");
             if (!actor.stowedWeapon.empty())
-                models.push_back(actor.stowedWeapon + "@tag_stowed_back");
+                AddWeapon(models, actor.stowedWeapon, actor.stowedAttachments, "tag_stowed_back");
             Draw(actor.id, models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
                  glm::vec3(0.0f, 0.0f, 40.0f), &shown);
         }
