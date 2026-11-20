@@ -8,6 +8,7 @@
 #include "Components/Actors.hpp"
 #include "Components/Playback.hpp"
 #include "Components/Props.hpp"
+#include "Components/Loadouts.hpp"
 #include "Components/ActorLogic.hpp"
 #include "Components/PoseLogic.hpp"
 #include "Mod.hpp"
@@ -770,11 +771,22 @@ namespace IWXMVM::T6::Props
                 std::uint16_t count = 0;
                 for (std::size_t i = 0; i < names.size(); ++i)
                 {
-                    if (!std::ranges::binary_search(catalog->props, names[i]))
-                        return;
-                    const auto model = FindModel(names[i]);
+                    // ("model@bone": one held on a bone of the first, as a gun in the right hand)
+                    const auto at = names[i].find('@');
+                    const auto modelName = names[i].substr(0, at);
+                    if (!std::ranges::binary_search(catalog->props, modelName))
+                    {
+                        if (i == 0)
+                            return;
+                        continue;
+                    }
+                    const auto model = FindModel(modelName);
                     if (!model)
-                        return;
+                    {
+                        if (i == 0)
+                            return;
+                        continue;
+                    }
                     // (the game counts every model's bones, shared or not: those past its most are left off)
                     if (bones + CountBones(model) > MAX_DOBJ_BONES)
                     {
@@ -784,7 +796,16 @@ namespace IWXMVM::T6::Props
                                  names.front(), bones + CountBones(model), MAX_DOBJ_BONES);
                         continue;
                     }
-                    models[count++].model = model;
+                    models[count].model = model;
+                    if (at != std::string::npos && i > 0)
+                    {
+                        typedef std::uint32_t(__cdecl * SL_GetString_t)(const char* text);
+                        models[count].boneName = static_cast<std::uint16_t>(
+                            reinterpret_cast<SL_GetString_t>(GetGameAddresses().SL_GetString())(
+                                names[i].c_str() + at + 1) &
+                            0xFFFF);
+                    }
+                    ++count;
                     bones += CountBones(model);
                 }
                 const auto handle = FindFreeHandle();
@@ -1466,6 +1487,91 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
+        // The guns actors hold: the world models of the weapons the game has loaded (t6_wpn_<kind>_<gun>_world, not
+        // their attachments' or scopes' pieces), as a loadout catalog of weapons named by those models, without
+        // attachments or camos
+        std::shared_ptr<const Types::LoadoutCatalog> MakeWeaponCatalog(const std::set<std::string>& models)
+        {
+            struct Kind
+            {
+                std::string_view prefix, category;
+                bool primary;
+            };
+            constexpr std::array<Kind, 9> KINDS{{
+                {"ar_", "Assault Rifles", true},
+                {"smg_", "SMGs", true},
+                {"lmg_", "LMGs", true},
+                {"sniper_", "Sniper Rifles", true},
+                {"shotty_", "Shotguns", true},
+                {"pistol_", "Pistols", false},
+                {"launch_", "Launchers", false},
+                {"knife_", "Specials", false},
+                {"", "Specials", false},
+            }};
+            constexpr std::array<std::pair<std::string_view, std::string_view>, 52> NAMES{{
+                {"ar_an94", "AN-94"}, {"ar_hk416", "M27"}, {"ar_sa58", "FAL OSW"}, {"ar_saritch", "SMR"},
+                {"ar_scarh", "SCAR-H"}, {"ar_sig556", "SWAT-556"}, {"ar_type95", "Type 25"}, {"ar_x95l", "MTAR"},
+                {"ar_xm8", "M8A1"}, {"ar_galil", "Galil"}, {"ar_m16", "M16"}, {"ar_fal", "FAL"}, {"ar_peacekeeper", "Peacekeeper"},
+                {"smg_chicom", "Chicom CQB"}, {"smg_mp7", "MP7"}, {"smg_msmc", "MSMC"}, {"smg_pdw57", "PDW-57"},
+                {"smg_scorpion", "Skorpion EVO"}, {"smg_vector", "Vector K10"}, {"smg_ak74u", "AK-74u"},
+                {"lmg_hamr", "HAMR"}, {"lmg_lsat", "LSAT"}, {"lmg_mk48", "Mk 48"}, {"lmg_type95", "QBB LSW"},
+                {"lmg_hk21", "HK21"}, {"sniper_ballista", "Ballista"}, {"sniper_dsr50", "DSR 50"},
+                {"sniper_svu", "SVU-AS"}, {"sniper_xpr50", "XPR-50"}, {"sniper_as50", "AS50"},
+                {"shotty_870mcs", "R870 MCS"}, {"shotty_ksg", "KSG"}, {"shotty_saiga", "S12"},
+                {"shotty_srm1216", "M1216"}, {"pistol_b2023r", "B23R"}, {"pistol_fiveseven", "Five-seven"},
+                {"pistol_fnp45", "Tac-45"}, {"pistol_judge", "Executioner"}, {"pistol_kard", "KAP-40"},
+                {"launch_fhj18", "FHJ-18 AA"}, {"launch_m32", "War Machine"}, {"launch_smaw", "SMAW"},
+                {"launch_usrpg", "RPG"}, {"knife_base", "Knife"}, {"ballistic_knife", "Ballistic Knife"},
+                {"crossbow", "Crossbow"}, {"minigun", "Death Machine"}, {"shield_carry", "Assault Shield"},
+                {"hatchet", "Combat Axe"}, {"tablet", "Tablet"}, {"pda", "PDA"}, {"uav_radio", "Radio"},
+            }};
+            auto catalog = std::make_shared<Types::LoadoutCatalog>();
+            for (const auto& model : models)
+            {
+                std::string_view name(model);
+                if (!name.starts_with("t6_wpn_") || !name.ends_with("_world"))
+                    continue;
+                const auto gun = name.substr(7, name.size() - 7 - 6);
+                // (not the pieces: scopes, grips, blades; nor what's thrown or placed)
+                if (gun.find("_scope") != std::string_view::npos || gun.find("_grip") != std::string_view::npos ||
+                    gun.find("_blade") != std::string_view::npos || gun.starts_with("grenade_") ||
+                    gun.find("mine") != std::string_view::npos || gun == "c4" || gun == "claymore" ||
+                    gun == "bouncing_betty" || gun == "tac_insert" || gun.starts_with("trophy") ||
+                    gun.starts_with("motion_sensor") || gun.starts_with("turret") || gun == "briefcase_bomb" ||
+                    gun == "shield_pickup" || gun == "shield_stow")
+                    continue;
+                const auto kind = std::ranges::find_if(KINDS, [&](const Kind& k) { return gun.starts_with(k.prefix); });
+                const auto named = std::ranges::find(NAMES, gun, &std::pair<std::string_view, std::string_view>::first);
+                std::string display;
+                if (named != NAMES.end())
+                    display = named->second;
+                else
+                {
+                    // (one of a DLC's: its name as the model has it, upper case)
+                    const auto start = kind->prefix.empty() ? std::size_t{0} : kind->prefix.size();
+                    for (const auto c : gun.substr(start))
+                        display += c == '_' ? ' ' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                }
+                catalog->weapons.push_back({.name = model,
+                                            .displayName = display,
+                                            .category = std::string(kind->category),
+                                            .primary = kind->primary});
+                catalog->variants.push_back({.name = model, .weapon = model});
+            }
+            // by category in the kinds' order, then by name
+            const auto order = [&](const Types::LoadoutCatalog::Weapon& weapon) {
+                return std::ranges::find(KINDS, weapon.category, [](const Kind& k) { return std::string(k.category); }) -
+                       KINDS.begin();
+            };
+            std::ranges::sort(catalog->weapons, [&](const auto& a, const auto& b) {
+                return std::pair(order(a), a.displayName) < std::pair(order(b), b.displayName);
+            });
+            return catalog;
+        }
+    }  // namespace
+
+    namespace
+    {
     std::size_t CountAssets()
     {
         std::size_t count = 0;
@@ -1512,6 +1618,7 @@ namespace IWXMVM::T6::Props
                 mapNames.emplace(name);
         });
         catalog->props.assign(names.begin(), names.end());
+        Components::Loadouts::SetCatalog(MakeWeaponCatalog(names));
         // the characters' models, and a character of each body (a full body on its own, a body with a head of the
         // same set: the names before "_body" or "_fb" alike)
         for (const auto& name : names)
@@ -1793,7 +1900,13 @@ namespace IWXMVM::T6::Props
                               names.empty() ? "nothing" : names);
                 }
             }
-            Draw(actor.id, actor.models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
+            // (its gun in its right hand and the one on its back, by their world models)
+            auto models = actor.models;
+            if (!actor.weapon.empty())
+                models.push_back(actor.weapon + "@tag_weapon_right");
+            if (!actor.stowedWeapon.empty())
+                models.push_back(actor.stowedWeapon + "@tag_stowed_back");
+            Draw(actor.id, models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
                  glm::vec3(0.0f, 0.0f, 40.0f), &shown);
         }
 

@@ -4362,8 +4362,11 @@ namespace IWXMVM::UI
         RenderGunList(*loadouts, "actors.weapon", actor.weapon, actor.attachments, none, search);
         if (actor.weapon.empty())
             return;
-        RenderAttachments(*loadouts, "actors.attachment", actor.weapon, actor.attachments);
-        RenderCamos(*loadouts, "Camo", "actors.camo", actor.camo);
+        // (a game whose guns have none, BO2's actors: no rows for them)
+        if (!loadouts->attachments.empty())
+            RenderAttachments(*loadouts, "actors.attachment", actor.weapon, actor.attachments);
+        if (!loadouts->camos.empty())
+            RenderCamos(*loadouts, "Camo", "actors.camo", actor.camo);
     }
 
     void ActorsMenu::RenderStowed(Types::Actor& actor)
@@ -4375,8 +4378,10 @@ namespace IWXMVM::UI
         RenderGunList(*loadouts, "actors.stowed", actor.stowedWeapon, actor.stowedAttachments, "Off", nullptr);
         if (actor.stowedWeapon.empty())
             return;
-        RenderAttachments(*loadouts, "actors.stowed.attachment", actor.stowedWeapon, actor.stowedAttachments);
-        RenderCamos(*loadouts, "Its camo", "actors.stowed.camo", actor.stowedCamo);
+        if (!loadouts->attachments.empty())
+            RenderAttachments(*loadouts, "actors.stowed.attachment", actor.stowedWeapon, actor.stowedAttachments);
+        if (!loadouts->camos.empty())
+            RenderCamos(*loadouts, "Its camo", "actors.stowed.camo", actor.stowedCamo);
     }
 
     // the bones effects are put on most, by a name to show
