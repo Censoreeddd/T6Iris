@@ -574,7 +574,9 @@ namespace IWXMVM::UI
             animation.empty() || model.empty() ? std::nullopt : game.GetAnimationPoseByName(animation, model, 0.0f);
         if (!first)
         {
-            ImGui::TextDisabled(animation.empty() ? "Hover an animation\nto preview it" : "No preview");
+            ImGui::TextDisabled(animation.empty()                                            ? "Hover an animation\nto preview it"
+                                : Mod::GetGameInterface()->PlaysAnimationPreviews() ? "Playing on the\nselected actor\nin the view"
+                                                                                     : "No preview");
             ImGui::EndChild();
             return;
         }
@@ -1074,6 +1076,9 @@ namespace IWXMVM::UI
                 if (animation.name == previewed)
                     previewedListed = &animation;
         const auto infoHeight = ImGui::GetTextLineHeightWithSpacing() * 6;
+        // (a game without previews of its own plays it on the selected actor in the view)
+        if (!previewed.empty())
+            Components::Props::SetAnimationPreview(previewed);
         DrawAnimationPreview(previewed, body, ImVec2(previewWidth, height - infoHeight - ImGui::GetStyle().ItemSpacing.y));
         if (ImGui::BeginChild("##animationInfo", ImVec2(previewWidth, infoHeight), true))
         {

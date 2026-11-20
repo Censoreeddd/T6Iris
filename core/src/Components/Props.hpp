@@ -74,4 +74,9 @@ namespace IWXMVM::Components::Props
     void SetPreview(const Preview& preview);
     // (any thread: what was asked for in the last two frames of the render thread's)
     std::optional<Preview> GetPreview();
+
+    // The animation browser's preview: the animation of the row hovered (or picked), which a game that can't pose a
+    // model for the browser plays on the selected actor in the view instead, while the browser asks for it each frame
+    void SetAnimationPreview(const std::string& animation);
+    std::optional<std::string> GetAnimationPreview();
 }  // namespace IWXMVM::Components::Props

@@ -337,6 +337,12 @@ namespace IWXMVM
         {
             return std::nullopt;
         }
+        // whether the game plays the animation browser's preview on the selected actor in the view instead (see
+        // Components::Props::GetAnimationPreview)
+        virtual bool PlaysAnimationPreviews()
+        {
+            return false;
+        }
         // Where the parts of a gun (a weapon's name, as loadouts have it) are on it, from its world model at rest;
         // nullopt for one that isn't loaded, or where the game can't tell (as while it loads a content pack). Any
         // thread, while a demo plays.

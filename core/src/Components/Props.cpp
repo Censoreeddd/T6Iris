@@ -268,4 +268,26 @@ namespace IWXMVM::Components::Props
             return std::nullopt;
         return preview;
     }
+
+    namespace
+    {
+        std::mutex animationPreviewMutex;
+        std::string animationPreview;
+        std::uint64_t animationPreviewFrame = 0;
+    }  // namespace
+
+    void SetAnimationPreview(const std::string& animation)
+    {
+        std::lock_guard lock(animationPreviewMutex);
+        animationPreview = animation;
+        animationPreviewFrame = frame;
+    }
+
+    std::optional<std::string> GetAnimationPreview()
+    {
+        std::lock_guard lock(animationPreviewMutex);
+        if (animationPreview.empty() || frame > animationPreviewFrame + 1)
+            return std::nullopt;
+        return animationPreview;
+    }
 }  // namespace IWXMVM::Components::Props

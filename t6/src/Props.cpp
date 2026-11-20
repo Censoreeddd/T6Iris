@@ -115,6 +115,9 @@ namespace IWXMVM::T6::Props
         typedef void(__cdecl* Free_t)(void* pointer, int size);
 
         std::map<std::uint32_t, std::string> lastShown;  // what each actor showed, for the log
+        // the animation browser's preview, and when it started
+        std::optional<std::string> previewedAnimation;
+        std::uint64_t previewStart = 0;
         std::optional<std::uint32_t> sceneGeneration;
         std::vector<Types::Actor> scene;
         bool loggedFirst = false;
@@ -538,7 +541,7 @@ namespace IWXMVM::T6::Props
             const char* name;
             const char* group;
         };
-        constexpr std::array<PackInfo, 8> PACKS = {{
+        constexpr std::array<PackInfo, 9> PACKS = {{
             {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
             {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
             {"faction_pla_mp", "PLA", "Multiplayer"},
@@ -546,6 +549,7 @@ namespace IWXMVM::T6::Props
             {"faction_cd_mp", "Cordis Die", "Multiplayer"},
             {"faction_fbi_mp", "FBI", "Multiplayer"},
             {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
+            {"common", "Campaign animations (common)", "Campaign"},
             {"common_zm", "Zombies animations (common)", "Zombies"},
         }};
         std::mutex packMutex;
@@ -553,6 +557,13 @@ namespace IWXMVM::T6::Props
         std::string loadedPack, loadingPack, packError;
         int loadingFrames = 0;
         std::size_t countBefore = 0;
+        // the assets registered as a pack loads: it's loaded once they've grown and stopped growing, or not after
+        // PACK_WAIT_FRAMES (a big zone loads over many frames)
+        std::size_t assetsBefore = 0, assetsSeen = 0;
+        int steadyChecks = 0;
+        constexpr int PACK_CHECK_FRAMES = 15, PACK_WAIT_FRAMES = 1800;
+
+        std::size_t CountAssets();
 
         void BuildCatalog();
     }  // namespace
@@ -578,6 +589,8 @@ namespace IWXMVM::T6::Props
         {
             const auto catalog = Components::Actors::GetCatalog();
             countBefore = catalog ? catalog->props.size() + catalog->animations.size() : 0;
+            assetsBefore = assetsSeen = CountAssets();
+            steadyChecks = 0;
             ReleaseAll();
             animationParts.clear();
             loadingPack = wanted;
@@ -588,9 +601,18 @@ namespace IWXMVM::T6::Props
             BuildCatalog();
             return;
         }
-        // (a few frames on, the command has run: what's loaded now is the catalog)
-        if (!loadingPack.empty() && ++loadingFrames >= 5)
+        // (once its assets have come and stopped coming, or it gave up: what's loaded now is the catalog)
+        if (!loadingPack.empty() && ++loadingFrames % PACK_CHECK_FRAMES == 0)
         {
+            const auto assets = CountAssets();
+            steadyChecks = assets == assetsSeen ? steadyChecks + 1 : 0;
+            assetsSeen = assets;
+            // (changed: the pack before may have had more)
+            const bool changed = assets != assetsBefore;
+            if (!(changed && steadyChecks >= 2) && loadingFrames < PACK_WAIT_FRAMES)
+                return;
+            LOG_INFO("T6: the zone {} brought {} assets in {} frames", loadingPack,
+                     static_cast<std::int64_t>(assets) - static_cast<std::int64_t>(assetsBefore), loadingFrames);
             const auto pack = std::exchange(loadingPack, {});
             BuildCatalog();
             const auto catalog = Components::Actors::GetCatalog();
@@ -623,6 +645,13 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
+    std::size_t CountAssets()
+    {
+        std::size_t count = 0;
+        ForEachAsset([&](const XAssetEntry&) { ++count; });
+        return count;
+    }
+
     void BuildCatalog()
     {
         auto catalog = std::make_shared<Types::ActorCatalog>();
@@ -790,6 +819,12 @@ namespace IWXMVM::T6::Props
         }
 
         // the people (and the others with models): at their place, playing what their clips and legs show now
+        const auto previewing = Components::Props::GetAnimationPreview();
+        if (previewing != previewedAnimation)
+        {
+            previewedAnimation = previewing;
+            previewStart = GetTickCount64();
+        }
         for (const auto& actor : scene)
         {
             if (actor.placedProp || actor.light || actor.effect || actor.mortar || actor.models.empty() ||
@@ -799,6 +834,13 @@ namespace IWXMVM::T6::Props
             const auto layers = Components::Actors::GetLayers(actor, tick, Components::Actors::GetBody(actor));
             auto shown = ActorLogic::WeighLayers(
                 layers, [](const std::string&) { return PoseLogic::SpineKind::AtRest; });
+            // (the animation browser's preview on the selected actor: the animation alone, playing from when it was
+            // first hovered, over and over)
+            if (previewing && Components::Actors::GetSelected() == actor.id && animationParts.contains(*previewing))
+            {
+                const auto elapsed = static_cast<float>(GetTickCount64() - previewStart) / 1000.0f;
+                shown.animations = {{.animation = *previewing, .time = elapsed, .weight = 1.0f}};
+            }
             // (with no clip showing, a person stands in the players' idle, not its model's T of a rest pose)
             if (shown.animations.empty() && Components::Actors::GetActorKind(actor) == Types::ActorKind::Human)
                 for (const auto idle : ActorLogic::IDLE_ANIMATIONS)
