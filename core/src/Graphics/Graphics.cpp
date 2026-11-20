@@ -1997,8 +1997,77 @@ namespace IWXMVM::GFX
                 }
             }
 
+            // The selected actor's path: its line and points; and while Click to place is on, the stretch to the mouse
+            // and a click placing the next point where the line from the camera hits the map (as Render's
+            // PlacePathPoint)
+            placingPreview.reset();
+            const auto pathActor = selectedActor ? Components::Actors::GetActor(*selectedActor) : std::nullopt;
+            if (pathActor && onActors && pathActor->movement == Types::ActorMovement::Path)
+            {
+                const auto& path = pathActor->path;
+                std::vector<glm::vec3> line;
+                for (const auto& point : path)
+                    line.push_back(point + glm::vec3(0.0f, 0.0f, 2.0f));
+                if (line.size() >= 2)
+                    drawLine(line, glm::vec3(0.3f, 0.85f, 1.0f), width);
+                const auto selectedPoint = Components::Actors::GetSelectedWaypoint();
+                for (std::size_t i = 0; i < path.size(); ++i)
+                    if (const auto at = WorldToScreen(path[i]))
+                    {
+                        const bool picked = selectedPoint == i;
+                        drawList->AddCircleFilled(ImVec2(at->x, at->y), picked ? 6.0f : 4.5f,
+                                                  withAlpha(picked ? glm::vec3(1.0f) : glm::vec3(0.3f, 0.85f, 1.0f),
+                                                            1.0f));
+                    }
+            }
+            if (placingPathPoints && (!pathActor || pathActor->movement != Types::ActorMovement::Path))
+                placingPathPoints = false;
+            if (placingPathPoints && pathActor && mouseOverView && !heldAxis)
+            {
+                objectHoveredThisFrame = true;
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                const auto camera = GetFrameView().position;
+                const auto ray =
+                    glm::normalize(GetMouseRay(ImGui::GetIO().MousePos, GetProjectionMatrix(), GetViewMatrix()));
+                const auto& path = pathActor->path;
+                const auto selectedPoint = Components::Actors::GetSelectedWaypoint();
+                const auto from = selectedPoint && *selectedPoint < path.size() ? *selectedPoint
+                                  : path.empty()                                ? std::size_t{0}
+                                                                                : path.size() - 1;
+                // (the stretch to the mouse on a level with the point it goes from; the game finds the ground once
+                // clicked)
+                if (from < path.size() && std::abs(ray.z) > 1e-4f)
+                {
+                    const auto along = (path[from].z - camera.z) / ray.z;
+                    if (along > 0.0f)
+                    {
+                        const auto ground = camera + ray * along;
+                        auto gait = Components::Actors::GetGait(*pathActor, from);
+                        const auto color = gait ? UI::GetGaitColor(gait->gait, gait->crouched)
+                                                : ImVec4(0.3f, 0.85f, 1.0f, 1.0f);
+                        const std::array stretch{path[from] + glm::vec3(0.0f, 0.0f, 2.0f),
+                                                 ground + glm::vec3(0.0f, 0.0f, 2.0f)};
+                        drawLine(stretch, glm::vec3(color.x, color.y, color.z), width);
+                        const auto length = glm::distance(path[from], ground);
+                        placingPreview = PlacingPreview{
+                            glm::vec2(ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y),
+                            gait && gait->speed > 0.0f ? length / gait->speed : 0.0f,
+                            gait ? UI::ActorActions::GetGaitName(*pathActor, gait->gait, gait->crouched)
+                                 : std::string()};
+                    }
+                }
+                // a double-click places the last point (its first click placed it) and stops
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                {
+                    placingPathPoints = false;
+                    placingPreview.reset();
+                }
+                else if (Input::KeyDown(ImGuiKey_MouseLeft))
+                    UI::ActorActions::AddPathPoint(pathActor->id, camera, ray, placingGait);
+            }
+
             // a click on one under the mouse (not on a handle) selects it, and shows it on the Actors tab
-            if (hovered && !hoveredHandle && !heldAxis)
+            if (hovered && !hoveredHandle && !heldAxis && !placingPathPoints)
             {
                 if (Input::KeyDown(ImGuiKey_MouseLeft) && !objectHoveredThisFrame &&
                     (selectedActor != hovered || gizmoTarget != GizmoTarget::Actor || viewPickedActor != hovered))
