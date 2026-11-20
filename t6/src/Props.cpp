@@ -475,6 +475,14 @@ namespace IWXMVM::T6::Props
         }
 
         std::optional<std::uint32_t> sceneGeneration;
+        // each actor's models with its guns' (AddWeapon's), as of the scene's generation and the catalog
+        struct ActorModels
+        {
+            std::optional<std::uint32_t> generation;
+            const void* catalog = nullptr;
+            std::vector<std::string> models;
+        };
+        std::map<std::uint32_t, ActorModels> actorModels;
         std::vector<Types::Actor> scene;
         bool loggedFirst = false;
 
@@ -781,10 +789,20 @@ namespace IWXMVM::T6::Props
             };
             if (found != drawnModels.end() && shown && lacks(found->second))
             {
-                // (those it had as well, so the tree isn't made again each time the actor goes between two)
+                // (those it had as well, so the tree isn't made again each time the actor goes between two; of those
+                // not its clips', as the browser's previews, the latest few only: a tree of every one hovered grew to
+                // the most, and each made again slower)
+                constexpr std::size_t MAX_KEPT_OTHERS = 6;
+                std::size_t others = 0;
                 for (const auto& name : found->second.animations)
-                    if (animations.size() < MAX_ANIMATIONS && std::ranges::find(animations, name) == animations.end())
-                        animations.push_back(name);
+                {
+                    if (animations.size() >= MAX_ANIMATIONS || std::ranges::find(animations, name) != animations.end())
+                        continue;
+                    const bool clips = upcoming && std::ranges::find(*upcoming, name) != upcoming->end();
+                    if (!clips && ++others > MAX_KEPT_OTHERS)
+                        continue;
+                    animations.push_back(name);
+                }
             }
             if (found != drawnModels.end() &&
                 (found->second.models != names || GetClientDObj(found->second.handle) != found->second.obj ||
@@ -1388,6 +1406,7 @@ namespace IWXMVM::T6::Props
         retired.clear();
         failedModels.clear();
         sceneGeneration.reset();
+        actorModels.clear();
         loggedFirst = false;
         loadingPack.clear();
         packBusy = false;
@@ -2471,6 +2490,32 @@ namespace IWXMVM::T6::Props
 
     void AddToScene()
     {
+        // (a frame much slower than the ones before, for the log: how long since the last, and how long the actors
+        // took of the one before)
+        const auto startedAt = std::chrono::steady_clock::now();
+        static std::optional<std::chrono::steady_clock::time_point> lastStarted;
+        static std::chrono::steady_clock::time_point lastLogged;
+        static double lastTook = 0.0;
+        if (lastStarted)
+        {
+            const auto gap = std::chrono::duration<double, std::milli>(startedAt - *lastStarted).count();
+            if (gap > 100.0 && gap < 5000.0 && startedAt - lastLogged > std::chrono::seconds(2))
+            {
+                lastLogged = startedAt;
+                LOG_DEBUG("T6: a slow frame: {:.0f} ms since the one before, whose actors took {:.1f} ms", gap,
+                          lastTook);
+            }
+        }
+        lastStarted = startedAt;
+        struct Took
+        {
+            std::chrono::steady_clock::time_point from;
+            ~Took()
+            {
+                lastTook = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+            }
+        } took{startedAt};
+
         // (none while a pack loads: the models and animations of the one before go)
         if (!loadingPack.empty())
             return;
@@ -2499,6 +2544,10 @@ namespace IWXMVM::T6::Props
 
         // the people (and the others with models): at their place, playing what their clips and legs show now
         const auto previewing = Components::Props::GetAnimationPreview();
+        const auto catalogNow = Components::Actors::GetCatalog();
+        std::erase_if(actorModels, [&](const auto& entry) {
+            return std::ranges::find(scene, entry.first, &Types::Actor::id) == scene.end();
+        });
         if (previewing != previewedAnimation)
         {
             previewedAnimation = previewing;
@@ -2555,24 +2604,34 @@ namespace IWXMVM::T6::Props
                               names.empty() ? "nothing" : names);
                 }
             }
-            // (its gun in its right hand and the one on its back, by their world models)
-            auto models = actor.models;
-            if (!actor.weapon.empty())
-                AddWeapon(models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
-            if (!actor.stowedWeapon.empty())
-                AddWeapon(models, actor.stowedWeapon, actor.stowedAttachments, actor.stowedCamo, "tag_stowed_back");
+            // (its gun in its right hand and the one on its back, by their world models: worked out again only as
+            // the actors or the catalog change, not each frame)
+            auto& own = actorModels[actor.id];
+            if (own.generation != sceneGeneration || own.catalog != catalogNow.get())
+            {
+                own.generation = sceneGeneration;
+                own.catalog = catalogNow.get();
+                own.models = actor.models;
+                if (!actor.weapon.empty())
+                    AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
+                if (!actor.stowedWeapon.empty())
+                    AddWeapon(own.models, actor.stowedWeapon, actor.stowedAttachments, actor.stowedCamo,
+                              "tag_stowed_back");
+            }
             // (its clips' animations, those starting soonest first)
             std::vector<std::string> upcoming;
             {
-                auto clips = actor.clips;
-                std::ranges::sort(clips, {}, [&](const Types::ActorClip& clip) {
+                std::vector<std::size_t> order(actor.clips.size());
+                std::iota(order.begin(), order.end(), std::size_t{0});
+                std::ranges::stable_sort(order, {}, [&](std::size_t i) {
+                    const auto& clip = actor.clips[i];
                     return clip.start + clip.length < tick ? std::numeric_limits<std::uint32_t>::max() : clip.start;
                 });
-                for (const auto& clip : clips)
-                    if (std::ranges::find(upcoming, clip.animation) == upcoming.end())
-                        upcoming.push_back(clip.animation);
+                for (const auto i : order)
+                    if (std::ranges::find(upcoming, actor.clips[i].animation) == upcoming.end())
+                        upcoming.push_back(actor.clips[i].animation);
             }
-            Draw(actor.id, models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
+            Draw(actor.id, own.models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
                  glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())

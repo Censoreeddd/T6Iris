@@ -3307,7 +3307,48 @@ namespace IWXMVM::Components::Actors
         return glm::distance(glm::vec2(before.position), glm::vec2(after.position)) / 0.1f;
     }
 
+    namespace
+    {
+        DeathCandidates FindDeathCandidates(const Types::Actor& actor, std::uint32_t tick, std::size_t most);
+    }
+
+    // (worked out once for an actor as it is, at a tick: a Hit's Death row asks every frame, and going through the
+    // whole catalog with the actor's path timed each frame made the panel lag while a Hit was selected)
     DeathCandidates GetDeathCandidates(const Types::Actor& actor, std::uint32_t tick, std::size_t most)
+    {
+        struct Cached
+        {
+            Types::Actor actor;
+            std::uint32_t tick;
+            std::size_t most;
+            std::uint32_t measured;
+            const void* catalog;
+            DeathCandidates candidates;
+        };
+        static std::mutex cacheMutex;
+        static std::vector<Cached> cache;
+        const auto catalog = GetCatalog();
+        const auto measuredNow = measured.load();
+        {
+            std::lock_guard lock(cacheMutex);
+            const auto found = std::ranges::find_if(cache, [&](const Cached& each) {
+                return each.tick == tick && each.most == most && each.measured == measuredNow &&
+                       each.catalog == catalog.get() && each.actor == actor;
+            });
+            if (found != cache.end())
+                return found->candidates;
+        }
+        auto candidates = FindDeathCandidates(actor, tick, most);
+        std::lock_guard lock(cacheMutex);
+        cache.insert(cache.begin(), {actor, tick, most, measuredNow, catalog.get(), candidates});
+        if (cache.size() > 8)
+            cache.pop_back();
+        return candidates;
+    }
+
+    namespace
+    {
+    DeathCandidates FindDeathCandidates(const Types::Actor& actor, std::uint32_t tick, std::size_t most)
     {
         DeathCandidates candidates;
         // a killstreak's: its deaths, its own first
@@ -3396,6 +3437,7 @@ namespace IWXMVM::Components::Actors
         candidates.others.assign(others.begin(), others.begin() + std::min(others.size(), most));
         return candidates;
     }
+    }  // namespace
 
     Types::Actor MakeBeside(const Types::Actor& actor, float left)
     {
