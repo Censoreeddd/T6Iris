@@ -1375,28 +1375,29 @@ namespace IWXMVM::GFX
 
     void GraphicsManager::DrawPropGizmo(Types::Actor& actor)
     {
+        // (its turn on all three axes, as the game turns a script model: yaw, then pitch, then roll)
         const auto keyed = Components::Props::WithKeyedPlacementNow(actor, Components::Playback::GetTimelineTick());
+        const auto& prop = *keyed.placedProp;
         auto position = keyed.position;
-        auto yaw = keyed.yaw;
+        glm::vec3 turn(prop.pitch, keyed.yaw, prop.roll);
+        const auto keyedTurn = turn;
         const auto scale = GetActorGizmoScale(position);
         const auto translate = glm::translate(position);
         if (gizmoMode == GizmoMode::Rotate)
-        {
-            glm::vec3 rotation(0.0f, yaw, 0.0f);
-            DrawRotationGizmo(rotation, translate, scale);
-            yaw = rotation.y;
-        }
+            DrawRotationGizmo(turn, translate, scale);
         else
         {
-            const auto rotate = glm::eulerAngleZYX(glm::radians(yaw), 0.0f, 0.0f);
+            const auto rotate = glm::eulerAngleZYX(glm::radians(turn.y), glm::radians(turn.x), glm::radians(turn.z));
             DrawTranslationGizmo(position, translate,
                                  gizmoMode == GizmoMode::TranslateLocal ? rotate : glm::identity<glm::mat4>(), scale);
         }
-        if (position == keyed.position && yaw == keyed.yaw)
+        if (position == keyed.position && turn == keyedTurn)
             return;
         auto placed = keyed;
         placed.position = position;
-        placed.yaw = yaw;
+        placed.yaw = turn.y;
+        placed.placedProp->pitch = turn.x;
+        placed.placedProp->roll = turn.z;
         UI::ActorActions::MoveProp(actor, placed, "move " + actor.name);
     }
 
