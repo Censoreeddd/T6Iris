@@ -113,6 +113,7 @@ namespace IWXMVM::T6::Props
         typedef void*(__cdecl* Alloc_t)(int size);
         typedef void(__cdecl* Free_t)(void* pointer, int size);
 
+        std::map<std::uint32_t, std::string> lastShown;  // what each actor showed, for the log
         std::optional<std::uint32_t> sceneGeneration;
         std::vector<Types::Actor> scene;
         bool loggedFirst = false;
@@ -604,8 +605,29 @@ namespace IWXMVM::T6::Props
                 continue;
             const auto placement = Components::Actors::EvaluatePlacement(actor, tick);
             const auto layers = Components::Actors::GetLayers(actor, tick, Components::Actors::GetBody(actor));
-            const auto shown = ActorLogic::WeighLayers(
+            auto shown = ActorLogic::WeighLayers(
                 layers, [](const std::string&) { return PoseLogic::SpineKind::AtRest; });
+            // (with no clip showing, a person stands in the players' idle, not its model's T of a rest pose)
+            if (shown.animations.empty() && Components::Actors::GetActorKind(actor) == Types::ActorKind::Human)
+                for (const auto idle : ActorLogic::IDLE_ANIMATIONS)
+                    if (animationParts.contains(idle))
+                    {
+                        shown.animations.push_back({.animation = std::string(idle), .time = 0.0f, .weight = 1.0f});
+                        break;
+                    }
+            // (what it shows, as that changes: for the log)
+            {
+                std::string names;
+                for (const auto& entry : shown.animations)
+                    names += std::format("{}{} {:.2f}", names.empty() ? "" : ", ",
+                                         entry.clip ? entry.clip->animation : entry.animation, entry.weight);
+                if (auto& last = lastShown[actor.id]; last != names)
+                {
+                    last = names;
+                    LOG_DEBUG("T6: actor {} ({} clips) shows: {}", actor.id, actor.clips.size(),
+                              names.empty() ? "nothing" : names);
+                }
+            }
             Draw(actor.id, actor.models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
                  glm::vec3(0.0f, 0.0f, 40.0f), &shown);
         }
