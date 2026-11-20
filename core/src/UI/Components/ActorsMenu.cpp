@@ -1126,8 +1126,8 @@ namespace IWXMVM::UI
             ImGui::SameLine();
             if (ImGui::Button(ICON_FA_BOX_OPEN " More animations..."))
                 ImGui::OpenPopup("##browserPacks");
-            ImGui::SetItemTooltip("Loads a pack of the game's that brings more animations (the campaign's); it takes "
-                                  "a few seconds, as the film plays on");
+            ImGui::SetItemTooltip("A pack of the game's that brings more animations (the campaign's), loaded with the "
+                                  "film: choose one, then load the film again");
             if (ImGui::BeginPopup("##browserPacks"))
             {
                 const auto pack = Components::Actors::GetPack();

@@ -11,6 +11,7 @@
 #include "Components/ActorLogic.hpp"
 #include "Components/PoseLogic.hpp"
 #include "Mod.hpp"
+#include "Utilities/HookManager.hpp"
 
 namespace IWXMVM::T6::Props
 {
@@ -910,7 +911,7 @@ namespace IWXMVM::T6::Props
             const char* name;
             const char* group;
         };
-        constexpr std::array<PackInfo, 7> PACKS = {{
+        constexpr std::array<PackInfo, 8> PACKS = {{
             {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
             {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
             {"faction_pla_mp", "PLA", "Multiplayer"},
@@ -918,9 +919,10 @@ namespace IWXMVM::T6::Props
             {"faction_cd_mp", "Cordis Die", "Multiplayer"},
             {"faction_fbi_mp", "FBI", "Multiplayer"},
             {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
+            {"common", "Campaign animations (common)", "Campaign"},
         }};
         std::mutex packMutex;
-        std::string requestedPack;  // under packMutex
+        std::string requestedPack = "\x01";  // under packMutex; \x01 for none asked for
         std::string loadedPack, loadingPack, packError;
         int loadingFrames = 0;
         std::size_t countBefore = 0;
@@ -950,26 +952,21 @@ namespace IWXMVM::T6::Props
             return false;
         }
 
-        // the zone queued for the game's database thread to load as the film plays on: allocated with the loadzone
-        // command's flag, nothing freed (freeing waits for the database, as a synced load does)
-        void QueueZone(const std::string& zone)
+        struct XZoneInfo
         {
-            struct XZoneInfo
-            {
-                const char* name;
-                std::int32_t allocFlags;
-                std::int32_t freeFlags;
-            };
-            // (the name kept, should the database read it after the call)
-            static std::array<char, 64> name{};
-            std::ranges::fill(name, '\0');
-            std::copy_n(zone.data(), std::min(zone.size(), name.size() - 1), name.data());
-            XZoneInfo info{name.data(), 0x1000000, 0};
-            typedef void(__cdecl * DB_LoadXAssets_t)(XZoneInfo * zoneInfo, std::uint32_t count, std::int32_t sync,
-                                                     std::int32_t);
-            const auto DB_LoadXAssets = reinterpret_cast<DB_LoadXAssets_t>(GetGameAddresses().DB_LoadXAssets());
-            DB_LoadXAssets(&info, 1, 0, 0);
-        }
+            const char* name;
+            std::int32_t allocFlags;
+            std::int32_t freeFlags;
+        };
+        typedef void(__cdecl * DB_LoadXAssets_t)(XZoneInfo * zoneInfo, std::uint32_t count, std::int32_t sync,
+                                                 std::int32_t);
+        DB_LoadXAssets_t DB_LoadXAssets_Trampoline = nullptr;
+
+        // The pack loaded with each film: the game loads it with the film's map, as it loads the map's zones (a
+        // zone loaded as a film plays hung the game, or stopped the film), and frees it with the map. Kept in a
+        // file in the game's folder, for the films after a restart too.
+        std::mutex filmPackMutex;
+        std::string filmPack;  // under filmPackMutex
     }  // namespace
 
     namespace
@@ -985,11 +982,11 @@ namespace IWXMVM::T6::Props
         }
         std::filesystem::path PendingFile()
         {
-            return GameFolder() / "T6iris-pack-loading.txt";
+            return GameFolder() / "T6iris-pack-loading-with-film.txt";
         }
         std::filesystem::path FrozeFile()
         {
-            return GameFolder() / "T6iris-packs-that-froze.txt";
+            return GameFolder() / "T6iris-packs-that-broke-a-film.txt";
         }
 
         std::vector<std::string> ReadLines(const std::filesystem::path& path)
@@ -1014,8 +1011,8 @@ namespace IWXMVM::T6::Props
                 auto frozen = ReadLines(FrozeFile());
                 for (const auto& pack : ReadLines(PendingFile()))
                 {
-                    LOG_WARN("T6: the pack {} was loading as the game last closed; it's left out from now on (delete "
-                             "{} to try it again)",
+                    LOG_WARN("T6: the pack {} was loading with a film as the game last closed; it's left out from now "
+                             "on (delete {} to try it again)",
                              pack, FrozeFile().string());
                     if (std::ranges::find(frozen, pack) == frozen.end())
                     {
@@ -1029,6 +1026,20 @@ namespace IWXMVM::T6::Props
             return packs;
         }
 
+        std::filesystem::path FilmPackFile()
+        {
+            return GameFolder() / "T6iris-pack.txt";
+        }
+
+        void SaveFilmPack(const std::string& pack)
+        {
+            std::error_code error;
+            if (pack.empty())
+                std::filesystem::remove(FilmPackFile(), error);
+            else
+                std::ofstream(FilmPackFile(), std::ios::trunc) << pack << "\n";
+        }
+
         void MarkLoading(const std::string& pack)
         {
             std::error_code error;
@@ -1039,10 +1050,63 @@ namespace IWXMVM::T6::Props
         }
     }  // namespace
 
+    namespace
+    {
+        // DB_LoadXAssets, hooked: the film's map loading (the zone of an mp_ map, not its loading screen's or patch's)
+        // brings the film's pack with it, allocated as the map is so the game frees it with the map
+        void __cdecl DB_LoadXAssets_Hook(XZoneInfo* zoneInfo, std::uint32_t count, std::int32_t sync, std::int32_t unknown)
+        {
+            const XZoneInfo* level = nullptr;
+            std::string names;
+            for (std::uint32_t i = 0; zoneInfo && i < count && i < 32; ++i)
+            {
+                const std::string_view name = zoneInfo[i].name ? zoneInfo[i].name : "";
+                names += std::format(" {}({:#x}, free {:#x})", name.empty() ? "-" : name, zoneInfo[i].allocFlags,
+                                     zoneInfo[i].freeFlags);
+                if (name.starts_with("mp_") && name.find("_load") == std::string_view::npos &&
+                    name.find("_patch") == std::string_view::npos)
+                    level = &zoneInfo[i];
+            }
+            LOG_DEBUG("T6: the game loads zones{}{}", names, sync ? " (synced)" : "");
+            std::string pack;
+            {
+                std::lock_guard lock(filmPackMutex);
+                pack = filmPack;
+            }
+            if (level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
+                !IsZoneLoaded(pack) && count < 32)
+            {
+                // (the name kept, should the database read it after the call)
+                static std::array<char, 64> name{};
+                std::ranges::fill(name, '\0');
+                std::copy_n(pack.data(), std::min(pack.size(), name.size() - 1), name.data());
+                std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
+                zones.push_back({name.data(), level->allocFlags, 0});
+                LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x})", pack, level->name,
+                         level->allocFlags);
+                MarkLoading(pack);
+                DB_LoadXAssets_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()), sync, unknown);
+                return;
+            }
+            DB_LoadXAssets_Trampoline(zoneInfo, count, sync, unknown);
+        }
+    }  // namespace
+
+    void Install()
+    {
+        {
+            std::lock_guard lock(filmPackMutex);
+            const auto saved = ReadLines(FilmPackFile());
+            filmPack = saved.empty() ? std::string() : saved.front();
+        }
+        LOG_INFO("T6: the pack loaded with films: {}", filmPack.empty() ? "none" : filmPack);
+        HookManager::CreateHook(GetGameAddresses().DB_LoadXAssets(), reinterpret_cast<std::uintptr_t>(DB_LoadXAssets_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&DB_LoadXAssets_Trampoline));
+    }
+
     void LoadPack(const std::string& zone)
     {
         LOG_INFO("T6: the pack {} is asked for", zone);
-        // (only the catalog's packs: one a scene saved before may be one left out since, as the campaign's is)
         if (!zone.empty() && std::ranges::none_of(PACKS, [&](const auto& pack) { return pack.zone == zone; }))
         {
             LOG_WARN("T6: the pack {} isn't one that loads, so it's not loaded", zone);
@@ -1056,90 +1120,48 @@ namespace IWXMVM::T6::Props
     {
         if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
             return;
-        // a load asked for: the actors' DObjs freed first (the pack before goes, with models they may be of), then
-        // the command, which loads it as the game runs it, on a frame soon
+        // a pack asked for: the one the next film loads with its map (this film's, if it's loaded already)
         std::string wanted;
+        bool asked = false;
         {
             std::lock_guard lock(packMutex);
-            wanted = std::exchange(requestedPack, {});
+            if (requestedPack != "\x01")
+            {
+                wanted = std::exchange(requestedPack, "\x01");
+                asked = true;
+            }
         }
-        if (!wanted.empty() && std::ranges::find(FrozenPacks(), wanted) != FrozenPacks().end())
-        {
-            LOG_WARN("T6: the pack {} froze the game before, so it's not loaded", wanted);
-            packError = std::format("{} froze the game before, so it's left out", wanted);
-            BuildCatalog();
+        if (!asked)
             return;
-        }
-        if (!wanted.empty() && (!loadingPack.empty() || wanted == loadedPack))
-            LOG_INFO("T6: the pack {} isn't loaded now: {}", wanted,
-                     loadingPack.empty() ? "it's loaded already" : "another is loading");
-        // (one the game has already, from before: the catalog has its models and animations)
-        if (!wanted.empty() && loadingPack.empty() && wanted != loadedPack && IsZoneLoaded(wanted))
         {
-            LOG_INFO("T6: the zone {} is loaded already", wanted);
+            std::lock_guard lock(filmPackMutex);
+            if (wanted == filmPack && (wanted.empty() || wanted == loadedPack))
+                return;
+            filmPack = wanted;
+        }
+        SaveFilmPack(wanted);
+        if (wanted.empty())
+        {
+            LOG_INFO("T6: no pack with films from now on");
+            packError.clear();
+        }
+        else if (std::ranges::find(FrozenPacks(), wanted) != FrozenPacks().end())
+        {
+            LOG_WARN("T6: the pack {} broke a film before, so it's not loaded", wanted);
+            packError = std::format("{} broke a film before, so it's left out", wanted);
+        }
+        else if (IsZoneLoaded(wanted))
+        {
+            LOG_INFO("T6: the pack {} is loaded already", wanted);
             loadedPack = wanted;
             packError.clear();
-            BuildCatalog();
-            return;
         }
-        if (!wanted.empty() && loadingPack.empty() && wanted != loadedPack)
+        else
         {
-            const auto catalog = Components::Actors::GetCatalog();
-            countBefore = catalog ? catalog->props.size() + catalog->animations.size() : 0;
-            assetsBefore = assetsSeen = CountAssets();
-            steadyChecks = 0;
-            ReleaseAll();
-            packBusy = true;
-            {
-                std::unique_lock lock(catalogMutex);
-                animationParts.clear();
-                modelPointers.clear();
-            }
-            loadingPack = wanted;
-            packError.clear();
-            loadingFrames = 0;
-            LOG_INFO("T6: loading the zone {} for actors ({} zones loaded before)", wanted,
-                     *reinterpret_cast<const std::int32_t*>(GetGameAddresses().g_zoneCount()));
-            MarkLoading(wanted);
-            QueueZone(wanted);
-            LOG_INFO("T6: the zone {} is queued", wanted);
-            BuildCatalog();
-            return;
+            LOG_INFO("T6: the pack {} loads with the next film", wanted);
+            packError = "Load the film again to load these animations";
         }
-        // (once its assets have come and stopped coming, or it gave up: what's loaded now is the catalog)
-        if (!loadingPack.empty() && ++loadingFrames % PACK_CHECK_FRAMES == 0)
-        {
-            const auto assets = CountAssets();
-            steadyChecks = assets == assetsSeen ? steadyChecks + 1 : 0;
-            assetsSeen = assets;
-            // (changed: the pack before may have had more)
-            const bool changed = assets != assetsBefore;
-            if (loadingFrames % (PACK_CHECK_FRAMES * 20) == 0)
-                LOG_DEBUG("T6: the zone {} loading, {} frames on: {} assets ({} before), in the zones' list {}",
-                          loadingPack, loadingFrames, assets, assetsBefore, IsZoneLoaded(loadingPack));
-            if (!(changed && steadyChecks >= 2) && loadingFrames < PACK_WAIT_FRAMES)
-                return;
-            LOG_INFO("T6: the zone {} brought {} assets in {} frames", loadingPack,
-                     static_cast<std::int64_t>(assets) - static_cast<std::int64_t>(assetsBefore), loadingFrames);
-            const auto pack = std::exchange(loadingPack, {});
-            MarkLoading({});
-            BuildCatalog();
-            packBusy = false;
-            const auto catalog = Components::Actors::GetCatalog();
-            const auto count = catalog ? catalog->props.size() + catalog->animations.size() : 0;
-            if (count <= countBefore)
-            {
-                packError = std::format("{} didn't load anything new", pack);
-                loadedPack.clear();
-                LOG_WARN("T6: the zone {} brought no models or animations", pack);
-            }
-            else
-            {
-                loadedPack = pack;
-                LOG_INFO("T6: the zone {} is loaded: {} more models and animations", pack, count - countBefore);
-            }
-            BuildCatalog();
-        }
+        BuildCatalog();
     }
 
     void OnFilmStarted()
@@ -1151,8 +1173,26 @@ namespace IWXMVM::T6::Props
         loggedFirst = false;
         loadingPack.clear();
         packBusy = false;
-        // (a pack that was loading as the game last closed: found now, before one loads)
+        // (a pack that was loading as the game last closed: found now; this film's loaded, if it did)
         FrozenPacks();
+        MarkLoading({});
+        std::string pack;
+        {
+            std::lock_guard lock(filmPackMutex);
+            pack = filmPack;
+        }
+        loadedPack.clear();
+        packError.clear();
+        if (!pack.empty() && IsZoneLoaded(pack))
+        {
+            loadedPack = pack;
+            LOG_INFO("T6: the pack {} loaded with the film", pack);
+        }
+        else if (!pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end())
+        {
+            packError = std::format("{} didn't load with the film", pack);
+            LOG_WARN("T6: the pack {} didn't load with the film", pack);
+        }
         BuildCatalog();
     }
 

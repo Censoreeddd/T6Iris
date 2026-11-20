@@ -76,6 +76,7 @@ namespace IWXMVM::T6
             Theater::InstallHooks();
             Cursor::Install();
             Filmtweaks::Install();
+            Props::Install();
             LOG_INFO("T6: hooks installed (input, cameras, the party's match, the cursor, the colour grade)");
         }
 
