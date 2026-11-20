@@ -1103,6 +1103,43 @@ namespace IWXMVM::UI
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(fontSize * 6, 0)))
             ImGui::CloseCurrentPopup();
+        // (a game whose packs bring animations: loading one from here too, as Body's More characters... does)
+        if (!catalog.packs.empty())
+        {
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_BOX_OPEN " More animations..."))
+                ImGui::OpenPopup("##browserPacks");
+            ImGui::SetItemTooltip("Loads a pack of the game's that brings more animations (the campaign's), in "
+                                  "place of the pack loaded before; it takes a few seconds");
+            if (ImGui::BeginPopup("##browserPacks"))
+            {
+                const auto pack = Components::Actors::GetPack();
+                std::string group;
+                for (const auto& entry : catalog.packs)
+                {
+                    if (entry.group != group)
+                    {
+                        group = entry.group;
+                        ImGui::SeparatorText(group.c_str());
+                    }
+                    const bool loading = catalog.loadingPack == entry.name;
+                    if (ImGui::MenuItem(std::format("{}##browserPack{}", entry.displayName, entry.name).c_str(),
+                                        loading ? "loading" : nullptr, pack == entry.name))
+                        Components::Actors::SetPack(entry.name);
+                }
+                ImGui::EndPopup();
+            }
+            if (!catalog.loadingPack.empty())
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled(ICON_FA_HOURGLASS_HALF " Loading...");
+            }
+            else if (!catalog.packError.empty())
+            {
+                ImGui::SameLine();
+                ImGui::TextColored(Theme::Misfit(), "%s", catalog.packError.c_str());
+            }
+        }
         ImGui::SameLine();
         ImGui::TextDisabled("%zu animations · double-click to apply · drag onto the timeline", shown.size());
         browserState = {.shown = shown.size(),

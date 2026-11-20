@@ -859,7 +859,7 @@ namespace IWXMVM::T6::Props
             const char* name;
             const char* group;
         };
-        constexpr std::array<PackInfo, 9> PACKS = {{
+        constexpr std::array<PackInfo, 8> PACKS = {{
             {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
             {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
             {"faction_pla_mp", "PLA", "Multiplayer"},
@@ -868,7 +868,6 @@ namespace IWXMVM::T6::Props
             {"faction_fbi_mp", "FBI", "Multiplayer"},
             {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
             {"common", "Campaign animations (common)", "Campaign"},
-            {"common_zm", "Zombies animations (common)", "Zombies"},
         }};
         std::mutex packMutex;
         std::string requestedPack;  // under packMutex
@@ -888,6 +887,7 @@ namespace IWXMVM::T6::Props
 
     void LoadPack(const std::string& zone)
     {
+        LOG_INFO("T6: the pack {} is asked for", zone);
         std::lock_guard lock(packMutex);
         requestedPack = zone;
     }
@@ -903,6 +903,9 @@ namespace IWXMVM::T6::Props
             std::lock_guard lock(packMutex);
             wanted = std::exchange(requestedPack, {});
         }
+        if (!wanted.empty() && (!loadingPack.empty() || wanted == loadedPack))
+            LOG_INFO("T6: the pack {} isn't loaded now: {}", wanted,
+                     loadingPack.empty() ? "it's loaded already" : "another is loading");
         if (!wanted.empty() && loadingPack.empty() && wanted != loadedPack)
         {
             const auto catalog = Components::Actors::GetCatalog();
@@ -1073,6 +1076,14 @@ namespace IWXMVM::T6::Props
             if (std::string_view(name).find("gunner") != std::string_view::npos ||
                 std::string_view(name).starts_with("pt_") || *(parts + 0x23) == 1)
                 return;
+            // (nor the first person arms' vm_ ones, nor the zombies')
+            {
+                std::string lower(name);
+                std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (lower.starts_with("vm_") || lower.starts_with("viewmodel") || lower.find("zombie") != std::string::npos ||
+                    lower.starts_with("zm_") || lower.find("_zm_") != std::string::npos)
+                    return;
+            }
             // (nor one streamed from the disk that isn't in memory, as the campaign's long scenes: its streams'
             // pointers, from +0x44, empty with streamedFileSize at +0x14)
             const auto streamed = *reinterpret_cast<const std::uint32_t*>(parts + 0x14);
