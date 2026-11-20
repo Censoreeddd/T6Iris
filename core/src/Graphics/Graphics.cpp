@@ -1822,6 +1822,180 @@ namespace IWXMVM::GFX
             }
         }
 
+        // The scene's people and props (the Actors tab's): a ring at the feet of the one under the mouse and of the
+        // selected one, a click selecting it; the selected one's gizmo moves it along the world's axes (or its own) or
+        // turns it: a prop on its three axes, a person about the up axis alone (one walking a path faces along it)
+        {
+            const auto actorTick = Components::Playback::GetActorTick();
+            const bool onActors = UI::UIManager::Get().IsShown(UI::Page::Actors);
+            const auto hovered = !lightClicked && !heldAxis && !objectHoveredThisFrame ? PickActor(actorTick)
+                                                                                         : std::nullopt;
+            const auto ringAt = [&](glm::vec3 feet, glm::vec3 color) {
+                std::vector<glm::vec3> ring;
+                for (int k = 0; k <= 40; ++k)
+                {
+                    const auto angle = glm::two_pi<float>() * static_cast<float>(k) / 40.0f;
+                    ring.push_back(feet + glm::vec3(std::cos(angle), std::sin(angle), 0.0f) * 18.0f);
+                }
+                drawLine(ring, color, width + 0.5f);
+            };
+            std::optional<Types::Actor> chosen;
+            for (const auto& actor : Components::Actors::GetActors())
+            {
+                if (actor.light || !Components::Actors::IsVisible(actor, actorTick))
+                    continue;
+                const bool isSelected = selectedActor == actor.id && gizmoTarget == GizmoTarget::Actor;
+                const bool isHovered = hovered == actor.id;
+                if (isSelected)
+                    chosen = actor;
+                if (!isSelected && !isHovered && !(preferences.showActorRings && onActors))
+                    continue;
+                const auto feet = Components::Actors::EvaluatePlacement(actor, actorTick).position;
+                ringAt(feet, isSelected ? glm::vec3(1.0f) : isHovered ? glm::vec3(1.0f, 0.9f, 0.5f)
+                                                                      : glm::vec3(0.6f, 0.6f, 0.6f));
+            }
+
+            // its gizmo, worked out before the click on another actor so a click on a handle isn't one on it
+            std::optional<int> hoveredHandle;
+            if (chosen && onActors && chosen->movement != Types::ActorMovement::Attached)
+            {
+                gizmoShown = true;
+                const bool prop = chosen->placedProp.has_value();
+                const bool canTurn = prop || chosen->movement != Types::ActorMovement::Path;
+                const bool turning = gizmoMode == GizmoMode::Rotate && canTurn;
+                // where it is and how it's turned: a prop's keys go by the timeline's tick
+                auto keyedProp = prop ? Components::Props::WithKeyedPlacementNow(*chosen, timelineTick) : *chosen;
+                const auto placement = Components::Actors::EvaluatePlacement(*chosen, actorTick);
+                auto position = prop ? keyedProp.position : placement.position;
+                glm::vec3 turn = prop ? glm::vec3(keyedProp.placedProp->pitch, keyedProp.yaw, keyedProp.placedProp->roll)
+                                      : glm::vec3(0.0f, placement.yaw, 0.0f);
+                const auto startPosition = position;
+                const auto startTurn = turn;
+                const auto size = ViewLines::GetNodeSize(eyeForLights, position);
+                std::array<glm::vec3, 3> axes{};
+                std::array<std::vector<glm::vec3>, 3> shapes;
+                const auto makeShapes = [&] {
+                    const auto rotate = glm::eulerAngleZYX(glm::radians(turn.y), glm::radians(turn.x),
+                                                           glm::radians(turn.z));
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        axes[i] = glm::vec3(0.0f);
+                        axes[i][i] = 1.0f;
+                        // (moving along its own axes, or turning a prop about them)
+                        if (gizmoMode == GizmoMode::TranslateLocal || (turning && prop))
+                            axes[i] = glm::normalize(glm::vec3(rotate[i]));
+                    }
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        shapes[i].clear();
+                        if (!turning)
+                        {
+                            shapes[i] = {position, position + axes[i] * size * 2.5f};
+                            continue;
+                        }
+                        // (a person turns about up alone: its third ring)
+                        if (!prop && i != 2)
+                            continue;
+                        const auto b = axes[(i + 1) % 3], c = axes[(i + 2) % 3];
+                        for (int k = 0; k <= 48; ++k)
+                        {
+                            const auto angle = glm::two_pi<float>() * static_cast<float>(k) / 48.0f;
+                            shapes[i].push_back(position + (b * std::cos(angle) + c * std::sin(angle)) * size * 1.6f);
+                        }
+                    }
+                };
+                makeShapes();
+                hoveredHandle = !heldAxis && mouseOverView ? pickShape(shapes) : std::nullopt;
+                objectHoveredThisFrame |= hoveredHandle.has_value();
+                bool grabbed = false;
+                if (hoveredHandle && Input::KeyDown(ImGuiKey_MouseLeft))
+                {
+                    heldAxis.emplace(TranslationGizmoData{*hoveredHandle, glm::vec3{}});
+                    grabbed = true;
+                }
+                if (heldAxis)
+                {
+                    objectHoveredThisFrame = true;
+                    const auto i = heldAxis->axisIndex;
+                    if (!turning)
+                    {
+                        const auto towardsCamera = glm::normalize(GetFrameView().position - position);
+                        const auto normal = std::abs(glm::dot(axes[(i + 1) % 3], towardsCamera)) >
+                                                    std::abs(glm::dot(axes[(i + 2) % 3], towardsCamera))
+                                                ? axes[(i + 1) % 3]
+                                                : axes[(i + 2) % 3];
+                        if (auto at = GetMousePositionOnPlane(position, normal))
+                        {
+                            if (grabbed)
+                                heldAxis->objectOffset = *at - position;
+                            *at -= heldAxis->objectOffset;
+                            position += axes[i] * glm::dot(*at - position, axes[i]);
+                        }
+                    }
+                    else
+                    {
+                        const auto amount = (ImGui::GetIO().MouseDelta.x + ImGui::GetIO().MouseDelta.y) * 0.008f;
+                        if (amount != 0.0f && prop)
+                        {
+                            auto axis = glm::vec3(0.0f);
+                            axis[i] = 1.0f;
+                            const auto rotate = glm::eulerAngleZYX(glm::radians(turn.y), glm::radians(turn.x),
+                                                                   glm::radians(turn.z));
+                            const auto quat = glm::toQuat(rotate) * glm::angleAxis(amount, axis);
+                            turn = MathUtils::NearestAngles(glm::mat3(glm::toMat4(quat)), turn);
+                        }
+                        else if (amount != 0.0f)
+                            turn.y = std::remainder(turn.y - ImGui::GetIO().MouseDelta.x * 0.5f, 360.0f);
+                    }
+                    if (position != startPosition || turn != startTurn)
+                    {
+                        auto changed = *chosen;
+                        if (prop)
+                        {
+                            auto moved = keyedProp;
+                            moved.position = position;
+                            moved.yaw = turn.y;
+                            moved.placedProp->pitch = turn.x;
+                            moved.placedProp->roll = turn.z;
+                            UI::ActorActions::MoveProp(changed, moved, "move " + chosen->name);
+                        }
+                        else
+                            Components::Actors::ApplyPlacement(changed, actorTick, position, turn.y);
+                        if (changed != *chosen)
+                            Components::Actors::Update(changed);
+                        makeShapes();
+                    }
+                }
+                for (int i = 0; i < 3; ++i)
+                {
+                    const bool lit = (heldAxis && heldAxis->axisIndex == i) || (!heldAxis && hoveredHandle == i);
+                    const auto handleColor = lit ? glm::vec3(1.0f, 0.9f, 0.3f) : axisColors[i];
+                    drawLine(shapes[i], handleColor, width + 1.5f);
+                    if (!turning && !shapes[i].empty())
+                        if (const auto tip = WorldToScreen(shapes[i].back()))
+                        {
+                            drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 5.0f + width,
+                                                      withAlpha(glm::vec3(0.0f), 0.6f));
+                            drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 3.5f + width,
+                                                      withAlpha(handleColor, 1.0f));
+                        }
+                }
+            }
+
+            // a click on one under the mouse (not on a handle) selects it, and shows it on the Actors tab
+            if (hovered && !hoveredHandle && !heldAxis)
+            {
+                if (Input::KeyDown(ImGuiKey_MouseLeft) && !objectHoveredThisFrame &&
+                    (selectedActor != hovered || gizmoTarget != GizmoTarget::Actor))
+                {
+                    Components::Actors::Select(*hovered);
+                    gizmoTarget = GizmoTarget::Actor;
+                    UI::UIManager::Get().ShowPicked(UI::PanelLogic::Kind::Actor);
+                }
+                objectHoveredThisFrame = true;
+            }
+        }
+
         // (View > Campath nodes and line)
         if (!preferences.showCampath)
             return;
