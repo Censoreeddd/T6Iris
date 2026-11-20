@@ -2,6 +2,7 @@
 #include "Props.hpp"
 
 #include "Addresses.hpp"
+#include "Functions.hpp"
 #include "Components/Actors.hpp"
 #include "Components/Playback.hpp"
 #include "Components/Props.hpp"
@@ -368,7 +369,7 @@ namespace IWXMVM::T6::Props
 
         // the browser's preview, in front of the camera as a prop put in the scene goes
         if (const auto preview = Components::Props::GetPreview())
-            Draw(PREVIEW_KEY, {preview->model}, preview->origin + glm::normalize(preview->direction) * PLACE_AHEAD,
+            Draw(PREVIEW_KEY, {preview->model}, Functions::FindPlace(preview->origin, preview->direction, PLACE_AHEAD),
                  glm::vec3(0.0f, preview->yaw, 0.0f), 1.0f);
 
         // those not drawn this frame go

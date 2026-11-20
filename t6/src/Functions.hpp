@@ -24,4 +24,11 @@ namespace IWXMVM::T6::Functions
     bool SetDvarVec3(std::string_view name, glm::vec3 value);
     // a vec4 dvar's four values (the vision colour's vc_ dvars)
     bool SetDvarVec4(std::string_view name, glm::vec4 value);
+
+    // Where a line from start to end first hits the map (what a shot hits, not the players: MASK_SHOT_NO_CHARACTERS);
+    // none when it hits nothing. On the game's thread.
+    std::optional<glm::vec3> TraceMap(glm::vec3 start, glm::vec3 end);
+    // where something put in the scene goes: on what's along the direction from the origin (as far as reach), else
+    // that far ahead
+    glm::vec3 FindPlace(glm::vec3 origin, glm::vec3 direction, float ahead, float reach = 8192.0f);
 }  // namespace IWXMVM::T6::Functions

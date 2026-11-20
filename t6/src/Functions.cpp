@@ -220,4 +220,29 @@ namespace IWXMVM::T6::Functions
             dvar->modified = true;
         return true;
     }
+    std::optional<glm::vec3> TraceMap(glm::vec3 start, glm::vec3 end)
+    {
+        constexpr std::int32_t ENTITYNUM_NONE = 0x3FF;
+        constexpr std::int32_t MASK_SHOT_NO_CHARACTERS = 0x806833;
+        constexpr std::size_t TRACE_FRACTION = 0x10;
+        typedef void(__cdecl * CG_LocationalTrace_t)(void* results, const float* start, const float* end,
+                                                     std::int32_t passEntityNum, std::int32_t contentMask, int, int);
+        // (room to spare: T6's trace_t is a little longer than T5's 0x38 bytes)
+        alignas(16) std::uint8_t results[0x100]{};
+        reinterpret_cast<CG_LocationalTrace_t>(GetGameAddresses().CG_LocationalTrace())(
+            results, &start.x, &end.x, ENTITYNUM_NONE, MASK_SHOT_NO_CHARACTERS, 0, 0);
+        const auto fraction = *reinterpret_cast<const float*>(results + TRACE_FRACTION);
+        if (!std::isfinite(fraction) || fraction >= 1.0f || fraction < 0.0f)
+            return std::nullopt;
+        return start + (end - start) * fraction;
+    }
+
+    glm::vec3 FindPlace(glm::vec3 origin, glm::vec3 direction, float ahead, float reach)
+    {
+        const auto along = glm::length(direction) > 0.0f ? glm::normalize(direction) : glm::vec3(1.0f, 0.0f, 0.0f);
+        if (const auto hit = TraceMap(origin, origin + along * reach))
+            return *hit;
+        return origin + along * ahead;
+    }
+
 }  // namespace IWXMVM::T6::Functions

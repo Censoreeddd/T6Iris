@@ -2,6 +2,7 @@
 #include "Lights.hpp"
 
 #include "Addresses.hpp"
+#include "Functions.hpp"
 #include "Components/Actors.hpp"
 #include "Components/LightLogic.hpp"
 #include "Components/Lights.hpp"
@@ -80,9 +81,17 @@ namespace IWXMVM::T6::Lights
 
     void AddToScene()
     {
-        // a light put in the scene goes in front of the camera (core moves it there: see Components::Actors::Place)
+        // what's put in the scene goes where the line from the camera (or down from it, to drop it to the ground)
+        // first hits the map; a light in front of the camera, in the air (core moves it there: see
+        // Components::Actors::Place)
         for (const auto& request : Components::Actors::TakePlacementRequests())
-            Components::Actors::Place(request, request.origin + glm::normalize(request.direction) * PLACE_AHEAD);
+        {
+            const auto actor = Components::Actors::GetActor(request.id);
+            const bool light = actor && actor->light;
+            Components::Actors::Place(request, light ? request.origin + glm::normalize(request.direction) * PLACE_AHEAD
+                                                     : Functions::FindPlace(request.origin, request.direction,
+                                                                            PLACE_AHEAD));
+        }
 
         if (const auto generation = Components::Actors::GetGeneration(); sceneGeneration != generation)
         {
