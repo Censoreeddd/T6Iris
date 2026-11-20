@@ -1058,11 +1058,29 @@ namespace IWXMVM::T6::Props
                                                             float z, float w, std::int32_t* slot);
                 const auto imageOverride = reinterpret_cast<R_AddImageOverride_t>(GetGameAddresses().R_AddImageOverride());
                 const auto constOverride = reinterpret_cast<R_AddConstOverride_t>(GetGameAddresses().R_AddConstOverride());
-                const auto image = [](const std::uint8_t* at) { return *reinterpret_cast<const void* const*>(at); };
-                if (image(set) && image(camo.camo + CAMO_SOLID_BASE))
-                    imageOverride(camo.mask, image(camo.camo + CAMO_SOLID_BASE), image(set), &overrides);
-                if (image(set + 4) && image(camo.camo + CAMO_PATTERN_BASE))
-                    imageOverride(camo.mask, image(camo.camo + CAMO_PATTERN_BASE), image(set + 4), &overrides);
+                const auto image = [](const std::uint8_t* at) {
+                    return *reinterpret_cast<const std::uint8_t* const*>(at);
+                };
+                // (a camo's images are streamed from the disk as the game uses them: one not in memory yet, its
+                // texture none, isn't put on, as the renderer would wait for it and hung the game)
+                const auto resident = [](const std::uint8_t* gfxImage) {
+                    return gfxImage && *reinterpret_cast<const void* const*>(gfxImage) != nullptr;
+                };
+                const auto solid = image(set), pattern = image(set + 4);
+                const bool ready = (!solid || resident(solid)) && (!pattern || resident(pattern));
+                static std::set<std::pair<const std::uint8_t*, std::int32_t>> logged;
+                if (logged.insert({camo.camo, camo.set}).second)
+                    LOG_DEBUG("T6: camo set {} on models {:#x}: solid {} ({}), pattern {} ({}){}", camo.set, camo.mask,
+                              solid ? *reinterpret_cast<const char* const*>(solid + IMAGE_NAME) : "none",
+                              resident(solid) ? "in memory" : "not in memory",
+                              pattern ? *reinterpret_cast<const char* const*>(pattern + IMAGE_NAME) : "none",
+                              resident(pattern) ? "in memory" : "not in memory", ready ? "" : "; left off");
+                if (!ready)
+                    continue;
+                if (solid && image(camo.camo + CAMO_SOLID_BASE))
+                    imageOverride(camo.mask, image(camo.camo + CAMO_SOLID_BASE), solid, &overrides);
+                if (pattern && image(camo.camo + CAMO_PATTERN_BASE))
+                    imageOverride(camo.mask, image(camo.camo + CAMO_PATTERN_BASE), pattern, &overrides);
                 const auto values = reinterpret_cast<const float*>(set + 8);
                 constOverride(camo.mask, 0xB5, values[0], values[1], values[2], 1.0f, &overrides);
             }
