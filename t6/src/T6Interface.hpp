@@ -251,22 +251,20 @@ namespace IWXMVM::T6
         {
             if (GetGameState() != Types::GameState::InDemo)
                 return std::nullopt;
-            const auto data = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().backEndData());
-            if (!data)
-                return std::nullopt;
-            constexpr std::size_t VIEW_INFOS = 0x474210, VIEW_INFO_COUNT = 0x474208;
-            const auto views = *reinterpret_cast<const std::uint8_t* const*>(data + VIEW_INFOS);
-            const auto count = *reinterpret_cast<const std::int32_t*>(data + VIEW_INFO_COUNT);
-            if (!views || count <= 0)
-            {
-                static std::uint64_t loggedAt = 0;
-                if (const auto now = GetTickCount64(); now - loggedAt > 3000)
-                {
-                    loggedAt = now;
-                    LOG_DEBUG("T6: no drawn view (views {}, {} of them)", static_cast<const void*>(views), count);
-                }
-                return std::nullopt;
-            }
+            // the buffer the backend draws: not the one the frontend fills (its views stay after it's drawn)
+            const auto& addresses = GetGameAddresses();
+            const auto filling = *reinterpret_cast<const std::int32_t*>(addresses.smpFrame()) & 1;
+            const auto drawn = 1 - filling;
+            constexpr std::size_t VIEW_INFOS_SIZE = 0x3140, FRAME_DATA_SIZE = 0x48BF00, FRAME_NUMBER = 0x462D70;
+            const auto viewsOf = [&](std::int32_t buffer) {
+                return reinterpret_cast<const std::uint8_t*>(addresses.frameViewInfos() + buffer * VIEW_INFOS_SIZE);
+            };
+            const auto frameOf = [&](std::int32_t buffer) {
+                return *reinterpret_cast<const std::int32_t*>(addresses.frameDatas() + buffer * FRAME_DATA_SIZE +
+                                                              FRAME_NUMBER);
+            };
+            const auto views = viewsOf(drawn);
+            const auto count = frameOf(drawn);
             const auto floats = reinterpret_cast<const float*>(views);
             const auto at = [&](std::size_t offset) {
                 return glm::make_vec3(reinterpret_cast<const float*>(views + offset));
@@ -290,7 +288,16 @@ namespace IWXMVM::T6
             // (another view than the camera's, as a scene in a menu: the camera's own then)
             if (const auto& camera = Components::CameraManager::Get().GetActiveCamera();
                 camera && glm::distance(camera->GetPosition(), origin) > 2000.0f)
+            {
+                static std::uint64_t loggedAt = 0;
+                if (const auto now = GetTickCount64(); now - loggedAt > 3000)
+                {
+                    loggedAt = now;
+                    LOG_DEBUG("T6: the drawn view (buffer {}) at ({:.0f}, {:.0f}, {:.0f}) is far from the camera", drawn,
+                              origin.x, origin.y, origin.z);
+                }
                 return std::nullopt;
+            }
             const auto inverseTanY = floats[0x54 / 4];
             Types::DrawnView view{origin, forward, up, glm::degrees(std::atan(1.0f / inverseTan) * 2.0f)};
             if (std::isfinite(inverseTanY) && inverseTanY > 0.01f)
@@ -302,10 +309,13 @@ namespace IWXMVM::T6
                 loggedAt = now;
                 const auto& camera = Components::CameraManager::Get().GetActiveCamera();
                 const auto at = camera ? camera->GetPosition() : glm::vec3(0.0f);
-                LOG_DEBUG("T6: drawn view of {} at ({:.1f}, {:.1f}, {:.1f}), the camera at ({:.1f}, {:.1f}, {:.1f}); "
-                          "tan x {:.4f} y {:.4f}, the window {:.0f}x{:.0f}",
-                          count, origin.x, origin.y, origin.z, at.x, at.y, at.z, 1.0f / inverseTan, view.tanHalfFovY,
-                          ImGui::GetMainViewport()->Size.x, ImGui::GetMainViewport()->Size.y);
+                const auto other = glm::make_vec3(reinterpret_cast<const float*>(viewsOf(filling) + 0x100));
+                LOG_DEBUG("T6: drawn view (buffer {}, frame {}) at ({:.1f}, {:.1f}, {:.1f}); the other (frame {}) at "
+                          "({:.1f}, {:.1f}, {:.1f}); the camera at ({:.1f}, {:.1f}, {:.1f}); tan x {:.4f} y {:.4f}, the "
+                          "window {:.0f}x{:.0f}",
+                          drawn, count, origin.x, origin.y, origin.z, frameOf(filling), other.x, other.y, other.z, at.x,
+                          at.y, at.z, 1.0f / inverseTan, view.tanHalfFovY, ImGui::GetMainViewport()->Size.x,
+                          ImGui::GetMainViewport()->Size.y);
             }
             return view;
         }
