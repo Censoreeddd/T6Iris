@@ -782,7 +782,7 @@ namespace IWXMVM::T6::Props
                 for (const auto& name : animations)
                 {
                     static std::set<std::string> described;
-                    if (!described.insert(name).second || described.size() > 200)
+                    if (!described.insert(name).second)
                         continue;
                     const auto parts = animationParts.at(name);
                     const auto boneNames = *reinterpret_cast<const std::uint16_t* const*>(parts + 0x40);
@@ -1062,6 +1062,10 @@ namespace IWXMVM::T6::Props
             if (!name || !*name || *name == ',')
                 return;
             const auto parts = static_cast<const std::uint8_t*>(entry.header);
+            // (a pose of a frame or none, as the mounted guns' aims: the game only blends those into its own, and on
+            // their own they do nothing)
+            if (GetDuration(parts) < 0.05f)
+                return;
             if (!animationParts.emplace(name, parts).second)
                 return;
             const std::string_view view(name);
@@ -1077,9 +1081,8 @@ namespace IWXMVM::T6::Props
                 kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::Dog;
             else if (view.starts_with("ai_") || view.starts_with("zombie") || view.starts_with("ch_"))
                 kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::SpHuman;
-            // (a pose of a single frame, as the mounted guns' aims, lasts a frame: the clips of it play it, held)
             catalog->animations.push_back({.name = name,
-                                           .duration = std::max(GetDuration(parts), 1.0f / 30.0f),
+                                           .duration = GetDuration(parts),
                                            .loop = *(parts + PARTS_LOOP) != 0,
                                            .kind = kind,
                                            .family = family});
@@ -1118,8 +1121,8 @@ namespace IWXMVM::T6::Props
                  catalog->models.size(), catalog->characters.size(), catalog->animations.size());
         for (const auto& animation : catalog->animations)
             if (animation.family == Types::AnimationFamily::MpPlayer)
-                LOG_DEBUG("T6: animation {} ({:.2f} s{})", animation.name, animation.duration,
-                          animation.loop ? ", loops" : "");
+                LOG_DEBUG("T6: animation {} ({:.2f} s{}, type {})", animation.name, animation.duration,
+                          animation.loop ? ", loops" : "", *(animationParts.at(animation.name) + 0x23));
         for (const auto& model : catalog->models)
             LOG_DEBUG("T6: character model {} ({} bones)", model.name, model.bones);
         Components::Actors::SetCatalog(std::move(catalog));
