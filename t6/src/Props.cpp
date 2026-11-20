@@ -708,6 +708,13 @@ namespace IWXMVM::T6::Props
                 for (const auto& entry : shown.animations)
                     names += std::format("{}{} {:.2f}", names.empty() ? "" : ", ",
                                          entry.clip ? entry.clip->animation : entry.animation, entry.weight);
+                // (and its path's points)
+                if (actor.movement == Types::ActorMovement::Path)
+                {
+                    names += " | path";
+                    for (const auto& point : actor.path)
+                        names += std::format(" ({:.0f} {:.0f} {:.0f})", point.x, point.y, point.z);
+                }
                 if (auto& last = lastShown[actor.id]; last != names)
                 {
                     last = names;

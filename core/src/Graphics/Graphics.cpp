@@ -2005,8 +2005,9 @@ namespace IWXMVM::GFX
             if (pathActor && onActors && pathActor->movement == Types::ActorMovement::Path)
             {
                 const auto& path = pathActor->path;
+                // (the line it walks: round its corners, on the ground)
                 std::vector<glm::vec3> line;
-                for (const auto& point : path)
+                for (const auto& point : Components::Actors::GetPathLine(*pathActor))
                     line.push_back(point + glm::vec3(0.0f, 0.0f, 2.0f));
                 if (line.size() >= 2)
                     drawLine(line, glm::vec3(0.3f, 0.85f, 1.0f), width);

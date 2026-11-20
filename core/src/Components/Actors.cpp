@@ -768,8 +768,50 @@ namespace IWXMVM::Components::Actors
         auto actor = GetActor(actorId);
         if (!actor)
             return 0;
+        // A clip put over another (the idle the actor stands in) plays instead of it for its length, and the one under
+        // it goes on after, where it would have been by then: it doesn't play under it. A death is the end of it.
+        const auto lookup = GetAnimationLookup();
+        const bool death = ActorLogic::IsDeathClip(clip, lookup);
+        const auto end = clip.start + clip.length;
+        std::optional<Types::ActorClip> resumed;
+        const auto skipTo = [](Types::ActorClip& other, std::uint32_t tick) {
+            // (seconds into its animation by then, at its speed)
+            other.offset += static_cast<float>(tick - other.start) / 1000.0f * other.speed;
+            other.length -= tick - other.start;
+            other.start = tick;
+        };
+        const auto plain = [](const Types::ActorClip& other) {
+            return other.chain == Types::ActorChain::None && other.anchor == Types::ActorAnchor::Time;
+        };
+        if (!death && clip.chain == Types::ActorChain::None)
+        {
+            std::vector<std::uint32_t> covered;
+            for (auto& other : actor->clips)
+            {
+                if (!plain(other))
+                    continue;
+                if (other.start < clip.start && other.End() > end && !resumed)
+                {
+                    resumed = other;
+                    resumed->id = 0;
+                    skipTo(*resumed, end);
+                }
+                else if (other.start >= clip.start && other.start < end)
+                {
+                    if (other.End() > end)
+                        skipTo(other, end);
+                    else if (other.start == clip.start)
+                        covered.push_back(other.id);
+                }
+            }
+            std::erase_if(actor->clips, [&](const Types::ActorClip& other) {
+                return std::ranges::find(covered, other.id) != covered.end();
+            });
+        }
         const auto id = ActorLogic::AddClip(*actor, std::move(clip));
         JoinAround(*actor, id);
+        if (resumed)
+            JoinAround(*actor, ActorLogic::AddClip(*actor, *resumed));
         Update(*actor, false, "add clip to " + actor->name);
         return id;
     }
