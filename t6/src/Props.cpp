@@ -86,6 +86,7 @@ namespace IWXMVM::T6::Props
         // the animations loaded (XAnimParts: numframes at +0xE, loop at +0x10, framerate at +0x30, as T5's), by name
         constexpr std::int32_t ASSET_TYPE_XANIMPARTS = 4;
         constexpr std::size_t PARTS_NUM_FRAMES = 0xE, PARTS_LOOP = 0x10, PARTS_DELTA = 0x11, PARTS_FRAMERATE = 0x30;
+        constexpr std::size_t PARTS_SIZE = 0x68;  // the whole XAnimParts
         constexpr std::uint32_t MAX_ROOT_MOTION_STEPS = 64;
         std::map<std::string, const std::uint8_t*, std::less<>> animationParts;
         // the models loaded, by name; with animationParts, what the browser's previews read on the render thread:
@@ -911,7 +912,7 @@ namespace IWXMVM::T6::Props
             const char* name;
             const char* group;
         };
-        constexpr std::array<PackInfo, 8> PACKS = {{
+        constexpr std::array<PackInfo, 7> PACKS = {{
             {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
             {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
             {"faction_pla_mp", "PLA", "Multiplayer"},
@@ -919,9 +920,9 @@ namespace IWXMVM::T6::Props
             {"faction_cd_mp", "Cordis Die", "Multiplayer"},
             {"faction_fbi_mp", "FBI", "Multiplayer"},
             {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
-            {"common", "Campaign animations (common)", "Campaign"},
         }};
         std::mutex packMutex;
+        bool packedNamed = false;  // the campaign animations' bones' script strings made for this film
         std::string requestedPack = "\x01";  // under packMutex; \x01 for none asked for
         std::string loadedPack, loadingPack, packError;
         int loadingFrames = 0;
@@ -1107,6 +1108,9 @@ namespace IWXMVM::T6::Props
             std::lock_guard lock(filmPackMutex);
             const auto saved = ReadLines(FilmPackFile());
             filmPack = saved.empty() ? std::string() : saved.front();
+            // (one left out since, as the campaign's zone: its animations come from the animation pack now)
+            if (std::ranges::none_of(PACKS, [&](const auto& pack) { return pack.zone == filmPack; }))
+                filmPack.clear();
         }
         LOG_INFO("T6: the pack loaded with films: {}", filmPack.empty() ? "none" : filmPack);
         HookManager::CreateHook(GetGameAddresses().DB_LoadXAssets(), reinterpret_cast<std::uintptr_t>(DB_LoadXAssets_Hook),
@@ -1187,6 +1191,7 @@ namespace IWXMVM::T6::Props
         // (a pack that was loading as the game last closed: found now; this film's loaded, if it did)
         FrozenPacks();
         MarkLoading({});
+        packedNamed = false;
         {
             const auto load = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().DB_LoadXAssets());
             const auto queue = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().DB_QueueZones());
@@ -1213,6 +1218,251 @@ namespace IWXMVM::T6::Props
         }
         BuildCatalog();
     }
+
+    namespace
+    {
+        // The campaign's animations, which the multiplayer game can't load from their zones (common.ff hung a film's
+        // loading): written from the zones on disk to an animation pack by tools/t6-animations (see its
+        // t6xanimpack.cpp for the format), read here once, and rebuilt in memory as the game's own XAnimParts (0x68
+        // bytes: the layout at the top of this file) for actors to play as they play those the game has loaded.
+        struct PackedAnimation
+        {
+            std::string name;
+            std::uint8_t* parts = nullptr;
+            std::vector<std::string> bones;  // the names' script strings, made again for each film
+            std::vector<std::unique_ptr<std::uint8_t[]>> memory;
+        };
+        std::vector<PackedAnimation> packedAnimations;
+        bool packedRead = false;
+
+        std::filesystem::path PackedAnimationsFile()
+        {
+            return GameFolder() / "T6iris-campaign-animations.bin";
+        }
+
+        struct PackReader
+        {
+            const std::uint8_t* position;
+            const std::uint8_t* end;
+            bool ok = true;
+
+            const std::uint8_t* Take(std::size_t size)
+            {
+                if (!ok || static_cast<std::size_t>(end - position) < size)
+                {
+                    ok = false;
+                    return nullptr;
+                }
+                const auto taken = position;
+                position += size;
+                return taken;
+            }
+            template <typename T>
+            T Get()
+            {
+                T value{};
+                if (const auto bytes = Take(sizeof(T)))
+                    std::memcpy(&value, bytes, sizeof(T));
+                return value;
+            }
+            std::string String()
+            {
+                const auto size = Get<std::uint16_t>();
+                const auto bytes = Take(size);
+                return bytes ? std::string(reinterpret_cast<const char*>(bytes), size) : std::string();
+            }
+        };
+
+        // memory of the animation's, zeroed (the source's bytes copied in, if any)
+        std::uint8_t* Allocate(PackedAnimation& animation, std::size_t size, const std::uint8_t* source = nullptr,
+                               std::size_t copied = 0)
+        {
+            auto block = std::make_unique<std::uint8_t[]>(std::max<std::size_t>(size, 4));
+            std::memset(block.get(), 0, std::max<std::size_t>(size, 4));
+            if (source && copied)
+                std::memcpy(block.get(), source, std::min(size, copied));
+            const auto pointer = block.get();
+            animation.memory.push_back(std::move(block));
+            return pointer;
+        }
+
+        template <typename T>
+        void Store(std::uint8_t* at, std::size_t offset, T value)
+        {
+            std::memcpy(at + offset, &value, sizeof(T));
+        }
+
+        // an array of the file's in the animation's memory, none for none
+        std::uint8_t* TakeArray(PackReader& reader, PackedAnimation& animation, std::size_t size)
+        {
+            const auto bytes = reader.Take(size);
+            return bytes && size ? Allocate(animation, size, bytes, size) : nullptr;
+        }
+
+        // the delta part (0x64): XAnimDeltaPart {trans, quat2, quat}, each {u16 size, (trans: u8 smallTrans), at +4
+        // frame0 when its size is 0, else (trans: mins, size) the frames' pointer and the indices after it}
+        std::uint8_t* ReadDelta(PackReader& reader, PackedAnimation& animation, bool byteIndices)
+        {
+            const auto delta = Allocate(animation, 12);
+            const std::size_t indexSize = byteIndices ? 1 : 2;
+            if (reader.Get<std::uint8_t>())
+            {
+                const auto size = reader.Get<std::uint16_t>();
+                const auto small = reader.Get<std::uint8_t>();
+                std::uint8_t* trans;
+                if (size == 0)
+                {
+                    trans = Allocate(animation, 16);
+                    if (const auto frame = reader.Take(12))
+                        std::memcpy(trans + 4, frame, 12);
+                }
+                else
+                {
+                    const std::size_t count = size + 1u;
+                    trans = Allocate(animation, 32 + count * indexSize);
+                    if (const auto bounds = reader.Take(24))
+                        std::memcpy(trans + 4, bounds, 24);
+                    if (const auto indices = reader.Take(count * indexSize))
+                        std::memcpy(trans + 32, indices, count * indexSize);
+                    Store(trans, 28, TakeArray(reader, animation, count * 3 * (small ? 1 : 2)));
+                }
+                Store(trans, 0, size);
+                Store(trans, 2, small);
+                Store(delta, 0, trans);
+            }
+            for (const std::size_t components : {std::size_t{2}, std::size_t{4}})
+            {
+                if (!reader.Get<std::uint8_t>())
+                    continue;
+                const auto size = reader.Get<std::uint16_t>();
+                std::uint8_t* quat;
+                if (size == 0)
+                {
+                    quat = Allocate(animation, 4 + components * 2);
+                    if (const auto frame = reader.Take(components * 2))
+                        std::memcpy(quat + 4, frame, components * 2);
+                }
+                else
+                {
+                    const std::size_t count = size + 1u;
+                    quat = Allocate(animation, 8 + count * indexSize);
+                    if (const auto indices = reader.Take(count * indexSize))
+                        std::memcpy(quat + 8, indices, count * indexSize);
+                    Store(quat, 4, TakeArray(reader, animation, count * components * 2));
+                }
+                Store(quat, 0, size);
+                Store(delta, components == 2 ? 4 : 8, quat);
+            }
+            return delta;
+        }
+
+        void ReadPackedAnimations()
+        {
+            if (std::exchange(packedRead, true))
+                return;
+            std::ifstream file(PackedAnimationsFile(), std::ios::binary);
+            if (!file)
+            {
+                LOG_INFO("T6: no campaign animations ({} isn't there)", PackedAnimationsFile().string());
+                return;
+            }
+            const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            PackReader reader{bytes.data(), bytes.data() + bytes.size()};
+            const auto magic = reader.Take(8);
+            if (!magic || std::memcmp(magic, "IRISXA01", 8) != 0)
+            {
+                LOG_WARN("T6: {} isn't an animation pack", PackedAnimationsFile().string());
+                return;
+            }
+            const auto count = reader.Get<std::uint32_t>();
+            for (std::uint32_t i = 0; i < count && reader.ok; ++i)
+            {
+                PackedAnimation animation;
+                animation.name = reader.String();
+                const auto parts = Allocate(animation, PARTS_SIZE);
+                const auto name = Allocate(animation, animation.name.size() + 1,
+                                           reinterpret_cast<const std::uint8_t*>(animation.name.c_str()),
+                                           animation.name.size());
+                Store(parts, 0, name);
+                const auto dataByteCount = reader.Get<std::uint16_t>();
+                const auto dataShortCount = reader.Get<std::uint16_t>();
+                const auto dataIntCount = reader.Get<std::uint16_t>();
+                const auto randomDataByteCount = reader.Get<std::uint16_t>();
+                const auto randomDataIntCount = reader.Get<std::uint16_t>();
+                const auto numFrames = reader.Get<std::uint16_t>();
+                for (const auto& [offset, value] : {std::pair{4, dataByteCount}, {6, dataShortCount}, {8, dataIntCount},
+                                                   {0xA, randomDataByteCount}, {0xC, randomDataIntCount},
+                                                   {0xE, numFrames}})
+                    Store(parts, offset, value);
+                for (std::size_t flag = 0; flag < 4; ++flag)
+                    Store(parts, 0x10 + flag, reader.Get<std::uint8_t>());
+                reader.Get<std::uint32_t>();  // (streamed from the disk: not here, the data is in memory)
+                std::array<std::uint8_t, 10> boneCount{};
+                for (auto& bones : boneCount)
+                    bones = reader.Get<std::uint8_t>();
+                std::memcpy(parts + 0x18, boneCount.data(), boneCount.size());
+                const auto notifyCount = reader.Get<std::uint8_t>();
+                Store(parts, 0x23, reader.Get<std::uint8_t>());  // asset type
+                reader.Get<std::uint8_t>();                        // (a default's)
+                const auto randomDataShortCount = reader.Get<std::uint32_t>();
+                const auto indexCount = reader.Get<std::uint32_t>();
+                Store(parts, 0x28, randomDataShortCount);
+                Store(parts, 0x2C, indexCount);
+                for (std::size_t value = 0; value < 4; ++value)
+                    Store(parts, 0x30 + value * 4, reader.Get<float>());
+                // (the bones' names as text, their script strings made for each film; the notetracks left out)
+                for (std::uint32_t bone = 0; bone < boneCount[PART_TYPE_ALL]; ++bone)
+                    animation.bones.push_back(reader.String());
+                Store(parts, 0x40, Allocate(animation, animation.bones.size() * 2));
+                for (std::uint32_t note = 0; note < notifyCount; ++note)
+                {
+                    reader.String();
+                    reader.Get<float>();
+                }
+                Store(parts, 0x44, TakeArray(reader, animation, dataByteCount));
+                Store(parts, 0x48, TakeArray(reader, animation, dataShortCount * 2u));
+                Store(parts, 0x4C, TakeArray(reader, animation, dataIntCount * 4u));
+                Store(parts, 0x50, TakeArray(reader, animation, randomDataShortCount * 2u));
+                Store(parts, 0x54, TakeArray(reader, animation, randomDataByteCount));
+                Store(parts, 0x58, TakeArray(reader, animation, randomDataIntCount * 4u));
+                Store(parts, 0x5C, TakeArray(reader, animation, indexCount * (numFrames < 256 ? 1u : 2u)));
+                if (reader.Get<std::uint8_t>())
+                    Store(parts, 0x64, ReadDelta(reader, animation, numFrames < 256));
+                animation.parts = parts;
+                if (reader.ok)
+                    packedAnimations.push_back(std::move(animation));
+            }
+            if (!reader.ok)
+                LOG_WARN("T6: {} ends early: {} of its {} animations read", PackedAnimationsFile().string(),
+                         packedAnimations.size(), count);
+            LOG_INFO("T6: {} campaign animations read from {}", packedAnimations.size(),
+                     PackedAnimationsFile().string());
+        }
+
+        // the bones' script strings, made once a film (the game's are made again with each map)
+        void NamePackedAnimations()
+        {
+            if (std::exchange(packedNamed, true) || packedAnimations.empty())
+                return;
+            typedef std::uint32_t(__cdecl * SL_GetString_t)(const char* text);
+            const auto SL_GetString = reinterpret_cast<SL_GetString_t>(GetGameAddresses().SL_GetString());
+            std::map<std::string, std::uint16_t, std::less<>> made;
+            for (auto& animation : packedAnimations)
+            {
+                const auto names = *reinterpret_cast<std::uint16_t**>(animation.parts + 0x40);
+                for (std::size_t i = 0; i < animation.bones.size(); ++i)
+                {
+                    auto found = made.find(animation.bones[i]);
+                    if (found == made.end())
+                        found = made.emplace(animation.bones[i],
+                                             static_cast<std::uint16_t>(SL_GetString(animation.bones[i].c_str()) & 0xFFFF))
+                                    .first;
+                    names[i] = found->second;
+                }
+            }
+            LOG_INFO("T6: the campaign animations' {} bone names made for this film", made.size());
+        }
+    }  // namespace
 
     namespace
     {
@@ -1367,6 +1617,19 @@ namespace IWXMVM::T6::Props
                                            .kind = kind,
                                            .family = family});
         });
+        // the campaign's, from the animation pack (those the game has loaded itself as they are)
+        ReadPackedAnimations();
+        NamePackedAnimations();
+        for (const auto& packed : packedAnimations)
+        {
+            if (!animationParts.emplace(packed.name, packed.parts).second)
+                continue;
+            catalog->animations.push_back({.name = packed.name,
+                                           .duration = GetDuration(packed.parts),
+                                           .loop = *(packed.parts + PARTS_LOOP) != 0,
+                                           .kind = Types::AnimationKind::FullBody,
+                                           .family = Types::AnimationFamily::SpHuman});
+        }
         std::ranges::sort(catalog->animations, {}, &Types::ActorCatalog::Animation::name);
         LOG_INFO("T6: {} animations left out as streamed and not in memory", streamedLeftOut);
         // (those a person can't play, tried on a character's body: left out of the browser)

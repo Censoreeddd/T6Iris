@@ -74,6 +74,11 @@ namespace IWXMVM::T6::Signatures
         // SL_FindString(text) (0x6B8EB0): a script string's number, 0 when there's none (it makes none)
         Sig("?? ?? ?? ?? ?? C2 56 8D 70 01 8D 9B 00 00 00 00 8A 08 40 84 C9 75 F9 2B C6 40 50 52 E8", GAType::Code, 0)
             > SL_FindString;
+        // SL_GetString(text) (0x40B250): a script string's number, made if there's none (for user 1, through
+        // SL_GetStringOfSize, 0x627FE0)
+        Sig("?? ?? ?? ?? ?? C2 56 8D 70 01 8D 9B 00 00 00 00 8A 08 40 84 C9 75 F9 2B C6 6A 06 40 50 6A 01 52 E8",
+            GAType::Code, 0)
+            > SL_GetString;
         // the name a player has in the snapshot (0x5B0F50; localClientNum, clientNum, out, size, bool withClan): looks
         // the client up in the snapshot's client states (0x120 bytes each) and copies its name; 0 if it isn't there.
         // LUI's GetFullPlayerName calls it. Its twin 0x451130 differs after the loop.

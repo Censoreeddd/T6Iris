@@ -5,3 +5,5 @@
 /core/src/ResourceData.cpp
 __pycache__/
 
+/tools/t6-animations/build/
+/tools/t6-animations/*.bin
