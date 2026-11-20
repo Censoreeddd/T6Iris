@@ -1871,36 +1871,43 @@ namespace IWXMVM::GFX
                                       : glm::vec3(0.0f, placement.yaw, 0.0f);
                 const auto startPosition = position;
                 const auto startTurn = turn;
-                const auto size = ViewLines::GetNodeSize(eyeForLights, position);
+                // The gizmo at its middle: a person's waist (its feet are its place), a prop's origin; a little
+                // smaller than a node's, so it fits a person. Its rings stand upright, turned by its yaw alone: the
+                // flat one turns its yaw, the one across its side its pitch, the one across its front its roll, so
+                // they don't tip into the ground as it does.
+                const auto lift = prop ? glm::vec3(0.0f) : glm::vec3(0.0f, 0.0f, 36.0f);
+                const auto size = ViewLines::GetNodeSize(eyeForLights, position + lift) * 0.6f;
                 std::array<glm::vec3, 3> axes{};
                 std::array<std::vector<glm::vec3>, 3> shapes;
                 const auto makeShapes = [&] {
-                    const auto rotate = glm::eulerAngleZYX(glm::radians(turn.y), glm::radians(turn.x),
-                                                           glm::radians(turn.z));
+                    const auto center = position + lift;
+                    const auto yawAxes = glm::mat3(glm::eulerAngleZYX(glm::radians(turn.y), 0.0f, 0.0f));
+                    const auto rotate = glm::mat3(
+                        glm::eulerAngleZYX(glm::radians(turn.y), glm::radians(turn.x), glm::radians(turn.z)));
                     for (int i = 0; i < 3; ++i)
                     {
                         axes[i] = glm::vec3(0.0f);
                         axes[i][i] = 1.0f;
-                        // (moving along its own axes, or turning a prop about them)
-                        if (gizmoMode == GizmoMode::TranslateLocal || (turning && prop))
-                            axes[i] = glm::normalize(glm::vec3(rotate[i]));
+                        if (gizmoMode == GizmoMode::TranslateLocal)
+                            axes[i] = glm::normalize(prop ? rotate[i] : yawAxes[i]);
                     }
                     for (int i = 0; i < 3; ++i)
                     {
                         shapes[i].clear();
                         if (!turning)
                         {
-                            shapes[i] = {position, position + axes[i] * size * 2.5f};
+                            shapes[i] = {center, center + axes[i] * size * 2.5f};
                             continue;
                         }
                         // (a person turns about up alone: its third ring)
                         if (!prop && i != 2)
                             continue;
-                        const auto b = axes[(i + 1) % 3], c = axes[(i + 2) % 3];
+                        // ring i is about axis i of its yaw: 0 its front (roll), 1 its side (pitch), 2 up (yaw)
+                        const auto b = yawAxes[(i + 1) % 3], c = yawAxes[(i + 2) % 3];
                         for (int k = 0; k <= 48; ++k)
                         {
                             const auto angle = glm::two_pi<float>() * static_cast<float>(k) / 48.0f;
-                            shapes[i].push_back(position + (b * std::cos(angle) + c * std::sin(angle)) * size * 1.6f);
+                            shapes[i].push_back(center + (b * std::cos(angle) + c * std::sin(angle)) * size * 1.6f);
                         }
                     }
                 };
@@ -1919,33 +1926,36 @@ namespace IWXMVM::GFX
                     const auto i = heldAxis->axisIndex;
                     if (!turning)
                     {
-                        const auto towardsCamera = glm::normalize(GetFrameView().position - position);
+                        // along the axis, on the plane through it that faces the camera most, from where it was
+                        // grabbed (the gizmo's middle above its feet the same way)
+                        const auto center = position + lift;
+                        const auto towardsCamera = glm::normalize(GetFrameView().position - center);
                         const auto normal = std::abs(glm::dot(axes[(i + 1) % 3], towardsCamera)) >
                                                     std::abs(glm::dot(axes[(i + 2) % 3], towardsCamera))
                                                 ? axes[(i + 1) % 3]
                                                 : axes[(i + 2) % 3];
-                        if (auto at = GetMousePositionOnPlane(position, normal))
+                        if (auto at = GetMousePositionOnPlane(center, normal))
                         {
                             if (grabbed)
-                                heldAxis->objectOffset = *at - position;
+                                heldAxis->objectOffset = *at - center;
                             *at -= heldAxis->objectOffset;
-                            position += axes[i] * glm::dot(*at - position, axes[i]);
+                            position += axes[i] * glm::dot(*at - center, axes[i]);
                         }
                     }
                     else
                     {
-                        const auto amount = (ImGui::GetIO().MouseDelta.x + ImGui::GetIO().MouseDelta.y) * 0.008f;
-                        if (amount != 0.0f && prop)
+                        // degrees by the mouse's movement: its yaw, pitch or roll
+                        const auto delta = ImGui::GetIO().MouseDelta;
+                        const auto amount = (delta.x + delta.y) * 0.4f;
+                        if (amount != 0.0f)
                         {
-                            auto axis = glm::vec3(0.0f);
-                            axis[i] = 1.0f;
-                            const auto rotate = glm::eulerAngleZYX(glm::radians(turn.y), glm::radians(turn.x),
-                                                                   glm::radians(turn.z));
-                            const auto quat = glm::toQuat(rotate) * glm::angleAxis(amount, axis);
-                            turn = MathUtils::NearestAngles(glm::mat3(glm::toMat4(quat)), turn);
+                            if (i == 2)
+                                turn.y = std::remainder(turn.y - delta.x * 0.4f, 360.0f);
+                            else if (i == 1)
+                                turn.x = std::clamp(turn.x + amount, -180.0f, 180.0f);
+                            else
+                                turn.z = std::remainder(turn.z + amount, 360.0f);
                         }
-                        else if (amount != 0.0f)
-                            turn.y = std::remainder(turn.y - ImGui::GetIO().MouseDelta.x * 0.5f, 360.0f);
                     }
                     if (position != startPosition || turn != startTurn)
                     {
