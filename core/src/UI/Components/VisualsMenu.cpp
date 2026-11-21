@@ -440,6 +440,24 @@ namespace IWXMVM::UI
         }
         ImGui::SetItemTooltip("Save this tab as a preset");
 
+        // a game .cfg (dvars and commands) run in its console now, as exec would
+        if (ImGui::Button(ICON_FA_TERMINAL " Run .cfg file", ImVec2(-FLT_MIN, 0)))
+        {
+            if (const auto path = PathUtils::OpenFileDialog(false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                                                            "Config\0*.cfg\0All Files\0*.*\0", "cfg"))
+            {
+                std::ifstream file(*path, std::ios::binary);
+                const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+                if (!file && text.empty())
+                    Toasts::Show(std::format("Couldn't read {}", path->filename().string()));
+                else if (Mod::GetGameInterface()->RunConfig(text))
+                    Toasts::Show(std::format("Ran {}", path->filename().string()));
+                else
+                    Toasts::Show("This game can't run a .cfg from here");
+            }
+        }
+        ImGui::SetItemTooltip("Runs a game .cfg's commands and dvars in the game now, as exec would");
+
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("Drag to change \xC2\xB7 double-click to type \xC2\xB7 right-click to reset");
         ImGui::PopStyleColor();

@@ -591,6 +591,43 @@ namespace IWXMVM::T6
         // (D3D11::SetScreenBlur, SetPictureBlur), the Blur section's on whether the depth of field is or not.
         // (BO2's renderer draws a frame a little after the game built it: each pass drawn twice before it's recorded,
         // so what it hides is gone from the frame recorded)
+        // (handed to the console's buffer a few lines at a time, under its size; its comments and blank lines left
+        // out)
+        bool RunConfig(std::string_view text) override
+        {
+            std::string chunk;
+            std::size_t lines = 0;
+            for (std::size_t from = 0; from <= text.size();)
+            {
+                auto end = text.find('\n', from);
+                if (end == std::string_view::npos)
+                    end = text.size();
+                auto line = text.substr(from, end - from);
+                from = end + 1;
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+                    line.remove_suffix(1);
+                while (!line.empty() && (line.front() == ' ' || line.front() == '\t'))
+                    line.remove_prefix(1);
+                if (line.starts_with("\xEF\xBB\xBF"))
+                    line.remove_prefix(3);
+                if (line.empty() || line.starts_with("//") || line.starts_with('#'))
+                    continue;
+                if (chunk.size() + line.size() + 1 > 4000)
+                {
+                    Functions::Cbuf_AddText(chunk);
+                    chunk.clear();
+                }
+                if (!chunk.empty())
+                    chunk += '\n';
+                chunk += line;
+                ++lines;
+            }
+            if (!chunk.empty())
+                Functions::Cbuf_AddText(chunk);
+            LOG_INFO("Ran a .cfg of {} lines", lines);
+            return true;
+        }
+
         std::int32_t GetPassSettleFrames() override
         {
             return 2;

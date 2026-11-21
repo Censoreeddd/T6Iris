@@ -404,6 +404,13 @@ namespace IWXMVM
 
         // Some games have demo file footers/headers (see IW5)
         virtual uint32_t GetDemoFooterSize() { return 0; }
+
+        // Runs a .cfg's text in the game's console, as its exec would (its commands and dvars, line by line); false
+        // for a game that can't
+        virtual bool RunConfig(std::string_view text)
+        {
+            return false;
+        }
         virtual uint32_t GetDemoHeaderSize() { return 0; }
 
        private:
