@@ -1155,21 +1155,35 @@ namespace IWXMVM::Components::Actors
             std::uint32_t measured = 0;
             const void* catalog = nullptr;
             std::unordered_map<std::uint32_t, Types::ActorPlacement> at;
+            // (while it is being moved or turned, changing each frame, the body it had before it changed: measured
+            // again once it has stayed as it is a moment)
+            std::optional<VehicleLogic::Body> last;
+            std::chrono::steady_clock::time_point changed{};
+            bool settling = false;
         };
+        constexpr auto SETTLE = std::chrono::milliseconds(200);
         static std::mutex cacheMutex;
         static std::map<std::uint32_t, Placements> cache;
         const auto catalog = GetCatalog();
         const auto measuredNow = measured.load();
         std::unique_lock lock(cacheMutex);
         auto& kept = cache[actor.id];
+        const auto now = std::chrono::steady_clock::now();
         if (kept.measured != measuredNow || kept.catalog != catalog.get() || kept.at.size() > 4096 ||
             !(kept.actor == actor))
         {
+            const bool edited = kept.measured == measuredNow && kept.catalog == catalog.get() &&
+                                kept.actor.id == actor.id && kept.actor.models == actor.models;
             kept.actor = actor;
             kept.measured = measuredNow;
             kept.catalog = catalog.get();
             kept.at.clear();
+            kept.settling = edited && kept.last.has_value();
+            kept.changed = now;
         }
+        if (kept.settling && now - kept.changed < SETTLE)
+            return kept.last;
+        kept.settling = false;
         const auto placementAt = [&](std::uint32_t at) {
             if (const auto found = kept.at.find(at); found != kept.at.end())
                 return found->second;
@@ -1177,8 +1191,9 @@ namespace IWXMVM::Components::Actors
             kept.at.emplace(at, placement);
             return placement;
         };
-        return VehicleLogic::GetBody(KillstreakLogic::Get(*killstreak), tick, placementAt,
-                                     ActorLogic::GetPathProgress(actor, tick, lookup), actor.id);
+        kept.last = VehicleLogic::GetBody(KillstreakLogic::Get(*killstreak), tick, placementAt,
+                                          ActorLogic::GetPathProgress(actor, tick, lookup), actor.id);
+        return kept.last;
     }
 
     // the breed of a dog of a character: Zombies' dogs are hellhounds
