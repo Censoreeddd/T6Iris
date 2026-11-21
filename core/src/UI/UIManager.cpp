@@ -704,22 +704,36 @@ namespace IWXMVM::UI
         const auto& preferences = PreferencesConfiguration::Get();
         ImGuiStyle& style = ImGui::GetStyle();
         // the spacing: compact, as it was, or roomy
-        constexpr std::array SPACINGS = {0.65f, 1.0f, 1.35f};
+        constexpr std::array SPACINGS = {0.7f, 1.0f, 1.3f};
         const float spacing = SPACINGS[static_cast<std::size_t>(std::clamp(preferences.uiSpacing, 0, 2))];
-        style.FramePadding = {fontSize * 0.28f * spacing, fontSize * 0.28f * spacing};
-        style.WindowPadding = {16.0f * spacing, 16.0f * spacing};
-        style.ItemSpacing = {8.0f * spacing, 4.0f * spacing};
-        style.ItemInnerSpacing = {4.0f * spacing, 4.0f * spacing};
-        // the corners: square to round
-        const float round = std::clamp(preferences.uiRounding, 0.0f, 1.0f) * fontSize;
+        // a clean, even rhythm: frames a little wider than tall, rows and windows given room to breathe
+        style.FramePadding = {fontSize * 0.5f * spacing, fontSize * 0.3f * spacing};
+        style.WindowPadding = {fontSize * 0.9f * spacing, fontSize * 0.8f * spacing};
+        style.ItemSpacing = {fontSize * 0.45f * spacing, fontSize * 0.35f * spacing};
+        style.ItemInnerSpacing = {fontSize * 0.3f * spacing, fontSize * 0.25f * spacing};
+        style.CellPadding = {fontSize * 0.35f * spacing, fontSize * 0.2f * spacing};
+        style.IndentSpacing = fontSize * 0.9f;
+        style.ScrollbarSize = fontSize * 0.55f;
+        style.GrabMinSize = fontSize * 0.55f;
+        // section titles (SeparatorText): a thin rule, a little room above and below
+        style.SeparatorTextBorderSize = 1.0f;
+        style.SeparatorTextAlign = {0.0f, 0.5f};
+        style.SeparatorTextPadding = {0.0f, fontSize * 0.3f * spacing};
+        style.WindowTitleAlign = {0.0f, 0.5f};
+        // the corners: softly rounded at the least, to round (a modern look; the preference rounds them more)
+        const float round = (0.3f + 0.7f * std::clamp(preferences.uiRounding, 0.0f, 1.0f)) * fontSize;
         style.FrameRounding = round * 0.35f;
         style.GrabRounding = round * 0.35f;
         style.TabRounding = round * 0.35f;
         style.WindowRounding = round * 0.45f;
         style.ChildRounding = round * 0.45f;
-        style.PopupRounding = round * 0.35f;
-        style.ScrollbarRounding = round * 0.5f;
-        // the frames' borders
+        style.PopupRounding = round * 0.4f;
+        style.ScrollbarRounding = round;
+        // borders: none on windows (the panels set apart by their colours), a fine one on popups and tooltips; frames'
+        // as the preference has them
+        style.WindowBorderSize = 0.0f;
+        style.ChildBorderSize = 0.0f;
+        style.PopupBorderSize = 1.0f;
         style.FrameBorderSize = preferences.uiBorders ? 1.0f : 0.0f;
         style.TabBorderSize = preferences.uiBorders ? 1.0f : 0.0f;
         // the palette of the preferences (UI/Theme.hpp)

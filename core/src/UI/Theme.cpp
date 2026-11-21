@@ -39,7 +39,7 @@ namespace IWXMVM::UI::Theme
         const auto& p = Current();
         // a step up from raised for a hover, the accent mixed in for what is selected or held
         const auto hover = Mix(p.raised, p.text, 0.08f);
-        const auto selected = Mix(p.raised, p.accent, 0.30f);
+        const auto selected = Mix(p.raised, p.accent, 0.22f);
         const auto held = Mix(p.raised, p.accent, 0.40f);
 
         auto& c = ImGui::GetStyle().Colors;
@@ -47,8 +47,9 @@ namespace IWXMVM::UI::Theme
         c[ImGuiCol_TextDisabled] = Vec4(p.muted);
         c[ImGuiCol_WindowBg] = Vec4(p.bg);
         c[ImGuiCol_ChildBg] = Vec4(p.bg, 0.0f);
-        c[ImGuiCol_PopupBg] = Vec4(p.surface, 0.98f);
-        c[ImGuiCol_Border] = Vec4(p.border);
+        c[ImGuiCol_PopupBg] = Vec4(Mix(p.surface, p.raised, 0.35f), 0.98f);
+        // (borders and rules softened toward the background: lines that separate without boxing things in)
+        c[ImGuiCol_Border] = Vec4(Mix(p.border, p.bg, 0.25f));
         c[ImGuiCol_BorderShadow] = Vec4(p.bg, 0.0f);
         c[ImGuiCol_FrameBg] = Vec4(p.surface);
         c[ImGuiCol_FrameBgHovered] = Vec4(Mix(p.surface, p.text, 0.07f));
@@ -57,8 +58,8 @@ namespace IWXMVM::UI::Theme
         c[ImGuiCol_TitleBgActive] = Vec4(p.raised);
         c[ImGuiCol_TitleBgCollapsed] = Vec4(p.surface);
         c[ImGuiCol_MenuBarBg] = Vec4(p.surface);
-        c[ImGuiCol_ScrollbarBg] = Vec4(p.bg, 0.6f);
-        c[ImGuiCol_ScrollbarGrab] = Vec4(p.raised);
+        c[ImGuiCol_ScrollbarBg] = Vec4(p.bg, 0.0f);
+        c[ImGuiCol_ScrollbarGrab] = Vec4(Mix(p.raised, p.text, 0.06f));
         c[ImGuiCol_ScrollbarGrabHovered] = Vec4(hover);
         c[ImGuiCol_ScrollbarGrabActive] = Vec4(held);
         c[ImGuiCol_CheckMark] = Vec4(p.accent);
@@ -70,7 +71,7 @@ namespace IWXMVM::UI::Theme
         c[ImGuiCol_Header] = Vec4(selected);
         c[ImGuiCol_HeaderHovered] = Vec4(hover);
         c[ImGuiCol_HeaderActive] = Vec4(held);
-        c[ImGuiCol_Separator] = Vec4(p.border);
+        c[ImGuiCol_Separator] = Vec4(Mix(p.border, p.bg, 0.35f));
         c[ImGuiCol_SeparatorHovered] = Vec4(p.muted);
         c[ImGuiCol_SeparatorActive] = Vec4(p.accent);
         c[ImGuiCol_ResizeGrip] = Vec4(p.bg, 0.0f);
@@ -78,7 +79,7 @@ namespace IWXMVM::UI::Theme
         c[ImGuiCol_ResizeGripActive] = Vec4(p.accent, 0.8f);
         c[ImGuiCol_Tab] = Vec4(p.surface);
         c[ImGuiCol_TabHovered] = Vec4(hover);
-        c[ImGuiCol_TabActive] = Vec4(selected);
+        c[ImGuiCol_TabActive] = Vec4(Mix(p.raised, p.accent, 0.30f));
         c[ImGuiCol_TabUnfocused] = Vec4(p.surface);
         c[ImGuiCol_TabUnfocusedActive] = Vec4(p.raised);
         c[ImGuiCol_PlotLines] = Vec4(p.muted);
