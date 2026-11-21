@@ -1518,6 +1518,8 @@ namespace IWXMVM::T6::Props
             // (one left out since, as the campaign's zone: its animations come from the animation pack now)
             if (std::ranges::none_of(PACKS, [&](const auto& pack) { return pack.zone == filmPack; }))
                 filmPack.clear();
+            // (no pack loads with films for now: More characters... is left out)
+            filmPack.clear();
         }
         LOG_INFO("T6: the pack loaded with films: {}", filmPack.empty() ? "none" : filmPack);
         HookManager::CreateHook(GetGameAddresses().DB_LoadXAssets(), reinterpret_cast<std::uintptr_t>(DB_LoadXAssets_Hook),
@@ -1528,14 +1530,7 @@ namespace IWXMVM::T6::Props
 
     void LoadPack(const std::string& zone)
     {
-        LOG_INFO("T6: the pack {} is asked for", zone);
-        if (!zone.empty() && std::ranges::none_of(PACKS, [&](const auto& pack) { return pack.zone == zone; }))
-        {
-            LOG_WARN("T6: the pack {} isn't one that loads, so it's not loaded", zone);
-            return;
-        }
-        std::lock_guard lock(packMutex);
-        requestedPack = zone;
+        LOG_INFO("T6: the pack {} is asked for, but packs are left out for now", zone);
     }
 
     void Update()
@@ -2425,11 +2420,7 @@ namespace IWXMVM::T6::Props
         std::unique_lock lock(catalogMutex);
         auto catalog = std::make_shared<Types::ActorCatalog>();
         catalog->listsOnlyLoaded = true;
-        for (const auto& pack : PACKS)
-            catalog->packs.push_back({pack.zone, pack.name, pack.group});
-        catalog->loadedPack = loadedPack;
-        catalog->loadingPack = loadingPack;
-        catalog->packError = packError;
+        // (no packs offered in BO2 for now: More characters... and its messages left out, as no pack loads in a film)
         // (nothing of the zones while one loads)
         if (!loadingPack.empty())
         {
