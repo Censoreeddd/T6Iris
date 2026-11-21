@@ -223,7 +223,7 @@ namespace IWXMVM::UI
             RenderSun();
             RenderQuality();
             RenderFilmtweaks();
-            RenderReShade();
+            // (no ReShade section: not used here, RenderReShade kept for another build)
             RenderDOF();
             RenderBlur();
             RenderSky();
