@@ -1831,6 +1831,7 @@ namespace IWXMVM::T6::Props
             std::vector<WeaponPart> parts;
             const std::uint8_t* camo = nullptr;  // its WeaponCamo
             const std::uint8_t* def = nullptr;   // its WeaponDef
+            int rank = INT_MAX;                  // of the variant it's read from (see VariantRank)
         };
         std::map<std::string, WeaponInfo, std::less<>> weaponInfo;  // by world model, on the game's thread
         // the effects by name, from the game's FX assets (33), for actors' events
@@ -1869,10 +1870,24 @@ namespace IWXMVM::T6::Props
                 const auto modelName = worldModel ? *reinterpret_cast<const char* const*>(worldModel) : nullptr;
                 if (!modelName)
                     return;
-                // (the gun's own variant, with its attachments: not one of its alternate modes', sf_ or gl_)
+                // (the gun's own multiplayer variant, dsr50_mp: not one of its alternate modes' (sf_, dualoptic_,
+                // gl_), nor the campaign's or another mode's from a pack, whose parts and hidden tags differ (they
+                // put a stray scope or sight on it), whichever the game happens to have first)
+                const std::string_view variantName(name);
+                const bool mp = variantName.ends_with("_mp");
+                const bool alternate = variantName.find('+') != std::string_view::npos ||
+                                       std::ranges::any_of(std::array<std::string_view, 8>{"sf_", "dualoptic_", "gl_",
+                                                                                           "ft_", "mk_", "is_", "dw_",
+                                                                                           "upgraded_"},
+                                                           [&](std::string_view prefix) {
+                                                               return variantName.starts_with(prefix);
+                                                           });
+                const int rank = mp ? (alternate ? 1 : 0) : (alternate ? 3 : 2);
                 auto& info = weaponInfo[modelName];
-                if (!info.attachments.empty())
+                if (!info.attachments.empty() && info.rank <= rank)
                     return;
+                info = WeaponInfo{};
+                info.rank = rank;
                 info.hideTags = ReadTags(variant + VARIANT_HIDE_TAGS);
                 info.def = def;
                 // (and what it hides with no attachment, as a SCAR-H its sights when off)
