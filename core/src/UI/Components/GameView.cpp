@@ -768,7 +768,12 @@ namespace IWXMVM::UI
             const auto captureMenu = UIManager::Get().GetUIComponent<CaptureMenu>(Component::CaptureMenu);
             if (const auto pass = captureMenu ? captureMenu->GetDisplayPassIndex() : std::nullopt)
             {
-                const auto label = std::format(ICON_FA_EYE " Pass {}: its eye in the Record tab turns it off", *pass);
+                const auto& passes = Components::CaptureManager::Get().GetCaptureSettings().passes;
+                const auto name = *pass >= 0 && static_cast<std::size_t>(*pass) < passes.size()
+                                      ? Components::GetPassName(passes[*pass])
+                                      : std::string("Stream");
+                const auto label = std::format(ICON_FA_EYE " Previewing {} (stream {}): click its eye in the Record "
+                                               "tab to stop", name, *pass + 1);
                 const auto at = ImGui::GetCursorPos();
                 ImGui::SetCursorPos(ImVec2(at.x + ImGui::GetFontSize() * 0.6f, ImGui::GetFontSize() * 2.6f));
                 ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "%s", label.c_str());

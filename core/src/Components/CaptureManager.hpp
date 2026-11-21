@@ -41,6 +41,39 @@ namespace IWXMVM::Components
         bool useReshade = true;
     };
 
+    // The streams a multi-pass capture offers, each a pass's kind and what it draws, by name
+    struct PassPreset
+    {
+        const char* name;
+        const char* description;
+        PassType type;
+        VisibleElements elements;
+    };
+    inline constexpr PassPreset PASS_PRESETS[] = {
+        {"Full frame", "Everything as the game draws it", PassType::Default, VisibleElements::Everything},
+        {"Green screen", "Players and props on a green background, for keying", PassType::Default,
+         VisibleElements::OnlyPlayers},
+        {"World only", "The map without players or props", PassType::Default, VisibleElements::OnlyWorld},
+        {"No gun", "Everything but the first person gun", PassType::Default, VisibleElements::WorldAndPlayers},
+        {"Gun only", "The first person gun alone", PassType::Default, VisibleElements::OnlyGun},
+        {"Depth", "White near, fading to black far away: for fog, focus and depth effects", PassType::Depth,
+         VisibleElements::Everything},
+        {"Normals", "Which way surfaces face, as colours: for relighting", PassType::Normal,
+         VisibleElements::Everything},
+    };
+    // a pass's name: its stream's, or its kind's and what it draws for one that's none
+    inline std::string GetPassName(const PassData& pass)
+    {
+        for (const auto& preset : PASS_PRESETS)
+            if (preset.type == pass.type && preset.elements == pass.elements)
+                return preset.name;
+        const char* kind = pass.type == PassType::Depth ? "Depth" : pass.type == PassType::Normal ? "Normals" : "Frame";
+        for (const auto& preset : PASS_PRESETS)
+            if (preset.type == PassType::Default && preset.elements == pass.elements)
+                return std::string(kind) + " (" + preset.name + ")";
+        return kind;
+    }
+
     struct Resolution
     {
         int32_t width, height;

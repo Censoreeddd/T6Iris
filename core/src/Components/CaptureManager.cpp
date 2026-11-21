@@ -730,6 +730,35 @@ namespace IWXMVM::Components
         return places.back();
     }
 
+    // a pass's files by its number (from 1) and stream: "Pass 2 - Green screen", or "pass2_green_screen" with "_"; a
+    // single pass's "Pass 0" ("output_0") as before
+    std::string PassFileStem(const Components::CaptureSettings& captureSettings, std::size_t passIndex,
+                             const char* separator)
+    {
+        const bool underscores = std::string_view(separator) == "_";
+        if (captureSettings.passes.empty() || passIndex >= captureSettings.passes.size())
+            return underscores ? std::format("output_{}", passIndex) : std::format("Pass {}", passIndex);
+        auto name = Components::GetPassName(captureSettings.passes[passIndex]);
+        if (underscores)
+        {
+            std::string plain;
+            for (const char c : name)
+                if (std::isalnum(static_cast<unsigned char>(c)))
+                    plain += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                else if (!plain.empty() && plain.back() != '_')
+                    plain += '_';
+            while (!plain.empty() && plain.back() == '_')
+                plain.pop_back();
+            return std::format("pass{}_{}", passIndex + 1, plain);
+        }
+        for (auto& c : name)
+            if (c == '(' || c == ')')
+                c = ' ';
+        while (!name.empty() && name.back() == ' ')
+            name.pop_back();
+        return std::format("Pass {} - {}", passIndex + 1, name);
+    }
+
     std::string GetFFmpegCommand(const Components::CaptureSettings& captureSettings, const std::filesystem::path& outputDirectory, const Resolution screenDimensions, std::size_t passIndex)
     {
         auto path = GetFFmpegPath();
@@ -741,10 +770,11 @@ namespace IWXMVM::Components
             case OutputFormat::ImageSequence:
                 return std::format(
                     "{} -f rawvideo -pix_fmt {} -s {}x{} -r {} -i - -q:v 0 "
-                    "-vf scale={}:{} -y \"{}\\output_{}_%06d.tga\" 2>&1",
+                    "-vf scale={}:{} -y \"{}\\{}_%06d.tga\" 2>&1",
                     shortPath, GetInputPixelFormat(),
                     screenDimensions.width, screenDimensions.height, captureSettings.framerate,
-                    captureSettings.resolution.width, captureSettings.resolution.height, outputDirectory.string(), passIndex);
+                    captureSettings.resolution.width, captureSettings.resolution.height, outputDirectory.string(),
+                    PassFileStem(captureSettings, passIndex, "_"));
             case OutputFormat::Video:
             {
                 std::int32_t profile = 0;
@@ -779,11 +809,12 @@ namespace IWXMVM::Components
                         break;
                 }
 
-                std::string filename = std::format("Pass {}.mov", passIndex);
+                const auto stem = PassFileStem(captureSettings, passIndex, " ");
+                std::string filename = stem + ".mov";
                 auto i = 0;
                 while (std::filesystem::exists(outputDirectory / filename))
                 {
-                    filename = std::format("Pass {}({}).mov", passIndex, ++i);
+                    filename = std::format("{}({}).mov", stem, ++i);
                 }
 
                 return std::format(

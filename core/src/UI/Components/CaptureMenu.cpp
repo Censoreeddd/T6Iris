@@ -44,23 +44,25 @@ namespace IWXMVM::UI
     {
         using namespace Components;
 
+        // the streams this game can draw (a D3D11 game's gun alone needs the D3D9 games' shader)
+        const bool d3d11 = Renderer::GetApi() == Types::GraphicsApi::D3D11;
+        const auto offered = [&](const PassPreset& preset) {
+            return !(d3d11 && preset.elements == VisibleElements::OnlyGun);
+        };
+
         ImGui::Dummy(ImVec2(0, 5));
         ImGui::Indent();
 
-        // (a D3D11 game's Depth pass: how far is black)
-        if (Renderer::GetApi() == Types::GraphicsApi::D3D11 &&
-            std::ranges::any_of(captureSettings.passes, [](const PassData& pass) { return pass.type == PassType::Depth; }))
+        if (captureSettings.passes.empty())
         {
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Depth distance");
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
-            ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * (1 - fieldLayoutPercentage) -
-                                    ImGui::GetStyle().WindowPadding.x);
-            ImGui::DragFloat("##captureDepthDistance", &captureSettings.depthDistance, 10.0f, 50.0f, 100000.0f,
-                             "%.0f units");
-            ImGui::SetItemTooltip("How far away the Depth pass reaches black: nearer is whiter");
+            ImGui::TextWrapped("Each stream is recorded as its own video of the same shot. Add the ones you want to "
+                               "combine in your editor.");
+            ImGui::Dummy(ImVec2(0, 3));
         }
+
+        const float buttons = ImGui::GetStyle().ItemSpacing.x * 2 + ImGui::GetFrameHeight() * 2;
+        const float fieldWidth = ImGui::GetWindowWidth() * (1 - fieldLayoutPercentage) -
+                                 ImGui::GetStyle().WindowPadding.x;
 
         for (auto it = captureSettings.passes.begin(); it != captureSettings.passes.end();)
         {
@@ -69,28 +71,28 @@ namespace IWXMVM::UI
 
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 0.1f);
             ImGui::AlignTextToFramePadding();
-            ImGui::Text(ICON_FA_LAYER_GROUP "  Pass %d", i);
+            ImGui::Text(ICON_FA_LAYER_GROUP "  Stream %d", static_cast<int>(i + 1));
 
-            auto comboWidth = ImGui::GetWindowWidth() * (1 - fieldLayoutPercentage) -
-                              ImGui::GetStyle().WindowPadding.x - ImGui::GetStyle().ItemSpacing.x * 2 -
-                              ImGui::GetFontSize() * 1.2f * 2;
+            // its stream, by name
             ImGui::SameLine();
             ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
-            ImGui::SetNextItemWidth(comboWidth);
-            if (ImGui::BeginCombo("##passTypeCombo", magic_enum::enum_name(it->type).data()))
+            ImGui::SetNextItemWidth(fieldWidth - buttons);
+            const auto name = GetPassName(*it);
+            if (ImGui::BeginCombo("##passStreamCombo", name.c_str()))
             {
-                for (auto p = 0; p < (int)PassType::Count; p++)
+                for (const auto& preset : PASS_PRESETS)
                 {
-                    bool isSelected = it->type == (PassType)p;
-                    if (ImGui::Selectable(magic_enum::enum_name((PassType)p).data(), isSelected))
+                    if (!offered(preset))
+                        continue;
+                    const bool isSelected = it->type == preset.type && it->elements == preset.elements;
+                    if (ImGui::Selectable(preset.name, isSelected))
                     {
-                        it->type = (PassType)p;
+                        it->type = preset.type;
+                        it->elements = preset.elements;
                     }
-
+                    ImGui::SetItemTooltip("%s", preset.description);
                     if (isSelected)
-                    {
                         ImGui::SetItemDefaultFocus();
-                    }
                 }
                 ImGui::EndCombo();
             }
@@ -99,7 +101,7 @@ namespace IWXMVM::UI
             // is looked at or not
             const bool shown = displayPassIndex.has_value() && displayPassIndex.value() == i;
             ImGui::SameLine();
-            if (ImGui::Button(shown ? ICON_FA_EYE_SLASH : ICON_FA_EYE))
+            if (ImGui::Button(shown ? ICON_FA_EYE_SLASH : ICON_FA_EYE, ImVec2(ImGui::GetFrameHeight(), 0)))
             {
                 if (shown)
                     ResetPassPreview();
@@ -113,10 +115,10 @@ namespace IWXMVM::UI
             {
                 Components::Rendering::SetVisibleElements(it->elements);
             }
-            ImGui::SetItemTooltip(shown ? "Stop showing this pass" : "Show this pass in the game view");
+            ImGui::SetItemTooltip(shown ? "Stop previewing this stream" : "Preview this stream in the game view");
 
             ImGui::SameLine();
-            if (ImGui::Button(ICON_FA_TRASH_CAN))
+            if (ImGui::Button(ICON_FA_TRASH_CAN, ImVec2(ImGui::GetFrameHeight(), 0)))
             {
                 // (the one looked at goes off with it; one after it is looked at where it moved to)
                 if (shown)
@@ -127,39 +129,25 @@ namespace IWXMVM::UI
                 ImGui::PopID();
                 break;
             }
-            ImGui::SetItemTooltip("Delete this pass");
+            ImGui::SetItemTooltip("Remove this stream");
 
-            ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
-            ImGui::SetNextItemWidth(comboWidth);
-            if (ImGui::BeginCombo("##elementsCombo", magic_enum::enum_name(it->elements).data()))
+            // (a D3D11 game's Depth: how far is black, under the stream itself)
+            if (d3d11 && it->type == PassType::Depth)
             {
-                for (auto p = 0; p < (int)VisibleElements::Count; p++)
-                {
-                    bool isSelected = it->elements == (VisibleElements)p;
-                    if (ImGui::Selectable(magic_enum::enum_name((VisibleElements)p).data(), isSelected))
-                    {
-                        it->elements = (VisibleElements)p;
-                    }
-
-                    if (isSelected)
-                    {
-                        ImGui::SetItemDefaultFocus();
-                    }
-                }
-                ImGui::EndCombo();
+                ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                ImGui::SetNextItemWidth(fieldWidth - buttons);
+                ImGui::DragFloat("##captureDepthDistance", &captureSettings.depthDistance, 10.0f, 50.0f, 100000.0f,
+                                 "Fades out at %.0f units");
+                ImGui::SetItemTooltip("How far away the depth reaches black: drag, or double-click to type");
             }
 
-            ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
-            ImGui::SetNextItemWidth(comboWidth);
             if (D3D9::IsReshadePresent())
             {
+                ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
                 if (it->type == PassType::Default)
                 {
                     ImGui::Checkbox("ReShade", &it->useReshade);
-
-                    ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
-                    ImGui::SetNextItemWidth(comboWidth);
-                    ImGui::Text(ICON_FA_TRIANGLE_EXCLAMATION " ReShade must be on.");
+                    ImGui::SetItemTooltip("ReShade must be on");
                 }
                 else
                 {
@@ -173,10 +161,27 @@ namespace IWXMVM::UI
             it++;
         }
 
+        // a stream to add, picked from the list (one already there isn't offered twice)
         ImGui::Dummy(ImVec2(0, 3));
-        if (ImGui::Button(ICON_FA_PLUS " Add Pass"))
+        if (ImGui::Button(ICON_FA_PLUS " Add stream"))
+            ImGui::OpenPopup("##addStream");
+        if (ImGui::BeginPopup("##addStream"))
         {
-            captureSettings.passes.push_back({PassType::Default, VisibleElements::Everything});
+            for (const auto& preset : PASS_PRESETS)
+            {
+                if (!offered(preset))
+                    continue;
+                const bool there = std::ranges::any_of(captureSettings.passes, [&](const PassData& pass) {
+                    return pass.type == preset.type && pass.elements == preset.elements;
+                });
+                ImGui::BeginDisabled(there);
+                if (ImGui::Selectable(preset.name))
+                    captureSettings.passes.push_back({preset.type, preset.elements});
+                ImGui::EndDisabled();
+                ImGui::SameLine(ImGui::GetFontSize() * 7.5f);
+                ImGui::TextDisabled("%s", there ? "already added" : preset.description);
+            }
+            ImGui::EndPopup();
         }
 
         ImGui::Unindent();
@@ -246,7 +251,7 @@ namespace IWXMVM::UI
         if (shutter.seconds * 1000.0f > static_cast<float>(frameTime * MAX_SHUTTER_FRAMES))
             ImGui::TextDisabled("(at most %d frames' time at this framerate)", MAX_SHUTTER_FRAMES);
         if (captureManager.MultiPassEnabled())
-            ImGui::TextDisabled("(not with more than one pass)");
+            ImGui::TextDisabled("(not with multi-pass streams)");
     }
 
     void CaptureMenu::DrawSettings(Components::CaptureSettings& captureSettings)
@@ -418,7 +423,7 @@ namespace IWXMVM::UI
         ImGui::Dummy(ImVec2(0, 10));
 
         ImGui::AlignTextToFramePadding();
-        ImGui::Text("Mode");
+        ImGui::Text("Record");
         ImGui::SameLine();
         ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
         ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * (1 - fieldLayoutPercentage) -
@@ -426,13 +431,18 @@ namespace IWXMVM::UI
 
         ImGui::BeginDisabled(displayPassIndex.has_value());
         static MenuMode menuMode;
-        const auto modeName = [](MenuMode mode) { return mode == MenuMode::SinglePass ? "Single pass" : "Multi pass"; };
+        const auto modeName = [](MenuMode mode) { return mode == MenuMode::SinglePass ? "One video" : "Multi-pass streams"; };
         if (ImGui::BeginCombo("##captureMenuModeCombo", modeName(menuMode)))
         {
             for (const auto mode : {MenuMode::SinglePass, MenuMode::MultiPass})
             {
-                if (ImGui::Selectable(modeName(mode), menuMode == mode))
-                    menuMode = mode;
+                // (streams start with the full frame and the green screen, the usual pair)
+                if (ImGui::Selectable(modeName(mode), menuMode == mode) && std::exchange(menuMode, mode) != mode &&
+                    mode == MenuMode::MultiPass && captureSettings.passes.empty())
+                {
+                    captureSettings.passes.push_back({PassType::Default, VisibleElements::Everything});
+                    captureSettings.passes.push_back({PassType::Default, VisibleElements::OnlyPlayers});
+                }
             }
 
             ImGui::EndCombo();
