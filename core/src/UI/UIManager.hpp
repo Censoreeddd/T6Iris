@@ -177,12 +177,6 @@ namespace IWXMVM::UI
 		{
 			return ImGui::GetIO().Fonts->Fonts[1];
 		}
-        // the intro's title, big (UI::Intro)
-        ImFont* GetIntroFont()
-        {
-            const auto& fonts = ImGui::GetIO().Fonts->Fonts;
-            return fonts.Size > 3 ? fonts[3] : fonts[0];
-        }
         // the icons alone, bigger than the text's (the tabs' rail)
         ImFont* GetIconFont()
         {

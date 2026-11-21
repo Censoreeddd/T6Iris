@@ -113,7 +113,6 @@ namespace IWXMVM::UI
         constexpr std::array SPACINGS = {"Compact", "Normal", "Roomy"};
         styled |= ImGui::Combo("##uiSpacing", &preferences.uiSpacing, SPACINGS.data(), static_cast<int>(SPACINGS.size()));
         styled |= ImGui::Checkbox("Borders round fields and buttons", &preferences.uiBorders);
-        changed |= ImGui::Checkbox("Intro when the editor opens", &preferences.uiIntro);
         styled |= ImGui::Checkbox("Glass panels", &preferences.uiGlass);
         ImGui::SetItemTooltip("See-through, frosted panels over a wallpaper");
         if (preferences.uiGlass)

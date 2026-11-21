@@ -35,8 +35,6 @@ namespace IWXMVM
         // glass: the editor's panels see-through and frosted over a wallpaper (an image file's path; empty for a soft
         // backdrop of the palette's own)
         bool uiGlass = true;
-        // the T6Iris intro as the editor first shows (UI::Intro)
-        bool uiIntro = true;
         std::string uiWallpaper;
         // the glass's liquid gradient (without a wallpaper): its glow's colour and the deep colour it glows in, which
         // the editor's own colours come from too (0xRRGGBB)
