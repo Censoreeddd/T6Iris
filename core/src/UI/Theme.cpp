@@ -2,6 +2,7 @@
 #include "Theme.hpp"
 
 #include "Configuration/PreferencesConfiguration.hpp"
+#include "imgui_internal.h"
 
 namespace IWXMVM::UI::Theme
 {
@@ -14,6 +15,18 @@ namespace IWXMVM::UI::Theme
     const Palettes::Palette& Current()
     {
         const auto& preferences = PreferencesConfiguration::Get();
+        // glass: the colours from the liquid gradient's (its deep colour the background, its glow the accent)
+        if (preferences.uiGlass)
+        {
+            static Palettes::Palette glass;
+            const Color base{preferences.uiGlassBase & 0xFFFFFF}, glow{preferences.uiGlassColor & 0xFFFFFF};
+            glass = Palettes::MakeCustom(base, {0xECEAF6}, Mix(glow, {0xFFFFFF}, 0.18f));
+            glass.surface = Mix(base, glow, 0.14f);
+            glass.raised = Mix(base, glow, 0.28f);
+            glass.border = Mix(Mix(base, glow, 0.3f), {0xFFFFFF}, 0.15f);
+            glass.onAccent = {0xFFFFFF};
+            return glass;
+        }
         if (preferences.palette == Palettes::CUSTOM_ID)
         {
             static Palettes::Palette custom;
@@ -101,6 +114,29 @@ namespace IWXMVM::UI::Theme
         c[ImGuiCol_NavWindowingHighlight] = Vec4(p.text, 0.7f);
         c[ImGuiCol_NavWindowingDimBg] = Vec4({0x000000}, 0.4f);
         c[ImGuiCol_ModalWindowDimBg] = Vec4({0x000000}, 0.5f);
+        // glass: fields, buttons and headers frosted panes of white over the gradient, what's selected the glow's
+        if (glass)
+        {
+            c[ImGuiCol_FrameBg] = Vec4({0xFFFFFF}, 0.06f);
+            c[ImGuiCol_FrameBgHovered] = Vec4({0xFFFFFF}, 0.10f);
+            c[ImGuiCol_FrameBgActive] = Vec4({0xFFFFFF}, 0.14f);
+            c[ImGuiCol_Button] = Vec4({0xFFFFFF}, 0.07f);
+            c[ImGuiCol_ButtonHovered] = Vec4({0xFFFFFF}, 0.12f);
+            c[ImGuiCol_ButtonActive] = Vec4(p.accent, 0.45f);
+            c[ImGuiCol_Header] = Vec4(p.accent, 0.22f);
+            c[ImGuiCol_HeaderHovered] = Vec4(p.accent, 0.32f);
+            c[ImGuiCol_HeaderActive] = Vec4(p.accent, 0.42f);
+            c[ImGuiCol_Border] = Vec4({0xFFFFFF}, 0.12f);
+            c[ImGuiCol_Separator] = Vec4({0xFFFFFF}, 0.10f);
+            c[ImGuiCol_PopupBg] = Vec4(p.surface, 0.94f);
+            c[ImGuiCol_WindowBg] = Vec4(p.bg, 0.35f);
+            c[ImGuiCol_MenuBarBg] = Vec4(p.bg, 0.35f);
+            c[ImGuiCol_TableHeaderBg] = Vec4({0xFFFFFF}, 0.07f);
+            c[ImGuiCol_TableRowBgAlt] = Vec4({0xFFFFFF}, 0.03f);
+            c[ImGuiCol_ScrollbarGrab] = Vec4({0xFFFFFF}, 0.14f);
+            c[ImGuiCol_ScrollbarGrabHovered] = Vec4({0xFFFFFF}, 0.22f);
+            c[ImGuiCol_TabActive] = Vec4(p.accent, 0.35f);
+        }
     }
 
     ImVec4 Favorite()
@@ -157,5 +193,47 @@ namespace IWXMVM::UI::Theme
     ImVec4 Keys()
     {
         return Vec4(Current().accent);
+    }
+
+    bool IsGlass()
+    {
+        return PreferencesConfiguration::Get().uiGlass;
+    }
+
+    void DrawGlow(ImDrawList* draw, ImVec2 center, float radius, Color color, float alpha, float squash)
+    {
+        if (radius <= 0 || alpha <= 0)
+            return;
+        constexpr int SEGMENTS = 48;
+        const auto inner = U32(color, alpha), outer = U32(color, 0.0f);
+        const auto uv = draw->_Data->TexUvWhitePixel;
+        // a middle ring at half the radius, at a quarter of the alpha, so it falls off softly rather than as a cone
+        const auto middle = U32(color, alpha * 0.3f);
+        draw->PrimReserve(SEGMENTS * 9, 1 + SEGMENTS * 2);
+        const auto base = static_cast<ImDrawIdx>(draw->_VtxCurrentIdx);
+        draw->PrimWriteVtx(center, uv, inner);
+        for (int i = 0; i < SEGMENTS; ++i)
+        {
+            const auto angle = static_cast<float>(i) / SEGMENTS * 6.2831853f;
+            const ImVec2 direction(std::cos(angle), std::sin(angle) * squash);
+            draw->PrimWriteVtx(ImVec2(center.x + direction.x * radius * 0.45f, center.y + direction.y * radius * 0.45f),
+                               uv, middle);
+            draw->PrimWriteVtx(ImVec2(center.x + direction.x * radius, center.y + direction.y * radius), uv, outer);
+        }
+        for (int i = 0; i < SEGMENTS; ++i)
+        {
+            const int next = (i + 1) % SEGMENTS;
+            const auto m0 = static_cast<ImDrawIdx>(base + 1 + i * 2), o0 = static_cast<ImDrawIdx>(m0 + 1);
+            const auto m1 = static_cast<ImDrawIdx>(base + 1 + next * 2), o1 = static_cast<ImDrawIdx>(m1 + 1);
+            draw->PrimWriteIdx(base);
+            draw->PrimWriteIdx(m0);
+            draw->PrimWriteIdx(m1);
+            draw->PrimWriteIdx(m0);
+            draw->PrimWriteIdx(o0);
+            draw->PrimWriteIdx(o1);
+            draw->PrimWriteIdx(m0);
+            draw->PrimWriteIdx(o1);
+            draw->PrimWriteIdx(m1);
+        }
     }
 }  // namespace IWXMVM::UI::Theme

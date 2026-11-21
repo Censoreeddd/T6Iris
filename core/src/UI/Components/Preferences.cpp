@@ -141,6 +141,23 @@ namespace IWXMVM::UI
                 ImGui::EndCombo();
             }
             ImGui::SetItemTooltip("The picture behind the glass panels (PNG, JPG, BMP or DDS)");
+            // the liquid gradient's colours, which the editor's own colours come from while it's glass
+            row("Gradient");
+            bool tinted = EditColor("Glow##uiGlassColor", preferences.uiGlassColor);
+            ImGui::SameLine();
+            tinted |= EditColor("Deep##uiGlassBase", preferences.uiGlassBase);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Reset##uiGlassReset"))
+            {
+                preferences.uiGlassColor = 0x7B5CFF;
+                preferences.uiGlassBase = 0x110C22;
+                tinted = true;
+            }
+            if (tinted)
+            {
+                UIManager::Get().ApplyPalette();
+                changed = true;
+            }
         }
         if (styled)
         {

@@ -471,6 +471,10 @@ namespace IWXMVM::UI
             auto* draw = ImGui::GetWindowDrawList();
             const auto origin = ImGui::GetWindowPos();
             {
+                // (glass: the pill glows)
+                if (Theme::IsGlass())
+                    Theme::DrawGlow(draw, ImVec2(origin.x + left + size * 0.5f, origin.y + pillY + size * 0.5f),
+                                    size * 1.2f, palette.accent, 0.45f);
                 const auto up = pillY > target;  // moving up: stretched below, as if pulled
                 draw->AddRectFilled(ImVec2(origin.x + left, origin.y + pillY - (up ? 0.0f : stretch)),
                                     ImVec2(origin.x + left + size, origin.y + pillY + size + (up ? stretch : 0.0f)),

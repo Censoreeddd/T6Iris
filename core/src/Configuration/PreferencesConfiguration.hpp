@@ -34,8 +34,12 @@ namespace IWXMVM
         bool uiBorders = false;
         // glass: the editor's panels see-through and frosted over a wallpaper (an image file's path; empty for a soft
         // backdrop of the palette's own)
-        bool uiGlass = false;
+        bool uiGlass = true;
         std::string uiWallpaper;
+        // the glass's liquid gradient (without a wallpaper): its glow's colour and the deep colour it glows in, which
+        // the editor's own colours come from too (0xRRGGBB)
+        std::uint32_t uiGlassColor = 0x7B5CFF;
+        std::uint32_t uiGlassBase = 0x110C22;
         // the editor's font: "" Rubik (its own), a Windows font's name (UI::Fonts), or a .ttf / .otf file's path
         std::string uiFont;
 

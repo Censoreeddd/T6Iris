@@ -30,4 +30,11 @@ namespace IWXMVM::UI::Theme
     ImU32 Card(float alpha = 1.0f);  // a card's or a toast's background
     ImVec4 Link(bool hovered);
     ImVec4 Keys();  // keys as the shortcuts list shows them
+
+    // whether the editor is glass (preferences.uiGlass)
+    bool IsGlass();
+    // A soft round glow: a colour at a point fading out to nothing at a radius (scaled on y by squash), as a radial
+    // gradient (a fan whose rim is clear)
+    void DrawGlow(ImDrawList* draw, ImVec2 center, float radius, Palettes::Color color, float alpha,
+                  float squash = 1.0f);
 }  // namespace IWXMVM::UI::Theme

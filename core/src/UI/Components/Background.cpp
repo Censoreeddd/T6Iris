@@ -82,12 +82,36 @@ namespace IWXMVM::UI
                 }
                 return;
             }
-            // (no wallpaper: the background's colour with the accent glowing from two corners)
-            draw->AddRectFilled(ImVec2(0, 0), display, Theme::U32(palette.bg));
-            const auto glow = Theme::U32(palette.accent, 0.22f), none = Theme::U32(palette.accent, 0.0f);
-            draw->AddRectFilledMultiColor(ImVec2(0, 0), display, glow, none, none, none);
-            const auto glow2 = Theme::U32(Palettes::Mix(palette.accent, palette.text, 0.4f), 0.14f);
-            draw->AddRectFilledMultiColor(ImVec2(0, 0), display, none, none, glow2, none);
+            // (no wallpaper: the liquid gradient: the deep colour, darker at the foot, and the glow's colour pooling in
+            // soft lights that drift slowly, as liquid does; blurred, the lights spread wider and softer)
+            const auto& preferences = PreferencesConfiguration::Get();
+            const Palettes::Color deep{preferences.uiGlassBase & 0xFFFFFF}, glow{preferences.uiGlassColor & 0xFFFFFF};
+            const auto top = Theme::U32(Palettes::Mix(deep, glow, 0.10f));
+            const auto bottom = Theme::U32(Palettes::Mix(deep, {0x000000}, 0.35f));
+            draw->AddRectFilledMultiColor(ImVec2(0, 0), display, top, top, bottom, bottom);
+            const auto time = static_cast<float>(ImGui::GetTime());
+            const auto size = std::max(display.x, display.y);
+            const auto spread = 1.0f + blur * 0.01f;
+            struct Light
+            {
+                float x, y, radius, alpha, speed;
+                Palettes::Color color;
+            };
+            const std::array<Light, 5> lights = {{
+                {0.18f, 0.10f, 0.55f, 0.55f, 0.11f, glow},
+                {0.62f, 0.02f, 0.45f, 0.35f, 0.07f, Palettes::Mix(glow, {0xFFFFFF}, 0.25f)},
+                {0.95f, 0.85f, 0.60f, 0.45f, 0.09f, Palettes::Mix(glow, {0xFF4FD8}, 0.35f)},
+                {0.40f, 0.95f, 0.50f, 0.30f, 0.05f, Palettes::Mix(glow, {0x3FA8FF}, 0.35f)},
+                {0.50f, 0.45f, 0.35f, 0.18f, 0.13f, glow},
+            }};
+            for (std::size_t i = 0; i < lights.size(); ++i)
+            {
+                const auto& light = lights[i];
+                const auto phase = time * light.speed + static_cast<float>(i) * 1.7f;
+                const ImVec2 center(display.x * light.x + std::cos(phase) * size * 0.04f,
+                                    display.y * light.y + std::sin(phase * 1.3f) * size * 0.03f);
+                Theme::DrawGlow(draw, center, size * light.radius * spread, light.color, light.alpha, 0.8f);
+            }
         }
     }  // namespace
 
@@ -151,18 +175,18 @@ namespace IWXMVM::UI
             if (glass)
             {
                 // the frost: the backdrop again, blurred, inside the card
-                if (texture)
-                {
-                    draw->PushClipRect(card.Min, card.Max, true);
-                    DrawBackdrop(draw, display, palette, texture, pictureSize, fontSize * 1.1f);
-                    draw->PopClipRect();
-                }
-                draw->AddRectFilled(card.Min, card.Max, Theme::U32(palette.surface, 0.55f), rounding);
-                // a sheen down from the top, and the lit edge
-                draw->AddRectFilledMultiColor(card.Min, ImVec2(card.Max.x, card.Min.y + fontSize * 3.0f),
-                                              Theme::U32({0xFFFFFF}, 0.05f), Theme::U32({0xFFFFFF}, 0.05f),
+                draw->PushClipRect(card.Min, card.Max, true);
+                DrawBackdrop(draw, display, palette, texture, pictureSize, texture ? fontSize * 1.1f : 60.0f);
+                draw->PopClipRect();
+                draw->AddRectFilled(card.Min, card.Max, Theme::U32(palette.bg, 0.40f), rounding);
+                // a sheen down from the top, and the lit edge: brighter along the top, as light catches glass
+                draw->AddRectFilledMultiColor(card.Min, ImVec2(card.Max.x, card.Min.y + fontSize * 4.0f),
+                                              Theme::U32({0xFFFFFF}, 0.06f), Theme::U32({0xFFFFFF}, 0.06f),
                                               Theme::U32({0xFFFFFF}, 0.0f), Theme::U32({0xFFFFFF}, 0.0f));
-                draw->AddRect(card.Min, card.Max, Theme::U32({0xFFFFFF}, 0.14f), rounding);
+                draw->AddRect(card.Min, card.Max, Theme::U32({0xFFFFFF}, 0.10f), rounding);
+                draw->PushClipRect(card.Min, ImVec2(card.Max.x, card.Min.y + fontSize * 2.0f), true);
+                draw->AddRect(card.Min, card.Max, Theme::U32({0xFFFFFF}, 0.16f), rounding);
+                draw->PopClipRect();
                 // the rail a glass strip of its own
                 const ImRect strip(ImVec2(rail.Min.x + fontSize * 0.2f, card.Min.y),
                                    ImVec2(rail.Max.x - fontSize * 0.25f, card.Max.y));

@@ -27,6 +27,8 @@ namespace IWXMVM
             Configuration::ReadValueInto<bool>(a, "borders", uiBorders);
             Configuration::ReadValueInto<bool>(a, "glass", uiGlass);
             Configuration::ReadValueInto<std::string>(a, "wallpaper", uiWallpaper);
+            Configuration::ReadValueInto<std::uint32_t>(a, "glassColor", uiGlassColor);
+            Configuration::ReadValueInto<std::uint32_t>(a, "glassBase", uiGlassBase);
             Configuration::ReadValueInto<std::string>(a, "font", uiFont);
             uiRounding = std::clamp(uiRounding, 0.0f, 1.0f);
             uiSpacing = std::clamp(uiSpacing, 0, 2);
@@ -115,6 +117,8 @@ namespace IWXMVM
                               {"borders", uiBorders},
                               {"glass", uiGlass},
                               {"wallpaper", uiWallpaper},
+                              {"glassColor", uiGlassColor},
+                              {"glassBase", uiGlassBase},
                               {"font", uiFont}};
         if (gameMod)
             j[NODE_GAME_MOD] = *gameMod;
