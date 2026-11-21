@@ -127,6 +127,10 @@ namespace IWXMVM::T6::Signatures
             GAType::Code, 33, Lambda::FollowCall) > XAnimSetGoalWeight;
         Sig("F3 0F 10 44 24 0C 6A FF 51 ?? ?? ?? ?? 24 57 56 ?? ?? ?? ?? ?? 83 C4 10", GAType::Code, 16,
             Lambda::FollowCall) > XAnimSetTime;
+        // the trees' XAnimInfo nodes (0x2B6EE40, 0x40 bytes each: next sibling +0xA, first child +0xC, parent +0xE,
+        // entry +0x10, a leaf's bones' map +0x12 (0 for a blend node), a node's flags or a leaf's parts +0x14, weight
+        // +0x2C), as GetAnimInfo (0x486CB0) indexes them; a tree's root node at +4. For the log only
+        Sig("8B 44 24 04 C1 E0 06 05 ?? ?? ?? ?? C3", GAType::Data, 8, Lambda::DereferenceAddress) > xanimInfos;
         // XAnimGetRelDelta(anims, index, rotation[2], translation[3], startTime, endTime) (0x5081D0): how an animation
         // moves the root between two times, as the script's getmovedelta (0x851060) calls it
         Sig("6A 00 E8 ?? ?? ?? ?? 83 C4 08 50 ?? ?? ?? ?? ?? 8D 54 24 28", GAType::Code, 11, Lambda::FollowCall)
