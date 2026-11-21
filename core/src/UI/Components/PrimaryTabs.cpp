@@ -51,10 +51,6 @@ namespace IWXMVM::UI
         // the pages of a tab that has two; the Scene tab's are others in a game you host
         std::span<const PageButton> GetPages(Tab tab)
         {
-            static constexpr std::array<PageButton, 2> DEMO = {{
-                {Page::Moments, ICON_FA_CROSSHAIRS "  Moments", "The demo's kills, to jump to", "moments"},
-                {Page::Browse, ICON_FA_FOLDER_OPEN "  Browse", "The demos to load", "browse"},
-            }};
             static constexpr std::array<PageButton, 2> SCENE = {{
                 {Page::Actors, ICON_FA_PERSON "  Actors", "Characters you place and animate", "actors"},
                 {Page::Players, ICON_FA_USERS "  Players",
@@ -64,8 +60,9 @@ namespace IWXMVM::UI
                 {Page::Actors, ICON_FA_ROBOT "  Bots", "Bots in your game", "bots"},
                 {Page::You, ICON_FA_USER "  You", "Guns, killstreaks and your shots", "you"},
             }};
+            // (the Demo tab is Browse alone: Moments left out)
             if (tab == Tab::Demo)
-                return DEMO;
+                return {};
             if (tab == Tab::Scene)
                 return IsLive() ? std::span<const PageButton>(LIVE_SCENE) : std::span<const PageButton>(SCENE);
             return {};
@@ -281,9 +278,8 @@ namespace IWXMVM::UI
         switch (tab)
         {
             case Tab::Demo:
-                UIManager::Get()
-                    .GetUIComponent(page == Page::Moments ? UI::Component::KillsMenu : UI::Component::DemoLoader)
-                    ->Render();
+                // (Browse alone: Moments left out)
+                UIManager::Get().GetUIComponent(UI::Component::DemoLoader)->Render();
                 break;
             case Tab::Camera:
                 UIManager::Get().GetUIComponent(UI::Component::CameraMenu)->Render();

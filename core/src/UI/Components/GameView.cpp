@@ -422,11 +422,11 @@ namespace IWXMVM::UI
             });
         }
 
-        const std::array<std::tuple<std::string_view, std::string_view, ImGuiKey, Components::Camera::Mode>, 6> modes = {{
+        // (Orbit left out)
+        const std::array<std::tuple<std::string_view, std::string_view, ImGuiKey, Components::Camera::Mode>, 5> modes = {{
             {"camera.firstPerson", "First person camera", ImGuiKey_1, Components::Camera::Mode::FirstPerson},
             {"camera.thirdPerson", "Third person camera", ImGuiKey_2, Components::Camera::Mode::ThirdPerson},
             {"camera.free", "Free camera", ImGuiKey_3, Components::Camera::Mode::Free},
-            {"camera.orbit", "Orbit camera", ImGuiKey_4, Components::Camera::Mode::Orbit},
             {"camera.dolly", "Dolly camera (campath)", ImGuiKey_5, Components::Camera::Mode::Dolly},
             {"camera.bone", "Bone camera", ImGuiKey_6, Components::Camera::Mode::Bone},
         }};

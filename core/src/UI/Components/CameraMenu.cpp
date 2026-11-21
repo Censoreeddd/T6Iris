@@ -384,11 +384,11 @@ namespace IWXMVM::UI
             std::string_view command;
             const char* name;  // for the harness
         };
-        static constexpr std::array<Mode, 6> MODES = {{
+        // (Orbit left out)
+        static constexpr std::array<Mode, 5> MODES = {{
             {Components::Camera::Mode::FirstPerson, "First person", "camera.firstPerson", "first"},
             {Components::Camera::Mode::ThirdPerson, "Third person", "camera.thirdPerson", "third"},
             {Components::Camera::Mode::Free, "Free", "camera.free", "free"},
-            {Components::Camera::Mode::Orbit, "Orbit", "camera.orbit", "orbit"},
             {Components::Camera::Mode::Dolly, "Dolly", "camera.dolly", "dolly"},
             {Components::Camera::Mode::Bone, "Bone", "camera.bone", "bone"},
         }};

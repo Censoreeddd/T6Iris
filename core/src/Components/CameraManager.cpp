@@ -34,7 +34,9 @@ namespace IWXMVM::Components
         std::vector<Camera::Mode> cameraModes;
         for (int i = 0; i < (int)Camera::Mode::Count; i++)
         {
-            cameraModes.push_back((Camera::Mode)i);
+            // (Orbit left out of the editor)
+            if ((Camera::Mode)i != Camera::Mode::Orbit)
+                cameraModes.push_back((Camera::Mode)i);
         }
         return cameraModes;
     }
