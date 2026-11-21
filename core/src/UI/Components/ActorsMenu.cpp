@@ -1303,8 +1303,7 @@ namespace IWXMVM::UI
                                 loading ? "loading" : nullptr, pack == entry.name))
                 Components::Actors::SetPack(entry.name);
             ImGuiEx::Keyframeable::Record("actors.pack." + entry.name);
-            ImGui::SetItemTooltip("Loads its characters in place of the pack loaded before; it takes a few seconds (in "
-                                  "Black Ops 2, as the film is loaded again)");
+            ImGui::SetItemTooltip("Loads its characters in place of the pack loaded before; it takes a few seconds");
         }
         ImGui::EndMenu();
         ImGui::Separator();

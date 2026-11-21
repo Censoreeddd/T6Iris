@@ -2,8 +2,6 @@
 #include "Props.hpp"
 
 #include <shared_mutex>
-#include <thread>
-#include <tlhelp32.h>
 
 #include "Addresses.hpp"
 #include "Functions.hpp"
@@ -1240,25 +1238,14 @@ namespace IWXMVM::T6::Props
             const char* name;
             const char* group;
         };
-        // (and each one's looks for the maps of other climates: desert, snow and rain, as those maps load them)
-        // (all of them at once hung the film's loading: one at a time)
-        constexpr std::array<PackInfo, 16> PACKS = {{
+        constexpr std::array<PackInfo, 7> PACKS = {{
             {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
-            {"faction_seals_snow_mp", "Navy SEALs (snow)", "Multiplayer"},
-            {"faction_seals_wet_mp", "Navy SEALs (rain)", "Multiplayer"},
             {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
-            {"faction_pmc_snow_mp", "Mercenaries (snow)", "Multiplayer"},
             {"faction_pla_mp", "PLA", "Multiplayer"},
-            {"faction_pla_wet_mp", "PLA (rain)", "Multiplayer"},
             {"faction_isa_mp", "ISA", "Multiplayer"},
-            {"faction_isa_sand_mp", "ISA (desert)", "Multiplayer"},
             {"faction_cd_mp", "Cordis Die", "Multiplayer"},
-            {"faction_cd_sand_mp", "Cordis Die (desert)", "Multiplayer"},
             {"faction_fbi_mp", "FBI", "Multiplayer"},
             {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
-            {"faction_multiteam_sand_mp", "Multi-team (desert)", "Multiplayer"},
-            {"faction_multiteam_snow_mp", "Multi-team (snow)", "Multiplayer"},
-            {"faction_multiteam_wet_mp", "Multi-team (rain)", "Multiplayer"},
         }};
         std::mutex packMutex;
         bool packedNamed = false;  // the campaign animations' bones' script strings made for this film
@@ -1275,29 +1262,6 @@ namespace IWXMVM::T6::Props
         std::size_t CountAssets();
 
         void BuildCatalog();
-
-        constexpr std::string_view ALL_MP_PACK = "*all_mp";
-
-        bool IsZoneLoaded(std::string_view zone);
-
-        // the zones a pack is: its own, or for ALL_MP_PACK every team's (faction_*)
-        std::vector<std::string_view> GetPackZones(std::string_view pack)
-        {
-            if (pack != ALL_MP_PACK)
-                return {pack};
-            std::vector<std::string_view> zones;
-            for (const auto& entry : PACKS)
-                if (std::string_view(entry.zone).starts_with("faction_"))
-                    zones.push_back(entry.zone);
-            return zones;
-        }
-
-        // whether a pack's zones are all loaded
-        bool IsPackLoaded(std::string_view pack)
-        {
-            const auto zones = GetPackZones(pack);
-            return !zones.empty() && std::ranges::all_of(zones, [](std::string_view zone) { return IsZoneLoaded(zone); });
-        }
 
         // whether the game has a zone of that name loaded (or one it's loading), by its list of them
         bool IsZoneLoaded(std::string_view zone)
@@ -1351,8 +1315,7 @@ namespace IWXMVM::T6::Props
         }
         std::filesystem::path FrozeFile()
         {
-            // (a new list for the packs loaded among the map's zones: those that broke a film appended after them may not)
-            return GameFolder() / "T6iris-packs-that-broke-a-film-4.txt";
+            return GameFolder() / "T6iris-packs-that-broke-a-film.txt";
         }
 
         std::vector<std::string> ReadLines(const std::filesystem::path& path)
@@ -1418,102 +1381,6 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
-        // Where the game is while a pack's film is still loading after a while (it stalled each time): every thread's
-        // place in the game's code and the game's addresses on its stack, and the zones loaded, for finding what it
-        // waits on. Each thread is held only while its registers and stack are read, nothing allocated meanwhile.
-        void LogStalledLoading(const std::string& pack)
-        {
-            const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleA(nullptr));
-            MODULEINFO module{};
-            GetModuleInformation(GetCurrentProcess(), GetModuleHandleA(nullptr), &module, sizeof(module));
-            const auto end = base + module.SizeOfImage;
-            for (int sample = 0; sample < 3; ++sample)
-            {
-                std::this_thread::sleep_for(std::chrono::seconds(sample == 0 ? 20 : 5));
-                std::error_code error;
-                if (!std::filesystem::exists(PendingFile(), error))
-                    return;
-                struct Seen
-                {
-                    DWORD id = 0;
-                    std::uintptr_t eip = 0;
-                    std::array<std::uintptr_t, 20> stack{};
-                    std::size_t count = 0;
-                };
-                std::array<Seen, 96> seen{};
-                std::size_t threads = 0;
-                const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-                if (snapshot == INVALID_HANDLE_VALUE)
-                    return;
-                THREADENTRY32 entry{.dwSize = sizeof(THREADENTRY32)};
-                for (BOOL more = Thread32First(snapshot, &entry); more && threads < seen.size();
-                     more = Thread32Next(snapshot, &entry))
-                {
-                    if (entry.th32OwnerProcessID != GetCurrentProcessId() || entry.th32ThreadID == GetCurrentThreadId())
-                        continue;
-                    const auto thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION,
-                                                   FALSE, entry.th32ThreadID);
-                    if (!thread)
-                        continue;
-                    auto& one = seen[threads];
-                    one.id = entry.th32ThreadID;
-                    if (SuspendThread(thread) != static_cast<DWORD>(-1))
-                    {
-                        CONTEXT context{.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER};
-                        if (GetThreadContext(thread, &context))
-                        {
-                            one.eip = context.Eip;
-                            const auto stack = reinterpret_cast<const std::uintptr_t*>(context.Esp);
-                            for (std::size_t i = 0; i < 512 && one.count < one.stack.size(); ++i)
-                            {
-                                if (IsBadReadPtr(stack + i, sizeof(std::uintptr_t)))
-                                    break;
-                                const auto value = stack[i];
-                                if (value >= base && value < end)
-                                    one.stack[one.count++] = value;
-                            }
-                        }
-                        ResumeThread(thread);
-                    }
-                    CloseHandle(thread);
-                    ++threads;
-                }
-                CloseHandle(snapshot);
-                const auto message = reinterpret_cast<const char*>(GetGameAddresses().comErrorMessage());
-                LOG_WARN("T6: the film with the pack {} is still loading ({} s): {} threads; the game's last error: '{}'",
-                         pack, 20 + sample * 5, threads,
-                         message && !IsBadReadPtr(message, 1) ? std::string_view(message, strnlen(message, 1024))
-                                                              : std::string_view("?"));
-                for (std::size_t t = 0; t < threads; ++t)
-                {
-                    const auto& one = seen[t];
-                    if (one.eip < base || one.eip >= end)
-                    {
-                        if (!one.count)
-                            continue;
-                    }
-                    std::string addresses;
-                    for (std::size_t i = 0; i < one.count; ++i)
-                        addresses += std::format(" {:#x}", one.stack[i]);
-                    LOG_WARN("T6:   thread {}: at {:#x}; on its stack{}", one.id, one.eip, addresses);
-                }
-                // the zones the game has, with their flags
-                const auto count = reinterpret_cast<const std::int32_t*>(GetGameAddresses().g_zoneCount());
-                const auto flags = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().g_zoneFlags());
-                if (count && flags && *count > 0 && *count <= 64)
-                {
-                    std::string zones;
-                    for (std::int32_t i = 0; i < *count; ++i)
-                    {
-                        const auto name = reinterpret_cast<const char*>(flags + i * 0x48 + 4);
-                        zones += std::format(" {}({:#x})", std::string_view(name, strnlen(name, 64)),
-                                             *reinterpret_cast<const std::uint32_t*>(flags + i * 0x48));
-                    }
-                    LOG_WARN("T6:   {} zones:{}", *count, zones);
-                }
-            }
-        }
-
         // The zones the database is handed (DB_QueueZones, hooked): with the film's map (the zone of an mp_ map, not
         // its loading screen's or patch's) comes the film's pack, allocated as the map is so the game frees it with
         // the map
@@ -1536,46 +1403,13 @@ namespace IWXMVM::T6::Props
                 pack = filmPack;
             }
             if (level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
-                !IsPackLoaded(pack) && count < 16)
+                !IsZoneLoaded(pack) && count < 16)
             {
-                // (each of its zones the map doesn't bring or have already, among the map's: after the last zone
-                // allocated as the map is and before the localized ones, the database loading them in that order; and
-                // its localized zone, en_<zone>, with the map's. Appended at the end, after the localized ones, the
-                // film's loading stalled there for good.)
                 std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
-                std::vector<std::string> localized;
-                localized.reserve(16);
-                const XZoneInfo* localizedLevel = nullptr;
-                for (std::uint32_t i = 0; i < count; ++i)
-                    if (zoneInfo[i].name && std::string_view(zoneInfo[i].name).starts_with("en_mp_"))
-                        localizedLevel = &zoneInfo[i];
-                std::size_t added = 0;
-                for (const auto zone : GetPackZones(pack))
-                {
-                    const bool handed = std::ranges::any_of(zones, [&](const XZoneInfo& info) {
-                        return info.name && std::string_view(info.name) == zone;
-                    });
-                    if (handed || IsZoneLoaded(zone) || zones.size() >= 30)
-                        continue;
-                    auto at = zones.begin();
-                    for (auto it = zones.begin(); it != zones.end(); ++it)
-                        if (it->allocFlags == level->allocFlags)
-                            at = it + 1;
-                    zones.insert(at, {zone.data(), level->allocFlags, 0});
-                    ++added;
-                    if (localizedLevel)
-                    {
-                        localized.push_back("en_" + std::string(zone));
-                        zones.push_back({localized.back().c_str(), localizedLevel->allocFlags, 0});
-                    }
-                }
-                std::string order;
-                for (const auto& info : zones)
-                    order += std::format(" {}", info.name ? info.name : "-");
-                LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x}): {} zones; the database is handed{}",
-                         pack, level->name, level->allocFlags, added, order);
+                zones.push_back({pack.c_str(), level->allocFlags, 0});
+                LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x})", pack, level->name,
+                         level->allocFlags);
                 MarkLoading(pack);
-                std::thread(LogStalledLoading, pack).detach();
                 // (the names are copied as it's handed them)
                 DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
                 return;
@@ -1738,7 +1572,7 @@ namespace IWXMVM::T6::Props
             LOG_WARN("T6: the pack {} broke a film before, so it's not loaded", wanted);
             packError = std::format("{} broke a film before, so it's left out", wanted);
         }
-        else if (IsPackLoaded(wanted))
+        else if (IsZoneLoaded(wanted))
         {
             LOG_INFO("T6: the pack {} is loaded already", wanted);
             loadedPack = wanted;
@@ -1747,7 +1581,7 @@ namespace IWXMVM::T6::Props
         else
         {
             LOG_INFO("T6: the pack {} loads with the next film", wanted);
-            packError = "Load the film again (Escape, End Film, then play it) to load these characters";
+            packError = "Load the film again to load these animations";
         }
         BuildCatalog();
     }
@@ -1790,7 +1624,7 @@ namespace IWXMVM::T6::Props
         }
         loadedPack.clear();
         packError.clear();
-        if (!pack.empty() && IsPackLoaded(pack))
+        if (!pack.empty() && IsZoneLoaded(pack))
         {
             loadedPack = pack;
             LOG_INFO("T6: the pack {} loaded with the film", pack);

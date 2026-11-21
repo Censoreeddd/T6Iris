@@ -198,8 +198,6 @@ namespace IWXMVM::T6::Signatures
         // the script strings' text: a string's at the buffer (this pointer, 0x2C22AA4) + 24 * its number + 4, its length's
         // low byte at + 3 (SL_FindStringOfSize, 0x4C2626)
         Sig("8B 7D 04 8B 0D ?? ?? ?? ?? 0F B6 D3 8D 04 7F", GAType::Data, 5, Lambda::DereferenceAddress) > scrStrings;
-        // the last error's text (com_errorMessage, 0x30D3410): what Com_Error's cleanup (0x67B870) hands on
-        Sig("6A 02 55 68 ?? ?? ?? ?? E8", GAType::Data, 4, Lambda::DereferenceAddress) > comErrorMessage;
         Sig("A1 ?? ?? ?? ?? 8B 98 8C 80 04 00 6A 01 6A 01 E8", GAType::Data, 1, Lambda::DereferenceAddress) > cgArray;
         Sig("8D 4C 24 28 23 C1 50 68 FE 03 00 00 56 ?? ?? ?? ?? ?? 50", GAType::Code, 13, Lambda::FollowCall)
             > CG_PlaySoundAlias;
