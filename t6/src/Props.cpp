@@ -1781,10 +1781,15 @@ namespace IWXMVM::T6::Props
                 const auto names = *reinterpret_cast<std::uint16_t**>(animation.parts + 0x40);
                 for (std::size_t i = 0; i < animation.bones.size(); ++i)
                 {
-                    auto found = made.find(animation.bones[i]);
+                    // (the gun's bones the campaign's AI animations key, as its bipod's, which folded the legs of an
+                    // actor's gun out at odd angles: given a name no model has, so the gun keeps its own pose)
+                    const std::string_view bone = animation.bones[i];
+                    const bool gunsBone = bone == "tag_bipod" || bone.starts_with("tag_bipod_") ||
+                                          bone == "tag_clip" || bone == "tag_scope";
+                    const std::string name = gunsBone ? "iris_unused_" + std::string(bone) : std::string(bone);
+                    auto found = made.find(name);
                     if (found == made.end())
-                        found = made.emplace(animation.bones[i],
-                                             static_cast<std::uint16_t>(SL_GetString(animation.bones[i].c_str()) & 0xFFFF))
+                        found = made.emplace(name, static_cast<std::uint16_t>(SL_GetString(name.c_str()) & 0xFFFF))
                                     .first;
                     names[i] = found->second;
                 }
