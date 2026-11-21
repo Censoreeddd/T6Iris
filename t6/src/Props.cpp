@@ -744,8 +744,6 @@ namespace IWXMVM::T6::Props
                                                          std::int32_t);
             typedef void(__cdecl * XAnimSetTime_t)(void* tree, std::uint32_t index, float time, std::int32_t);
             const auto& addresses = GetGameAddresses();
-            const auto XAnimSetCompleteGoalWeight =
-                reinterpret_cast<XAnimSetGoalWeight_t>(addresses.XAnimSetCompleteGoalWeight());
             const auto XAnimSetGoalWeight = reinterpret_cast<XAnimSetGoalWeight_t>(addresses.XAnimSetGoalWeight());
             const auto XAnimSetTime = reinterpret_cast<XAnimSetTime_t>(addresses.XAnimSetTime());
 
@@ -769,11 +767,12 @@ namespace IWXMVM::T6::Props
             for (std::size_t position = 0; position < count; ++position)
                 if (weights[position] == 0.0f && drawn.lastWeights[position] != 0.0f)
                     XAnimSetGoalWeight(drawn.obj, EntryOf(position, normal), 0.0f, 0.0f, 0.0f, 0, 0, 0, -1);
+            // (each by its own weight: the complete variant (0x5B8C00) left the one it was given weighing nothing
+            // in the tree's node (+0x2C), as the log of a tree showed, and an additive node then came first: the T
+            // pose. The root weighs 1 by itself once given any weight, as XAnimSetGoalWeight gives entry 0)
+            XAnimSetGoalWeight(drawn.obj, ROOT_INDEX, 1.0f, 0.0f, 0.0f, 0, 0, 0, -1);
             if (normal > 0)
             {
-                const auto heaviest = static_cast<std::size_t>(
-                    std::max_element(weights.begin(), weights.begin() + static_cast<std::ptrdiff_t>(normal)) -
-                    weights.begin());
                 for (std::size_t position = 0; position < count; ++position)
                 {
                     if (weights[position] <= 0.0f)
@@ -781,8 +780,7 @@ namespace IWXMVM::T6::Props
                     if (position >= normal)
                         continue;
                     const auto index = EntryOf(position, normal);
-                    (position == heaviest ? XAnimSetCompleteGoalWeight : XAnimSetGoalWeight)(
-                        drawn.obj, index, weights[position], 0.0f, 0.0f, 0, 0, 0, -1);
+                    XAnimSetGoalWeight(drawn.obj, index, weights[position], 0.0f, 0.0f, 0, 0, 0, -1);
                     XAnimSetTime(drawn.tree, index, times[position], -1);
                 }
             }
@@ -2534,7 +2532,8 @@ namespace IWXMVM::T6::Props
                         const bool leaf = u16(at, 0x12) != 0;
                         const auto entry = u16(at, 0x10);
                         const auto weight = *reinterpret_cast<const float*>(at + 0x2C);
-                        nodes += std::format(" {}[{} {:.2f}{}]", std::string(depth, '>'), entry, weight,
+                        nodes += std::format(" {}[{} {:.2f}/{:.2f}{}]", std::string(depth, '>'), entry, weight,
+                                             *reinterpret_cast<const float*>(at + 0x28),
                                              leaf ? "" : (u16(at, 0x14) & 0x10 ? " additive" : " node"));
                         if (!leaf)
                             walk(u16(at, 0xC), depth + 1);
