@@ -7,7 +7,13 @@ lenses and shake, sky replacement, colour grading and recording to video.
 
 Made by Censored & Nano.
 
-New in 1.3.1 (a test release):
+New in 1.3.2 (a test release):
+- Green screen works in Black Ops II: the map is taken away so only what you keep
+  stays over the green.
+- Green screen ticks for each part: Players, Actors, Props, Guns (the guns they hold
+  and the first person gun) and World (keep the map, green only where the sky is).
+
+New in 1.3.1:
 - A new look on a first start: black glass with white text, round corners, and the
   Alte Haas Grotesk font (Preferences > Style changes any of it).
 - Getting started is now a short tour of each tab; click one to open it.
