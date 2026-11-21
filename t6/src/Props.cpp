@@ -606,9 +606,36 @@ namespace IWXMVM::T6::Props
             });
         }
 
+        // Additive animations (XAnimParts' asset type 1 at +0x23: the players' upper body pt_ ones) add what they do
+        // to what the others show, under a blend node flagged additive (0x10, as XAnimBlend's "Do not nest
+        // additives" tells): they come after the others in a tree's entries
+        constexpr std::size_t PARTS_ASSET_TYPE = 0x23;
+        constexpr std::uint8_t ASSET_TYPE_ADDITIVE = 1;
+        constexpr std::uint32_t BLEND_ADDITIVE = 0x10;
+        bool IsAdditive(const std::string& name)
+        {
+            const auto parts = animationParts.find(name);
+            return parts != animationParts.end() && *(parts->second + PARTS_ASSET_TYPE) == ASSET_TYPE_ADDITIVE;
+        }
+        // how many of a tree's animations, the additive ones last, aren't additive
+        std::size_t CountNormal(const std::vector<std::string>& names)
+        {
+            return static_cast<std::size_t>(
+                std::ranges::find_if(names, [](const std::string& name) { return IsAdditive(name); }) -
+                names.begin());
+        }
+        // the entry of the tree's animation at a position: the others after the root, then the additive node and
+        // the additive ones under it
+        std::uint32_t EntryOf(std::size_t position, std::size_t normal)
+        {
+            return FIRST_CLIP_INDEX + static_cast<std::uint32_t>(position < normal ? position : position + 1);
+        }
+
         // The animations of a person's tree: a root blending them, each entry given its parts (as XAnimCreate does
-        // with the parts it finds by name: the entry's first u16 1, the next 0, the parts at +0xC)
-        std::uint8_t* CreateAnimations(const std::vector<std::string>& names)
+        // with the parts it finds by name: the entry's first u16 1, the next 0, the parts at +0xC); with additive ones
+        // (after the others), an additive node over them as the root's last child
+        std::uint8_t* CreateAnimations(const std::vector<std::string>& names, std::optional<std::size_t> normalCount =
+                                                                                  std::nullopt)
         {
             typedef std::uint8_t*(__cdecl * XAnimCreateAnims_t)(const char* debugName, std::uint32_t size,
                                                                std::uint32_t, Alloc_t alloc);
@@ -617,22 +644,29 @@ namespace IWXMVM::T6::Props
                                                  std::uint32_t flags);
             const auto& addresses = GetGameAddresses();
             const auto count = static_cast<std::uint32_t>(names.size());
+            const auto normal = static_cast<std::uint32_t>(normalCount.value_or(names.size()));
+            const auto additive = count - normal;
+            const auto entries = count + 1 + (additive > 0 ? 1 : 0);
             const auto anims =
-                reinterpret_cast<XAnimCreateAnims_t>(addresses.XAnimCreateAnims())("actor", count + 1, 0, Alloc);
+                reinterpret_cast<XAnimCreateAnims_t>(addresses.XAnimCreateAnims())("actor", entries, 0, Alloc);
             if (!anims)
                 return nullptr;
-            reinterpret_cast<XAnimBlend_t>(addresses.XAnimBlend())(anims, ROOT_INDEX, "root", FIRST_CLIP_INDEX, count,
-                                                                   0);
+            const auto XAnimBlend = reinterpret_cast<XAnimBlend_t>(addresses.XAnimBlend());
+            XAnimBlend(anims, ROOT_INDEX, "root", FIRST_CLIP_INDEX, normal + (additive > 0 ? 1 : 0), 0);
+            if (additive > 0)
+                XAnimBlend(anims, FIRST_CLIP_INDEX + normal, "additive", FIRST_CLIP_INDEX + normal + 1, additive,
+                           BLEND_ADDITIVE);
             for (std::uint32_t i = 0; i < count; ++i)
             {
-                const auto entry = anims + XANIM_ENTRIES + (FIRST_CLIP_INDEX + i) * XANIM_ENTRY_SIZE;
+                const auto index = EntryOf(i, normal);
+                const auto entry = anims + XANIM_ENTRIES + index * XANIM_ENTRY_SIZE;
                 const std::uint16_t animation = 1, children = 0;
                 std::memcpy(entry, &animation, sizeof(animation));
                 std::memcpy(entry + 2, &children, sizeof(children));
                 const auto parts = animationParts.at(names[i]);
                 std::memcpy(entry + XANIM_ENTRY_PARTS, &parts, sizeof(parts));
                 if (const auto debugNames = *reinterpret_cast<const char***>(anims + XANIM_DEBUG_NAMES))
-                    debugNames[FIRST_CLIP_INDEX + i] = *reinterpret_cast<const char* const*>(parts);
+                    debugNames[index] = *reinterpret_cast<const char* const*>(parts);
             }
             return anims;
         }
@@ -716,6 +750,7 @@ namespace IWXMVM::T6::Props
             const auto XAnimSetTime = reinterpret_cast<XAnimSetTime_t>(addresses.XAnimSetTime());
 
             const auto count = drawn.animations.size();
+            const auto normal = CountNormal(drawn.animations);
             std::vector<float> weights(count, 0.0f), times(count, 0.0f);
             for (const auto& entry : shown.animations)
             {
@@ -727,24 +762,43 @@ namespace IWXMVM::T6::Props
                 const auto parts = animationParts.at(name);
                 const bool loop = entry.clip ? entry.clip->loop : true;
                 times[position] = GetAnimationTime(parts, entry.time, loop);
-                weights[position] += entry.weight * WEIGHT_SCALE;
+                // (an additive one by as much as it's shown: 1 adds all it does)
+                weights[position] += entry.weight * (position < normal ? WEIGHT_SCALE : 1.0f);
             }
             drawn.lastWeights.resize(count, 0.0f);
             for (std::size_t position = 0; position < count; ++position)
                 if (weights[position] == 0.0f && drawn.lastWeights[position] != 0.0f)
-                    XAnimSetGoalWeight(drawn.obj, FIRST_CLIP_INDEX + static_cast<std::uint32_t>(position), 0.0f, 0.0f,
-                                       0.0f, 0, 0, 0, -1);
-            if (count > 0)
+                    XAnimSetGoalWeight(drawn.obj, EntryOf(position, normal), 0.0f, 0.0f, 0.0f, 0, 0, 0, -1);
+            if (normal > 0)
             {
-                const auto heaviest =
-                    static_cast<std::size_t>(std::ranges::max_element(weights) - weights.begin());
+                const auto heaviest = static_cast<std::size_t>(
+                    std::max_element(weights.begin(), weights.begin() + static_cast<std::ptrdiff_t>(normal)) -
+                    weights.begin());
                 for (std::size_t position = 0; position < count; ++position)
                 {
                     if (weights[position] <= 0.0f)
                         continue;
-                    const auto index = FIRST_CLIP_INDEX + static_cast<std::uint32_t>(position);
+                    if (position >= normal)
+                        continue;
+                    const auto index = EntryOf(position, normal);
                     (position == heaviest ? XAnimSetCompleteGoalWeight : XAnimSetGoalWeight)(
                         drawn.obj, index, weights[position], 0.0f, 0.0f, 0, 0, 0, -1);
+                    XAnimSetTime(drawn.tree, index, times[position], -1);
+                }
+            }
+            // the additive ones under their node, weighed 1 while one of them shows
+            if (normal < count)
+            {
+                const bool any = std::any_of(weights.begin() + static_cast<std::ptrdiff_t>(normal), weights.end(),
+                                             [](float weight) { return weight > 0.0f; });
+                XAnimSetGoalWeight(drawn.obj, FIRST_CLIP_INDEX + static_cast<std::uint32_t>(normal), any ? 1.0f : 0.0f,
+                                   0.0f, 0.0f, 0, 0, 0, -1);
+                for (std::size_t position = normal; position < count; ++position)
+                {
+                    if (weights[position] <= 0.0f)
+                        continue;
+                    const auto index = EntryOf(position, normal);
+                    XAnimSetGoalWeight(drawn.obj, index, weights[position], 0.0f, 0.0f, 0, 0, 0, -1);
                     XAnimSetTime(drawn.tree, index, times[position], -1);
                 }
             }
@@ -945,11 +999,13 @@ namespace IWXMVM::T6::Props
                         animations.push_back((*upcoming)[i]);
                 if (animations.size() > MAX_ANIMATIONS)
                     animations.resize(MAX_ANIMATIONS);
+                // (the additive ones last, under their node)
+                std::ranges::stable_partition(animations, [](const std::string& name) { return !IsAdditive(name); });
                 std::uint8_t* anims = nullptr;
                 void* tree = nullptr;
                 if (shown && !animations.empty())
                 {
-                    anims = CreateAnimations(animations);
+                    anims = CreateAnimations(animations, CountNormal(animations));
                     tree = anims ? reinterpret_cast<XAnimCreateTree_t>(GetGameAddresses().XAnimCreateTree())(anims, Alloc)
                                  : nullptr;
                     if (!tree)
@@ -1043,10 +1099,10 @@ namespace IWXMVM::T6::Props
                 for (std::size_t i = 0; anims && i < animations.size(); ++i)
                 {
                     const auto parts = animationParts.at(animations[i]);
-                    if (*(parts + PARTS_DELTA) && !Components::Actors::GetAnimationRootMotion(animations[i]))
+                    if (*(parts + PARTS_DELTA) && !IsAdditive(animations[i]) &&
+                        !Components::Actors::GetAnimationRootMotion(animations[i]))
                         Components::Actors::SetAnimationRootMotion(
-                            animations[i],
-                            MeasureRootMotion(anims, FIRST_CLIP_INDEX + static_cast<std::uint32_t>(i), parts));
+                            animations[i], MeasureRootMotion(anims, EntryOf(i, CountNormal(animations)), parts));
                 }
                 LOG_DEBUG("T6: made {} ({} bones in all) on handle {:#x}, {} animations", names.front(), bones,
                           *handle, animations.size());
@@ -2214,11 +2270,11 @@ namespace IWXMVM::T6::Props
             // their own they do nothing)
             if (GetDuration(parts) < 0.05f)
                 return;
-            // (nor the mounted guns' gunners', which only the game's turrets blend into theirs; nor the additive ones,
-            // asset type 1 at +0x23, as the players' upper body pt_ ones, which only add to what the game's own trees
-            // show)
+            // (nor the mounted guns' gunners', which only the game's turrets blend into theirs; of the additive ones,
+            // asset type 1 at +0x23, only the players' upper body pt_ ones, their guns' firing, reloading, raising and
+            // putting away, which add to what the legs show under an additive node (see CreateAnimations))
             if (std::string_view(name).find("gunner") != std::string_view::npos ||
-                std::string_view(name).starts_with("pt_") || *(parts + 0x23) == 1)
+                (*(parts + 0x23) == 1 && !std::string_view(name).starts_with("pt_")))
                 return;
             // (nor asset type 0's: the vehicles' riders' and the zipline's, 80 frames of placeholder each)
             if (*(parts + 0x23) == 0)
@@ -2301,6 +2357,9 @@ namespace IWXMVM::T6::Props
                         animation.family != Types::AnimationFamily::SpHuman)
                         continue;
                     ++tried;
+                    // (an additive one poses nothing by itself: only what it adds to the legs)
+                    if (IsAdditive(animation.name))
+                        continue;
                     if (const auto why = WhyUnusable(animationParts.at(animation.name), *body))
                         unusable.emplace(animation.name, *why);
                 }
@@ -2840,6 +2899,9 @@ namespace IWXMVM::T6::Props
         const auto parts = animationParts.find(animation);
         const auto found = modelPointers.find(model);
         if (parts == animationParts.end() || found == modelPointers.end())
+            return std::nullopt;
+        // (an additive one, the players' upper body pt_: what it adds to the legs, no pose of its own)
+        if (*(parts->second + PARTS_ASSET_TYPE) == ASSET_TYPE_ADDITIVE)
             return std::nullopt;
         const auto body = ViewModel(found->second);
         if (!body)
