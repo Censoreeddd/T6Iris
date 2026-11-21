@@ -509,7 +509,8 @@ namespace IWXMVM::UI
             DrawPath();
 
             // as tall as it got, for the tab's window under it
-            SetSize(panel.GetWidth(), std::floor(ImGui::GetCursorPosY() + style.WindowPadding.y - style.ItemSpacing.y));
+            // (no padding under it: the tab's window has its own above what it shows)
+            SetSize(panel.GetWidth(), std::floor(ImGui::GetCursorPosY() - style.ItemSpacing.y));
         }
         ImGui::End();
         ImGui::PopStyleColor();
