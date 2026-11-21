@@ -1352,7 +1352,7 @@ namespace IWXMVM::T6::Props
         std::filesystem::path FrozeFile()
         {
             // (a new list for the packs loaded among the map's zones: those that broke a film appended after them may not)
-            return GameFolder() / "T6iris-packs-that-broke-a-film-3.txt";
+            return GameFolder() / "T6iris-packs-that-broke-a-film-4.txt";
         }
 
         std::vector<std::string> ReadLines(const std::filesystem::path& path)
@@ -1479,8 +1479,11 @@ namespace IWXMVM::T6::Props
                     ++threads;
                 }
                 CloseHandle(snapshot);
-                LOG_WARN("T6: the film with the pack {} is still loading ({} s): {} threads", pack, 20 + sample * 5,
-                         threads);
+                const auto message = reinterpret_cast<const char*>(GetGameAddresses().comErrorMessage());
+                LOG_WARN("T6: the film with the pack {} is still loading ({} s): {} threads; the game's last error: '{}'",
+                         pack, 20 + sample * 5, threads,
+                         message && !IsBadReadPtr(message, 1) ? std::string_view(message, strnlen(message, 1024))
+                                                              : std::string_view("?"));
                 for (std::size_t t = 0; t < threads; ++t)
                 {
                     const auto& one = seen[t];
