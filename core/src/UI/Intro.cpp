@@ -153,7 +153,7 @@ namespace IWXMVM::UI::Intro
 
         auto* draw = ImGui::GetForegroundDrawList();
         auto* font = UIManager::Get().GetIntroFont();
-        auto* small = UIManager::Get().GetBoldFont();
+        auto* creditFont = UIManager::Get().GetBoldFont();
         const auto display = io.DisplaySize;
         const auto frame = static_cast<std::uint32_t>(t * 24.0f);
         const auto fade = t > HELD ? 1.0f - Ease((t - HELD) / (END - HELD)) : 1.0f;
@@ -245,27 +245,27 @@ namespace IWXMVM::UI::Intro
                     DrawChecker(draw, ImVec2(letterX[i], center.y - size * 0.1f),
                                 ImVec2(letterX[i] + letterWidth * 0.6f, center.y + size * 0.3f), unit * 0.6f, 1.0f);
             }
-            // the credit typed out under it, and a small label over it
+            // the credit typed out under it, and a little label over it
             if (t >= SETTLED - 0.15f)
             {
                 const auto typed = std::clamp((t - SETTLED + 0.15f) / 0.55f, 0.0f, 1.0f);
                 const auto creditLength = static_cast<int>(std::strlen(CREDIT) * typed);
                 const auto creditSize = std::max(size * 0.14f, ImGui::GetFontSize());
-                const auto creditWidth = small->CalcTextSizeA(creditSize, FLT_MAX, 0.0f, CREDIT).x;
+                const auto creditWidth = creditFont->CalcTextSizeA(creditSize, FLT_MAX, 0.0f, CREDIT).x;
                 const ImVec2 creditAt(std::floor(center.x - creditWidth * 0.5f),
                                       std::floor(titleAt.y + titleSize.y + unit * 0.5f));
-                draw->AddText(small, creditSize, creditAt, IM_COL32(235, 235, 240, 255), CREDIT,
+                draw->AddText(creditFont, creditSize, creditAt, IM_COL32(235, 235, 240, 255), CREDIT,
                               CREDIT + creditLength);
                 // (a cursor while it types)
                 if (typed < 1.0f && frame % 4 < 2)
                 {
-                    const auto x = creditAt.x + small->CalcTextSizeA(creditSize, FLT_MAX, 0.0f, CREDIT,
+                    const auto x = creditAt.x + creditFont->CalcTextSizeA(creditSize, FLT_MAX, 0.0f, CREDIT,
                                                                      CREDIT + creditLength).x;
                     draw->AddRectFilled(ImVec2(x + 2, creditAt.y), ImVec2(x + creditSize * 0.5f, creditAt.y + creditSize),
                                         RED);
                 }
                 const auto labelSize = std::max(size * 0.09f, ImGui::GetFontSize() * 0.8f);
-                draw->AddText(small, labelSize, ImVec2(titleAt.x + titleSize.x * 0.62f, titleAt.y - labelSize * 1.4f),
+                draw->AddText(creditFont, labelSize, ImVec2(titleAt.x + titleSize.x * 0.62f, titleAt.y - labelSize * 1.4f),
                               Fade(IM_COL32(200, 205, 255, 255), typed), "BLACK OPS II // IRIS STUDIO");
             }
             DrawMarks(draw, ImVec2(titleAt.x - unit * 3, titleAt.y - size * 0.3f),
