@@ -4482,6 +4482,34 @@ namespace IWXMVM::UI
         RenderGunList(*loadouts, "actors.weapon", actor.weapon, actor.attachments, none, search);
         if (actor.weapon.empty())
             return;
+        // who it shoots at: another actor (it turns to face it, and its shots go at it), or where it faces (an
+        // actor of the scene's only: not the live game's guns)
+        if (actor.id != 0)
+        {
+            Label("Shoots at");
+            const auto actors = Components::Actors::GetActors();
+            const auto target = std::ranges::find(actors, actor.shootAt, &Types::Actor::id);
+            const std::string shown =
+                actor.shootAt == 0 || target == actors.end() ? std::string("Where it faces") : target->name;
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##actorShootAt", shown.c_str()))
+            {
+                if (ImGui::Selectable("Where it faces", actor.shootAt == 0))
+                    actor.shootAt = 0;
+                for (const auto& other : actors)
+                {
+                    // (people and killstreaks: not itself, props, lights or effects)
+                    if (other.id == actor.id || other.placedProp || other.light || other.effect || other.mortar ||
+                        other.models.empty())
+                        continue;
+                    if (ImGui::Selectable(std::format("{}##shootAt{}", other.name, other.id).c_str(),
+                                          actor.shootAt == other.id))
+                        actor.shootAt = other.id;
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("Another actor it aims at: it turns to face it, and its shots hit it");
+        }
         // (a game whose guns have none, BO2's actors: no rows for them)
         if (!loadouts->attachments.empty())
             RenderAttachments(*loadouts, "actors.attachment", actor.weapon, actor.attachments);

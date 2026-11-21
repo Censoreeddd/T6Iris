@@ -242,6 +242,7 @@ namespace IWXMVM::Components::Actors
                 for (auto& event : actor.events)
                     remap(event.lookActor);
                 remap(actor.attachment.actor);
+                remap(actor.shootAt);
                 // (a prop of a scene from before its keys gets an id for them)
                 if (actor.placedProp && !actor.placedProp->id)
                     actor.placedProp->id = PropLogic::MakeId(actors, *Props::GetKeyed());

@@ -6500,6 +6500,8 @@ namespace IWXMVM::ActorLogic
             const auto props = PropsToJson(actor.props);
             const auto& attachment = actor.attachment;
             const auto attachedTo = std::ranges::find(scene.actors, attachment.actor, &Types::Actor::id);
+            // (the actor it shoots at by where it is in the scene, as ids aren't saved)
+            const auto shotAt = std::ranges::find(scene.actors, actor.shootAt, &Types::Actor::id);
             list.push_back({
                 {"name", actor.name},
                 {"models", actor.models},
@@ -6521,6 +6523,9 @@ namespace IWXMVM::ActorLogic
                 {"followGround", actor.followGround},
                 {"facesPath", actor.facesPath},
                 {"weapon", actor.weapon},
+                {"shootAt", shotAt != scene.actors.end() && actor.shootAt != 0
+                                ? static_cast<int>(shotAt - scene.actors.begin())
+                                : -1},
                 {"attachments", actor.attachments},
                 {"camo", actor.camo},
                 {"stowedWeapon", actor.stowedWeapon},
@@ -6754,6 +6759,7 @@ namespace IWXMVM::ActorLogic
                 actor.damagedFrom = damage->value("from", 0u);
             }
             actor.weapon = node.value("weapon", "");
+            actor.shootAt = static_cast<std::uint32_t>(node.value("shootAt", -1) + 1);
             actor.attachments = node.value("attachments", std::vector<std::string>{});
             std::ranges::sort(actor.attachments);
             actor.camo = node.value("camo", 0);

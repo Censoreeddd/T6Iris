@@ -2776,6 +2776,59 @@ namespace IWXMVM::T6::Props
                 0, 0x3FE, origin, 0, 0, 1.0f, reinterpret_cast<SND_HashName_t>(addresses.SND_HashName())(alias));
         }
 
+        // where an actor that shoots at another aims at a tick: that one's chest, as it stands then (none for one that
+        // shoots where it faces, or whose target is gone)
+        std::optional<glm::vec3> GetShootTarget(const Types::Actor& actor, std::uint32_t tick)
+        {
+            if (actor.shootAt == 0 || actor.shootAt == actor.id)
+                return std::nullopt;
+            const auto other = std::ranges::find(scene, actor.shootAt, &Types::Actor::id);
+            if (other == scene.end() || !Components::Actors::IsVisible(*other, tick))
+                return std::nullopt;
+            const bool killstreak = Components::KillstreakLogic::FindByModels(other->models).has_value();
+            return Components::Actors::EvaluatePlacement(*other, tick).position +
+                   glm::vec3(0.0f, 0.0f, killstreak ? 20.0f : 46.0f);
+        }
+
+        // axes whose forward (x) is a direction, the game's way (left y, up z)
+        void AimAxis(float (&axis)[3][3], glm::vec3 direction)
+        {
+            if (glm::length(direction) < 0.001f)
+                return;
+            const auto forward = glm::normalize(direction);
+            auto left = glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), forward);
+            left = glm::length(left) < 0.001f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::normalize(left);
+            const auto up = glm::cross(forward, left);
+            for (int i = 0; i < 3; ++i)
+            {
+                axis[0][i] = forward[i];
+                axis[1][i] = left[i];
+                axis[2][i] = up[i];
+            }
+        }
+
+        // A shot at an actor's target hitting it: the flesh hit on its chest bone (else where it aims), facing back
+        // at the muzzle. Returns where it hit, none for an actor that shoots where it faces.
+        std::optional<glm::vec3> HitShootTarget(const Types::Actor& actor, const float (&muzzle)[3])
+        {
+            const auto tick = Components::Playback::GetActorTick();
+            auto point = GetShootTarget(actor, tick);
+            if (!point)
+                return std::nullopt;
+            float axis[3][3]{}, origin[3]{};
+            if (const auto drawn = drawnModels.find(actor.shootAt);
+                drawn != drawnModels.end() && drawn->second.drawn &&
+                (GetTag(drawn->second, "j_spine4", axis, origin) || GetTag(drawn->second, "tag_body", axis, origin)))
+                point = glm::vec3(origin[0], origin[1], origin[2]);
+            const glm::vec3 from(muzzle[0], muzzle[1], muzzle[2]);
+            const float at[3] = {point->x, point->y, point->z};
+            float facing[3][3]{};
+            AimAxis(facing, from - *point);
+            if (const auto def = effectDefs.find(DEFAULT_HIT_EFFECT); def != effectDefs.end())
+                PlayEffect(def->second, at, facing);
+            return point;
+        }
+
         // a shot of the actor's gun: its flash and sound at its muzzle, its casing from its ejection port
         void Fire(const Types::Actor& actor, const Drawn& drawn)
         {
@@ -2800,6 +2853,8 @@ namespace IWXMVM::T6::Props
             float axis[3][3]{}, origin[3]{};
             if (GetTag(drawn, "tag_flash", axis, origin))
             {
+                if (const auto hit = HitShootTarget(actor, origin))
+                    AimAxis(axis, *hit - glm::vec3(origin[0], origin[1], origin[2]));
                 PlayEffect(flash, origin, axis);
                 PlaySound(sound, origin);
             }
@@ -3611,6 +3666,13 @@ namespace IWXMVM::T6::Props
             // helicopter tilted and drifting where it hovers; the care package falling from its drone)
             auto position = placement.position;
             glm::vec3 angles(0.0f, placement.yaw, 0.0f);
+            // (one that shoots at another actor faces it)
+            if (const auto target = GetShootTarget(actor, tick))
+            {
+                const auto toward = *target - position;
+                if (glm::length(glm::vec2(toward)) > 1.0f)
+                    angles.y = glm::degrees(std::atan2(toward.y, toward.x));
+            }
             if (const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models))
             {
                 const auto& info = Components::KillstreakLogic::Get(*killstreak);

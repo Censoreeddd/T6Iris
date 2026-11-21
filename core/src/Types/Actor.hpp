@@ -681,6 +681,8 @@ namespace IWXMVM::Types
         ActorDamage damage = ActorDamage::None;
         std::uint32_t damagedFrom = 0;
         std::string weapon;                // held in its right hand, a base weapon of the loadouts (ak47_mp)
+        // the actor it shoots at (its id; 0 for where it faces): it turns to face it, and its shots go at it
+        std::uint32_t shootAt = 0;
         std::vector<std::string> attachments;  // sorted
         std::int32_t camo = 0;
         // the gun on its back, as players carry their other one: a base weapon of the loadouts, empty for none
