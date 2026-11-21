@@ -486,7 +486,7 @@ namespace IWXMVM::UI
         ImGui::SetNextWindowSize(ImVec2(panel.GetWidth(), GetSize().y));
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                            ImVec2(ImGui::GetFontSize() * 0.8f, ImGui::GetFontSize() * 0.7f));
+                            ImVec2(ImGui::GetFontSize() * 0.7f, ImGui::GetFontSize() * 0.5f));
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking |
                                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |

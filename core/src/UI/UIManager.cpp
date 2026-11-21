@@ -706,19 +706,19 @@ namespace IWXMVM::UI
         // the spacing: compact, as it was, or roomy
         constexpr std::array SPACINGS = {0.7f, 1.0f, 1.3f};
         const float spacing = SPACINGS[static_cast<std::size_t>(std::clamp(preferences.uiSpacing, 0, 2))];
-        // a clean, even rhythm: frames a little wider than tall, rows and windows given room to breathe
-        style.FramePadding = {fontSize * 0.5f * spacing, fontSize * 0.3f * spacing};
-        style.WindowPadding = {fontSize * 0.9f * spacing, fontSize * 0.8f * spacing};
-        style.ItemSpacing = {fontSize * 0.45f * spacing, fontSize * 0.35f * spacing};
-        style.ItemInnerSpacing = {fontSize * 0.3f * spacing, fontSize * 0.25f * spacing};
-        style.CellPadding = {fontSize * 0.35f * spacing, fontSize * 0.2f * spacing};
+        // a clean, compact rhythm: frames a little wider than tall, rows close but not cramped
+        style.FramePadding = {fontSize * 0.4f * spacing, fontSize * 0.17f * spacing};
+        style.WindowPadding = {fontSize * 0.7f * spacing, fontSize * 0.55f * spacing};
+        style.ItemSpacing = {fontSize * 0.4f * spacing, fontSize * 0.25f * spacing};
+        style.ItemInnerSpacing = {fontSize * 0.25f * spacing, fontSize * 0.2f * spacing};
+        style.CellPadding = {fontSize * 0.3f * spacing, fontSize * 0.15f * spacing};
         style.IndentSpacing = fontSize * 0.9f;
         style.ScrollbarSize = fontSize * 0.55f;
         style.GrabMinSize = fontSize * 0.55f;
         // section titles (SeparatorText): a thin rule, a little room above and below
         style.SeparatorTextBorderSize = 1.0f;
         style.SeparatorTextAlign = {0.0f, 0.5f};
-        style.SeparatorTextPadding = {0.0f, fontSize * 0.3f * spacing};
+        style.SeparatorTextPadding = {0.0f, fontSize * 0.2f * spacing};
         style.WindowTitleAlign = {0.0f, 0.5f};
         // the corners: softly rounded at the least, to round (a modern look; the preference rounds them more)
         const float round = (0.3f + 0.7f * std::clamp(preferences.uiRounding, 0.0f, 1.0f)) * fontSize;
