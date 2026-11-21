@@ -425,9 +425,20 @@ namespace IWXMVM::T6::Props
         }
 
         // the body's bones at a frame of a decoded animation, composed into the model's space
-        Types::AnimationPose PoseAt(const DecodedPose& decoded, const ModelView& body, float frame)
+        Types::AnimationPose PoseAt(const DecodedPose& decoded, const ModelView& body, float frame,
+                                    const DecodedPose* under = nullptr)
         {
             auto bones = GetRestBones(body);
+            // (an upper body one over the first frame of a stance's, which gives the bones it hasn't)
+            for (std::uint32_t b = 0; under && b < body.numBones; ++b)
+            {
+                if (decoded.rotations[b] || decoded.translations[b])
+                    continue;
+                if (under->rotations[b])
+                    bones[b].rotation = ToQuat(Sample(*under->rotations[b], 0.0f, true));
+                if (under->translations[b])
+                    bones[b].translation += glm::vec3(Sample(*under->translations[b], 0.0f, false));
+            }
             for (std::uint32_t b = 0; b < body.numBones; ++b)
             {
                 if (decoded.rotations[b])
@@ -2952,9 +2963,12 @@ namespace IWXMVM::T6::Props
         const auto found = modelPointers.find(model);
         if (parts == animationParts.end() || found == modelPointers.end())
             return std::nullopt;
-        // (an upper body pt_ one, the rest of the body its rest pose: not a pose to rank transitions by)
-        if (*(parts->second + PARTS_ASSET_TYPE) == ASSET_TYPE_UPPER_BODY)
-            return std::nullopt;
+        // (an upper body pt_ one over its stance's legs, as it plays over them: prone, crouched or standing)
+        const bool upperBody = *(parts->second + PARTS_ASSET_TYPE) == ASSET_TYPE_UPPER_BODY;
+        const std::string_view stance = animation.find("prone") != std::string_view::npos    ? "pb_prone_aim"
+                                        : animation.find("crouch") != std::string_view::npos ? "pb_crouch_alert"
+                                                                                             : "pb_stand_alert";
+        const auto underParts = upperBody ? animationParts.find(stance) : animationParts.end();
         const auto body = ViewModel(found->second);
         if (!body)
             return std::nullopt;
@@ -2971,9 +2985,19 @@ namespace IWXMVM::T6::Props
         if (!it->second)
             return std::nullopt;
         const auto& decoded = *it->second;
+        const DecodedPose* under = nullptr;
+        if (underParts != animationParts.end())
+        {
+            const auto underKey = std::pair(std::string(stance), std::string(model));
+            auto below = decodedPoses.find(underKey);
+            if (below == decodedPoses.end())
+                below = decodedPoses.emplace(underKey, Decode(underParts->second, *body)).first;
+            if (below->second)
+                under = &*below->second;
+        }
 
         const float frame = std::clamp(time, 0.0f, 1.0f) * decoded.numFrames;
-        auto pose = PoseAt(decoded, *body, frame);
+        auto pose = PoseAt(decoded, *body, frame, under);
         // (tags far off a bone with nothing below them would draw as long lines out of the body: left out)
         constexpr float HELPER_TAG_DISTANCE = 25.0f;
         std::vector<bool> hasChildren(body->numBones);
