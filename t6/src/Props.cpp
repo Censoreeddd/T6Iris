@@ -1239,7 +1239,9 @@ namespace IWXMVM::T6::Props
             const char* group;
         };
         // (and each one's looks for the maps of other climates: desert, snow and rain, as those maps load them)
-        constexpr std::array<PackInfo, 16> PACKS = {{
+        constexpr std::array<PackInfo, 17> PACKS = {{
+            // (every multiplayer team's at once: ALL_MP_PACK)
+            {"*all_mp", "All multiplayer teams", "Multiplayer"},
             {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
             {"faction_seals_snow_mp", "Navy SEALs (snow)", "Multiplayer"},
             {"faction_seals_wet_mp", "Navy SEALs (rain)", "Multiplayer"},
@@ -1272,6 +1274,29 @@ namespace IWXMVM::T6::Props
         std::size_t CountAssets();
 
         void BuildCatalog();
+
+        constexpr std::string_view ALL_MP_PACK = "*all_mp";
+
+        bool IsZoneLoaded(std::string_view zone);
+
+        // the zones a pack is: its own, or for ALL_MP_PACK every team's (faction_*)
+        std::vector<std::string_view> GetPackZones(std::string_view pack)
+        {
+            if (pack != ALL_MP_PACK)
+                return {pack};
+            std::vector<std::string_view> zones;
+            for (const auto& entry : PACKS)
+                if (std::string_view(entry.zone).starts_with("faction_"))
+                    zones.push_back(entry.zone);
+            return zones;
+        }
+
+        // whether a pack's zones are all loaded
+        bool IsPackLoaded(std::string_view pack)
+        {
+            const auto zones = GetPackZones(pack);
+            return !zones.empty() && std::ranges::all_of(zones, [](std::string_view zone) { return IsZoneLoaded(zone); });
+        }
 
         // whether the game has a zone of that name loaded (or one it's loading), by its list of them
         bool IsZoneLoaded(std::string_view zone)
@@ -1413,12 +1438,21 @@ namespace IWXMVM::T6::Props
                 pack = filmPack;
             }
             if (level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
-                !IsZoneLoaded(pack) && count < 16)
+                !IsPackLoaded(pack) && count < 16)
             {
                 std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
-                zones.push_back({pack.c_str(), level->allocFlags, 0});
-                LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x})", pack, level->name,
-                         level->allocFlags);
+                // (each of its zones the map doesn't bring or have already: all the teams' at most, under the
+                // database's 32 a call)
+                for (const auto zone : GetPackZones(pack))
+                {
+                    const bool handed = std::ranges::any_of(zones, [&](const XZoneInfo& info) {
+                        return info.name && std::string_view(info.name) == zone;
+                    });
+                    if (!handed && !IsZoneLoaded(zone) && zones.size() < 30)
+                        zones.push_back({zone.data(), level->allocFlags, 0});
+                }
+                LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x}): {} zones", pack, level->name,
+                         level->allocFlags, zones.size() - count);
                 MarkLoading(pack);
                 // (the names are copied as it's handed them)
                 DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
@@ -1582,7 +1616,7 @@ namespace IWXMVM::T6::Props
             LOG_WARN("T6: the pack {} broke a film before, so it's not loaded", wanted);
             packError = std::format("{} broke a film before, so it's left out", wanted);
         }
-        else if (IsZoneLoaded(wanted))
+        else if (IsPackLoaded(wanted))
         {
             LOG_INFO("T6: the pack {} is loaded already", wanted);
             loadedPack = wanted;
@@ -1634,7 +1668,7 @@ namespace IWXMVM::T6::Props
         }
         loadedPack.clear();
         packError.clear();
-        if (!pack.empty() && IsZoneLoaded(pack))
+        if (!pack.empty() && IsPackLoaded(pack))
         {
             loadedPack = pack;
             LOG_INFO("T6: the pack {} loaded with the film", pack);
