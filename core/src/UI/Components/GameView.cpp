@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "GameView.hpp"
+#include "UI/Components/CaptureMenu.hpp"
 
 #include "UI/Theme.hpp"
 
@@ -763,6 +764,16 @@ namespace IWXMVM::UI
         else
         {
             texture.Draw(textureSize);
+            // (a pass looked at, without recording: said, as it stays on in the other tabs)
+            const auto captureMenu = UIManager::Get().GetUIComponent<CaptureMenu>(Component::CaptureMenu);
+            if (const auto pass = captureMenu ? captureMenu->GetDisplayPassIndex() : std::nullopt)
+            {
+                const auto label = std::format(ICON_FA_EYE " Pass {}: its eye in the Record tab turns it off", *pass);
+                const auto at = ImGui::GetCursorPos();
+                ImGui::SetCursorPos(ImVec2(at.x + ImGui::GetFontSize() * 0.6f, ImGui::GetFontSize() * 2.6f));
+                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "%s", label.c_str());
+                ImGui::SetCursorPos(at);
+            }
         }
 
         Events::Invoke(EventType::OnRenderGameView);

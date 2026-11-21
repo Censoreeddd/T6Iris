@@ -17,6 +17,7 @@
 #include "Components/Rendering.hpp"
 #include "Utilities/HdrImage.hpp"
 #include "UI/UIManager.hpp"
+#include "UI/Components/CaptureMenu.hpp"
 #include "Utilities/HookManager.hpp"
 
 namespace IWXMVM::D3D11
@@ -1434,7 +1435,19 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
         {
             auto& capture = Components::CaptureManager::Get();
             const bool passes = capture.IsCapturing() && capture.MultiPassEnabled();
-            const bool depthPass = passes && capture.GetCurrentPass().type == Components::PassType::Depth;
+            // (or the pass looked at with its eye in the Record tab, while not recording)
+            std::optional<Components::PassType> previewed;
+            if (!capture.IsCapturing())
+            {
+                const auto menu =
+                    UI::UIManager::Get().GetUIComponent<UI::CaptureMenu>(UI::Component::Component::CaptureMenu);
+                const auto& settings = capture.GetCaptureSettings();
+                if (const auto index = menu ? menu->GetDisplayPassIndex() : std::nullopt;
+                    index && *index >= 0 && static_cast<std::size_t>(*index) < settings.passes.size())
+                    previewed = settings.passes[*index].type;
+            }
+            const bool depthPass = (passes && capture.GetCurrentPass().type == Components::PassType::Depth) ||
+                                   previewed == Components::PassType::Depth;
             const bool greenPass = !depthPass && Components::Rendering::GetRenderingFlags() ==
                                                      Types::RenderingFlags_DrawPlayers;
             if (!depthPass && !greenPass)

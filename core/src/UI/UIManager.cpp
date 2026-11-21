@@ -352,13 +352,7 @@ namespace IWXMVM::UI
 
     void UIManager::SelectTab(Tab tab, Page page)
     {
-        // leaving the Record tab ends its preview of a pass
-        if (selectedTab == Tab::Record && tab != Tab::Record)
-        {
-            const auto captureMenu = GetUIComponent<CaptureMenu>(Component::CaptureMenu);
-            if (captureMenu->GetDisplayPassIndex().has_value())
-                captureMenu->ResetPassPreview();
-        }
+        // (a pass looked at with its eye stays on in the other tabs, until its eye is clicked again)
         selectedTab = tab;
         if (page != Page::None && PanelLogic::GetTab(page) == tab)
             pages[static_cast<std::size_t>(tab)] = page;
