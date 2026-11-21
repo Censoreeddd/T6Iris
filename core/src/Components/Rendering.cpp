@@ -83,7 +83,7 @@ namespace IWXMVM::Components::Rendering
 		}
     }
 
-    std::atomic<std::uint32_t> greenScreenKeeps = GreenScreen_Players | GreenScreen_Actors;
+    std::atomic<std::uint32_t> greenScreenKeeps = GreenScreen_Players | GreenScreen_Actors | GreenScreen_Guns;
 
     void SetVisiblePass(const PassData& pass)
     {
@@ -96,7 +96,11 @@ namespace IWXMVM::Components::Rendering
         }
         SetVisibleElements(pass.elements);
         greenScreenKeeps = (pass.keepPlayers ? GreenScreen_Players : 0u) | (pass.keepActors ? GreenScreen_Actors : 0u) |
-                           (pass.keepProps ? GreenScreen_Props : 0u);
+                           (pass.keepProps ? GreenScreen_Props : 0u) | (pass.keepGuns ? GreenScreen_Guns : 0u) |
+                           (pass.keepWorld ? GreenScreen_World : 0u);
+        // (a Green screen's first person gun: there with the guns, gone without)
+        if (pass.elements == VisibleElements::OnlyPlayers)
+            SetDrawGun(pass.keepGuns);
     }
 
     std::uint32_t GetGreenScreenKeeps()

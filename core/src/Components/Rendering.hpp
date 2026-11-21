@@ -13,6 +13,8 @@ namespace IWXMVM::Components::Rendering
         GreenScreen_Players = 1,
         GreenScreen_Actors = 2,
         GreenScreen_Props = 4,
+        GreenScreen_Guns = 8,
+        GreenScreen_World = 16,
     };
     std::uint32_t GetGreenScreenKeeps();
     // only what the game reads when it builds a frame (the first person gun), see CaptureManager::OnFrameHandedOver

@@ -146,6 +146,12 @@ namespace IWXMVM::UI
                 ImGui::SameLine();
                 ImGui::Checkbox("Props##keepProps", &it->keepProps);
                 ImGui::SetItemTooltip("The props you added stay over the green");
+                ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                ImGui::Checkbox("Guns##keepGuns", &it->keepGuns);
+                ImGui::SetItemTooltip("The guns the players and actors hold, and the first person gun, stay over the green");
+                ImGui::SameLine();
+                ImGui::Checkbox("World##keepWorld", &it->keepWorld);
+                ImGui::SetItemTooltip("The map stays too (the green only where the sky is)");
             }
 
             // (a D3D11 game's Depth: how far is black, under the stream itself)

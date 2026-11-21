@@ -43,6 +43,8 @@ namespace IWXMVM::Components
         bool keepPlayers = true;
         bool keepActors = true;
         bool keepProps = false;
+        bool keepGuns = true;    // the guns the players and actors hold (and the first person gun)
+        bool keepWorld = false;  // the map itself, behind them (the green then only where the sky is)
     };
 
     // The streams a multi-pass capture offers, each a pass's kind and what it draws, by name

@@ -497,6 +497,7 @@ namespace IWXMVM::T6::Props
         {
             std::optional<std::uint32_t> generation;
             const void* catalog = nullptr;
+            bool gunless = false;  // left without its guns (a Green screen's without them)
             std::vector<std::string> models;
         };
         std::map<std::uint32_t, ActorModels> actorModels;
@@ -1483,7 +1484,9 @@ namespace IWXMVM::T6::Props
                                       : drawing == Drawing::Person ? Components::Rendering::GreenScreen_Actors
                                       : drawing == Drawing::Prop   ? Components::Rendering::GreenScreen_Props
                                                                    : 0u;
-                    if (!(keeps & kind))
+                    // (a player's other DObj than its own body is the gun it holds)
+                    const bool gun = player && obj != GetClientDObj(entnum);
+                    if (!(keeps & kind) || (gun && !(keeps & Components::Rendering::GreenScreen_Guns)))
                     {
                         left = true;
                         report();
@@ -1539,7 +1542,9 @@ namespace IWXMVM::T6::Props
             static bool worldOff = false;
             static std::map<std::string, float> saved;
             const auto flags = Components::Rendering::GetRenderingFlags();
-            const bool off = flags != Types::RenderingFlags_DrawEverything && !(flags & Types::RenderingFlags_DrawWorld);
+            // (a Green screen that keeps the world: drawn)
+            const bool off = flags != Types::RenderingFlags_DrawEverything && !(flags & Types::RenderingFlags_DrawWorld) &&
+                             !(Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_World);
             if (off == worldOff)
                 return;
             worldOff = off;
@@ -3705,14 +3710,17 @@ namespace IWXMVM::T6::Props
             // (its gun in its right hand and the one on its back, by their world models: worked out again only as
             // the actors or the catalog change, not each frame)
             auto& own = actorModels[actor.id];
-            if (own.generation != sceneGeneration || own.catalog != catalogNow.get())
+            const bool gunless = Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawPlayers &&
+                                 !(Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_Guns);
+            if (own.generation != sceneGeneration || own.catalog != catalogNow.get() || own.gunless != gunless)
             {
                 own.generation = sceneGeneration;
                 own.catalog = catalogNow.get();
+                own.gunless = gunless;
                 own.models = actor.models;
-                if (!actor.weapon.empty())
+                if (!gunless && !actor.weapon.empty())
                     AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
-                if (!actor.stowedWeapon.empty())
+                if (!gunless && !actor.stowedWeapon.empty())
                     AddWeapon(own.models, actor.stowedWeapon, actor.stowedAttachments, actor.stowedCamo,
                               "tag_stowed_back");
             }
