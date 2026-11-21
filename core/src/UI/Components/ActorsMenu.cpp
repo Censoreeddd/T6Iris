@@ -5111,8 +5111,8 @@ namespace IWXMVM::UI
                     "##actorFacesPath",
                     {{ICON_FA_ROUTE, "Path", "Turns with its path, the way it walks", false, actor.facesPath},
                      {ICON_FA_COMPASS, "Free",
-                      "Keeps its own facing wherever the path takes it: set it here or turn it with the gizmo's "
-                      "Rotate (walking clips then walk it sideways or backwards)",
+                      "Keeps its own facing wherever the path takes it, set here (walking clips then walk it "
+                      "sideways or backwards); the gizmo's Rotate turns it with its path",
                       false, !actor.facesPath}});
                 if (facing)
                 {
@@ -5175,8 +5175,10 @@ namespace IWXMVM::UI
                                         gizmoMode == GFX::GizmoMode::TranslateLocal, "actors.movement.gizmo"},
                                        {ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, "World", "Moves it along the world's axes",
                                         false, gizmoMode == GFX::GizmoMode::TranslateGlobal},
-                                       {ICON_FA_ROTATE, "Rotate", "Turns it",
-                                        actor.movement == Movement::Path && actor.facesPath,
+                                       {ICON_FA_ROTATE, "Rotate",
+                                        actor.movement == Movement::Path ? "Turns its whole path around where it stands"
+                                                                         : "Turns it",
+                                        false,
                                         gizmoMode == GFX::GizmoMode::Rotate}});
         if (gizmo)
         {

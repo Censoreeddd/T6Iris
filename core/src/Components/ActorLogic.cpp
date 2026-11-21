@@ -3669,9 +3669,21 @@ namespace IWXMVM::ActorLogic
                 const auto offset = position - placed.position;
                 for (auto& point : actor.path)
                     point += offset;
-                // (one that faces its own way turns by as much as it's turned)
-                if (!actor.facesPath)
-                    actor.yaw = std::remainder(actor.yaw + std::remainder(yaw - placed.yaw, 360.0f), 360.0f);
+                // turned: the whole path turns around where it stands on it (so it stays there), and one that faces
+                // its own way turns with it
+                const auto turn = std::remainder(yaw - placed.yaw, 360.0f);
+                if (std::abs(turn) > 1e-4f)
+                {
+                    const auto pivot = glm::vec2(position);
+                    for (auto& point : actor.path)
+                    {
+                        const auto turned = pivot + glm::vec2(Turn(glm::dvec2(glm::vec2(point) - pivot), turn));
+                        point.x = turned.x;
+                        point.y = turned.y;
+                    }
+                    if (!actor.facesPath)
+                        actor.yaw = std::remainder(actor.yaw + turn, 360.0f);
+                }
                 break;
             }
             case Types::ActorMovement::Still:
