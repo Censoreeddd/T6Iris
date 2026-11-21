@@ -26,3 +26,17 @@ the game's zone/all/common.ff with T6iris's t6/tools/animations (in its source c
 which is built against OpenAssetTools (GPL-3.0, https://github.com/Laupetin/OpenAssetTools).
 The animations are Activision's, from the game; the file only lets the multiplayer
 game use what the campaign already has.
+
+Alte Haas Grotesk, the editor's font, comes with its author's licence text:
+
+  Alte Haas Grotesk is a typeface that look like an helvetica printed in an old
+  Muller-Brockmann Book.
+
+  These fonts are freeware and can be distributed as long as they are together with
+  this text file.
+
+  I would appreciate very much to see what you have done with it anyway.
+
+  yann le coroller
+  www.yannlecoroller.com
+  yann@lecoroller.com

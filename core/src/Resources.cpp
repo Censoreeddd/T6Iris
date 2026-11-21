@@ -4,8 +4,8 @@
 namespace IWXMVM::Resources
 {
     // the editor's own font: Alte Haas Grotesk (bold, for its text and its titles alike)
-    INCBIN(RUBIK_FONT, "resources/AlteHaasGroteskBold.ttf");
-    INCBIN(RUBIK_BOLD_FONT, "resources/AlteHaasGroteskBold.ttf");
+    INCBIN(RUBIK_FONT, "src/UI/FontFiles/AlteHaasGroteskBold.ttf");
+    INCBIN(RUBIK_BOLD_FONT, "src/UI/FontFiles/AlteHaasGroteskBold.ttf");
     INCBIN(FA_ICONS_FONT, "resources/fa-solid-900.ttf");
 
     INCBIN(GIZMO_TRANSLATE_MODEL, "resources/gizmo_translate.obj");
