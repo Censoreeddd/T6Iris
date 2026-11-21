@@ -5246,6 +5246,16 @@ namespace IWXMVM::UI
                         actor.yaw = std::remainder(yaw, 360.0f);
                 }
             }
+            // a path of one point (a killstreak just put down) faces its own way, turned here
+            if (actor.path.size() < 2)
+            {
+                Label("Facing");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                float yaw = actor.yaw;
+                if (ImGui::DragFloat("##actorPointYaw", &yaw, 1.0f, 0.0f, 0.0f, "%.1f deg"))
+                    actor.yaw = std::remainder(yaw, 360.0f);
+                ImGui::SetItemTooltip("Which way it faces until it has a path to follow (or use the gizmo's Rotate)");
+            }
             // the whole path turned around where it stands on it, by dragging (as the gizmo's Rotate does)
             if (actor.path.size() >= 2)
             {

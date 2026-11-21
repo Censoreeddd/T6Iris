@@ -3390,6 +3390,9 @@ namespace IWXMVM::ActorLogic
                 auto& placement = placed.placement;
                 placement = PlaceOnPath(path, placed.offset.gone);
                 auto way = placement.yaw;
+                // (a path of one point, as a killstreak just put down, has no way: it faces its own)
+                if (path.pieces.empty())
+                    way = actor.yaw;
                 if (glm::length(placed.offset.drift) > 1e-6f)
                 {
                     const auto going =
@@ -3647,7 +3650,8 @@ namespace IWXMVM::ActorLogic
             point.x = turned.x;
             point.y = turned.y;
         }
-        if (!actor.facesPath)
+        // (one that faces its own way turns with it, as does one whose path is a point and has no way)
+        if (!actor.facesPath || actor.path.size() < 2)
             actor.yaw = std::remainder(actor.yaw + degrees, 360.0f);
     }
 

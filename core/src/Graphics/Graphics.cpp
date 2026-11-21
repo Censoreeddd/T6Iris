@@ -1867,7 +1867,8 @@ namespace IWXMVM::GFX
             {
                 gizmoShown = true;
                 const bool prop = chosen->placedProp.has_value();
-                const bool canTurn = prop || chosen->movement != Types::ActorMovement::Path;
+                // (one on a path turns its whole path around where it stands, see ActorLogic::ApplyPlacement)
+                const bool canTurn = true;
                 const bool turning = gizmoMode == GizmoMode::Rotate && canTurn;
                 // where it is and how it's turned: a prop's keys go by the timeline's tick
                 auto keyedProp = prop ? Components::Props::WithKeyedPlacementNow(*chosen, timelineTick) : *chosen;
