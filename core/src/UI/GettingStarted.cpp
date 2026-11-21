@@ -27,35 +27,6 @@ namespace IWXMVM::UI::GettingStarted
         {
             return Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo;
         }
-
-        // a step's name, and what to do for it while it is the next one
-        std::pair<std::string, std::string> Describe(Step step)
-        {
-            const auto key = [](std::string_view id) {
-                const auto shortcut = Commands::GetShortcut(id);
-                return shortcut.empty() ? std::string("its key") : shortcut;
-            };
-            switch (step)
-            {
-                case Step::LoadDemo:
-                    return {"Load a demo", "Pick one on the Browse page of this tab and press Play."};
-                case Step::JumpToKill:
-                    return {"Jump to a kill",
-                            std::format("Press {} for the next kill, or click one on the Moments page.",
-                                        key("kills.next"))};
-                case Step::AddNodes:
-                    return {"Fly and add campath nodes",
-                            std::format("Hold the right mouse button in the view (or press {}) and fly with WASD, then "
-                                        "press {} for a node where the camera is. Two make a path.",
-                                        key("fly.toggle"), key("campath.addNode"))};
-                case Step::Record:
-                    return {"Record", std::format("Mark the clip's start and end with {} and {}, then press Record on "
-                                                  "the Record tab.",
-                                                  key("capture.setStart"), key("capture.setEnd"))};
-                default:
-                    return {};
-            }
-        }
     }  // namespace
 
     GettingStartedLogic::State GetState()
@@ -102,10 +73,8 @@ namespace IWXMVM::UI::GettingStarted
         const auto updated = GettingStartedLogic::Update(state, seen);
         if (updated == state)
             return;
+        // (kept, quietly: the card is a short tour of the tool now, not steps to tick off)
         SetState(updated);
-        if (!updated.hidden)
-            Toasts::Show(std::format("Getting started: {} of {} done", GettingStartedLogic::CountDone(updated),
-                                     GettingStartedLogic::STEPS));
     }
 
     void Reset()
@@ -119,7 +88,7 @@ namespace IWXMVM::UI::GettingStarted
         auto state = GetState();
         state.hidden = false;
         SetState(state);
-        UIManager::Get().SelectTab(Tab::Demo, IsInDemo() ? Page::Moments : Page::Browse);
+        UIManager::Get().SelectTab(Tab::Demo, Page::Browse);
     }
 
     void DrawCard()
@@ -142,12 +111,9 @@ namespace IWXMVM::UI::GettingStarted
         ImGui::BeginGroup();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - padding.x * 2);
 
-        const auto done = GettingStartedLogic::CountDone(state);
         ImGui::PushFont(UIManager::Get().GetBoldFont());
-        ImGui::TextUnformatted(ICON_FA_FLAG_CHECKERED "  Getting started");
+        ImGui::TextUnformatted("Welcome to T6Iris");
         ImGui::PopFont();
-        ImGui::SameLine();
-        ImGui::TextDisabled("%zu of %zu", done, GettingStartedLogic::STEPS);
         ImGui::SameLine();
         const auto closeSize = ImGui::GetFrameHeight();
         ImGui::SetCursorScreenPos(ImVec2(start.x + width - padding.x - closeSize, ImGui::GetCursorScreenPos().y));
@@ -161,33 +127,68 @@ namespace IWXMVM::UI::GettingStarted
         ImGui::PopStyleColor();
         ImGuiEx::Keyframeable::Record("firstrun.close");
         ImGui::SetItemTooltip("Close it (Help > Getting started shows it again)");
+        ImGui::TextDisabled("What's in the tool, in short. Click one to open its tab.");
 
-        const auto next = GettingStartedLogic::GetNext(state);
-        for (std::size_t i = 0; i < GettingStartedLogic::STEPS; i++)
+        // the tour: each tab, what it's for in a line, a click opening it
+        const auto key = [](std::string_view id) {
+            const auto shortcut = Commands::GetShortcut(id);
+            return shortcut.empty() ? std::string("its key") : shortcut;
+        };
+        struct Feature
         {
-            const auto step = static_cast<Step>(i);
-            const auto [name, hint] = Describe(step);
-            if (state.done[i])
-                ImGui::TextColored(Theme::Done(), ICON_FA_CIRCLE_CHECK);
-            else if (step == next)
-                ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), ICON_FA_CIRCLE_RIGHT);
-            else
-                ImGui::TextDisabled(ICON_FA_CIRCLE);
-            ImGui::SameLine();
-            if (step == next || state.done[i])
-                ImGui::TextUnformatted(name.c_str());
-            else
-                ImGui::TextDisabled("%s", name.c_str());
-            ImGuiEx::Keyframeable::Record(std::format("firstrun.step.{}{}", i, state.done[i] ? ".done" : ""));
-            if (step == next)
+            const char* icon;
+            const char* name;
+            std::string line;
+            std::optional<Tab> tab;
+        };
+        const std::array<Feature, 6> features = {{
+            {ICON_FA_FILM, "Demo", "Pick a film and press Play.", Tab::Demo},
+            {ICON_FA_VIDEO, "Camera",
+             std::format("Free, Dolly and Bone cameras. Fly, then press {} to add campath nodes. Lens, shake, flares.",
+                         key("campath.addNode")),
+             Tab::Camera},
+            {ICON_FA_SLIDERS, "Look", "Colour, depth of field, sky and fog, and your own game .cfg files.", Tab::Look},
+            {ICON_FA_PERSON, "Scene", "Actors, killstreaks, props and effects, with animations and shots.", Tab::Scene},
+            {ICON_FA_CIRCLE, "Record",
+             std::format("Set the range with {} and {}, then record video or multi-pass streams.",
+                         key("capture.setStart"), key("capture.setEnd")),
+             Tab::Record},
+            {ICON_FA_KEYBOARD, "Keys",
+             std::format("{} hides the editor; ? lists every shortcut.", key("view.toggleOverlay")), std::nullopt},
+        }};
+        ImGui::Dummy(ImVec2(0, fontSize * 0.15f));
+        for (const auto& feature : features)
+        {
+            ImGui::PushID(feature.name);
+            const auto rowStart = ImGui::GetCursorScreenPos();
+            ImGui::BeginGroup();
+            ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", feature.icon);
+            ImGui::SameLine(fontSize * 1.6f);
+            ImGui::BeginGroup();
+            ImGui::PushFont(UIManager::Get().GetBoldFont());
+            ImGui::TextUnformatted(feature.name);
+            ImGui::PopFont();
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", feature.line.c_str());
+            ImGui::PopStyleColor();
+            ImGui::EndGroup();
+            ImGui::EndGroup();
+            if (feature.tab)
             {
-                ImGui::Indent(fontSize * 1.4f);
-                ImGui::TextDisabled("%s", hint.c_str());
-                ImGui::Unindent(fontSize * 1.4f);
+                const auto rowEnd = ImGui::GetItemRectMax();
+                if (ImGui::IsMouseHoveringRect(rowStart, ImVec2(start.x + width - padding.x, rowEnd.y)))
+                {
+                    ImGui::GetWindowDrawList()->AddRectFilled(
+                        ImVec2(rowStart.x - padding.x * 0.4f, rowStart.y - 2),
+                        ImVec2(start.x + width - padding.x * 0.6f, rowEnd.y + 2),
+                        ImGui::GetColorU32(ImGuiCol_HeaderHovered, 0.5f), fontSize * 0.3f);
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                        UIManager::Get().SelectTab(*feature.tab);
+                }
             }
+            ImGui::PopID();
         }
-        if (!next)
-            ImGui::TextDisabled("All done. Help > Getting started shows this again.");
 
         ImGui::PopTextWrapPos();
         ImGui::EndGroup();
