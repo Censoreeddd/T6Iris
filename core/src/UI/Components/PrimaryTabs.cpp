@@ -226,6 +226,26 @@ namespace IWXMVM::UI
         }
     }  // namespace
 
+    namespace
+    {
+        // A value eased toward a target, frame-rate independent (about 90% of the way in 0.13 s at 18)
+        float Approach(float value, float target, float speed = 18.0f)
+        {
+            const auto t = 1.0f - std::exp(-ImGui::GetIO().DeltaTime * speed);
+            return std::abs(target - value) < 0.5f ? target : value + (target - value) * t;
+        }
+
+        // the colour between two, ImGui's way (for the rail's icons as the pill passes them)
+        ImU32 Blend(Palettes::Color from, Palettes::Color to, float amount)
+        {
+            return Theme::U32(Palettes::Mix(from, to, std::clamp(amount, 0.0f, 1.0f)));
+        }
+
+        // the card's fade and rise as a tab or page comes in: when it changed, and what was shown
+        double shownSince = -10.0;
+        int shownKey = -1;
+    }  // namespace
+
     void PrimaryTabs::Initialize()
     {
     }
@@ -252,8 +272,9 @@ namespace IWXMVM::UI
     {
         // under the tabs, down to the bottom of the panel
         const auto panel = Layout::GetPanel();
-        ImGui::SetNextWindowPos(ImVec2(panel.Min.x, GetPosition().y + GetSize().y));
-        ImGui::SetNextWindowSize(ImVec2(panel.GetWidth(), std::max(panel.Max.y - GetPosition().y - GetSize().y, 1.0f)));
+        ImGui::SetNextWindowPos(ImVec2(panel.Min.x, GetPosition().y + GetSize().y + rise));
+        ImGui::SetNextWindowSize(
+            ImVec2(panel.GetWidth(), std::max(panel.Max.y - GetPosition().y - GetSize().y - rise, 1.0f)));
 
         const auto tab = UIManager::Get().GetSelectedTab();
         const auto page = PanelLogic::GetShownPage(UIManager::Get().GetPage(tab), IsLive());
@@ -361,6 +382,24 @@ namespace IWXMVM::UI
                                                   Theme::U32(palette.bg), style.FrameRounding + inset);
         const auto width = (trackWidth - inset * 2) / static_cast<float>(pages.size());
         const auto current = PanelLogic::GetShownPage(UIManager::Get().GetPage(tab), IsLive());
+        // the shown page's pill slides to it (at once when the tab changes)
+        std::size_t currentIndex = 0;
+        for (std::size_t i = 0; i < pages.size(); i++)
+        {
+            if (pages[i].page == current)
+                currentIndex = i;
+        }
+        static float pillX = -1.0f;
+        static int pillTab = -1;
+        const auto targetX = inset + width * static_cast<float>(currentIndex);
+        if (pillTab != static_cast<int>(tab) || pillX < 0.0f)
+            pillX = targetX;
+        pillTab = static_cast<int>(tab);
+        pillX = Approach(pillX, targetX, 16.0f);
+        ImGui::GetWindowDrawList()->AddRectFilled(
+            ImVec2(trackMin.x + pillX, trackMin.y + inset),
+            ImVec2(trackMin.x + pillX + std::floor(width), trackMin.y + inset + ImGui::GetFrameHeight()),
+            Theme::U32(palette.raised), style.FrameRounding);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, style.ItemSpacing.y));
         for (std::size_t i = 0; i < pages.size(); i++)
         {
@@ -369,15 +408,16 @@ namespace IWXMVM::UI
             const bool selected = page.page == current;
             // the demo's moments need a demo
             const bool disabled = page.page == Page::Moments && !IsInDemo();
-            ImGui::PushStyleColor(ImGuiCol_Button, selected ? Theme::Vec4(palette.raised) : ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                                  selected ? Theme::Vec4(palette.raised) : Theme::Vec4(palette.surface, 0.6f));
+                                  selected ? ImVec4(0, 0, 0, 0) : Theme::Vec4(palette.surface, 0.6f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_Text, selected ? Theme::Vec4(palette.text) : Theme::Vec4(palette.muted));
             ImGui::BeginDisabled(disabled);
             if (ImGui::Button(page.label, ImVec2(std::floor(width), 0)))
                 UIManager::Get().SelectTab(tab, page.page);
             ImGui::EndDisabled();
-            ImGui::PopStyleColor(3);
+            ImGui::PopStyleColor(4);
             ImGuiEx::Keyframeable::Record(std::format("page.{}", page.name));
             ImGui::SetItemTooltip("%s", disabled ? "Load a demo first" : page.tooltip);
         }
@@ -413,28 +453,56 @@ namespace IWXMVM::UI
             const auto padding = ImGui::GetStyle().WindowPadding.y;
             const auto share =
                 std::max((rail.GetHeight() - padding * 2) / static_cast<float>(TABS.size()), size + fontSize * 0.35f);
+            const auto top = [&](std::size_t i) {
+                return std::floor(padding + share * static_cast<float>(i) + (share - size) * 0.5f);
+            };
+            // the selected pill slides from the tab it was on to the one clicked, with a little stretch as it moves
+            std::size_t selectedIndex = 0;
+            for (std::size_t i = 0; i < TABS.size(); i++)
+            {
+                if (UIManager::Get().GetSelectedTab() == TABS[i].tab)
+                    selectedIndex = i;
+            }
+            static float pillY = -1.0f;
+            static std::array<float, TABS.size()> hovers{};
+            static std::array<float, TABS.size()> presses{};
+            const auto target = top(selectedIndex);
+            if (pillY < 0.0f)
+                pillY = target;
+            const auto lastY = pillY;
+            pillY = Approach(pillY, target, 16.0f);
+            const auto stretch = std::min(std::abs(pillY - lastY) * 0.6f, size * 0.35f);
+            auto* draw = ImGui::GetWindowDrawList();
+            const auto origin = ImGui::GetWindowPos();
+            {
+                const auto up = pillY > target;  // moving up: stretched below, as if pulled
+                draw->AddRectFilled(ImVec2(origin.x + left, origin.y + pillY - (up ? 0.0f : stretch)),
+                                    ImVec2(origin.x + left + size, origin.y + pillY + size + (up ? stretch : 0.0f)),
+                                    Theme::U32(palette.accent), rounding);
+            }
+            auto* font = UIManager::Get().GetIconFont();
             for (std::size_t i = 0; i < TABS.size(); i++)
             {
                 const auto& button = TABS[i];
-                ImGui::SetCursorPos(ImVec2(left, std::floor(padding + share * static_cast<float>(i) + (share - size) * 0.5f)));
-                const bool selected = UIManager::Get().GetSelectedTab() == button.tab;
+                ImGui::SetCursorPos(ImVec2(left, top(i)));
                 if (ImGui::InvisibleButton(std::format("##tab.{}", button.name).c_str(), ImVec2(size, size)))
                     UIManager::Get().SelectTab(button.tab);
                 ImGuiEx::Keyframeable::Record(std::format("tab.{}", button.name));
                 const bool hovered = ImGui::IsItemHovered();
+                const bool held = ImGui::IsItemActive();
                 ImGui::SetItemTooltip("%s", button.label);
 
+                // a hover fades in a soft pill and lifts the icon's colour; a press shrinks the icon a touch
+                hovers[i] = Approach(hovers[i] * 100.0f, hovered ? 100.0f : 0.0f, 20.0f) / 100.0f;
+                presses[i] = Approach(presses[i] * 100.0f, held ? 100.0f : 0.0f, 30.0f) / 100.0f;
                 const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-                auto* draw = ImGui::GetWindowDrawList();
-                if (selected)
-                    draw->AddRectFilled(min, max, Theme::U32(palette.accent), rounding);
-                else if (hovered)
-                    draw->AddRectFilled(min, max, Theme::U32(palette.raised), rounding);
-                const auto color = selected  ? Theme::U32(palette.onAccent)
-                                   : hovered ? Theme::U32(palette.text)
-                                             : Theme::U32(palette.muted);
-                auto* font = UIManager::Get().GetIconFont();
-                const auto iconFont = font->FontSize;
+                // how much of the sliding pill is over this icon
+                const auto cover = std::clamp(1.0f - std::abs(pillY - top(i)) / size, 0.0f, 1.0f);
+                if (hovers[i] > 0.01f && cover < 0.99f)
+                    draw->AddRectFilled(min, max, Theme::U32(palette.raised, hovers[i] * (1.0f - cover)), rounding);
+                const auto rest = Palettes::Mix(palette.muted, palette.text, hovers[i]);
+                const auto color = Blend(rest, palette.onAccent, cover);
+                const auto iconFont = font->FontSize * (1.0f - presses[i] * 0.12f + hovers[i] * (1.0f - cover) * 0.06f);
                 const auto iconSize = font->CalcTextSizeA(iconFont, FLT_MAX, 0.0f, button.icon);
                 draw->AddText(font, iconFont,
                               ImVec2(std::floor((min.x + max.x - iconSize.x) * 0.5f),
@@ -477,6 +545,22 @@ namespace IWXMVM::UI
         FollowPicks();
 
         DrawRail();
+
+        // a new tab or page fades in and rises a little into place
+        {
+            const auto tab = UIManager::Get().GetSelectedTab();
+            const auto key = static_cast<int>(tab) * 100 + static_cast<int>(UIManager::Get().GetPage(tab));
+            if (key != shownKey)
+            {
+                if (shownKey != -1)
+                    shownSince = ImGui::GetTime();
+                shownKey = key;
+            }
+        }
+        const auto since = static_cast<float>(ImGui::GetTime() - shownSince);
+        const auto appear = 1.0f - std::pow(1.0f - std::clamp(since / 0.22f, 0.0f, 1.0f), 3.0f);  // ease-out
+        rise = std::floor((1.0f - appear) * ImGui::GetFontSize() * 0.8f);
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.25f + 0.75f * appear);
 
         // at the top of the side panel's card, where the layout puts it, as tall as what it shows (the card itself
         // the background's, so the header and the tab under it read as one)
@@ -525,6 +609,7 @@ namespace IWXMVM::UI
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
         RenderSelectedTab();
         ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
     }
 
     void PrimaryTabs::Release()

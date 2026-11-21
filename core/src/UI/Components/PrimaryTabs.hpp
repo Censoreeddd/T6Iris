@@ -27,6 +27,8 @@ namespace IWXMVM::UI
         void RenderSelectedTab();
         void FollowPicks();
         void DrawRail();
+        // how far the tab under the header is still below its place, as it rises in
+        float rise = 0.0f;
         void DrawPages();
         void DrawPath();
 
