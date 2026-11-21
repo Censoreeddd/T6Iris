@@ -1406,19 +1406,17 @@ namespace IWXMVM::T6::Props
                 std::lock_guard lock(filmPackMutex);
                 pack = filmPack;
             }
-            // (no longer: a pack loaded with the map made the game end the film, EXE_DEMOFINISHED; packs load at the
-            // menu instead, see LoadPackAtMenu)
-            if (false && level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
-                !IsZoneLoaded(pack) && count < 16)
+            // The film's pack handed just before the map, on its own, allocated as the console's loadzone does
+            // (0x1000000): as the game itself hands a zone loadzone loaded once a film starts (it frees those first,
+            // free 0x1f800000), which let the film play. (Among the map's own zones, the game ended the film,
+            // EXE_DEMOFINISHED; loaded at the menu, the film's start freed it.)
+            if (level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
+                !IsZoneLoaded(pack))
             {
-                std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
-                zones.push_back({pack.c_str(), level->allocFlags, 0});
-                LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x})", pack, level->name,
-                         level->allocFlags);
+                XZoneInfo info{pack.c_str(), 0x1000000, 0};
+                LOG_INFO("T6: the pack {} is handed before the map {} (allocated 0x1000000)", pack, level->name);
                 MarkLoading(pack);
-                // (the names are copied as it's handed them)
-                DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
-                return;
+                DB_QueueZones_Trampoline(&info, 1);
             }
             DB_QueueZones_Trampoline(zoneInfo, count);
         }
@@ -1586,7 +1584,8 @@ namespace IWXMVM::T6::Props
 
     void Update()
     {
-        if (Mod::GetGameInterface()->GetGameState() == Types::GameState::MainMenu)
+        // (not at the menu: the film's start frees what was loaded there)
+        if (false && Mod::GetGameInterface()->GetGameState() == Types::GameState::MainMenu)
             LoadPackAtMenu();
         if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
             return;
@@ -1628,8 +1627,8 @@ namespace IWXMVM::T6::Props
         }
         else
         {
-            LOG_INFO("T6: the pack {} loads at the menu, after this film", wanted);
-            packError = "End the film (Escape, End Film): it loads at the menu, then play the film again";
+            LOG_INFO("T6: the pack {} loads with the next film", wanted);
+            packError = "Load the film again (Escape, End Film, then play it) to load these characters";
         }
         BuildCatalog();
     }
