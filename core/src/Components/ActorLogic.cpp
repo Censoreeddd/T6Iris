@@ -3408,7 +3408,8 @@ namespace IWXMVM::ActorLogic
                                       placed.offset.gone + reach);
                     placement.position.z = PlaceOnPath(path, onPath).position.z;
                 }
-                placement.yaw = std::remainder(way - GetWalkAngle(actor, facts, tick) + placed.offset.yaw, 360.0f);
+                placement.yaw = std::remainder(
+                    (actor.facesPath ? way - GetWalkAngle(actor, facts, tick) : actor.yaw) + placed.offset.yaw, 360.0f);
                 return placed;
             }
             if (actor.movement == Types::ActorMovement::Keyframes && !actor.keys.empty())
@@ -3664,9 +3665,13 @@ namespace IWXMVM::ActorLogic
             }
             case Types::ActorMovement::Path:
             {
-                const auto offset = position - EvaluatePlacement(actor, tick, animations).position;
+                const auto placed = EvaluatePlacement(actor, tick, animations);
+                const auto offset = position - placed.position;
                 for (auto& point : actor.path)
                     point += offset;
+                // (one that faces its own way turns by as much as it's turned)
+                if (!actor.facesPath)
+                    actor.yaw = std::remainder(actor.yaw + std::remainder(yaw - placed.yaw, 360.0f), 360.0f);
                 break;
             }
             case Types::ActorMovement::Still:
@@ -6492,6 +6497,7 @@ namespace IWXMVM::ActorLogic
                 {"keys", keys},
                 {"path", path},
                 {"followGround", actor.followGround},
+                {"facesPath", actor.facesPath},
                 {"weapon", actor.weapon},
                 {"attachments", actor.attachments},
                 {"camo", actor.camo},
@@ -6645,6 +6651,7 @@ namespace IWXMVM::ActorLogic
                     actor.path.emplace_back(point[0], point[1], point[2]);
             }
             actor.followGround = node.value("followGround", true);
+            actor.facesPath = node.value("facesPath", true);
             // (scenes from before gaits walk their paths at pathSpeed, as they did)
             actor.stretches = StretchesFromJson(node.value("stretches", json::array()));
             for (const auto& look : node.value("looks", json::array()))

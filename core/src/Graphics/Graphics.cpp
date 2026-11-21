@@ -1333,7 +1333,7 @@ namespace IWXMVM::GFX
         const auto translate = glm::translate(placement.position);
         const auto rotate = glm::eulerAngleZYX(glm::radians(placement.yaw), 0.0f, 0.0f);
         const bool point = actor.light && actor.light->kind == Types::LightKind::Point;
-        if (gizmoMode == GizmoMode::Rotate && actor.movement != Types::ActorMovement::Path && !point)
+        if (gizmoMode == GizmoMode::Rotate && (actor.movement != Types::ActorMovement::Path || !actor.facesPath) && !point)
         {
             glm::vec3 rotation(0.0f, placement.yaw, 0.0f);
             DrawRotationGizmo(rotation, translate, scale);

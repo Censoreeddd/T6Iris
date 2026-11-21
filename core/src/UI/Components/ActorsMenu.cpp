@@ -5101,7 +5101,36 @@ namespace IWXMVM::UI
         }
 
         if (actor.movement == Movement::Path)
+        {
             RenderPath(actor, body);
+            // its facing: the way it walks, or its own, turned apart from the path
+            if (body.kind == Types::ActorKind::Human)
+            {
+                Label("Facing");
+                const auto facing = ButtonRow(
+                    "##actorFacesPath",
+                    {{ICON_FA_ROUTE, "Path", "Turns with its path, the way it walks", false, actor.facesPath},
+                     {ICON_FA_COMPASS, "Free",
+                      "Keeps its own facing wherever the path takes it: set it here or turn it with the gizmo's "
+                      "Rotate (walking clips then walk it sideways or backwards)",
+                      false, !actor.facesPath}});
+                if (facing)
+                {
+                    // (Free starts facing the way it faces now)
+                    if (*facing == 1 && actor.facesPath)
+                        actor.yaw = Components::Actors::EvaluatePlacement(actor, tick).yaw;
+                    actor.facesPath = *facing == 0;
+                }
+                if (!actor.facesPath)
+                {
+                    Label("");
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    float yaw = actor.yaw;
+                    if (ImGui::DragFloat("##actorPathYaw", &yaw, 1.0f, 0.0f, 0.0f, "%.1f deg"))
+                        actor.yaw = std::remainder(yaw, 360.0f);
+                }
+            }
+        }
         else if (actor.movement == Movement::Keyframes && body.kind == Types::ActorKind::Vehicle)
             RenderLocomotion(actor);
 
@@ -5146,7 +5175,8 @@ namespace IWXMVM::UI
                                         gizmoMode == GFX::GizmoMode::TranslateLocal, "actors.movement.gizmo"},
                                        {ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, "World", "Moves it along the world's axes",
                                         false, gizmoMode == GFX::GizmoMode::TranslateGlobal},
-                                       {ICON_FA_ROTATE, "Rotate", "Turns it", actor.movement == Movement::Path,
+                                       {ICON_FA_ROTATE, "Rotate", "Turns it",
+                                        actor.movement == Movement::Path && actor.facesPath,
                                         gizmoMode == GFX::GizmoMode::Rotate}});
         if (gizmo)
         {
