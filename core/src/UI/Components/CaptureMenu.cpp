@@ -50,6 +50,9 @@ namespace IWXMVM::UI
             return !(d3d11 && preset.elements == VisibleElements::OnlyGun);
         };
 
+        // (a game that tells its people apart: BO2's, see its Props)
+        const bool greenKeeps = d3d11;
+
         ImGui::Dummy(ImVec2(0, 5));
         ImGui::Indent();
 
@@ -108,12 +111,12 @@ namespace IWXMVM::UI
                 else
                 {
                     displayPassIndex = static_cast<std::int32_t>(i);
-                    Components::Rendering::SetVisibleElements(it->elements);
+                    Components::Rendering::SetVisiblePass(*it);
                 }
             }
             else if (shown)
             {
-                Components::Rendering::SetVisibleElements(it->elements);
+                Components::Rendering::SetVisiblePass(*it);
             }
             ImGui::SetItemTooltip(shown ? "Stop previewing this stream" : "Preview this stream in the game view");
 
@@ -130,6 +133,20 @@ namespace IWXMVM::UI
                 break;
             }
             ImGui::SetItemTooltip("Remove this stream");
+
+            // (a Green screen's: what stays over the green, each on or off)
+            if (it->type == PassType::Default && it->elements == VisibleElements::OnlyPlayers && greenKeeps)
+            {
+                ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                ImGui::Checkbox("Players##keepPlayers", &it->keepPlayers);
+                ImGui::SetItemTooltip("The demo's players stay over the green");
+                ImGui::SameLine();
+                ImGui::Checkbox("Actors##keepActors", &it->keepActors);
+                ImGui::SetItemTooltip("The actors you added stay over the green");
+                ImGui::SameLine();
+                ImGui::Checkbox("Props##keepProps", &it->keepProps);
+                ImGui::SetItemTooltip("The props you added stay over the green");
+            }
 
             // (a D3D11 game's Depth: how far is black, under the stream itself)
             if (d3d11 && it->type == PassType::Depth)

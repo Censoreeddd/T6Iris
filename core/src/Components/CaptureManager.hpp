@@ -39,6 +39,10 @@ namespace IWXMVM::Components
         VisibleElements elements;
         FILE* pipe = nullptr;
         bool useReshade = true;
+        // a Green screen's: what stays over the green (the demo's players, the scene's actors, its props)
+        bool keepPlayers = true;
+        bool keepActors = true;
+        bool keepProps = false;
     };
 
     // The streams a multi-pass capture offers, each a pass's kind and what it draws, by name

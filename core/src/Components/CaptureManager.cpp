@@ -314,7 +314,7 @@ namespace IWXMVM::Components
 
         // with a render thread the passes are set when a frame is built and handed over, see OnFrameHandedOver
         if (MultiPassEnabled() && !reportsFrameHandOver)
-            Rendering::SetVisibleElements(captureSettings.passes[GetCurrentPassIndex()].elements);
+            Rendering::SetVisiblePass(captureSettings.passes[GetCurrentPassIndex()]);
 
         framePrepared = true;
     }
@@ -355,8 +355,8 @@ namespace IWXMVM::Components
         // the render thread waits for this frame now, so what only it reads, like the materials it skips, is set for
         // the frame's pass
         if (frame >= 0 && MultiPassEnabled())
-            Rendering::SetVisibleElements(
-                captureSettings.passes[static_cast<std::size_t>(frame) % captureSettings.passes.size()].elements);
+            Rendering::SetVisiblePass(
+                captureSettings.passes[static_cast<std::size_t>(frame) % captureSettings.passes.size()]);
     }
 
     CaptureManager::ShutterPlan CaptureManager::GetShutterPlan() const

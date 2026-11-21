@@ -77,6 +77,20 @@ namespace IWXMVM::Components::Rendering
 		}
     }
 
+    std::atomic<std::uint32_t> greenScreenKeeps = GreenScreen_Players | GreenScreen_Actors;
+
+    void SetVisiblePass(const PassData& pass)
+    {
+        SetVisibleElements(pass.elements);
+        greenScreenKeeps = (pass.keepPlayers ? GreenScreen_Players : 0u) | (pass.keepActors ? GreenScreen_Actors : 0u) |
+                           (pass.keepProps ? GreenScreen_Props : 0u);
+    }
+
+    std::uint32_t GetGreenScreenKeeps()
+    {
+        return greenScreenKeeps;
+    }
+
     void SetVisibleElementsOfScene(VisibleElements elements)
     {
         SetDrawGun(elements == VisibleElements::Everything || elements == VisibleElements::OnlyGun);

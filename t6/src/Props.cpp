@@ -1448,9 +1448,20 @@ namespace IWXMVM::T6::Props
             const auto flags = Components::Rendering::GetRenderingFlags();
             if (flags != Types::RenderingFlags_DrawEverything)
             {
-                const bool person = drawing == Drawing::Person ||
-                                    (drawing == Drawing::Game && entnum >= 0 && entnum < MAX_CLIENTS);
-                if (!(flags & (person ? Types::RenderingFlags_DrawPlayers : Types::RenderingFlags_DrawWorld)))
+                const bool player = drawing == Drawing::Game && entnum >= 0 && entnum < MAX_CLIENTS;
+                const bool person = drawing == Drawing::Person || player;
+                // (a Green screen's: the players, actors and props it keeps, each its own)
+                if (flags == Types::RenderingFlags_DrawPlayers)
+                {
+                    const auto keeps = Components::Rendering::GetGreenScreenKeeps();
+                    const auto kind = player                        ? Components::Rendering::GreenScreen_Players
+                                      : drawing == Drawing::Person ? Components::Rendering::GreenScreen_Actors
+                                      : drawing == Drawing::Prop   ? Components::Rendering::GreenScreen_Props
+                                                                   : 0u;
+                    if (!(keeps & kind))
+                        return;
+                }
+                else if (!(flags & (person ? Types::RenderingFlags_DrawPlayers : Types::RenderingFlags_DrawWorld)))
                     return;
             }
             R_AddDObjToScene_Trampoline(obj, pose, entnum, renderFlags, lightingOrigin, a, b, c, d, e, f, scale, g);
