@@ -606,16 +606,22 @@ namespace IWXMVM::T6::Props
             });
         }
 
-        // Additive animations (XAnimParts' asset type 1 at +0x23: the players' upper body pt_ ones) add what they do
-        // to what the others show, under a blend node flagged additive (0x10, as XAnimBlend's "Do not nest
-        // additives" tells): they come after the others in a tree's entries
+        // The players' upper body pt_ animations are XAnimParts' asset type 1 (+0x23), but their frames are whole
+        // poses of the upper body (the first of pt_reload_stand_rifle is pb_stand_alert's, bone for bone), not what
+        // they add to one: under an additive node (0x10) they added the stance's pose to itself, the body bent over.
+        // They're played as the other upper body clips are, blended over the legs, which give the bones they lack.
+        // (What an additive node would hold, last in a tree under it, is kept for animations that are deltas.)
         constexpr std::size_t PARTS_ASSET_TYPE = 0x23;
-        constexpr std::uint8_t ASSET_TYPE_ADDITIVE = 1;
+        constexpr std::uint8_t ASSET_TYPE_UPPER_BODY = 1;
         constexpr std::uint32_t BLEND_ADDITIVE = 0x10;
-        bool IsAdditive(const std::string& name)
+        bool IsAdditive(const std::string&)
+        {
+            return false;
+        }
+        bool IsUpperBodyLayer(const std::string& name)
         {
             const auto parts = animationParts.find(name);
-            return parts != animationParts.end() && *(parts->second + PARTS_ASSET_TYPE) == ASSET_TYPE_ADDITIVE;
+            return parts != animationParts.end() && *(parts->second + PARTS_ASSET_TYPE) == ASSET_TYPE_UPPER_BODY;
         }
         // how many of a tree's animations, the additive ones last, aren't additive
         std::size_t CountNormal(const std::vector<std::string>& names)
@@ -2344,8 +2350,8 @@ namespace IWXMVM::T6::Props
                         animation.family != Types::AnimationFamily::SpHuman)
                         continue;
                     ++tried;
-                    // (an additive one poses nothing by itself: only what it adds to the legs)
-                    if (IsAdditive(animation.name))
+                    // (an upper body pt_ one poses only the upper body: the legs are the clips' under it)
+                    if (IsUpperBodyLayer(animation.name))
                         continue;
                     if (const auto why = WhyUnusable(animationParts.at(animation.name), *body))
                         unusable.emplace(animation.name, *why);
@@ -2946,8 +2952,8 @@ namespace IWXMVM::T6::Props
         const auto found = modelPointers.find(model);
         if (parts == animationParts.end() || found == modelPointers.end())
             return std::nullopt;
-        // (an additive one, the players' upper body pt_: what it adds to the legs, no pose of its own)
-        if (*(parts->second + PARTS_ASSET_TYPE) == ASSET_TYPE_ADDITIVE)
+        // (an upper body pt_ one, the rest of the body its rest pose: not a pose to rank transitions by)
+        if (*(parts->second + PARTS_ASSET_TYPE) == ASSET_TYPE_UPPER_BODY)
             return std::nullopt;
         const auto body = ViewModel(found->second);
         if (!body)
