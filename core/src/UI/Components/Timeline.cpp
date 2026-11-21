@@ -1009,6 +1009,25 @@ namespace IWXMVM::UI
             return *snappedTick;
         }
 
+        // the tick a key or item made where the mouse is goes at: the playhead's when the mouse is within reach of it,
+        // else snapped as a drag is (to the playhead, keys, markers, clips' ends)
+        std::uint32_t MouseTickForKey(const Timeline& timeline, const TimelineMath::Axis& axis, float x,
+                                      std::int64_t endTick)
+        {
+            const auto raw = std::llround(axis.ToTick(x));
+            const auto playhead = static_cast<std::int64_t>(Components::Playback::GetTimelineTick());
+            std::int64_t tick = raw;
+            if (std::abs(raw - playhead) <= std::llround(axis.TicksPer(SNAP_PIXELS)))
+                tick = playhead;
+            else
+            {
+                CollectSnapTargets(axis, {}, true);
+                tick = SnapTick(timeline, axis, raw);
+                snappedTick.reset();
+            }
+            return static_cast<std::uint32_t>(std::clamp<std::int64_t>(tick, 0, endTick));
+        }
+
         std::string DescribeSeconds(std::int64_t ticks)
         {
             return std::format("{}{:.3f} s", ticks < 0 ? "-" : "+", std::abs(ticks) / 1000.0);
@@ -3493,8 +3512,10 @@ namespace IWXMVM::UI
 
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && overTimeline)
         {
-            const auto tick =
-                static_cast<std::uint32_t>(std::clamp<std::int64_t>(std::llround(axis.ToTick(mouse.x)), 0, endTick));
+            // (snapped as a drag would be, and onto the playhead when it's within reach whatever Snap is: the first
+            // click put the playhead there, snapped, and a key a few ticks off it, to the right or left, looked
+            // misplaced)
+            const auto tick = MouseTickForKey(timeline, axis, mouse.x, endTick);
             // (the press of a double-click's second click already picked what is under it)
             const auto under = [&]() -> std::optional<std::size_t> {
                 for (auto i = drawn.size(); i-- > 0;)
@@ -3581,8 +3602,7 @@ namespace IWXMVM::UI
 
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && overTimeline && drag.gesture == Gesture::None)
         {
-            menuTick =
-                static_cast<std::uint32_t>(std::clamp<std::int64_t>(std::llround(axis.ToTick(mouse.x)), 0, endTick));
+            menuTick = MouseTickForKey(timeline, axis, mouse.x, endTick);
             if (hovered)
             {
                 const auto& item = drawn[*hovered];
