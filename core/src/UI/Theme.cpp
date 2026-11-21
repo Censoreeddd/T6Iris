@@ -51,9 +51,11 @@ namespace IWXMVM::UI::Theme
         // (borders and rules softened toward the background: lines that separate without boxing things in)
         c[ImGuiCol_Border] = Vec4(Mix(p.border, p.bg, 0.25f));
         c[ImGuiCol_BorderShadow] = Vec4(p.bg, 0.0f);
-        c[ImGuiCol_FrameBg] = Vec4(p.surface);
-        c[ImGuiCol_FrameBgHovered] = Vec4(Mix(p.surface, p.text, 0.07f));
-        c[ImGuiCol_FrameBgActive] = Vec4(Mix(p.surface, p.text, 0.12f));
+        // (frames a step up from the side panel's card, which is surface, so fields stand out on it)
+        const auto frame = Mix(p.surface, p.raised, 0.55f);
+        c[ImGuiCol_FrameBg] = Vec4(frame);
+        c[ImGuiCol_FrameBgHovered] = Vec4(Mix(frame, p.text, 0.06f));
+        c[ImGuiCol_FrameBgActive] = Vec4(Mix(frame, p.text, 0.10f));
         c[ImGuiCol_TitleBg] = Vec4(p.surface);
         c[ImGuiCol_TitleBgActive] = Vec4(p.raised);
         c[ImGuiCol_TitleBgCollapsed] = Vec4(p.surface);

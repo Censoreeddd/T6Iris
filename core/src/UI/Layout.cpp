@@ -11,7 +11,9 @@ namespace IWXMVM::UI::Layout
 {
     namespace
     {
-        ImRect view, panel, timeline;
+        // the panel's area (right of the view), the card in it the tabs show on, and the icon rail at the window's
+        // right edge
+        ImRect view, panelArea, panel, rail, timeline;
 
         // a splitter being dragged: the size it had and where the mouse was when the drag started
         struct Drag
@@ -24,7 +26,8 @@ namespace IWXMVM::UI::Layout
         std::vector<std::pair<std::string, ImRect>> splitters;
 
         // the layout's windows, behind every other one (the panel's tabs are windows of their own)
-        constexpr std::array<std::string_view, 13> LAYOUT_WINDOWS = {
+        constexpr std::array<std::string_view, 14> LAYOUT_WINDOWS = {
+            "PrimaryRail",
             "##splitter.timeline",
             "##splitter.panel",
             "Timeline",
@@ -123,10 +126,17 @@ namespace IWXMVM::UI::Layout
     {
         const auto display = ImGui::GetIO().DisplaySize;
         const auto top = UIManager::Get().GetUIComponent(Component::MenuBar)->GetSize().y;
-        const auto layout = LayoutMath::Fit(display.x, std::max(display.y - top, 0.0f), ImGui::GetFontSize(),
-                                            GetSizes(), IsTimelineShown(), TimelineGraph::IsOpen());
+        const auto fontSize = ImGui::GetFontSize();
+        const auto railWidth = GetRailWidth();
+        const auto layout = LayoutMath::Fit(std::max(display.x - railWidth, 0.0f), std::max(display.y - top, 0.0f),
+                                            fontSize, GetSizes(), IsTimelineShown(), TimelineGraph::IsOpen());
         view = ImRect(0, top, layout.viewWidth, top + layout.viewHeight);
-        panel = ImRect(layout.viewWidth, top, display.x, top + layout.viewHeight);
+        panelArea = ImRect(layout.viewWidth, top, display.x - railWidth, top + layout.viewHeight);
+        rail = ImRect(display.x - railWidth, top, display.x, top + layout.viewHeight);
+        // the card: the panel's area with a margin all round (less on the rail's side, which has its own)
+        const auto gap = std::floor(fontSize * 0.45f);
+        panel = ImRect(panelArea.Min.x + gap, panelArea.Min.y + gap, panelArea.Max.x - std::floor(gap * 0.5f),
+                       std::max(panelArea.Max.y - gap, panelArea.Min.y + gap + 1.0f));
         timeline = ImRect(0, view.Max.y, display.x, view.Max.y + layout.timelineHeight);
     }
 
@@ -138,6 +148,21 @@ namespace IWXMVM::UI::Layout
     ImRect GetPanel()
     {
         return panel;
+    }
+
+    ImRect GetPanelArea()
+    {
+        return panelArea;
+    }
+
+    ImRect GetRail()
+    {
+        return rail;
+    }
+
+    float GetRailWidth()
+    {
+        return std::floor(ImGui::GetFontSize() * 2.7f);
     }
 
     ImRect GetTimeline()
@@ -153,11 +178,14 @@ namespace IWXMVM::UI::Layout
         const auto half = std::max(std::floor(fontSize * 0.2f), 3.0f);
         const auto save = [] { Configuration::Get().Write(true); };
 
-        const auto panelWidth = panel.GetWidth();
+        const auto panelWidth = panelArea.GetWidth();
+        const auto railWidth = rail.GetWidth();
         if (DrawSplitter(
                 "##splitter.panel", ImRect(view.Max.x - half, view.Min.y, view.Max.x + half, view.Max.y), true,
                 panelWidth,
-                [&](float pixels) { SetSizes(LayoutMath::SetPanel(GetSizes(), pixels, display.x, fontSize)); },
+                [&](float pixels) {
+                    SetSizes(LayoutMath::SetPanel(GetSizes(), pixels, std::max(display.x - railWidth, 0.0f), fontSize));
+                },
                 [] {
                     auto sizes = GetSizes();
                     sizes.panel = LayoutMath::DEFAULT_PANEL;

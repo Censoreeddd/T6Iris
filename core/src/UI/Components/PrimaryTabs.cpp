@@ -5,6 +5,7 @@
 #include "Resources.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Layout.hpp"
+#include "UI/Theme.hpp"
 #include "UI/TimelineSelection.hpp"
 #include "UI/Toasts.hpp"
 #include "UI/ImGuiEx/KeyframeableControls.hpp"
@@ -342,7 +343,7 @@ namespace IWXMVM::UI
         }
     }
 
-    // the two pages of the Demo and Scene tabs, as a row of two buttons
+    // the two pages of the Demo and Scene tabs, as a segmented control: a sunken track, the shown page a raised pill
     void PrimaryTabs::DrawPages()
     {
         const auto tab = UIManager::Get().GetSelectedTab();
@@ -351,27 +352,94 @@ namespace IWXMVM::UI
             return;
 
         const auto& style = ImGui::GetStyle();
-        const auto width = (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x * (pages.size() - 1)) /
-                           static_cast<float>(pages.size());
+        const auto& palette = Theme::Current();
+        const auto inset = std::floor(ImGui::GetFontSize() * 0.2f);
+        const auto trackMin = ImGui::GetCursorScreenPos();
+        const auto trackWidth = ImGui::GetContentRegionAvail().x;
+        const auto trackHeight = ImGui::GetFrameHeight() + inset * 2;
+        ImGui::GetWindowDrawList()->AddRectFilled(trackMin, ImVec2(trackMin.x + trackWidth, trackMin.y + trackHeight),
+                                                  Theme::U32(palette.bg), style.FrameRounding + inset);
+        const auto width = (trackWidth - inset * 2) / static_cast<float>(pages.size());
         const auto current = PanelLogic::GetShownPage(UIManager::Get().GetPage(tab), IsLive());
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, style.ItemSpacing.y));
         for (std::size_t i = 0; i < pages.size(); i++)
         {
             const auto& page = pages[i];
-            if (i > 0)
-                ImGui::SameLine();
+            ImGui::SetCursorScreenPos(ImVec2(trackMin.x + inset + width * static_cast<float>(i), trackMin.y + inset));
             const bool selected = page.page == current;
             // the demo's moments need a demo
             const bool disabled = page.page == Page::Moments && !IsInDemo();
-            ImGui::PushStyleColor(ImGuiCol_Button,
-                                  selected ? ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive) : ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_Button, selected ? Theme::Vec4(palette.raised) : ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                                  selected ? Theme::Vec4(palette.raised) : Theme::Vec4(palette.surface, 0.6f));
+            ImGui::PushStyleColor(ImGuiCol_Text, selected ? Theme::Vec4(palette.text) : Theme::Vec4(palette.muted));
             ImGui::BeginDisabled(disabled);
-            if (ImGui::Button(page.label, ImVec2(width, 0)))
+            if (ImGui::Button(page.label, ImVec2(std::floor(width), 0)))
                 UIManager::Get().SelectTab(tab, page.page);
             ImGui::EndDisabled();
-            ImGui::PopStyleColor();
+            ImGui::PopStyleColor(3);
             ImGuiEx::Keyframeable::Record(std::format("page.{}", page.name));
             ImGui::SetItemTooltip("%s", disabled ? "Load a demo first" : page.tooltip);
         }
+        ImGui::PopStyleVar();
+        ImGui::SetCursorScreenPos(ImVec2(trackMin.x, trackMin.y + trackHeight + style.ItemSpacing.y));
+        ImGui::Dummy(ImVec2(0, 0));
+    }
+
+    // The tabs as a column of icons on the window's right edge: the shown one a filled pill in the accent, one under
+    // the mouse a soft one, each's name as its tooltip
+    void PrimaryTabs::DrawRail()
+    {
+        const auto rail = Layout::GetRail();
+        if (rail.GetWidth() <= 0 || rail.GetHeight() <= 0)
+            return;
+        const auto& palette = Theme::Current();
+        const auto fontSize = ImGui::GetFontSize();
+        ImGui::SetNextWindowPos(rail.Min);
+        ImGui::SetNextWindowSize(rail.GetSize());
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, std::floor(fontSize * 0.45f)));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, std::floor(fontSize * 0.35f)));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+        constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
+                                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse |
+                                           ImGuiWindowFlags_NoBringToFrontOnFocus;
+        if (ImGui::Begin("PrimaryRail", nullptr, flags))
+        {
+            ImGui::BeginDisabled(Components::CaptureManager::Get().IsCapturing());
+            const auto size = std::floor(rail.GetWidth() - fontSize * 0.75f);
+            const auto left = std::floor((rail.GetWidth() - size) * 0.5f);
+            const auto rounding = ImGui::GetStyle().FrameRounding + fontSize * 0.1f;
+            for (const auto& button : TABS)
+            {
+                ImGui::SetCursorPosX(left);
+                const bool selected = UIManager::Get().GetSelectedTab() == button.tab;
+                if (ImGui::InvisibleButton(std::format("##tab.{}", button.name).c_str(), ImVec2(size, size)))
+                    UIManager::Get().SelectTab(button.tab);
+                ImGuiEx::Keyframeable::Record(std::format("tab.{}", button.name));
+                const bool hovered = ImGui::IsItemHovered();
+                ImGui::SetItemTooltip("%s", button.label);
+
+                const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+                auto* draw = ImGui::GetWindowDrawList();
+                if (selected)
+                    draw->AddRectFilled(min, max, Theme::U32(palette.accent), rounding);
+                else if (hovered)
+                    draw->AddRectFilled(min, max, Theme::U32(palette.raised), rounding);
+                const auto color = selected  ? Theme::U32(palette.onAccent)
+                                   : hovered ? Theme::U32(palette.text)
+                                             : Theme::U32(palette.muted);
+                const auto iconFont = fontSize * 1.15f;
+                const auto iconSize = ImGui::GetFont()->CalcTextSizeA(iconFont, FLT_MAX, 0.0f, button.icon);
+                draw->AddText(ImGui::GetFont(), iconFont,
+                              ImVec2(std::floor((min.x + max.x - iconSize.x) * 0.5f),
+                                     std::floor((min.y + max.y - iconSize.y) * 0.5f)),
+                              color, button.icon);
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
     }
 
     // what the tab shows, as a path ("Reznov > Clip > ai_walk_f")
@@ -402,14 +470,18 @@ namespace IWXMVM::UI
 
         FollowPicks();
 
-        // at the top of the side panel, where the layout puts it, as tall as what it shows
+        DrawRail();
+
+        // at the top of the side panel's card, where the layout puts it, as tall as what it shows (the card itself
+        // the background's, so the header and the tab under it read as one)
         const auto panel = Layout::GetPanel();
         SetPosition(panel.Min);
         ImGui::SetNextWindowPos(GetPosition());
         ImGui::SetNextWindowSize(ImVec2(panel.GetWidth(), GetSize().y));
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                            ImVec2(ImGui::GetFontSize() * 0.5f, ImGui::GetFontSize() * 0.4f));
+                            ImVec2(ImGui::GetFontSize() * 0.8f, ImGui::GetFontSize() * 0.7f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking |
                                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
@@ -419,51 +491,17 @@ namespace IWXMVM::UI
         {
             ImGui::BeginDisabled(Components::CaptureManager::Get().IsCapturing());
 
-            // the tabs: an icon and its name under it, only the icon when the names don't fit
+            // the shown tab's name as the card's title (the tabs themselves are the rail's)
             const auto& style = ImGui::GetStyle();
-            const auto count = static_cast<float>(TABS.size());
-            const auto width =
-                std::floor((ImGui::GetContentRegionAvail().x - style.ItemSpacing.x * (count - 1)) / count);
-            const auto line = ImGui::GetTextLineHeight();
-            bool iconsOnly = false;
             for (const auto& button : TABS)
-                iconsOnly |= ImGui::CalcTextSize(button.label).x + style.FramePadding.x * 2 > width;
-            const auto height =
-                std::floor(iconsOnly ? ImGui::GetFrameHeight() * 1.5f : line * 2 + style.FramePadding.y * 3);
-            for (std::size_t i = 0; i < TABS.size(); i++)
             {
-                const auto& button = TABS[i];
-                if (i > 0)
-                    ImGui::SameLine();
-                const bool selected = UIManager::Get().GetSelectedTab() == button.tab;
-                ImGui::PushStyleColor(ImGuiCol_Button, selected ? ImGui::GetStyleColorVec4(ImGuiCol_Header)
-                                                                : ImGui::GetStyleColorVec4(ImGuiCol_Button));
-                if (ImGui::Button(std::format("##tab.{}", button.name).c_str(), ImVec2(width, height)))
-                    UIManager::Get().SelectTab(button.tab);
-                ImGui::PopStyleColor();
-                ImGuiEx::Keyframeable::Record(std::format("tab.{}", button.name));
-                if (iconsOnly)
-                    ImGui::SetItemTooltip("%s", button.label);
-
-                const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-                auto drawList = ImGui::GetWindowDrawList();
-                const auto text =
-                    ImGui::GetColorU32(ImGui::IsItemHovered() || selected ? ImGuiCol_Text : ImGuiCol_TextDisabled);
-                const auto iconSize = ImGui::CalcTextSize(button.icon);
-                const auto top = iconsOnly ? (min.y + max.y - iconSize.y) / 2 : min.y + style.FramePadding.y;
-                drawList->AddText(ImVec2(std::floor((min.x + max.x - iconSize.x) / 2), std::floor(top)), text,
-                                  button.icon);
-                if (!iconsOnly)
-                {
-                    const auto labelSize = ImGui::CalcTextSize(button.label);
-                    drawList->AddText(ImVec2(std::floor((min.x + max.x - labelSize.x) / 2),
-                                             std::floor(top + line + style.FramePadding.y * 0.5f)),
-                                      text, button.label);
-                }
-                // the selected tab underlined
-                if (selected)
-                    drawList->AddRectFilled(ImVec2(min.x, max.y - 2), max, ImGui::GetColorU32(ImGuiCol_CheckMark));
+                if (UIManager::Get().GetSelectedTab() != button.tab)
+                    continue;
+                ImGui::PushFont(UIManager::Get().GetBoldFont());
+                ImGui::TextUnformatted(button.label);
+                ImGui::PopFont();
             }
+            ImGui::Dummy(ImVec2(0, std::floor(ImGui::GetFontSize() * 0.1f)));
 
             DrawPages();
             ImGui::EndDisabled();
@@ -473,9 +511,13 @@ namespace IWXMVM::UI
             SetSize(panel.GetWidth(), std::floor(ImGui::GetCursorPosY() + style.WindowPadding.y - style.ItemSpacing.y));
         }
         ImGui::End();
+        ImGui::PopStyleColor();
         ImGui::PopStyleVar();
 
+        // (on the card too: no background of its own)
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
         RenderSelectedTab();
+        ImGui::PopStyleColor();
     }
 
     void PrimaryTabs::Release()

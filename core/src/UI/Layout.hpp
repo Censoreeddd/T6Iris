@@ -13,7 +13,12 @@ namespace IWXMVM::UI::Layout
 
     // where they go, in the window's coordinates (the timeline's is empty outside demos)
     ImRect GetView();
+    // the card the panel's tabs show on (inside the panel's area, with a margin)
     ImRect GetPanel();
+    // the panel's whole area, right of the view, and the icon rail of the tabs at the window's right edge
+    ImRect GetPanelArea();
+    ImRect GetRail();
+    float GetRailWidth();
     ImRect GetTimeline();
 
     // After the layout's windows: the splitters on the edges between them (a drag sizes the panel or the timeline, a

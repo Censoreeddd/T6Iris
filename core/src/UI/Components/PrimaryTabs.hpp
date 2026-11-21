@@ -26,6 +26,7 @@ namespace IWXMVM::UI
        private:
         void RenderSelectedTab();
         void FollowPicks();
+        void DrawRail();
         void DrawPages();
         void DrawPath();
 
