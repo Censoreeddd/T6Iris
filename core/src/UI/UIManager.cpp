@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
+#include "UI/Intro.hpp"
 #include "UIManager.hpp"
 
 #include "UI/Theme.hpp"
@@ -161,6 +162,9 @@ namespace IWXMVM::UI
             {
                 GetUIComponent(Component::DebugPanel)->Render();
             }
+
+            // the intro over everything, as the editor first shows
+            Intro::Draw();
 
             GetUIComponent<DemoLoader>(Component::DemoLoader)->Send();
             Events::Invoke(EventType::OnFrame);
@@ -854,6 +858,14 @@ namespace IWXMVM::UI
             strcpy_s(config.Name, "Icons");
             io.Fonts->AddFontFromMemoryTTF((void*)FA_ICONS_FONT_data, FA_ICONS_FONT_size, std::floor(size * 1.2f),
                                            &config, ranges);
+        }
+        // the title of the intro (UI::Intro), big and sharp: Rubik Bold, only its letters (GetIntroFont)
+        {
+            static const ImWchar ranges[] = {'6', '6', 'I', 'I', 'T', 'T', 'i', 'i', 'r', 's', 0};
+            ImFontConfig config;
+            config.FontDataOwnedByAtlas = false;
+            strcpy_s(config.Name, "Intro");
+            io.Fonts->AddFontFromMemoryTTF((void*)RUBIK_BOLD_FONT_data, RUBIK_BOLD_FONT_size, 220.0f, &config, ranges);
         }
 
         SetImGuiStyle(size);

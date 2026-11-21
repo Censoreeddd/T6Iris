@@ -280,6 +280,7 @@
     <ClCompile Include="src\UI\Commands.cpp" />
     <ClCompile Include="src\UI\Theme.cpp" />
     <ClCompile Include="src\UI\Toasts.cpp" />
+    <ClCompile Include="src\UI\Intro.cpp" />
     <ClCompile Include="src\Components\UndoHistory.cpp" />
     <ClCompile Include="src\Components\Markers.cpp" />
     <ClCompile Include="src\UI\Components\ShortcutsWindow.cpp" />
@@ -466,6 +467,7 @@
     <ClInclude Include="src\UI\Palettes.hpp" />
     <ClInclude Include="src\UI\Theme.hpp" />
     <ClInclude Include="src\UI\Toasts.hpp" />
+    <ClInclude Include="src\UI\Intro.hpp" />
     <ClInclude Include="src\Components\UndoHistory.hpp" />
     <ClInclude Include="src\Components\Markers.hpp" />
     <ClInclude Include="src\UI\Components\ShortcutsWindow.hpp" />

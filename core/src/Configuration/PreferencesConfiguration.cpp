@@ -26,6 +26,7 @@ namespace IWXMVM
             Configuration::ReadValueInto<int>(a, "spacing", uiSpacing);
             Configuration::ReadValueInto<bool>(a, "borders", uiBorders);
             Configuration::ReadValueInto<bool>(a, "glass", uiGlass);
+            Configuration::ReadValueInto<bool>(a, "intro", uiIntro);
             Configuration::ReadValueInto<std::string>(a, "wallpaper", uiWallpaper);
             Configuration::ReadValueInto<std::uint32_t>(a, "glassColor", uiGlassColor);
             Configuration::ReadValueInto<std::uint32_t>(a, "glassBase", uiGlassBase);
@@ -116,6 +117,7 @@ namespace IWXMVM
                               {"spacing", uiSpacing},
                               {"borders", uiBorders},
                               {"glass", uiGlass},
+                              {"intro", uiIntro},
                               {"wallpaper", uiWallpaper},
                               {"glassColor", uiGlassColor},
                               {"glassBase", uiGlassBase},
