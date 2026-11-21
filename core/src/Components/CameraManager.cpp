@@ -81,6 +81,15 @@ namespace IWXMVM::Components
                     activeCamera->GetFov() = previousActiveCamera->GetFov();
                     break;
                 }
+                // the dolly camera starts where the camera was (the free camera's view), until the campath has nodes
+                // to play, which take it over at once
+                case Camera::Mode::Dolly:
+                {
+                    activeCamera->GetPosition() = previousActiveCamera->GetPosition();
+                    activeCamera->GetRotation() = previousActiveCamera->GetRotation();
+                    activeCamera->GetFov() = previousActiveCamera->GetFov();
+                    break;
+                }
                 default:
                     break;
             }
