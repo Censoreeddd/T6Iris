@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "Renderer.hpp"
 #include "CaptureMenu.hpp"
 
 #include "Resources.hpp"
@@ -45,6 +46,21 @@ namespace IWXMVM::UI
 
         ImGui::Dummy(ImVec2(0, 5));
         ImGui::Indent();
+
+        // (a D3D11 game's Depth pass: how far is black)
+        if (Renderer::GetApi() == Types::GraphicsApi::D3D11 &&
+            std::ranges::any_of(captureSettings.passes, [](const PassData& pass) { return pass.type == PassType::Depth; }))
+        {
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Depth distance");
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+            ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * (1 - fieldLayoutPercentage) -
+                                    ImGui::GetStyle().WindowPadding.x);
+            ImGui::DragFloat("##captureDepthDistance", &captureSettings.depthDistance, 10.0f, 50.0f, 100000.0f,
+                             "%.0f units");
+            ImGui::SetItemTooltip("How far away the Depth pass reaches black: nearer is whiter");
+        }
 
         for (auto it = captureSettings.passes.begin(); it != captureSettings.passes.end();)
         {

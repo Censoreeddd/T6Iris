@@ -1204,7 +1204,15 @@ namespace IWXMVM::T6::Theater
                 const auto frameTime = std::clamp(1000 / framerate, 1, 1000);
                 if (!recordingTime)
                     LOG_INFO("T6: recording, {} ms of the film a frame", frameTime);
-                fixedtime->current.integer = frameTime;
+                // (a multi-pass capture draws each recorded frame's passes, with their settle frames, at one moment
+                // of the film: 1 ms each, fixedtime's least (0 is the game's own time), and the frame that moves the
+                // film on that much less, so a recorded frame is still a frame's time)
+                const auto setFrames = capture.GetPassSetFrames();
+                if (setFrames > 1)
+                    fixedtime->current.integer =
+                        capture.PassTimeAdvances() ? std::max(frameTime - (setFrames - 1), 1) : 1;
+                else
+                    fixedtime->current.integer = frameTime;
                 SetPause(false);
                 lastGamePause = false;
             }

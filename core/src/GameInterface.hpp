@@ -183,6 +183,15 @@ namespace IWXMVM
             return false;
         }
 
+        // For a multi-pass capture: how many frames each pass is drawn first without being recorded, while what the
+        // pass hides or shows reaches the frames the game draws (a game whose renderer draws a frame or two after
+        // the game built it); 0 records each pass's first frame. The game holds the film's time in those frames
+        // (CaptureManager::PassTimeAdvances).
+        virtual std::int32_t GetPassSettleFrames()
+        {
+            return 0;
+        }
+
         // Whether the game is on its way to a time of the demo asked for by SeekDemo (T6 plays on fast to it): a capture
         // takes no frames meanwhile
         virtual bool IsDemoSeeking()

@@ -11,6 +11,7 @@
 #include "Components/Loadouts.hpp"
 #include "Components/ActorLogic.hpp"
 #include "Components/PoseLogic.hpp"
+#include "Components/Rendering.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Mod.hpp"
 #include "Utilities/HookManager.hpp"
@@ -1423,8 +1424,76 @@ namespace IWXMVM::T6::Props
         }
     }  // namespace
 
+    namespace
+    {
+        // A multi-pass capture's elements (Components::Rendering's flags, as the pass recorded or looked at sets
+        // them): what's drawn of the DObjs, the players (the clients' entities, 0 to 17, and the actors) or the rest
+        // (the props, the map's script models and vehicles), and the world's geometry and effects, by their dvars
+        enum class Drawing
+        {
+            Game,
+            Person,
+            Prop,
+        };
+        Drawing drawing = Drawing::Game;
+        constexpr int MAX_CLIENTS = 18;
+        typedef void(__cdecl * R_AddDObjToSceneHooked_t)(void* obj, void* pose, int entnum, std::uint32_t renderFlags,
+                                                          const float* lightingOrigin, const float* a, const float* b,
+                                                          int c, int d, void* e, float f, float scale, int g);
+        R_AddDObjToSceneHooked_t R_AddDObjToScene_Trampoline = nullptr;
+        void __cdecl R_AddDObjToScene_Hook(void* obj, void* pose, int entnum, std::uint32_t renderFlags,
+                                           const float* lightingOrigin, const float* a, const float* b, int c, int d,
+                                           void* e, float f, float scale, int g)
+        {
+            const auto flags = Components::Rendering::GetRenderingFlags();
+            if (flags != Types::RenderingFlags_DrawEverything)
+            {
+                const bool person = drawing == Drawing::Person ||
+                                    (drawing == Drawing::Game && entnum >= 0 && entnum < MAX_CLIENTS);
+                if (!(flags & (person ? Types::RenderingFlags_DrawPlayers : Types::RenderingFlags_DrawWorld)))
+                    return;
+            }
+            R_AddDObjToScene_Trampoline(obj, pose, entnum, renderFlags, lightingOrigin, a, b, c, d, e, f, scale, g);
+        }
+
+        // the world's geometry and effects off while a pass shows the players alone, as they were after
+        void ApplyPassElements()
+        {
+            static bool worldOff = false;
+            static std::map<std::string, float> saved;
+            const auto flags = Components::Rendering::GetRenderingFlags();
+            const bool off = flags != Types::RenderingFlags_DrawEverything && !(flags & Types::RenderingFlags_DrawWorld);
+            if (off == worldOff)
+                return;
+            worldOff = off;
+            for (const auto name : {"r_draw_lit_bsp", "r_draw_lit_static_model", "r_drawWater", "fx_draw"})
+            {
+                if (off)
+                {
+                    const auto value = Functions::GetDvarNumber(name);
+                    if (!value)
+                    {
+                        LOG_WARN("T6: no {} dvar, so a players' pass still has what it draws", name);
+                        continue;
+                    }
+                    saved[name] = *value;
+                    Functions::SetDvarNumber(name, 0.0f);
+                }
+                else if (const auto was = saved.find(name); was != saved.end())
+                {
+                    Functions::SetDvarNumber(name, was->second);
+                }
+            }
+            if (!off)
+                saved.clear();
+            LOG_INFO("T6: the world's {} for the pass", off ? "left out" : "drawn again");
+        }
+    }  // namespace
+
     void Install()
     {
+        HookManager::CreateHook(GetGameAddresses().R_AddDObjToScene(), reinterpret_cast<std::uintptr_t>(R_AddDObjToScene_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&R_AddDObjToScene_Trampoline));
         {
             std::lock_guard lock(filmPackMutex);
             const auto saved = ReadLines(FilmPackFile());
@@ -2804,6 +2873,8 @@ namespace IWXMVM::T6::Props
             }
         } took{startedAt};
 
+        // (what a multi-pass capture's pass leaves out of the world)
+        ApplyPassElements();
         // (none while a pack loads: the models and animations of the one before go)
         if (!loadingPack.empty())
             return;
@@ -2827,7 +2898,9 @@ namespace IWXMVM::T6::Props
                 continue;
             const auto keyed = Components::Props::WithKeyedPlacement(actor, keysTick);
             const auto& prop = *keyed.placedProp;
+            drawing = Drawing::Prop;
             Draw(actor.id, {prop.model}, keyed.position, glm::vec3(prop.pitch, keyed.yaw, prop.roll), prop.scale);
+            drawing = Drawing::Game;
         }
 
         // the people (and the others with models): at their place, playing what their clips and legs show now
@@ -2921,8 +2994,10 @@ namespace IWXMVM::T6::Props
                     if (std::ranges::find(upcoming, actor.clips[i].animation) == upcoming.end())
                         upcoming.push_back(actor.clips[i].animation);
             }
+            drawing = Drawing::Person;
             Draw(actor.id, own.models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
                  glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
+            drawing = Drawing::Game;
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
                     for (const auto& fired : Components::Actors::GetFiredEvents(actor, eventsFrom, tick))
@@ -2934,8 +3009,12 @@ namespace IWXMVM::T6::Props
 
         // the browser's preview, in front of the camera as a prop put in the scene goes
         if (const auto preview = Components::Props::GetPreview())
+        {
+            drawing = Drawing::Prop;
             Draw(PREVIEW_KEY, {preview->model}, Functions::FindPlace(preview->origin, preview->direction, PLACE_AHEAD),
                  glm::vec3(0.0f, preview->yaw, 0.0f), 1.0f);
+            drawing = Drawing::Game;
+        }
 
         // those not drawn this frame go
         std::erase_if(drawnModels, [](auto& entry) {

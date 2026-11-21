@@ -589,6 +589,13 @@ namespace IWXMVM::T6
         // r_dof_tweak on with the editor's values, off for the game's own DoF (r_dof_enable, the player's setting, is
         // left as it is). The Lens and the Blur section's directional and radial blurs are the mod's own
         // (D3D11::SetScreenBlur, SetPictureBlur), the Blur section's on whether the depth of field is or not.
+        // (BO2's renderer draws a frame a little after the game built it: each pass drawn twice before it's recorded,
+        // so what it hides is gone from the frame recorded)
+        std::int32_t GetPassSettleFrames() override
+        {
+            return 2;
+        }
+
         void SetDof(Types::DoF dof) override
         {
             // the Blur section's

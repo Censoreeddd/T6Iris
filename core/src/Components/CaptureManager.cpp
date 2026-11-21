@@ -188,6 +188,13 @@ namespace IWXMVM::Components
             return;
 
         const auto passIndex = GetCurrentPassIndex();
+        // (a pass's settle frames are drawn, not recorded: the next frame's pass follows from the count)
+        const bool settling = MultiPassEnabled() && !reportsFrameHandOver && passSettle > 0;
+        if (settling && passSlot.load() % (passSettle + 1) != passSettle)
+        {
+            ++passSlot;
+            return;
+        }
         // (whether ReShade drew its effects in the frame captured now: not while it loads them, see RestartLogic)
         const auto drewEffects = ReShade::TakeDrewEffects();
         if (expectsReShade && !drewEffects && (!MultiPassEnabled() || captureSettings.passes[passIndex].useReshade))
@@ -267,6 +274,8 @@ namespace IWXMVM::Components
                           .surfaceLeft = SurfaceDepth::GetLoad().drawn};
         }
         capturedFrameCount++;
+        if (settling)
+            ++passSlot;
 
         // a multi-pass capture ends after its last pass, so that every pass gets the same frames
         const auto wroteAllPasses = !MultiPassEnabled() || passIndex == captureSettings.passes.size() - 1;
@@ -277,7 +286,8 @@ namespace IWXMVM::Components
             return;
         }
 
-        const auto stallFrames = CaptureWatch::GetStallFrames(captureSettings.framerate, captureSettings.passes.size());
+        const auto stallFrames = CaptureWatch::GetStallFrames(
+            captureSettings.framerate, captureSettings.passes.size() * static_cast<std::size_t>(passSettle + 1));
         if (const auto stop = CaptureWatch::Advance(watch, currentTick, Playback::GetTimelineEnd(), stallFrames);
             stop != CaptureWatch::Stop::None)
             StopEarly(stop);
@@ -314,8 +324,24 @@ namespace IWXMVM::Components
         if (!MultiPassEnabled())
             return 0;
 
+        if (!reportsFrameHandOver && passSettle > 0)
+            return static_cast<std::size_t>(passSlot.load() / (passSettle + 1)) % captureSettings.passes.size();
         const auto frame = reportsFrameHandOver ? std::max(drawnFrame, 0) : capturedFrameCount;
         return static_cast<std::size_t>(frame) % captureSettings.passes.size();
+    }
+
+    std::int32_t CaptureManager::GetPassSetFrames() const
+    {
+        if (!MultiPassEnabled())
+            return 1;
+        return static_cast<std::int32_t>(captureSettings.passes.size()) * (passSettle + 1);
+    }
+
+    bool CaptureManager::PassTimeAdvances() const
+    {
+        if (!isCapturing || !MultiPassEnabled() || reportsFrameHandOver)
+            return true;
+        return passSlot.load() % GetPassSetFrames() == 0;
     }
 
     void CaptureManager::OnFrameHandedOver()
@@ -813,6 +839,10 @@ namespace IWXMVM::Components
         Playback::SetTickDelta(captureSettings.startTick - currentTick, true);
 
         capturedFrameCount = 0;
+        passSlot = 0;
+        passSettle = MultiPassEnabled() ? std::max(Mod::GetGameInterface()->GetPassSettleFrames(), 0) : 0;
+        if (passSettle > 0)
+            LOG_INFO("Multi-pass capture: each pass drawn {} frame(s) before it's recorded", passSettle);
         framesWithoutReShade = 0;
         ReShade::TakeDrewEffects();
         watch = {};

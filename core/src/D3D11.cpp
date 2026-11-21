@@ -14,6 +14,7 @@
 #include "Components/SkyReplace.hpp"
 #include "Components/LensDirt.hpp"
 #include "Components/Lens.hpp"
+#include "Components/Rendering.hpp"
 #include "Utilities/HdrImage.hpp"
 #include "UI/UIManager.hpp"
 #include "Utilities/HookManager.hpp"
@@ -59,6 +60,10 @@ namespace IWXMVM::D3D11
         // the lens's three passes (half size: its colour and blur, then the gather; then the full size), and their
         // two half size textures
         ID3D11PixelShader* lensPixelShader = nullptr;  // the composite
+        // a multi-pass capture's Depth and players' passes (DrawStreamPass)
+        ID3D11PixelShader* depthPassShader = nullptr;
+        ID3D11PixelShader* greenPassShader = nullptr;
+        bool passShadersTried = false;
         ID3D11PixelShader* lensPrepareShader = nullptr;
         ID3D11PixelShader* lensGatherShader = nullptr;
         ID3D11PixelShader* lensTileMaxShader = nullptr;
@@ -288,6 +293,9 @@ namespace IWXMVM::D3D11
             }
             focusValid = false;
             SafeRelease(probeShader);
+            SafeRelease(depthPassShader);
+            SafeRelease(greenPassShader);
+            passShadersTried = false;
             SafeRelease(probeTexture);
             SafeRelease(probeTarget);
             SafeRelease(probeStaging);
@@ -861,6 +869,21 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
     float amount = max(saturate((radius - 0.5f) / 1.5f), nearer);
     return float4(lerp(sharp, color / total, amount), 1.0f);
 }
+// A multi-pass capture's Depth pass: white near, black at focus (the pass's distance) and beyond, black where nothing is
+float4 depthPass(VS_OUTPUT input) : SV_Target
+{
+    float d = sceneDepth(input.uv);
+    float g = d >= 900000.0f ? 0.0f : 1.0f - saturate(d / max(focus, 1.0f));
+    return float4(g, g, g, 1.0f);
+}
+// Its players' pass: the frame where something is drawn in the depth buffer (the world isn't, see the game's), green
+// where nothing is
+float4 greenPass(VS_OUTPUT input) : SV_Target
+{
+    float z = hardwareDepth.SampleLevel(pointSampler, input.uv, 0);
+    bool nothing = depthMode < 1.5f ? z >= 1.0f : z <= 0.0f;
+    return nothing ? float4(0.0f, 1.0f, 0.0f, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
+}
 )";
 
         struct BlurConstants
@@ -1400,6 +1423,107 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
             // (a look at the depth's kind is no spot's distance)
             probingAt = modeOnly ? glm::vec2(-1.0f) : *request;
             lastProbeSent = GetTickCount64();
+            state.Restore();
+        }
+
+        // A multi-pass capture's pass drawn over the frame before it's recorded: Depth (white near, black from the
+        // pass distance on) from the depth buffer, or the players' green behind what's drawn (the game leaves the
+        // world out of that pass's frames, see Components::Rendering's flags); also while a players' pass is looked
+        // at in the Record tab
+        void DrawStreamPass(IDXGISwapChain* swapChain)
+        {
+            auto& capture = Components::CaptureManager::Get();
+            const bool passes = capture.IsCapturing() && capture.MultiPassEnabled();
+            const bool depthPass = passes && capture.GetCurrentPass().type == Components::PassType::Depth;
+            const bool greenPass = !depthPass && Components::Rendering::GetRenderingFlags() ==
+                                                     Types::RenderingFlags_DrawPlayers;
+            if (!depthPass && !greenPass)
+                return;
+            if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur())
+                return;
+            if (!std::exchange(passShadersTried, true))
+            {
+                ID3DBlob* depthCode = nullptr;
+                ID3DBlob* greenCode = nullptr;
+                if (!CompileBlurShader("depthPass", "ps_4_0", depthCode) ||
+                    !CompileBlurShader("greenPass", "ps_4_0", greenCode) ||
+                    FAILED(device->CreatePixelShader(depthCode->GetBufferPointer(), depthCode->GetBufferSize(), nullptr,
+                                                     &depthPassShader)) ||
+                    FAILED(device->CreatePixelShader(greenCode->GetBufferPointer(), greenCode->GetBufferSize(), nullptr,
+                                                     &greenPassShader)))
+                {
+                    LOG_ERROR("Couldn't make the multi-pass capture's Depth and players' shaders");
+                    SafeRelease(depthPassShader);
+                    SafeRelease(greenPassShader);
+                }
+                SafeRelease(depthCode);
+                SafeRelease(greenCode);
+            }
+            const auto shader = depthPass ? depthPassShader : greenPassShader;
+            if (!shader)
+                return;
+            const auto [where, zNear] = Components::LensFlare::GetDepthBuffer();
+            const auto hardwareView = UsableDepth(where, "depth buffer");
+            if (!hardwareView)
+            {
+                static bool told = false;
+                if (!std::exchange(told, true))
+                    LOG_WARN("A multi-pass capture's Depth or players' pass has no depth buffer to read; left as drawn");
+                return;
+            }
+
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied)
+                return;
+
+            const float width = static_cast<float>(blurFrameDesc.Width);
+            const float height = static_cast<float>(blurFrameDesc.Height);
+            BlurConstants constants{};
+            constants.focus = std::max(capture.GetCaptureSettings().depthDistance, 1.0f);
+            constants.pixel[0] = 1.0f / std::max(width, 1.0f);
+            constants.pixel[1] = 1.0f / std::max(height, 1.0f);
+            // (the depth buffer's way round as the lens found it; BO2's is reversed, 0 far)
+            constants.depthMode = depthMode == 1 ? 1.0f : 2.0f;
+            constants.zNear = std::max(zNear, 0.001f);
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(blurConstants, 0);
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            const float blendFactor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, blendFactor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(blurVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            ID3D11SamplerState* samplers[2] = {blurSampler, pointSampler};
+            context->PSSetSamplers(0, 2, samplers);
+            context->PSSetConstantBuffers(0, 1, &blurConstants);
+            ID3D11ShaderResourceView* views[4] = {blurFrameView, nullptr, nullptr, hardwareView};
+            context->PSSetShaderResources(0, 4, views);
+            context->PSSetShader(shader, nullptr, 0);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[4] = {};
+            context->PSSetShaderResources(0, 4, none);
             state.Restore();
         }
 
@@ -3763,6 +3887,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 DrawLensDirt(swapChain);
                 DrawLens(swapChain);
                 DrawShutter(swapChain);
+                DrawStreamPass(swapChain);
             }
             catch (const std::exception& e)
             {

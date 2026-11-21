@@ -90,6 +90,8 @@ namespace IWXMVM::Components
         int32_t framerate;
 
         std::vector<PassData> passes;
+        // a Depth pass's distance (the game's units) at which it's black, where a D3D11 game draws it (D3D11.cpp)
+        float depthDistance = 4000.0f;
 
         // the size the game renders at while capturing, when it isn't the window's; see Features_RenderSize
         std::optional<Resolution> renderResolution;
@@ -249,6 +251,12 @@ namespace IWXMVM::Components
 			return capturedFrameCount;
 		}
 
+        // For a game holding its film's time itself (T6's fixedtime): whether the frame it builds now is the one in a
+        // multi-pass capture's set of frames that moves the film on (its first pass's first); true outside one
+        bool PassTimeAdvances() const;
+        // the frames of a multi-pass set (the passes, each with its settle frames)
+        std::int32_t GetPassSetFrames() const;
+
         bool MultiPassEnabled() const
         {
             return !captureSettings.passes.empty();
@@ -363,6 +371,10 @@ namespace IWXMVM::Components
         IDirect3DSurface9* tempSurface = nullptr;
         std::atomic_bool isCapturing = false;
         std::int32_t capturedFrameCount = 0;
+        // a multi-pass capture's frames with the game's settle frames (GameInterface::GetPassSettleFrames): each
+        // frame drawn since the capture began, recorded or not, and how many each pass settles
+        std::atomic<std::int64_t> passSlot = 0;
+        std::int32_t passSettle = 0;
         CaptureWatch::Watch watch;
         std::atomic_bool demoEnded = false;
 
