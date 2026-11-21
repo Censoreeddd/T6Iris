@@ -2607,28 +2607,32 @@ namespace IWXMVM::UI
                 actor.models = parts.ToModels();
             return;
         }
-        Label("Head");
-        changed |=
-            ModelCombo("##actorHead", catalog, parts.head, {ModelKind::Head},
-                       fullBody ? "None (the body has one)" : "None", modelFilter, [&](const Catalog::Model& head) {
-                           return CountBones(catalog, {parts.body}) + CountBones(catalog, parts.worn) + head.bones;
-                       });
-        // a combo for each thing worn, and one more to add another (up to three)
-        constexpr std::size_t MAX_WORN = 3;
-        if (parts.worn.size() < MAX_WORN)
-            parts.worn.emplace_back();
-        for (std::size_t i = 0; i < parts.worn.size(); ++i)
+        // (Head and Gear left out in Black Ops 2 for now: its bodies come whole, so they're of no use there yet)
+        if (Mod::GetGameInterface()->GetGame() != Types::Game::T6)
         {
-            Label("Gear");
-            // (the first keeps the id the harness clicks it by)
-            const auto id = i == 0 ? std::string("##actorGear") : std::format("##actorGear{}", i + 1);
-            changed |= ModelCombo(id.c_str(), catalog, parts.worn[i], {ModelKind::Gear}, "Nothing", modelFilter,
-                                  [&](const Catalog::Model& gear) {
-                                      auto others = parts.worn;
-                                      others.erase(others.begin() + static_cast<std::ptrdiff_t>(i));
-                                      return CountBones(catalog, {parts.body, parts.head}) +
-                                             CountBones(catalog, others) + gear.bones;
-                                  });
+            Label("Head");
+            changed |=
+                ModelCombo("##actorHead", catalog, parts.head, {ModelKind::Head},
+                           fullBody ? "None (the body has one)" : "None", modelFilter, [&](const Catalog::Model& head) {
+                               return CountBones(catalog, {parts.body}) + CountBones(catalog, parts.worn) + head.bones;
+                           });
+            // a combo for each thing worn, and one more to add another (up to three)
+            constexpr std::size_t MAX_WORN = 3;
+            if (parts.worn.size() < MAX_WORN)
+                parts.worn.emplace_back();
+            for (std::size_t i = 0; i < parts.worn.size(); ++i)
+            {
+                Label("Gear");
+                // (the first keeps the id the harness clicks it by)
+                const auto id = i == 0 ? std::string("##actorGear") : std::format("##actorGear{}", i + 1);
+                changed |= ModelCombo(id.c_str(), catalog, parts.worn[i], {ModelKind::Gear}, "Nothing", modelFilter,
+                                      [&](const Catalog::Model& gear) {
+                                          auto others = parts.worn;
+                                          others.erase(others.begin() + static_cast<std::ptrdiff_t>(i));
+                                          return CountBones(catalog, {parts.body, parts.head}) +
+                                                 CountBones(catalog, others) + gear.bones;
+                                      });
+            }
         }
         if (changed && !parts.body.empty())
         {
