@@ -2820,6 +2820,16 @@ namespace IWXMVM::T6::Props
                 LOG_DEBUG("T6: the {} fires as {}", info.name, def ? "its weapon (or an LMG)" : "nothing loaded");
             const void* flash = def ? *reinterpret_cast<const void* const*>(def + WEAPDEF_WORLD_FLASH) : nullptr;
             const char* sound = def ? *reinterpret_cast<const char* const*>(def + WEAPDEF_FIRE_SOUND) : nullptr;
+            // (most killstreaks' weapons fire without a sound of their own, the game playing a loop instead: an LMG's)
+            if (!sound || !*sound)
+                for (const auto name : {"lsat_mp", "mk48_mp", "hamr_mp"})
+                    if (const auto found = weaponDefs.find(std::string_view(name)); found != weaponDefs.end())
+                        if (const auto own = *reinterpret_cast<const char* const*>(found->second + WEAPDEF_FIRE_SOUND);
+                            own && *own)
+                        {
+                            sound = own;
+                            break;
+                        }
             for (const auto& gun : info.guns)
             {
                 const void* own = flash;
@@ -3195,6 +3205,13 @@ namespace IWXMVM::T6::Props
                 turns.push_back({std::string(info.spin),
                                  toQuat(glm::vec3(0.0f, 0.0f,
                                                   Vehicles::GetSpin(actor.events, tick, info.guns.front().fireTime)))});
+            // its rotors, spinning at their rates (about the bone's up, a tail rotor's side) by the actor's time
+            for (const auto& rotor : info.rotors)
+            {
+                const auto turned = std::fmod(static_cast<float>(tick) / 1000.0f * rotor.rate, 360.0f);
+                turns.push_back({std::string(rotor.bone),
+                                 toQuat(rotor.tail ? glm::vec3(turned, 0.0f, 0.0f) : glm::vec3(0.0f, turned, 0.0f))});
+            }
             if (turns.empty() || actor.models.empty())
                 return;
             std::vector<std::string> bones;

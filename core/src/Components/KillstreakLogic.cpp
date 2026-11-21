@@ -480,6 +480,47 @@ namespace IWXMVM::Components::KillstreakLogic
                                                      .flash = "tag_flash",
                                                      .fireTime = 100}}};
         constexpr std::array T6_HELI_DEATHS{MOTION_EXPLODE};
+        // their effects, as the game has them loaded (the log's "T6: killstreak effect" lines): lights green for the
+        // friendly team and red for the enemy's, exhaust from their engines, afterburners and contrails
+        constexpr std::array<Effect, 4> T6_STEALTH_EFFECTS{{
+            {"light/fx_vlight_mp_attack_heli_grn", "tag_origin", Team::Friendly, EffectRow::Lights},
+            {"light/fx_vlight_mp_attack_heli_red", "tag_origin", Team::Enemy, EffectRow::Lights},
+            {"vehicle/exhaust/fx_exhaust_huey_engine", "tag_engine_left", Team::Both, EffectRow::Exhaust},
+            {"vehicle/exhaust/fx_exhaust_huey_engine", "tag_engine_right", Team::Both, EffectRow::Exhaust},
+        }};
+        constexpr std::array<Effect, 4> T6_VTOL_EFFECTS{{
+            {"light/fx_vlight_mp_vtol_grn", "tag_origin", Team::Friendly, EffectRow::Lights},
+            {"light/fx_vlight_mp_vtol_red", "tag_origin", Team::Enemy, EffectRow::Lights},
+            {"vehicle/exhaust/fx_exhaust_vtol_mp", "tag_engine_left", Team::Both, EffectRow::Exhaust},
+            {"vehicle/exhaust/fx_exhaust_vtol_rt_mp", "tag_engine_right", Team::Both, EffectRow::Exhaust},
+        }};
+        constexpr std::array<Effect, 2> T6_QUAD_EFFECTS{{
+            {"light/fx_vlight_quadrotor_eye_grn", "tag_turret", Team::Friendly, EffectRow::Lights},
+            {"light/fx_vlight_quadrotor_eye_red", "tag_turret", Team::Enemy, EffectRow::Lights},
+        }};
+        constexpr std::array<Effect, 2> T6_UAV_EFFECTS{{
+            {"vehicle/light/fx_u2_lights_red", "tag_origin", Team::Both, EffectRow::Lights},
+            {"vehicle/exhaust/fx_exhaust_u2_spyplane_burner", "tag_origin", Team::Both, EffectRow::Afterburners},
+        }};
+        constexpr std::array<Effect, 2> T6_CUAV_EFFECTS{{
+            {"vehicle/light/fx_cuav_lights_red", "tag_origin", Team::Both, EffectRow::Lights},
+            {"vehicle/exhaust/fx_exhaust_cuav_afterburner", "tag_origin", Team::Both, EffectRow::Afterburners},
+        }};
+        constexpr std::array<Effect, 1> T6_HK_EFFECTS{{
+            {"weapon/missile/fx_missile_drone_light_red", "tag_origin", Team::Both, EffectRow::Lights},
+        }};
+        constexpr std::array<Effect, 2> T6_WARTHOG_EFFECTS{{
+            {"vehicle/exhaust/fx_exhaust_a10_contrail", "tag_engine_left", Team::Both, EffectRow::Contrails},
+            {"vehicle/exhaust/fx_exhaust_a10_contrail", "tag_engine_right", Team::Both, EffectRow::Contrails},
+        }};
+        constexpr std::array<Effect, 1> T6_F38_EFFECTS{{
+            {"vehicle/exhaust/fx_exhaust_f35_afterburner", "tag_origin", Team::Both, EffectRow::Afterburners},
+        }};
+        // their rotors: the Stealth Chopper's main and tail ones, the Dragonfire's four
+        constexpr std::array<Rotor, 2> T6_HELI_ROTORS{{{"main_rotor_jnt"}, {"tail_rotor_jnt", true, 2400.0f}}};
+        constexpr std::array<Rotor, 4> T6_QUAD_ROTORS{
+            {{"tag_rotor_fl", false, 2400.0f}, {"tag_rotor_fr", false, -2400.0f},
+             {"tag_rotor_rl", false, -2400.0f}, {"tag_rotor_rr", false, 2400.0f}}};
         // the Warthog's nose cannon, fixed ahead
         constexpr std::array<Gun, 1> T6_WARTHOG_GUNS{{{.yaw = "tag_turret",
                                                        .pitch = "tag_barrel",
@@ -559,6 +600,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 30.0f,
              .tiltTime = 1.5f,
              .passLength = 12000.0f,
+             .effects = T6_UAV_EFFECTS,
              .deaths = EXPLODE},
             {.killstreak = Killstreak::CounterUav,
              .name = "Counter-UAV",
@@ -570,6 +612,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 30.0f,
              .tiltTime = 1.5f,
              .passLength = 12000.0f,
+             .effects = T6_CUAV_EFFECTS,
              .deaths = EXPLODE},
             {.killstreak = Killstreak::HunterKiller,
              .name = "Hunter Killer",
@@ -581,6 +624,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 45.0f,
              .tiltTime = 0.5f,
              .passLength = 8000.0f,
+             .effects = T6_HK_EFFECTS,
              .fireDrop = FireDrop::Detonate,
              .deaths = DETONATE},
             {.killstreak = Killstreak::StealthChopper,
@@ -594,11 +638,13 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 30.0f,
              .tiltTime = 0.8f,
              .hoverDrift = 50.0f,
+             .effects = T6_STEALTH_EFFECTS,
              .weapon = "cobra_20mm_comlink_mp",
              .guns = T6_NOSE_GUNS,
              .spin = "tag_spin",
              .seat = "tag_driver",
-             .deaths = T6_HELI_DEATHS},
+             .deaths = T6_HELI_DEATHS,
+             .rotors = T6_HELI_ROTORS},
             {.killstreak = Killstreak::EscortDrone,
              .name = "Escort Drone",
              .vehicleClass = VehicleClass::Helicopter,
@@ -625,10 +671,12 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 20.0f,
              .tiltTime = 0.4f,
              .hoverDrift = 8.0f,
+             .effects = T6_QUAD_EFFECTS,
              .weapon = "qrdrone_turret_mp",
              .guns = T6_SMALL_GUNS,
              .seat = "tag_player",
-             .deaths = T6_HELI_DEATHS},
+             .deaths = T6_HELI_DEATHS,
+             .rotors = T6_QUAD_ROTORS},
             {.killstreak = Killstreak::VtolWarship,
              .name = "VTOL Warship",
              .vehicleClass = VehicleClass::Helicopter,
@@ -640,6 +688,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 25.0f,
              .tiltTime = 1.0f,
              .hoverDrift = 40.0f,
+             .effects = T6_VTOL_EFFECTS,
              .weapon = "chopper_minigun_mp",
              .guns = T6_NOSE_GUNS,
              .seat = "tag_driver",
@@ -665,6 +714,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 60.0f,
              .tiltTime = 1.0f,
              .passLength = 24000.0f,
+             .effects = T6_WARTHOG_EFFECTS,
              .weapon = "straferun_gun_mp",
              .guns = T6_WARTHOG_GUNS,
              .deaths = EXPLODE},
@@ -678,6 +728,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 60.0f,
              .tiltTime = 1.5f,
              .passLength = 48000.0f,
+             .effects = T6_F38_EFFECTS,
              .deaths = EXPLODE},
         }};
         std::atomic<bool> blackOps2 = false;
@@ -947,7 +998,14 @@ namespace IWXMVM::Components::KillstreakLogic
             }
             if (motion == MOTION_EXPLODE)
             {
-                events.push_back({Type::Hit, HELI_HIT, "tag_origin"});
+                // (the VTOL's own blast, the big helicopters' and planes' the helicopter's, the drones' a small one)
+                const bool big = info.killstreak == Killstreak::StealthChopper ||
+                                 info.vehicleClass == VehicleClass::Plane;
+                events.push_back({Type::Hit,
+                                  info.killstreak == Killstreak::VtolWarship ? "vehicle/vexplosion/fx_vexplode_vtol_mp"
+                                  : big                                      ? HELI_EXPLOSION
+                                                                             : HELI_HIT,
+                                  "tag_origin"});
                 events.push_back({.type = Type::Hide, .at = GONE});
                 return events;
             }

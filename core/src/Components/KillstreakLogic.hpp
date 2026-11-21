@@ -92,6 +92,14 @@ namespace IWXMVM::Components::KillstreakLogic
         bool tracers = true;           // false for a missile
     };
 
+    // A rotor its model spins (see Info::rotors), degrees a second
+    struct Rotor
+    {
+        std::string_view bone;
+        bool tail = false;
+        float rate = 1440.0f;
+    };
+
     // What a killstreak without a gun does when it fires: what the game has it drop
     enum class FireDrop : std::uint8_t
     {
@@ -138,6 +146,9 @@ namespace IWXMVM::Components::KillstreakLogic
         // a helicopter's spin out: the speed it goes on at (units a second) and how fast it spins (degrees a second)
         float crashSpeed = 0.0f;
         float spinRate = 0.0f;
+        // bones its rotors spin on, about their up (a rotor flat above it) or their side (a tail rotor): Black Ops 2's,
+        // whose blades are its models' own, where Black Ops' are effects
+        std::span<const Rotor> rotors;
     };
 
     // Which game's killstreaks these are: Black Ops' (the default), else Black Ops 2's (its models, speeds and looks),
