@@ -95,35 +95,39 @@ namespace IWXMVM::UI
                 ImGui::EndCombo();
             }
 
-            if (displayPassIndex.has_value() && displayPassIndex.value() == i)
+            // its eye: shows it in the game view (another's then off), again to stop; its bin deletes it, whether one
+            // is looked at or not
+            const bool shown = displayPassIndex.has_value() && displayPassIndex.value() == i;
+            ImGui::SameLine();
+            if (ImGui::Button(shown ? ICON_FA_EYE_SLASH : ICON_FA_EYE))
             {
-                ImGui::SameLine();
-                if (ImGui::Button(ICON_FA_EYE_SLASH))
-                {
+                if (shown)
                     ResetPassPreview();
-                }
                 else
                 {
+                    displayPassIndex = static_cast<std::int32_t>(i);
                     Components::Rendering::SetVisibleElements(it->elements);
                 }
             }
-            else if (!displayPassIndex.has_value())
+            else if (shown)
             {
-                ImGui::SameLine();
-                if (ImGui::Button(ICON_FA_EYE))
-                {
-                    displayPassIndex = i;
-                    Components::Rendering::SetVisibleElements(it->elements);
-                }
-
-                ImGui::SameLine();
-                if (ImGui::Button(ICON_FA_TRASH_CAN))
-                {
-                    captureSettings.passes.erase(it);
-                    ImGui::PopID();
-                    break;
-                }
+                Components::Rendering::SetVisibleElements(it->elements);
             }
+            ImGui::SetItemTooltip(shown ? "Stop showing this pass" : "Show this pass in the game view");
+
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_TRASH_CAN))
+            {
+                // (the one looked at goes off with it; one after it is looked at where it moved to)
+                if (shown)
+                    ResetPassPreview();
+                else if (displayPassIndex.has_value() && displayPassIndex.value() > i)
+                    displayPassIndex = displayPassIndex.value() - 1;
+                captureSettings.passes.erase(it);
+                ImGui::PopID();
+                break;
+            }
+            ImGui::SetItemTooltip("Delete this pass");
 
             ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
             ImGui::SetNextItemWidth(comboWidth);
