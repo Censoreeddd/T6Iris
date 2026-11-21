@@ -480,6 +480,11 @@ namespace IWXMVM::Components::KillstreakLogic
                                                      .flash = "tag_flash",
                                                      .fireTime = 100}}};
         constexpr std::array T6_HELI_DEATHS{MOTION_EXPLODE};
+        // the Warthog's nose cannon, fixed ahead
+        constexpr std::array<Gun, 1> T6_WARTHOG_GUNS{{{.yaw = "tag_turret",
+                                                       .pitch = "tag_barrel",
+                                                       .flash = "tag_flash",
+                                                       .fireTime = 30}}};
 
         constexpr std::array<Info, 16> T6_KILLSTREAKS{{
             {.killstreak = Killstreak::RcXd,
@@ -506,6 +511,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 4.0f,
              .tiltTime = 0.4f,
              .wheels = T6_AGR_WHEELS,
+             .weapon = "ai_tank_drone_gun_mp",
              .guns = T6_AGR_GUNS,
              .seat = "tag_player",
              .deaths = EXPLODE},
@@ -588,6 +594,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 30.0f,
              .tiltTime = 0.8f,
              .hoverDrift = 50.0f,
+             .weapon = "cobra_20mm_comlink_mp",
              .guns = T6_NOSE_GUNS,
              .spin = "tag_spin",
              .seat = "tag_driver",
@@ -603,6 +610,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 25.0f,
              .tiltTime = 0.6f,
              .hoverDrift = 20.0f,
+             .weapon = "littlebird_guard_minigun_mp",
              .guns = T6_SMALL_GUNS,
              .seat = "tag_driver",
              .deaths = T6_HELI_DEATHS},
@@ -617,6 +625,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 20.0f,
              .tiltTime = 0.4f,
              .hoverDrift = 8.0f,
+             .weapon = "qrdrone_turret_mp",
              .guns = T6_SMALL_GUNS,
              .seat = "tag_player",
              .deaths = T6_HELI_DEATHS},
@@ -631,6 +640,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 25.0f,
              .tiltTime = 1.0f,
              .hoverDrift = 40.0f,
+             .weapon = "chopper_minigun_mp",
              .guns = T6_NOSE_GUNS,
              .seat = "tag_driver",
              .deaths = T6_HELI_DEATHS},
@@ -655,6 +665,8 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 60.0f,
              .tiltTime = 1.0f,
              .passLength = 24000.0f,
+             .weapon = "straferun_gun_mp",
+             .guns = T6_WARTHOG_GUNS,
              .deaths = EXPLODE},
             {.killstreak = Killstreak::LightningStrike,
              .name = "Lightning Strike",

@@ -1944,9 +1944,15 @@ namespace IWXMVM::T6::Props
             return tags;
         }
 
+        // a weapon's world flash effect, the sound it fires and its casing's effect
+        constexpr std::size_t WEAPDEF_WORLD_FLASH = 0x70, WEAPDEF_FIRE_SOUND = 0xB0, WEAPDEF_WORLD_SHELL = 0x1D4;
+        // every weapon's definition by its variant's name (the killstreaks' too, which have no world model)
+        std::map<std::string, const std::uint8_t*, std::less<>> weaponDefs;
+
         void ReadWeapons()
         {
             weaponInfo.clear();
+            weaponDefs.clear();
             ForEachAsset([&](const XAssetEntry& entry) {
                 if (entry.type != ASSET_TYPE_WEAPON)
                     return;
@@ -1955,6 +1961,8 @@ namespace IWXMVM::T6::Props
                 if (!name)
                     return;
                 const auto def = *reinterpret_cast<const std::uint8_t* const*>(variant + VARIANT_WEAPDEF);
+                if (def)
+                    weaponDefs.emplace(name, def);
                 const auto attachments = *reinterpret_cast<const std::uint8_t* const* const*>(variant + VARIANT_ATTACHMENTS);
                 const auto uniques = *reinterpret_cast<const std::uint8_t* const* const*>(variant + VARIANT_UNIQUES);
                 if (!def || !attachments || !uniques)
@@ -2330,7 +2338,11 @@ namespace IWXMVM::T6::Props
             constexpr std::array MODEL_PARTS{"drone", "turret", "supply_drop", "shepherd", "rcxd", "rcbomb", "ai_tank",
                                              "killstreak", "veh_t6"};
             constexpr std::array FX_PARTS{"rcbomb", "rc_car", "rcxd", "drone", "turret", "supply", "sentry", "microwave",
-                                          "ai_tank", "agr", "killstreak", "dog", "guardian", "carepackage", "care_package"};
+                                          "ai_tank", "agr", "killstreak", "dog", "guardian", "carepackage", "care_package",
+                                          "heli", "vtol", "a10", "f38", "fa38", "jet", "plane", "uav", "afterburner",
+                                          "exhaust", "contrail", "rotor", "pegasus", "overwatch", "qr_", "warthog",
+                                          "lodestar", "straferun", "vehicle/light", "vehicle/props", "geotrail",
+                                          "muzzleflashes/fx_heavy", "muzzleflashes/fx_muz_lg", "chopper", "osprey"};
             constexpr std::array ANIM_PARTS{"shepherd", "dog", "drone", "turret", "tank", "rcxd", "rcbomb", "sentry",
                                             "supply", "crate", "microwave", "guardian", "veh_"};
             constexpr std::array TAGS{
@@ -2377,6 +2389,20 @@ namespace IWXMVM::T6::Props
                 if (logged.insert(std::format("{} {}", fx ? "fx" : "anim", name)).second)
                     LOG_INFO("T6: killstreak {} {}", fx ? "effect" : "animation", name);
             });
+            // (the killstreaks' weapons, and the effect each flashes and the sound it fires)
+            constexpr std::array WEAPON_PARTS{"turret", "drone", "heli", "chopper", "qr", "tank", "straferun", "guard",
+                                              "gunner", "killstreak", "warthog", "a10", "vtol", "pegasus", "cobra",
+                                              "missile", "remote", "planemortar", "rcbomb", "minigun"};
+            for (const auto& [name, def] : weaponDefs)
+            {
+                if (!matches(name, WEAPON_PARTS) || !logged.insert("weapon " + name).second)
+                    continue;
+                const auto flash = *reinterpret_cast<const std::uint8_t* const*>(def + WEAPDEF_WORLD_FLASH);
+                const auto flashName = flash ? *reinterpret_cast<const char* const*>(flash) : nullptr;
+                const auto sound = *reinterpret_cast<const char* const*>(def + WEAPDEF_FIRE_SOUND);
+                LOG_INFO("T6: killstreak weapon {}: flash {}, sound {}", name, flashName ? flashName : "none",
+                         sound && *sound ? sound : "none");
+            }
         }
     }  // namespace
 
@@ -2697,7 +2723,6 @@ namespace IWXMVM::T6::Props
         constexpr auto DEFAULT_HIT_EFFECT = "impacts/fx_flesh_hit";
         constexpr auto DEFAULT_HIT_TAG = "j_spine4";
         constexpr auto DEFAULT_EFFECT_TAG = "tag_origin";
-        constexpr std::size_t WEAPDEF_WORLD_FLASH = 0x70, WEAPDEF_FIRE_SOUND = 0xB0, WEAPDEF_WORLD_SHELL = 0x1D4;
         constexpr std::size_t UNIQUE_SOUND_OVERRIDES = 0xFC, UNIQUE_FIRE_SOUND = 0x100, UNIQUE_WORLD_FLASH = 0x140;
         std::optional<std::uint32_t> eventTick;
 
@@ -2777,12 +2802,48 @@ namespace IWXMVM::T6::Props
                 PlayEffect(*reinterpret_cast<const void* const*>(def + WEAPDEF_WORLD_SHELL), origin, axis);
         }
 
+        // A shot of a killstreak's guns: each one's muzzle flash and its weapon's sound, at its muzzle (its weapon's
+        // world flash, else a heavy machine gun's; the guns of a killstreak whose weapon the game hasn't loaded fire as
+        // an LMG does)
+        void FireKillstreak(const Components::KillstreakLogic::Info& info, const Drawn& drawn)
+        {
+            const std::uint8_t* def = nullptr;
+            for (const std::string_view name : {info.weapon, std::string_view("lsat_mp"), std::string_view("mk48_mp"),
+                                                std::string_view("hamr_mp")})
+                if (const auto found = weaponDefs.find(name); !name.empty() && found != weaponDefs.end())
+                {
+                    def = found->second;
+                    break;
+                }
+            static std::set<std::string_view> told;
+            if (told.insert(info.name).second)
+                LOG_DEBUG("T6: the {} fires as {}", info.name, def ? "its weapon (or an LMG)" : "nothing loaded");
+            const void* flash = def ? *reinterpret_cast<const void* const*>(def + WEAPDEF_WORLD_FLASH) : nullptr;
+            const char* sound = def ? *reinterpret_cast<const char* const*>(def + WEAPDEF_FIRE_SOUND) : nullptr;
+            for (const auto& gun : info.guns)
+            {
+                const void* own = flash;
+                if (!own && !gun.flashEffect.empty())
+                    if (const auto found = effectDefs.find(gun.flashEffect); found != effectDefs.end())
+                        own = found->second;
+                const std::string tag(gun.flash.empty() ? std::string_view("tag_flash") : gun.flash);
+                float axis[3][3]{}, origin[3]{};
+                if (!GetTag(drawn, tag.c_str(), axis, origin))
+                    continue;
+                PlayEffect(own, origin, axis);
+                PlaySound(sound, origin);
+            }
+        }
+
         void PlayEvent(const Types::Actor& actor, const Drawn& drawn, const Types::ActorEvent& event)
         {
             switch (event.type)
             {
                 case Types::ActorEventType::Fire:
-                    Fire(actor, drawn);
+                    if (const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models))
+                        FireKillstreak(Components::KillstreakLogic::Get(*killstreak), drawn);
+                    else
+                        Fire(actor, drawn);
                     break;
                 case Types::ActorEventType::Hit:
                 case Types::ActorEventType::Effect:
