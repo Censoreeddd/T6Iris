@@ -2566,12 +2566,13 @@ namespace IWXMVM::T6::Props
                 kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::MpPlayer;
             else if (view.starts_with("pt_"))
                 kind = Types::AnimationKind::Torso, family = Types::AnimationFamily::MpPlayer;
-            else if (view.find("dog") != std::string_view::npos)
+            else if (view.find("dog") != std::string_view::npos || view.starts_with("german_shepherd"))
                 kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::Dog;
             else if (view.starts_with("ai_") || view.starts_with("zombie") || view.starts_with("ch_"))
                 kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::SpHuman;
-            // (only people's: not faces, animals, props' or vehicles')
-            if (family != Types::AnimationFamily::MpPlayer && family != Types::AnimationFamily::SpHuman)
+            // (only people's and the dogs' (multiplayer's german_shepherd_*): not faces, props' or vehicles')
+            if (family != Types::AnimationFamily::MpPlayer && family != Types::AnimationFamily::SpHuman &&
+                family != Types::AnimationFamily::Dog)
                 return;
             if (kind == Types::AnimationKind::Face)
                 return;
