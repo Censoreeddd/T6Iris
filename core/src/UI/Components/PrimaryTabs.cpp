@@ -406,7 +406,7 @@ namespace IWXMVM::UI
         if (ImGui::Begin("PrimaryRail", nullptr, flags))
         {
             ImGui::BeginDisabled(Components::CaptureManager::Get().IsCapturing());
-            const auto size = std::floor(rail.GetWidth() - fontSize * 0.75f);
+            const auto size = std::floor(rail.GetWidth() - fontSize * 0.7f);
             const auto left = std::floor((rail.GetWidth() - size) * 0.5f);
             const auto rounding = ImGui::GetStyle().FrameRounding + fontSize * 0.1f;
             for (const auto& button : TABS)
@@ -428,9 +428,10 @@ namespace IWXMVM::UI
                 const auto color = selected  ? Theme::U32(palette.onAccent)
                                    : hovered ? Theme::U32(palette.text)
                                              : Theme::U32(palette.muted);
-                const auto iconFont = fontSize * 1.15f;
-                const auto iconSize = ImGui::GetFont()->CalcTextSizeA(iconFont, FLT_MAX, 0.0f, button.icon);
-                draw->AddText(ImGui::GetFont(), iconFont,
+                auto* font = UIManager::Get().GetIconFont();
+                const auto iconFont = font->FontSize;
+                const auto iconSize = font->CalcTextSizeA(iconFont, FLT_MAX, 0.0f, button.icon);
+                draw->AddText(font, iconFont,
                               ImVec2(std::floor((min.x + max.x - iconSize.x) * 0.5f),
                                      std::floor((min.y + max.y - iconSize.y) * 0.5f)),
                               color, button.icon);

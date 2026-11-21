@@ -177,6 +177,12 @@ namespace IWXMVM::UI
 		{
 			return ImGui::GetIO().Fonts->Fonts[1];
 		}
+        // the icons alone, bigger than the text's (the tabs' rail)
+        ImFont* GetIconFont()
+        {
+            const auto& fonts = ImGui::GetIO().Fonts->Fonts;
+            return fonts.Size > 2 ? fonts[2] : fonts[0];
+        }
 
        private:
         UIManager()

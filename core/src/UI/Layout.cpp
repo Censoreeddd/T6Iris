@@ -162,7 +162,7 @@ namespace IWXMVM::UI::Layout
 
     float GetRailWidth()
     {
-        return std::floor(ImGui::GetFontSize() * 2.7f);
+        return std::floor(ImGui::GetFontSize() * 3.0f);
     }
 
     ImRect GetTimeline()

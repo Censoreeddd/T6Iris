@@ -842,6 +842,16 @@ namespace IWXMVM::UI
             RegisterFont("RubikRegular", RUBIK_FONT_data, RUBIK_FONT_size);
             RegisterFont("RubikBold", RUBIK_BOLD_FONT_data, RUBIK_BOLD_FONT_size);
         }
+        // the icons on their own, big and sharp, for the tabs' rail (GetIconFont)
+        {
+            static const ImWchar ranges[] = {ICON_MIN_FA, ICON_MAX_16_FA, 0};
+            ImFontConfig config;
+            config.FontDataOwnedByAtlas = false;
+            config.PixelSnapH = true;
+            strcpy_s(config.Name, "Icons");
+            io.Fonts->AddFontFromMemoryTTF((void*)FA_ICONS_FONT_data, FA_ICONS_FONT_size, std::floor(size * 1.2f),
+                                           &config, ranges);
+        }
 
         SetImGuiStyle(size);
         fontSize = size;
