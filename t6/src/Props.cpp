@@ -1511,16 +1511,20 @@ namespace IWXMVM::T6::Props
             if (off == worldOff)
                 return;
             worldOff = off;
-            for (const auto name : {"r_draw_lit_bsp", "r_draw_lit_static_model", "r_drawWater", "fx_draw"})
+            // (the release game hasn't the draw_lit ones or fx_draw: what adds the map's geometry and static models to
+            // the scene, r_add_*, leaves them out instead)
+            for (const auto name : {"r_draw_lit_bsp", "r_draw_lit_static_model", "r_add_bsp", "r_add_staticmodel",
+                                    "r_drawWater", "fx_draw", "fx_marks_draw"})
             {
                 if (off)
                 {
                     const auto value = Functions::GetDvarNumber(name);
                     if (!value)
                     {
-                        LOG_WARN("T6: no {} dvar, so a players' pass still has what it draws", name);
+                        LOG_DEBUG("T6: no {} dvar for a players' pass", name);
                         continue;
                     }
+                    LOG_INFO("T6: {} off for a players' pass (was {})", name, *value);
                     saved[name] = *value;
                     Functions::SetDvarNumber(name, 0.0f);
                 }
