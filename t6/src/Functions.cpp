@@ -220,6 +220,23 @@ namespace IWXMVM::T6::Functions
             dvar->modified = true;
         return true;
     }
+    std::optional<MapHit> TraceMapSurface(glm::vec3 start, glm::vec3 end)
+    {
+        constexpr std::int32_t ENTITYNUM_NONE = 0x3FF;
+        constexpr std::int32_t MASK_SHOT_NO_CHARACTERS = 0x806833;
+        constexpr std::size_t TRACE_FRACTION = 0x10, TRACE_SURFACE_FLAGS = 0x14;
+        typedef void(__cdecl * CG_LocationalTrace_t)(void* results, const float* start, const float* end,
+                                                     std::int32_t passEntityNum, std::int32_t contentMask, int, int);
+        alignas(16) std::uint8_t results[0x100]{};
+        reinterpret_cast<CG_LocationalTrace_t>(GetGameAddresses().CG_LocationalTrace())(
+            results, &start.x, &end.x, ENTITYNUM_NONE, MASK_SHOT_NO_CHARACTERS, 0, 0);
+        const auto fraction = *reinterpret_cast<const float*>(results + TRACE_FRACTION);
+        if (!std::isfinite(fraction) || fraction >= 1.0f || fraction < 0.0f)
+            return std::nullopt;
+        const auto flags = *reinterpret_cast<const std::uint32_t*>(results + TRACE_SURFACE_FLAGS);
+        return MapHit{start + (end - start) * fraction, (flags >> 20) & 0x1F};
+    }
+
     std::optional<glm::vec3> TraceMap(glm::vec3 start, glm::vec3 end)
     {
         constexpr std::int32_t ENTITYNUM_NONE = 0x3FF;

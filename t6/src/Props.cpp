@@ -15,6 +15,7 @@
 #include "Components/KillstreakLogic.hpp"
 #include "Components/VehicleLogic.hpp"
 #include "Components/CharacterLogic.hpp"
+#include "Components/CameraManager.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Mod.hpp"
 #include "Utilities/HookManager.hpp"
@@ -1588,11 +1589,14 @@ namespace IWXMVM::T6::Props
     namespace
     {
         void ForgetSceneEffects();
+        void ForgetKillstreakEffects();
     }
 
     void OnFilmStarted()
     {
         ForgetSceneEffects();
+        // (the effects went with the film before)
+        ForgetKillstreakEffects();
         // (the game freed the DObjs with the last map)
         drawnModels.clear();
         retired.clear();
@@ -2791,6 +2795,17 @@ namespace IWXMVM::T6::Props
                     auto def = effectDefs.find(name);
                     if (def == effectDefs.end() && name.ends_with("_mp"))
                         def = effectDefs.find(std::string_view(name).substr(0, name.size() - 3));
+                    // (Black Ops' killstreak effects BO2 hasn't: its nearest)
+                    if (def == effectDefs.end())
+                    {
+                        static const std::map<std::string, std::string, std::less<>> NEAREST{
+                            {"maps/mp_maps/fx_mp_exp_rc_bomb", "weapon/qr_drone/fx_exp_qr_drone"},
+                            {"explosions/fx_grenadeexp_default", "weapon/qr_drone/fx_exp_qr_drone"},
+                            {"weapon/grenade/fx_spark_disabled_weapon_lg", "weapon/grenade/fx_spark_disabled_rc_car"},
+                        };
+                        if (const auto nearest = NEAREST.find(name); nearest != NEAREST.end())
+                            def = effectDefs.find(nearest->second);
+                    }
                     if (def == effectDefs.end() && hit)
                         def = effectDefs.find(DEFAULT_HIT_EFFECT);
                     if (def == effectDefs.end())
@@ -2970,6 +2985,306 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
+        // A killstreak's moving parts: its body leaning over its wheels, its front wheels steering and all of them
+        // rolling (VehicleLogic::GetJoints), its guns aimed by its Look events or scanning, its barrels spinning as it
+        // fires. T6 has no bone controllers to call (T5's CG_DoControllers), so each killstreak's are the pose of an
+        // animation made for it, of those bones alone (each a still full quaternion, PART_TYPE_FULL_QUAT_NO_SIZE),
+        // which its DObj's tree plays at full weight; the rotations written each frame before it is drawn. Never
+        // freed: a tree going may still have one for a few frames.
+        struct PoseAnimation
+        {
+            std::string name;
+            std::vector<std::string> bones;
+            std::vector<glm::quat> rests;  // each bone's own rotation, relative to its parent
+            std::vector<std::uint16_t> names;
+            std::vector<std::int16_t> quats;
+            std::vector<std::uint8_t> parts = std::vector<std::uint8_t>(PARTS_SIZE);
+        };
+        std::map<std::uint32_t, std::unique_ptr<PoseAnimation>> poseAnimations;  // by actor id
+        std::vector<std::unique_ptr<PoseAnimation>> retiredPoses;
+
+        PoseAnimation* GetPoseAnimation(std::uint32_t actorId, const std::string& model,
+                                        const std::vector<std::string>& bones)
+        {
+            auto& slot = poseAnimations[actorId];
+            if (slot && slot->bones != bones)
+                retiredPoses.push_back(std::move(slot));
+            if (!slot)
+            {
+                static std::uint32_t made = 0;
+                auto pose = std::make_unique<PoseAnimation>();
+                pose->name = std::format("iris_pose_{}_{}", actorId, made++);
+                pose->bones = bones;
+                pose->rests.assign(bones.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+                pose->names.assign(bones.size(), 0);
+                pose->quats.assign(bones.size() * 4, 0);
+                for (std::size_t i = 0; i < bones.size(); ++i)
+                    pose->quats[i * 4 + 3] = 32767;
+                // (its bones' own rotations, from the model)
+                if (const auto found = modelPointers.find(model); found != modelPointers.end())
+                    if (const auto view = ViewModel(found->second))
+                    {
+                        const auto rest = GetRestBones(*view);
+                        for (std::size_t i = 0; i < bones.size(); ++i)
+                        {
+                            const auto id = static_cast<std::uint16_t>(ScriptString(bones[i].c_str()));
+                            for (std::uint32_t b = 0; b < view->numBones; ++b)
+                                if (view->boneNames[b] == id)
+                                    pose->rests[i] = rest[b].rotation;
+                        }
+                    }
+                const auto n = static_cast<std::uint8_t>(bones.size());
+                auto* p = pose->parts.data();
+                Store(p, 0, pose->name.c_str());
+                Store(p, 6, static_cast<std::uint16_t>(bones.size() * 4));  // dataShortCount
+                Store(p, PARTS_NUM_FRAMES, static_cast<std::uint16_t>(1));
+                p[PARTS_LOOP] = 1;
+                p[0x18 + PART_TYPE_FULL_QUAT_NO_SIZE] = n;
+                p[0x18 + PART_TYPE_NO_TRANS] = n;
+                p[0x18 + PART_TYPE_ALL] = n;
+                p[0x23] = 2;  // asset type: as the people's
+                Store(p, PARTS_FRAMERATE, 30.0f);
+                Store(p, PARTS_FRAMERATE + 4, 30.0f);  // frequency
+                Store(p, 0x40, pose->names.data());
+                Store(p, 0x48, pose->quats.data());
+                LOG_DEBUG("T6: made the pose of actor {}'s moving parts: {} bones", actorId, bones.size());
+                slot = std::move(pose);
+            }
+            // (one of the catalog's animations, its bones' names this map's script strings: again once the catalog
+            // is made again)
+            if (!animationParts.contains(slot->name))
+            {
+                for (std::size_t i = 0; i < slot->bones.size(); ++i)
+                    slot->names[i] = static_cast<std::uint16_t>(ScriptString(slot->bones[i].c_str()));
+                std::unique_lock lock(catalogMutex);
+                animationParts.emplace(slot->name, slot->parts.data());
+            }
+            return slot.get();
+        }
+
+        // where a Look event looks: the camera, a point, another actor (a little above where it stands)
+        std::optional<glm::vec3> FindLookTarget(const Types::ActorEvent& event)
+        {
+            switch (event.lookTarget)
+            {
+                case Types::ActorLookTarget::Camera:
+                    return Components::CameraManager::Get().GetActiveCamera()->GetPosition();
+                case Types::ActorLookTarget::Point:
+                    return event.lookPoint;
+                case Types::ActorLookTarget::Actor:
+                {
+                    const auto other = std::ranges::find(scene, event.lookActor, &Types::Actor::id);
+                    if (other == scene.end())
+                        return std::nullopt;
+                    return Components::Actors::EvaluatePlacement(*other, Components::Playback::GetActorTick())
+                               .position +
+                           glm::vec3(0.0f, 0.0f, 40.0f);
+                }
+                default:
+                    return std::nullopt;
+            }
+        }
+
+        // A killstreak's moving parts at a tick, where it stands and faces: its pose animation shown at full weight
+        void PoseKillstreak(const Types::Actor& actor, const Components::KillstreakLogic::Info& info,
+                            std::uint32_t tick, glm::vec3 position, float yaw, ActorLogic::TreeWeights& shown)
+        {
+            namespace Vehicles = Components::VehicleLogic;
+            // each bone, turned from its own rotation: in its parent's axes (the wheels', so the left and right ones
+            // roll alike) or its own (a gun's)
+            struct Turn
+            {
+                std::string bone;
+                glm::quat by{1.0f, 0.0f, 0.0f, 0.0f};
+                bool inParent = false;
+            };
+            std::vector<Turn> turns;
+            const auto toQuat = [](glm::vec3 angles) { return glm::quat_cast(MathUtils::AnglesToAxis(angles)); };
+            const auto body = Components::Actors::GetVehicleBody(actor, tick);
+            for (const auto& joint : Vehicles::GetJoints(info, body.value_or(Vehicles::Body{})))
+                turns.push_back({std::string(joint.bone), body ? toQuat(joint.angles) : glm::quat(1, 0, 0, 0), true});
+            // its guns: at what its Look events look at (from a little above where it stands, the way it faces),
+            // else scanning, else at rest
+            const auto look = Components::Actors::GetLook(actor, tick);
+            const bool aiming = look.from || look.to;
+            const auto from = position + glm::vec3(0.0f, 0.0f, 30.0f);
+            const auto unturn = glm::mat3(MathUtils::AnglesToAxis(glm::vec3(0.0f, yaw, 0.0f)));
+            for (const auto& gun : info.guns)
+            {
+                const auto scan = Vehicles::GetIdleAim(gun, actor, tick);
+                const auto aimAt = [&](const Types::ActorEvent* event) {
+                    const auto target = event ? FindLookTarget(*event) : std::nullopt;
+                    return target ? Vehicles::AimAt(gun, glm::transpose(unturn) * (*target - from))
+                                  : scan.value_or(Vehicles::Aim{});
+                };
+                const auto aim = aiming ? Vehicles::Blend(aimAt(look.from), aimAt(look.to), look.turned)
+                                        : scan.value_or(Vehicles::Aim{});
+                turns.push_back({std::string(gun.yaw), toQuat(glm::vec3(0.0f, aim.yaw, 0.0f))});
+                if (!gun.pitch.empty())
+                    turns.push_back({std::string(gun.pitch), toQuat(glm::vec3(aim.pitch, 0.0f, 0.0f))});
+            }
+            if (!info.spin.empty() && !info.guns.empty())
+                turns.push_back({std::string(info.spin),
+                                 toQuat(glm::vec3(0.0f, 0.0f,
+                                                  Vehicles::GetSpin(actor.events, tick, info.guns.front().fireTime)))});
+            if (turns.empty() || actor.models.empty())
+                return;
+            std::vector<std::string> bones;
+            for (const auto& turn : turns)
+                bones.push_back(turn.bone);
+            const auto pose = GetPoseAnimation(actor.id, actor.models.front(), bones);
+            for (std::size_t i = 0; i < turns.size(); ++i)
+            {
+                const auto& rest = pose->rests[i];
+                const auto q = glm::normalize(turns[i].inParent ? turns[i].by * rest : rest * turns[i].by);
+                const std::array<float, 4> values{q.x, q.y, q.z, q.w};
+                for (std::size_t c = 0; c < 4; ++c)
+                    pose->quats[i * 4 + c] =
+                        static_cast<std::int16_t>(std::lround(std::clamp(values[c], -1.0f, 1.0f) * 32767.0f));
+            }
+            shown.animations.push_back({.animation = pose->name, .time = 0.0f, .weight = 1.0f});
+        }
+
+        // A killstreak's effects that run while it is there (its lights), each bolted to its bone (FX_SpawnEffect
+        // with its DObj's handle and the bone's index, as the game's playFxOnTag): spawned once, killed as its row
+        // is turned off, its look changes, it is hidden or gone, or its DObj is made again
+        struct RunningEffect
+        {
+            std::string effect;
+            std::string tag;
+            std::int32_t handle = 0;
+            void* obj = nullptr;
+        };
+        std::map<std::uint32_t, std::vector<RunningEffect>> killstreakEffects;  // by actor id
+
+        std::int32_t SpawnBoltedEffect(const void* def, const Drawn& drawn, const char* tag)
+        {
+            float axis[3][3]{}, origin[3]{};
+            if (!def || !GetTag(drawn, tag, axis, origin) || drawn.models.empty())
+                return 0;
+            // (the bone's index in the DObj: of its first model, the killstreak's)
+            const auto model = modelPointers.find(drawn.models.front());
+            if (model == modelPointers.end())
+                return 0;
+            const auto boneNames = *reinterpret_cast<const std::uint16_t* const*>(model->second + 8);
+            const auto count = CountBones(model->second);
+            const auto id = static_cast<std::uint16_t>(ScriptString(tag));
+            std::uint32_t bone = 0;
+            for (std::uint32_t b = 0; boneNames && b < count; ++b)
+                if (boneNames[b] == id)
+                    bone = b;
+            const auto system = *reinterpret_cast<void* const*>(GetGameAddresses().fx_system());
+            const auto cg = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+            if (!system || !cg)
+                return 0;
+            const auto time = *reinterpret_cast<const std::int32_t*>(cg + 0x4808C);
+            typedef std::int32_t(__cdecl * FX_SpawnEffect_t)(
+                void* system, const void* def, std::int32_t msecBegin, const float* origin, const float(*axis)[3],
+                std::uint32_t dobjHandle, std::uint32_t bone, std::uint32_t sortOrder, std::uint32_t owner,
+                std::uint32_t markEntnum, const float* offset, std::int32_t, std::int32_t, std::int32_t, float scale,
+                std::int32_t);
+            static constexpr float NO_OFFSET[3] = {};
+            return reinterpret_cast<FX_SpawnEffect_t>(GetGameAddresses().FX_SpawnEffect())(
+                system, def, time, origin, axis, static_cast<std::uint32_t>(drawn.handle), bone, 0xFF, 0, 0x3FF,
+                NO_OFFSET, 0, 0, -1, 1.0f, 0);
+        }
+
+        void RunKillstreakEffects(const Types::Actor& actor, const Components::KillstreakLogic::Info& info,
+                                  const Drawn& drawn)
+        {
+            namespace Killstreaks = Components::KillstreakLogic;
+            auto& running = killstreakEffects[actor.id];
+            std::vector<Killstreaks::Effect> wanted;
+            for (const auto& effect : Killstreaks::GetEffects(info, Killstreaks::GetLook(info, actor.models.front())))
+                if (Killstreaks::IsEffectRowOn(actor, effect.row))
+                    wanted.push_back(effect);
+            std::erase_if(running, [&](const RunningEffect& effect) {
+                const bool keep = effect.obj == drawn.obj && std::ranges::any_of(wanted, [&](const auto& want) {
+                                      return want.effect == effect.effect && want.tag == effect.tag;
+                                  });
+                if (!keep)
+                    KillEffect(effect.handle, true);
+                return !keep;
+            });
+            for (const auto& want : wanted)
+            {
+                if (std::ranges::any_of(running, [&](const RunningEffect& effect) {
+                        return want.effect == effect.effect && want.tag == effect.tag;
+                    }))
+                    continue;
+                const auto def = effectDefs.find(want.effect);
+                if (def == effectDefs.end())
+                    continue;
+                const std::string tag(want.tag);
+                const auto handle = SpawnBoltedEffect(def->second, drawn, tag.c_str());
+                if (!handle)
+                    continue;
+                running.push_back({std::string(want.effect), tag, handle, drawn.obj});
+                LOG_DEBUG("T6: actor {}'s {} on {} (effect {:#x})", actor.id, want.effect, tag, handle);
+            }
+        }
+
+        void ForgetKillstreakEffects()
+        {
+            killstreakEffects.clear();
+        }
+
+        // those of actors not drawn this frame end
+        void EndKillstreakEffects(const std::set<std::uint32_t>& drawnNow)
+        {
+            for (auto it = killstreakEffects.begin(); it != killstreakEffects.end();)
+            {
+                if (drawnNow.contains(it->first))
+                {
+                    ++it;
+                    continue;
+                }
+                for (const auto& effect : it->second)
+                    KillEffect(effect.handle, true);
+                it = killstreakEffects.erase(it);
+            }
+        }
+
+        // The RC-XD's treads (_rcbomb.csc): every TREAD_STEP it drives, the effects of its speed by the ground under
+        // it (dust on earth, concrete on hard ground, snow), at its origin
+        void PlayTreads(const Types::Actor& actor, const Components::KillstreakLogic::Info& info, const Drawn& drawn,
+                        std::uint32_t from, std::uint32_t to)
+        {
+            namespace Killstreaks = Components::KillstreakLogic;
+            namespace Vehicles = Components::VehicleLogic;
+            if (info.vehicleClass != Types::VehicleClass::Car ||
+                !Killstreaks::IsEffectRowOn(actor, Killstreaks::EffectRow::Treads))
+                return;
+            for (auto tick = (from / Vehicles::TREAD_STEP + 1) * Vehicles::TREAD_STEP; tick <= to;
+                 tick += Vehicles::TREAD_STEP)
+            {
+                const auto body = Components::Actors::GetVehicleBody(actor, tick);
+                if (!body)
+                    continue;
+                const auto at = Components::Actors::EvaluatePlacement(actor, tick).position;
+                const auto ground =
+                    Functions::TraceMapSurface(at + glm::vec3(0.0f, 0.0f, 8.0f), at - glm::vec3(0.0f, 0.0f, 40.0f));
+                auto surface = ground ? Killstreaks::GetTreadSurface(ground->surface) : std::string_view();
+                static std::set<std::uint32_t> loggedSurfaces;
+                if (ground && loggedSurfaces.insert(ground->surface).second)
+                    LOG_DEBUG("T6: the RC-XD's treads on surface {} ({}): {}", ground->surface,
+                              Killstreaks::GetSurfaceName(ground->surface), surface.empty() ? "none" : surface);
+                if (surface.empty())
+                    continue;
+                float axis[3][3]{}, origin[3]{};
+                if (!GetTag(drawn, "tag_origin", axis, origin))
+                    continue;
+                for (const auto tread : Vehicles::GetTreads(info, *body))
+                    if (const auto def = effectDefs.find(Vehicles::GetTreadEffect(surface, tread));
+                        def != effectDefs.end())
+                        PlayEffect(def->second, origin, axis);
+            }
+        }
+
+    }  // namespace
+
+    namespace
+    {
         // A car lying on the ground under its four wheels (as T5's, traced from a little above to below each)
         void LayOnGround(const Components::KillstreakLogic::Wheels& wheels, glm::vec3& origin, glm::vec3& angles)
         {
@@ -3062,6 +3377,7 @@ namespace IWXMVM::T6::Props
             previewedAnimation = previewing;
             previewStart = GetTickCount64();
         }
+        std::set<std::uint32_t> lit;  // the killstreaks drawn, whose effects run on
         for (const auto& actor : scene)
         {
             if (actor.placedProp || actor.light || actor.effect || actor.mortar || actor.models.empty() ||
@@ -3161,10 +3477,21 @@ namespace IWXMVM::T6::Props
                     }
                 }
                 position.z += Components::VehicleLogic::GetDropHeight(actor, tick);
+                PoseKillstreak(actor, info, tick, position, angles.y, shown);
             }
             drawing = Drawing::Person;
             Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
             drawing = Drawing::Game;
+            // (its lights, and the RC-XD's treads as it drives)
+            if (const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models))
+                if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
+                {
+                    const auto& info = Components::KillstreakLogic::Get(*killstreak);
+                    RunKillstreakEffects(actor, info, drawn->second);
+                    lit.insert(actor.id);
+                    if (playEvents)
+                        PlayTreads(actor, info, drawn->second, eventsFrom, tick);
+                }
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
                     for (const auto& fired : Components::Actors::GetFiredEvents(actor, eventsFrom, tick))
@@ -3183,6 +3510,7 @@ namespace IWXMVM::T6::Props
             drawing = Drawing::Game;
         }
 
+        EndKillstreakEffects(lit);
         // those not drawn this frame go
         std::erase_if(drawnModels, [](auto& entry) {
             auto& drawn = entry.second;

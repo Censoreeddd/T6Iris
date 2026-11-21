@@ -28,6 +28,13 @@ namespace IWXMVM::T6::Functions
     // Where a line from start to end first hits the map (what a shot hits, not the players: MASK_SHOT_NO_CHARACTERS);
     // none when it hits nothing. On the game's thread.
     std::optional<glm::vec3> TraceMap(glm::vec3 start, glm::vec3 end);
+    // and the surface it hits there (the game's surface type, bits 20-24 of the trace's surface flags)
+    struct MapHit
+    {
+        glm::vec3 point;
+        std::uint32_t surface = 0;
+    };
+    std::optional<MapHit> TraceMapSurface(glm::vec3 start, glm::vec3 end);
     // where something put in the scene goes: on what's along the direction from the origin (as far as reach), else
     // that far ahead
     glm::vec3 FindPlace(glm::vec3 origin, glm::vec3 direction, float ahead, float reach = 8192.0f);

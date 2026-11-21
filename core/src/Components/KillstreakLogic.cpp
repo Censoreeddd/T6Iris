@@ -383,8 +383,9 @@ namespace IWXMVM::Components::KillstreakLogic
         }};
 
         // Black Ops 2's ground killstreaks (maps/mp/killstreaks/_rcbomb.gsc, _ai_tank.gsc, _turret_killstreak.gsc,
-        // _supplydrop.gsc): their models; their wheels, guns and effects are Black Ops' until their own are read from
-        // the game (the log's "T6: killstreak" lines)
+        // _supplydrop.gsc): their models, and the bones and effects the game has of them (the log's "T6: killstreak"
+        // lines: the RC-XD's and the A.G.R.'s wheels are named as Black Ops' RC-XD's, the Sentry Gun's aim and spin as
+        // its)
         constexpr std::array T6_RCXD_MODELS{std::string_view("veh_t6_drone_rcxd"),
                                             std::string_view("veh_t6_drone_rcxd_alt")};
         constexpr std::array T6_AGR_MODELS{std::string_view("veh_t6_drone_tank"),
@@ -394,13 +395,30 @@ namespace IWXMVM::Components::KillstreakLogic
             {"Half", FromMph(5.0f), STAND, Gait::Walk},
             {"Full", FromMph(10.0f), STAND, Gait::Run},
         }};
-        constexpr Wheels T6_AGR_WHEELS{.radius = 6.0f,
+        // (its treads' wheels roll; none steer, it turns on its treads)
+        constexpr Wheels T6_AGR_WHEELS{.roll = RCXD_ROLL,
+                                       .radius = 6.0f,
                                        .front = 20.0f,
                                        .back = 20.0f,
                                        .track = 14.0f,
                                        .maxSteer = 30.0f,
                                        .grip = 1.0f,
                                        .body = "tag_body"};
+        // the RC-XD's light: solid for the friendly team, blinking for the enemy's
+        constexpr std::array<Effect, 2> T6_RCXD_EFFECTS{{
+            {"vehicle/light/fx_rcbomb_solid_light", "tag_origin", Team::Friendly, EffectRow::Lights},
+            {"vehicle/light/fx_rcbomb_blinky_light", "tag_origin", Team::Enemy, EffectRow::Lights},
+        }};
+        // the A.G.R.'s turret (tag_turret, its barrel tag_barrel): it turns all the way round and aims a little up and
+        // down; it doesn't scan
+        constexpr std::array<Gun, 1> T6_AGR_GUNS{{{.yaw = "tag_turret",
+                                                   .pitch = "tag_barrel",
+                                                   .left = 180.0f,
+                                                   .right = 180.0f,
+                                                   .up = 30.0f,
+                                                   .down = 15.0f,
+                                                   .flash = "tag_flash",
+                                                   .fireTime = 100}}};
         constexpr std::array T6_SENTRY_MODELS{std::string_view("t6_wpn_turret_sentry_gun")};
         constexpr std::array T6_GUARDIAN_MODELS{std::string_view("t6_wpn_turret_ads_world")};
         constexpr std::array T6_CRATE_MODELS{std::string_view("t6_wpn_supply_drop_ally"),
@@ -425,6 +443,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 10.0f,
              .tiltTime = 0.25f,
              .wheels = RCXD_WHEELS,
+             .effects = T6_RCXD_EFFECTS,
              .fireDrop = FireDrop::Detonate,
              .seat = "tag_player",
              .deaths = DETONATE},
@@ -438,6 +457,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .maxRoll = 4.0f,
              .tiltTime = 0.4f,
              .wheels = T6_AGR_WHEELS,
+             .guns = T6_AGR_GUNS,
              .seat = "tag_player",
              .deaths = EXPLODE},
             {.killstreak = Killstreak::SentryGun,
@@ -445,6 +465,9 @@ namespace IWXMVM::Components::KillstreakLogic
              .vehicleClass = VehicleClass::Turret,
              .models = T6_SENTRY_MODELS,
              .weapon = "auto_gun_turret_mp",
+             .guns = SENTRY_GUNS,
+             .spin = "tag_spin",
+             .seat = "tag_player",
              .deaths = DESTROYED},
             {.killstreak = Killstreak::Guardian,
              .name = "Guardian",
@@ -727,6 +750,23 @@ namespace IWXMVM::Components::KillstreakLogic
         // gone a moment after it blows up (the game deletes it at once: the moment is for the blast to start on it)
         constexpr std::uint32_t GONE = 100;
         std::vector<DeathEvent> events;
+        // (Black Ops 2's own: the sentry's sparks and blast, the killstreaks' small blast; the RC-XD's as Black Ops')
+        if (UsesBlackOps2())
+        {
+            if (motion == MOTION_DESTROYED)
+            {
+                events.push_back({Type::Hit, "weapon/sentry_gun/fx_sentry_gun_damage_state", "tag_origin"});
+                events.push_back({Type::Effect, "weapon/sentry_gun/fx_sentry_gun_exp", "tag_origin", 300});
+                events.push_back({.type = Type::Hide, .at = 300 + GONE});
+                return events;
+            }
+            if (motion == MOTION_EXPLODE)
+            {
+                events.push_back({Type::Hit, HELI_HIT, "tag_origin"});
+                events.push_back({.type = Type::Hide, .at = GONE});
+                return events;
+            }
+        }
         if (motion == MOTION_EXPLODE)
         {
             const bool plane = info.vehicleClass == VehicleClass::Plane;
