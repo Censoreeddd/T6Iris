@@ -628,6 +628,38 @@ namespace IWXMVM::T6
             return true;
         }
 
+        std::optional<std::string> GetDvarText(std::string_view name) override
+        {
+            const auto dvar = Functions::FindDvar(name);
+            if (!dvar)
+                return std::nullopt;
+            const auto& v = dvar->current;
+            switch (dvar->type)
+            {
+                case Structures::DVAR_TYPE_BOOL:
+                    return v.enabled ? "1" : "0";
+                case Structures::DVAR_TYPE_FLOAT:
+                    return std::format("{}", v.value);
+                case Structures::DVAR_TYPE_FLOAT_2:
+                    return std::format("{} {}", v.vector[0], v.vector[1]);
+                case Structures::DVAR_TYPE_FLOAT_3:
+                case Structures::DVAR_TYPE_LINEAR_COLOR_RGB:
+                    return std::format("{} {} {}", v.vector[0], v.vector[1], v.vector[2]);
+                case Structures::DVAR_TYPE_FLOAT_4:
+                    return std::format("{} {} {} {}", v.vector[0], v.vector[1], v.vector[2], v.vector[3]);
+                case Structures::DVAR_TYPE_INT:
+                case Structures::DVAR_TYPE_ENUM:
+                    return std::to_string(v.integer);
+                case Structures::DVAR_TYPE_STRING:
+                    return v.string && !IsBadReadPtr(v.string, 1) ? std::string(v.string) : std::string();
+                case Structures::DVAR_TYPE_COLOR:
+                    return std::format("{} {} {} {}", v.color[0] / 255.0f, v.color[1] / 255.0f, v.color[2] / 255.0f,
+                                       v.color[3] / 255.0f);
+                default:
+                    return std::nullopt;
+            }
+        }
+
         std::int32_t GetPassSettleFrames() override
         {
             return 2;

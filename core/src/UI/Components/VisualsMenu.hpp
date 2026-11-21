@@ -67,6 +67,7 @@ namespace IWXMVM::UI
 
         void RenderConfigSection();
         void RenderHud();
+        void RenderGameConfigs();
         // The Map Effects section: on a campaign level, its ambient effects by definition,
         // each shown until turned off, which is a step of the undo history and kept for the level in config.json
         void RenderMapEffects();

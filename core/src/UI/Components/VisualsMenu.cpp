@@ -5,6 +5,7 @@
 #include "UI/TrackTarget.hpp"
 #include "Components/SkyReplace.hpp"
 #include "Utilities/PathUtils.hpp"
+#include <sstream>
 #include "Components/KeyframeSerializer.hpp"
 #include "Components/Tracking.hpp"
 #include "Components/Lens.hpp"
@@ -440,27 +441,159 @@ namespace IWXMVM::UI
         }
         ImGui::SetItemTooltip("Save this tab as a preset");
 
-        // a game .cfg (dvars and commands) run in its console now, as exec would
-        if (ImGui::Button(ICON_FA_TERMINAL " Run .cfg file", ImVec2(-FLT_MIN, 0)))
-        {
-            if (const auto path = PathUtils::OpenFileDialog(false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
-                                                            "Config\0*.cfg\0All Files\0*.*\0", "cfg"))
-            {
-                std::ifstream file(*path, std::ios::binary);
-                const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-                if (!file && text.empty())
-                    Toasts::Show(std::format("Couldn't read {}", path->filename().string()));
-                else if (Mod::GetGameInterface()->RunConfig(text))
-                    Toasts::Show(std::format("Ran {}", path->filename().string()));
-                else
-                    Toasts::Show("This game can't run a .cfg from here");
-            }
-        }
-        ImGui::SetItemTooltip("Runs a game .cfg's commands and dvars in the game now, as exec would");
+        RenderGameConfigs();
 
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("Drag to change \xC2\xB7 double-click to type \xC2\xB7 right-click to reset");
         ImGui::PopStyleColor();
+    }
+
+    namespace
+    {
+        // Game .cfgs run from the Visuals tab: the ones picked before (kept in recent_cfgs.txt), the one running now,
+        // and the values the dvars they set had before any of them ran, which Default puts back. Picking another
+        // puts those back first, so two don't pile up.
+        struct GameConfigs
+        {
+            std::vector<std::filesystem::path> recent;
+            std::optional<std::filesystem::path> running;
+            std::map<std::string, std::string> before;  // dvar -> its value before
+            bool loaded = false;
+        };
+        GameConfigs gameConfigs;
+
+        std::filesystem::path RecentConfigsFile()
+        {
+            return PathUtils::GetModPath() / "recent_cfgs.txt";
+        }
+
+        void LoadRecentConfigs()
+        {
+            if (std::exchange(gameConfigs.loaded, true))
+                return;
+            std::ifstream file(RecentConfigsFile());
+            for (std::string line; std::getline(file, line);)
+                if (!line.empty() && std::filesystem::exists(std::filesystem::path(line)))
+                    gameConfigs.recent.push_back(std::filesystem::path(line));
+        }
+
+        void SaveRecentConfigs()
+        {
+            std::ofstream file(RecentConfigsFile(), std::ios::trunc);
+            for (const auto& path : gameConfigs.recent)
+                file << path.string() << '\n';
+        }
+
+        // the dvars a .cfg sets: each line's first word (or the one after set, seta, sets, setu, setdvar) that is one
+        std::vector<std::string> ConfigDvars(std::string_view text)
+        {
+            std::vector<std::string> dvars;
+            for (std::size_t from = 0; from < text.size();)
+            {
+                auto end = text.find('\n', from);
+                if (end == std::string_view::npos)
+                    end = text.size();
+                std::istringstream line{std::string(text.substr(from, end - from))};
+                from = end + 1;
+                std::string word;
+                if (!(line >> word) || word.starts_with("//") || word.starts_with('#'))
+                    continue;
+                std::string lower = word;
+                std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (lower == "set" || lower == "seta" || lower == "sets" || lower == "setu" || lower == "setdvar")
+                    if (!(line >> word))
+                        continue;
+                if (word.starts_with('"'))
+                    continue;
+                if (Mod::GetGameInterface()->GetDvarText(word) && std::ranges::find(dvars, word) == dvars.end())
+                    dvars.push_back(word);
+            }
+            return dvars;
+        }
+
+        // the dvars back as they were before any .cfg ran
+        void RestoreDefaultConfig()
+        {
+            std::string text;
+            for (const auto& [dvar, value] : gameConfigs.before)
+            {
+                std::string quoted;
+                for (const auto c : value)
+                    if (c != '"')
+                        quoted += c;
+                text += std::format("set {} \"{}\"\n", dvar, quoted);
+            }
+            if (!text.empty())
+                Mod::GetGameInterface()->RunConfig(text);
+            LOG_INFO("Game .cfg: {} dvars back to their values before", gameConfigs.before.size());
+            gameConfigs.before.clear();
+            gameConfigs.running.reset();
+        }
+
+        void RunGameConfig(const std::filesystem::path& path)
+        {
+            std::ifstream file(path, std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            if (text.empty())
+            {
+                Toasts::Show(std::format("Couldn't read {}", path.filename().string()));
+                return;
+            }
+            // (the one running before undone first)
+            if (gameConfigs.running)
+                RestoreDefaultConfig();
+            for (const auto& dvar : ConfigDvars(text))
+                if (!gameConfigs.before.contains(dvar))
+                    if (const auto value = Mod::GetGameInterface()->GetDvarText(dvar))
+                        gameConfigs.before.emplace(dvar, *value);
+            if (!Mod::GetGameInterface()->RunConfig(text))
+            {
+                Toasts::Show("This game can't run a .cfg from here");
+                return;
+            }
+            gameConfigs.running = path;
+            std::erase(gameConfigs.recent, path);
+            gameConfigs.recent.insert(gameConfigs.recent.begin(), path);
+            if (gameConfigs.recent.size() > 10)
+                gameConfigs.recent.resize(10);
+            SaveRecentConfigs();
+            Toasts::Show(std::format("Ran {} ({} dvars it sets can go back with Default)", path.filename().string(),
+                                     gameConfigs.before.size()));
+        }
+    }  // namespace
+
+    // A game .cfg (its dvars and commands) run in the console as exec would: picked from those run before, or a
+    // file; Default puts the dvars it set back
+    void VisualsMenu::RenderGameConfigs()
+    {
+        LoadRecentConfigs();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(ICON_FA_TERMINAL " Game .cfg");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const auto shown = gameConfigs.running ? gameConfigs.running->filename().string() : std::string("Default");
+        if (ImGui::BeginCombo("##gameConfig", shown.c_str()))
+        {
+            if (ImGui::Selectable(ICON_FA_ARROW_ROTATE_LEFT " Default", !gameConfigs.running))
+                RestoreDefaultConfig();
+            ImGui::SetItemTooltip("Puts back the dvars the .cfgs set, as they were before");
+            if (!gameConfigs.recent.empty())
+                ImGui::Separator();
+            for (const auto& path : std::vector(gameConfigs.recent))
+            {
+                const auto label = std::format("{}##{}", path.filename().string(), path.string());
+                if (ImGui::Selectable(label.c_str(), gameConfigs.running == path))
+                    RunGameConfig(path);
+                ImGui::SetItemTooltip("%s", path.string().c_str());
+            }
+            ImGui::Separator();
+            if (ImGui::Selectable(ICON_FA_FOLDER_OPEN " Run from file..."))
+                if (const auto path = PathUtils::OpenFileDialog(false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                                                                "Config\0*.cfg\0All Files\0*.*\0", "cfg"))
+                    RunGameConfig(*path);
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Runs a game .cfg's commands and dvars now, as exec would; Default puts its dvars back");
     }
 
     void VisualsMenu::RenderHud()
