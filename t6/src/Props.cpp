@@ -2998,6 +2998,9 @@ namespace IWXMVM::T6::Props
             std::vector<glm::quat> rests;  // each bone's own rotation, relative to its parent
             std::vector<std::uint16_t> names;
             std::vector<std::int16_t> quats;
+            // (the game reads which of its bones have no translation from its bytes, one each after the moving
+            // ones' (the skeleton's 0x8E2C13): all of them, by their indices)
+            std::vector<std::uint8_t> noTrans;
             std::vector<std::uint8_t> parts = std::vector<std::uint8_t>(PARTS_SIZE);
         };
         std::map<std::uint32_t, std::unique_ptr<PoseAnimation>> poseAnimations;  // by actor id
@@ -3020,6 +3023,8 @@ namespace IWXMVM::T6::Props
                 pose->quats.assign(bones.size() * 4, 0);
                 for (std::size_t i = 0; i < bones.size(); ++i)
                     pose->quats[i * 4 + 3] = 32767;
+                for (std::size_t i = 0; i < bones.size(); ++i)
+                    pose->noTrans.push_back(static_cast<std::uint8_t>(i));
                 // (its bones' own rotations, from the model)
                 if (const auto found = modelPointers.find(model); found != modelPointers.end())
                     if (const auto view = ViewModel(found->second))
@@ -3036,6 +3041,7 @@ namespace IWXMVM::T6::Props
                 const auto n = static_cast<std::uint8_t>(bones.size());
                 auto* p = pose->parts.data();
                 Store(p, 0, pose->name.c_str());
+                Store(p, 4, static_cast<std::uint16_t>(bones.size()));      // dataByteCount
                 Store(p, 6, static_cast<std::uint16_t>(bones.size() * 4));  // dataShortCount
                 Store(p, PARTS_NUM_FRAMES, static_cast<std::uint16_t>(1));
                 p[PARTS_LOOP] = 1;
@@ -3046,6 +3052,7 @@ namespace IWXMVM::T6::Props
                 Store(p, PARTS_FRAMERATE, 30.0f);
                 Store(p, PARTS_FRAMERATE + 4, 30.0f);  // frequency
                 Store(p, 0x40, pose->names.data());
+                Store(p, 0x44, pose->noTrans.data());
                 Store(p, 0x48, pose->quats.data());
                 LOG_DEBUG("T6: made the pose of actor {}'s moving parts: {} bones", actorId, bones.size());
                 slot = std::move(pose);
