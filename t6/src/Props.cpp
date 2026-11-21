@@ -763,6 +763,33 @@ namespace IWXMVM::T6::Props
             return (wrapped < 0.0f ? wrapped + duration : wrapped) / duration;
         }
 
+        // the entries a tree has nodes (XAnimInfo) for, those the game made as they were weighed
+        std::set<std::uint32_t> TreeNodes(void* tree)
+        {
+            std::set<std::uint32_t> entries;
+            if (!tree)
+                return entries;
+            const auto infos = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().xanimInfos());
+            const auto u16 = [&](std::uint16_t index, std::size_t offset) {
+                return *reinterpret_cast<const std::uint16_t*>(infos + static_cast<std::size_t>(index) * 0x40 + offset);
+            };
+            std::vector<std::uint16_t> pending{*reinterpret_cast<const std::uint16_t*>(static_cast<std::uint8_t*>(tree) + 4)};
+            for (std::size_t guard = 0; !pending.empty() && guard < 4096; ++guard)
+            {
+                auto index = pending.back();
+                pending.pop_back();
+                for (std::size_t siblings = 0; index && siblings < 256; ++siblings)
+                {
+                    entries.insert(u16(index, 0x10));
+                    if (u16(index, 0x12) == 0)
+                        if (const auto child = u16(index, 0xC))
+                            pending.push_back(child);
+                    index = u16(index, 0xA);
+                }
+            }
+            return entries;
+        }
+
         // Weighs the tree's entries by what the actor shows now and sets their times (as T5's actors: entries play
         // at rate 0, so only the times set here move them; one shown before and not now is set to 0)
         void Animate(Drawn& drawn, const ActorLogic::TreeWeights& shown)
@@ -792,21 +819,21 @@ namespace IWXMVM::T6::Props
                 // (an additive one by as much as it's shown: 1 adds all it does)
                 weights[position] += entry.weight * (position < normal ? WEIGHT_SCALE : 1.0f);
             }
-            // Each frame, every one that shows given its weight: first with the knob variant, which makes the tree's
-            // node of one it hasn't yet (and clears its siblings), then all of them again with the plain one, which
-            // sets each without touching the others (with only the knob variant, the last set left the others at 0,
-            // and an additive node set after the legs left nothing under it: the T pose)
+            // Each frame, every one that shows given its weight with the plain variant, which sets it without
+            // touching the others. Only one the tree has no node for yet goes through the knob variant first, which
+            // makes the node (the plain one does nothing without it) but clears its siblings: each of them knobbed
+            // each frame left only the last one set (a blend of two clips snapped from one to the other)
             const auto XAnimSetGoalWeightOnly =
                 reinterpret_cast<XAnimSetGoalWeight_t>(addresses.XAnimSetGoalWeightOnly());
             drawn.lastWeights.resize(count, 0.0f);
             const bool anyAdditive = std::any_of(weights.begin() + static_cast<std::ptrdiff_t>(normal), weights.end(),
                                                  [](float weight) { return weight > 0.0f; });
             const auto additiveNode = FIRST_CLIP_INDEX + static_cast<std::uint32_t>(normal);
+            const auto nodes = TreeNodes(drawn.tree);
             for (std::size_t position = 0; position < count; ++position)
-                if (weights[position] > 0.0f)
-                    XAnimSetGoalWeight(drawn.obj, EntryOf(position, normal), weights[position], 0.0f, 0.0f, 0, 0, 0,
-                                       -1);
-            if (anyAdditive)
+                if (const auto index = EntryOf(position, normal); weights[position] > 0.0f && !nodes.contains(index))
+                    XAnimSetGoalWeight(drawn.obj, index, weights[position], 0.0f, 0.0f, 0, 0, 0, -1);
+            if (anyAdditive && !nodes.contains(additiveNode))
                 XAnimSetGoalWeight(drawn.obj, additiveNode, 1.0f, 0.0f, 0.0f, 0, 0, 0, -1);
             XAnimSetGoalWeightOnly(drawn.obj, ROOT_INDEX, 1.0f, 0.0f, 0.0f, 0, 0, 0, -1);
             for (std::size_t position = 0; position < count; ++position)
