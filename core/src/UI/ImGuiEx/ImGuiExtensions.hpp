@@ -26,4 +26,9 @@ namespace ImGuiEx
     // A right-click menu with a reset entry for the last item. Returns true when the entry is chosen. Groups such as
     // ColorEdit3 have no ID of their own, so they need a popupId.
     bool ResetMenu(const char* valueText, const char* popupId = nullptr);
+
+    // ImGui's CollapsingHeader, whose content, once opened, unrolls from the header down (a wipe that fades in) over
+    // a moment. ApplyReveals, once a frame before ImGui::Render, does the unrolling to what was drawn.
+    bool CollapsingHeader(const char* label, ImGuiTreeNodeFlags flags = 0);
+    void ApplyReveals();
 }  // namespace ImGuiEx

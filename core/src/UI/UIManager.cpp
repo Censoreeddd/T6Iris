@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "UIManager.hpp"
 
 #include "UI/Theme.hpp"
@@ -165,6 +166,8 @@ namespace IWXMVM::UI
             Events::Invoke(EventType::OnFrame);
 
             ImGui::EndFrame();
+            // (the sections opened a moment ago unrolling, to what was drawn this frame)
+            ImGuiEx::ApplyReveals();
             ImGui::Render();
             ScaleDrawDataToBackBuffer(ImGui::GetDrawData());
             Renderer::RenderImGui(ImGui::GetDrawData());

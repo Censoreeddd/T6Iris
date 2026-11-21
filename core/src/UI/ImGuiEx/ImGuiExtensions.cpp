@@ -1,6 +1,8 @@
 #include "StdInclude.hpp"
 #include "ImGuiExtensions.hpp"
 
+#include <unordered_map>
+
 #include "Resources.hpp"
 
 #ifndef IMGUI_DEFINE_MATH_OPERATORS
@@ -245,4 +247,86 @@ namespace ImGuiEx
         }
         return reset;
     }
-} // namespace ImGuiEx
+
+    namespace
+    {
+        constexpr float REVEAL_SECONDS = 0.28f;
+
+        // what a section opened a moment ago drew: its window's draw list from a vertex on (to the next section's
+        // header in the window, or what the window drew after), under its header's bottom
+        struct Reveal
+        {
+            ImGuiWindow* window = nullptr;
+            int from = 0;
+            int to = -1;
+            float top = 0.0f;
+            float progress = 0.0f;
+        };
+        std::vector<Reveal> reveals;
+        std::unordered_map<ImGuiID, double> openedAt;
+
+        // a section's reveal ends where the window's next header starts
+        void CloseReveals(ImGuiWindow* window)
+        {
+            for (auto& reveal : reveals)
+            {
+                if (reveal.window == window && reveal.to < 0)
+                    reveal.to = window->DrawList->VtxBuffer.Size;
+            }
+        }
+    }  // namespace
+
+    bool CollapsingHeader(const char* label, ImGuiTreeNodeFlags flags)
+    {
+        auto* window = ImGui::GetCurrentWindow();
+        CloseReveals(window);
+        const bool open = ImGui::CollapsingHeader(label, flags);
+        const auto id = ImGui::GetItemID();
+        if (ImGui::IsItemToggledOpen() && open)
+            openedAt[id] = ImGui::GetTime();
+        if (open)
+        {
+            const auto found = openedAt.find(id);
+            if (found != openedAt.end())
+            {
+                const auto since = static_cast<float>(ImGui::GetTime() - found->second);
+                if (since < REVEAL_SECONDS)
+                    reveals.push_back({window, window->DrawList->VtxBuffer.Size, -1, ImGui::GetItemRectMax().y,
+                                       since / REVEAL_SECONDS});
+                else
+                    openedAt.erase(found);
+            }
+        }
+        return open;
+    }
+
+    void ApplyReveals()
+    {
+        for (const auto& reveal : reveals)
+        {
+            auto* list = reveal.window->DrawList;
+            const auto to = std::min(reveal.to < 0 ? list->VtxBuffer.Size : reveal.to, list->VtxBuffer.Size);
+            if (reveal.from >= to)
+                continue;
+            // how far down the content goes, and how much of it shows: an ease-out wipe from the header down, with a
+            // soft edge, the whole fading in as it goes
+            auto bottom = reveal.top;
+            for (int i = reveal.from; i < to; ++i)
+                bottom = std::max(bottom, list->VtxBuffer[i].pos.y);
+            const auto eased = 1.0f - std::pow(1.0f - std::clamp(reveal.progress, 0.0f, 1.0f), 3.0f);
+            const auto edge = std::max(ImGui::GetFontSize() * 2.0f, 1.0f);
+            const auto cut = reveal.top + (bottom - reveal.top + edge) * eased;
+            const auto lift = (1.0f - eased) * ImGui::GetFontSize() * -0.4f;
+            for (int i = reveal.from; i < to; ++i)
+            {
+                auto& vertex = list->VtxBuffer[i];
+                const auto shown = std::clamp((cut - vertex.pos.y) / edge, 0.0f, 1.0f) * (0.3f + 0.7f * eased);
+                const auto alpha = static_cast<float>((vertex.col >> IM_COL32_A_SHIFT) & 0xFF) * shown;
+                vertex.col = (vertex.col & ~IM_COL32_A_MASK) |
+                             (static_cast<ImU32>(alpha + 0.5f) << IM_COL32_A_SHIFT);
+                vertex.pos.y += lift;
+            }
+        }
+        reveals.clear();
+    }
+}  // namespace ImGuiEx

@@ -6762,7 +6762,7 @@ namespace IWXMVM::UI
             if (requestedPage == which || openSections || advancedOpened == which)
                 ImGui::SetNextItemOpen(true);
             const bool open =
-                ImGui::CollapsingHeader(std::format("{}##section{}", label, name).c_str(),
+                ImGuiEx::CollapsingHeader(std::format("{}##section{}", label, name).c_str(),
                                         ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
             // (the harness clicks them as actors.page.look and so on)
             ImGuiEx::Keyframeable::Record(std::string("actors.page.") + name);
@@ -6838,7 +6838,7 @@ namespace IWXMVM::UI
         const auto info = known ? found->second : Catalog::EffectInfo{};
         const auto header = [](const char* label, const char* name) {
             ImGui::Dummy(ImVec2(0, 1));
-            const bool open = ImGui::CollapsingHeader(std::format("{}##effectSection{}", label, name).c_str(),
+            const bool open = ImGuiEx::CollapsingHeader(std::format("{}##effectSection{}", label, name).c_str(),
                                                       ImGuiTreeNodeFlags_DefaultOpen);
             ImGuiEx::Keyframeable::Record(std::string("actors.effect.page.") + name);
             return open;
@@ -7016,7 +7016,7 @@ namespace IWXMVM::UI
         const bool spot = light.kind == Types::LightKind::Spot;
         const auto header = [](const char* label, const char* name) {
             ImGui::Dummy(ImVec2(0, 1));
-            const bool open = ImGui::CollapsingHeader(std::format("{}##lightSection{}", label, name).c_str(),
+            const bool open = ImGuiEx::CollapsingHeader(std::format("{}##lightSection{}", label, name).c_str(),
                                                       ImGuiTreeNodeFlags_DefaultOpen);
             ImGuiEx::Keyframeable::Record(std::string("actors.light.page.") + name);
             return open;
@@ -7308,7 +7308,7 @@ namespace IWXMVM::UI
         const bool known = std::ranges::binary_search(catalog.props, prop.model);
         const auto header = [](const char* label, const char* name) {
             ImGui::Dummy(ImVec2(0, 1));
-            const bool open = ImGui::CollapsingHeader(std::format("{}##propSection{}", label, name).c_str(),
+            const bool open = ImGuiEx::CollapsingHeader(std::format("{}##propSection{}", label, name).c_str(),
                                                       ImGuiTreeNodeFlags_DefaultOpen);
             ImGuiEx::Keyframeable::Record(std::string("actors.prop.page.") + name);
             return open;
@@ -7432,7 +7432,7 @@ namespace IWXMVM::UI
         auto& mortar = *actor.mortar;
         const auto header = [](const char* label, const char* name) {
             ImGui::Dummy(ImVec2(0, 1));
-            const bool open = ImGui::CollapsingHeader(std::format("{}##mortarSection{}", label, name).c_str(),
+            const bool open = ImGuiEx::CollapsingHeader(std::format("{}##mortarSection{}", label, name).c_str(),
                                                       ImGuiTreeNodeFlags_DefaultOpen);
             ImGuiEx::Keyframeable::Record(std::string("actors.mortar.page.") + name);
             return open;

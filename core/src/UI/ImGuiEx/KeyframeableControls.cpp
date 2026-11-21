@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "KeyframeableControls.hpp"
 
 #include "Components/KeyframeLogic.hpp"
@@ -415,7 +416,7 @@ namespace ImGuiEx::Keyframeable
         const bool wasOpen = found == closed.end();
         ImGui::Dummy(ImVec2(0.0f, 1.0f));
         ImGui::SetNextItemOpen(wasOpen);
-        const bool open = ImGui::CollapsingHeader(std::format("{}##panelSection{}", label, name).c_str());
+        const bool open = ImGuiEx::CollapsingHeader(std::format("{}##panelSection{}", label, name).c_str());
         Record("section." + name);
         if (open != wasOpen)
         {

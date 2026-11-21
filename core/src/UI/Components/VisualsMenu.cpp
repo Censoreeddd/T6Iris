@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "VisualsMenu.hpp"
 #include "Mod.hpp"
 #include "D3D11.hpp"
@@ -247,7 +248,7 @@ namespace IWXMVM::UI
         ImGui::Dummy(ImVec2(0.0f, 1.0f));
         sectionTop = ImGui::GetCursorPosY();
         ImGui::SetNextItemOpen(wasOpen);
-        const bool open = ImGui::CollapsingHeader(std::format("{}##lookSection{}", label, name).c_str(),
+        const bool open = ImGuiEx::CollapsingHeader(std::format("{}##lookSection{}", label, name).c_str(),
                                                   ImGuiTreeNodeFlags_AllowOverlap);
         ImGuiEx::Keyframeable::Record("visuals.section." + name);
         // (late: a band is where the mouse stays after opening one, over the rows)

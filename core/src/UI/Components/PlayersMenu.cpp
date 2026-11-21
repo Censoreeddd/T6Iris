@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "PlayersMenu.hpp"
 
 #include "Mod.hpp"
@@ -60,7 +61,7 @@ namespace IWXMVM::UI
         {
             if (open)
                 ImGui::SetNextItemOpen(true);
-            const bool shown = ImGui::CollapsingHeader(label, flags);
+            const bool shown = ImGuiEx::CollapsingHeader(label, flags);
             ImGuiEx::Keyframeable::Record(name);
             if (open)
                 ImGui::SetScrollHereY(0.0f);
