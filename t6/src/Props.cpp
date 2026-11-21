@@ -1318,7 +1318,7 @@ namespace IWXMVM::T6::Props
         }
         std::filesystem::path FrozeFile()
         {
-            return GameFolder() / "T6iris-packs-that-broke-a-film.txt";
+            return GameFolder() / "T6iris-packs-that-broke-a-film-menu.txt";
         }
 
         std::vector<std::string> ReadLines(const std::filesystem::path& path)
