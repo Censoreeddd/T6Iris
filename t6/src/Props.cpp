@@ -1239,9 +1239,8 @@ namespace IWXMVM::T6::Props
             const char* group;
         };
         // (and each one's looks for the maps of other climates: desert, snow and rain, as those maps load them)
-        constexpr std::array<PackInfo, 17> PACKS = {{
-            // (every multiplayer team's at once: ALL_MP_PACK)
-            {"*all_mp", "All multiplayer teams", "Multiplayer"},
+        // (all of them at once hung the film's loading: one at a time)
+        constexpr std::array<PackInfo, 16> PACKS = {{
             {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
             {"faction_seals_snow_mp", "Navy SEALs (snow)", "Multiplayer"},
             {"faction_seals_wet_mp", "Navy SEALs (rain)", "Multiplayer"},
@@ -1625,7 +1624,7 @@ namespace IWXMVM::T6::Props
         else
         {
             LOG_INFO("T6: the pack {} loads with the next film", wanted);
-            packError = "Load the film again to load these animations";
+            packError = "Load the film again (Escape, End Film, then play it) to load these characters";
         }
         BuildCatalog();
     }
