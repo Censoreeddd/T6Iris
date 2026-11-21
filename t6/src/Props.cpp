@@ -2198,7 +2198,10 @@ namespace IWXMVM::T6::Props
                             display.erase(at, std::string_view(part).size());
                     display = CamoDisplayName(display);
                     camoSetIndex.push_back(static_cast<std::int32_t>(set));
-                    catalog->camos.push_back({.displayName = display, .color = CamoColor(display)});
+                    // (GfxImage's texture at +0, streamed: null until the game loads it)
+                    catalog->camos.push_back({.displayName = display,
+                                              .color = CamoColor(display),
+                                              .texture = reinterpret_cast<void* const*>(named)});
                 }
             }
             // by category in the kinds' order, then by name

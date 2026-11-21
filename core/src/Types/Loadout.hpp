@@ -43,6 +43,9 @@ namespace IWXMVM::Types
         {
             std::string displayName;
             std::uint32_t color;       // for the swatch, 0xRRGGBB
+            // where the game keeps its image's texture, for a swatch of the camo itself: a pointer to an
+            // IDirect3DTexture9, null while the image isn't loaded (none for a game that doesn't say)
+            void* const* texture = nullptr;
         };
 
         std::vector<Weapon> weapons;

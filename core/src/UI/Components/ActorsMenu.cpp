@@ -1,6 +1,7 @@
 #include "StdInclude.hpp"
 #include "ActorsMenu.hpp"
 #include "imgui_internal.h"
+#include "Renderer.hpp"
 
 #include "UI/Theme.hpp"
 
@@ -4334,6 +4335,78 @@ namespace IWXMVM::UI
                 ImGui::TextDisabled("None for this gun");
         }
 
+        // A camo's texture to draw, once the game has loaded its image: held with a reference of our own (the game's
+        // streaming lets a texture go when it pleases, and the swatch is drawn after this frame's UI is built), let
+        // go when the catalog changes (a new map). What the game keeps there is taken only when it's the graphics
+        // API's own object (its table of functions in d3d11.dll or d3d9.dll): until the image loads, the game keeps
+        // something else in its place
+        ImTextureID CamoTexture(const Types::LoadoutCatalog& loadouts, const Types::LoadoutCatalog::Camo& camo)
+        {
+            static const Types::LoadoutCatalog* heldFor = nullptr;
+            static std::map<void* const*, IUnknown*> held;
+            if (heldFor != &loadouts)
+            {
+                for (const auto& [where, texture] : held)
+                    texture->Release();
+                held.clear();
+                heldFor = &loadouts;
+            }
+            if (!camo.texture)
+                return nullptr;
+            if (const auto found = held.find(camo.texture); found != held.end())
+                return reinterpret_cast<ImTextureID>(found->second);
+            const auto readable = [](const void* address, std::size_t size) {
+                MEMORY_BASIC_INFORMATION info{};
+                if (!address || !VirtualQuery(address, &info, sizeof(info)) || info.State != MEM_COMMIT ||
+                    (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+                    return false;
+                return static_cast<const std::uint8_t*>(address) + size <=
+                       static_cast<const std::uint8_t*>(info.BaseAddress) + info.RegionSize;
+            };
+            if (!readable(camo.texture, sizeof(void*)))
+                return nullptr;
+            const auto object = *camo.texture;
+            if (!readable(object, sizeof(void*)))
+                return nullptr;
+            const bool d3d11 = Renderer::GetApi() == Types::GraphicsApi::D3D11;
+            const auto api = GetModuleHandleA(d3d11 ? "d3d11.dll" : "d3d9.dll");
+            HMODULE owner = nullptr;
+            const auto table = *static_cast<void* const*>(object);
+            if (!api || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                            static_cast<const char*>(table), &owner) ||
+                owner != api)
+                return nullptr;
+            const auto unknown = static_cast<IUnknown*>(object);
+            IUnknown* texture = nullptr;
+            if (d3d11)
+            {
+                // (a view of a 2D texture: what ImGui's DirectX 11 drawing takes)
+                ID3D11ShaderResourceView* view = nullptr;
+                if (FAILED(unknown->QueryInterface(__uuidof(ID3D11ShaderResourceView), reinterpret_cast<void**>(&view))) ||
+                    !view)
+                    return nullptr;
+                D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+                view->GetDesc(&desc);
+                if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
+                {
+                    view->Release();
+                    return nullptr;
+                }
+                texture = view;
+            }
+            else
+            {
+                IDirect3DTexture9* flat = nullptr;
+                if (FAILED(unknown->QueryInterface(__uuidof(IDirect3DTexture9), reinterpret_cast<void**>(&flat))) ||
+                    !flat)
+                    return nullptr;
+                texture = flat;
+            }
+            held.emplace(camo.texture, texture);
+            return reinterpret_cast<ImTextureID>(texture);
+        }
+
         // the camos as swatches
         void RenderCamos(const Types::LoadoutCatalog& loadouts, const char* label, const std::string& record,
                          std::int32_t& chosen)
@@ -4358,11 +4431,31 @@ namespace IWXMVM::UI
                 ImGui::PushID(static_cast<int>(camo));
                 const ImVec4 color(((entry.color >> 16) & 0xFF) / 255.0f, ((entry.color >> 8) & 0xFF) / 255.0f,
                                    (entry.color & 0xFF) / 255.0f, 1.0f);
-                if (ImGui::ColorButton(std::format("##{}", record).c_str(), color,
-                                       ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder, ImVec2(size, size)))
+                // the camo's own image where the game has it loaded (else its colour), a corner of it as a swatch
+                if (const auto texture = CamoTexture(loadouts, entry))
+                {
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+                    if (ImGui::ImageButton(std::format("##{}", record).c_str(), texture, ImVec2(size, size),
+                                           ImVec2(0, 0), ImVec2(0.5f, 0.5f)))
+                        chosen = static_cast<std::int32_t>(camo);
+                    ImGui::PopStyleVar();
+                }
+                else if (ImGui::ColorButton(std::format("##{}", record).c_str(), color,
+                                            ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
+                                            ImVec2(size, size)))
                     chosen = static_cast<std::int32_t>(camo);
+                if (ImGui::IsItemHovered())
+                    if (const auto texture = CamoTexture(loadouts, entry))
+                    {
+                        // (a bigger look at it)
+                        ImGui::BeginTooltip();
+                        ImGui::TextUnformatted(entry.displayName.c_str());
+                        ImGui::Image(texture, ImVec2(size * 6, size * 6));
+                        ImGui::EndTooltip();
+                    }
                 ImGuiEx::Keyframeable::Record(std::format("{}.{}", record, camo));
-                ImGui::SetItemTooltip("%s", entry.displayName.c_str());
+                if (!CamoTexture(loadouts, entry))
+                    ImGui::SetItemTooltip("%s", entry.displayName.c_str());
                 if (chosen == static_cast<std::int32_t>(camo))
                     ImGui::GetWindowDrawList()->AddRect(ImVec2(start.x - 2, start.y - 2),
                                                         ImVec2(start.x + size + 2, start.y + size + 2),
