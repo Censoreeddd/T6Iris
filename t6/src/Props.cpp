@@ -1270,10 +1270,13 @@ namespace IWXMVM::T6::Props
             const auto flags = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().g_zoneFlags());
             if (!count || !flags || *count <= 0 || *count > 64)
                 return false;
+            // (the name in the zone itself: the entry's own was empty)
+            const auto zones = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().g_zones());
             for (std::int32_t i = 0; i < *count; ++i)
             {
-                const auto name = reinterpret_cast<const char*>(flags + i * 0x48 + 4);
-                if (std::string_view(name, strnlen(name, 64)) == zone)
+                const auto index = *reinterpret_cast<const std::uint16_t*>(flags + i * 0x48 - 4);
+                const auto name = reinterpret_cast<const char*>(zones + index * 0x4C);
+                if (index < 64 && std::string_view(name, strnlen(name, 64)) == zone)
                     return true;
             }
             return false;
@@ -1402,7 +1405,9 @@ namespace IWXMVM::T6::Props
                 std::lock_guard lock(filmPackMutex);
                 pack = filmPack;
             }
-            if (level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
+            // (no longer: a pack loaded with the map made the game end the film, EXE_DEMOFINISHED; packs load at the
+            // menu instead, see LoadPackAtMenu)
+            if (false && level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
                 !IsZoneLoaded(pack) && count < 16)
             {
                 std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
@@ -1538,8 +1543,49 @@ namespace IWXMVM::T6::Props
         requestedPack = zone;
     }
 
+    namespace
+    {
+        // A pack loaded at the main menu (as the console's loadzone does, which let the film play), with an allocation
+        // of its own no level's load frees (0x40000000: the game's are 0x1 to 0x20000000), so it stays for the films
+        // after; queued for the database thread, not synced. Once a game: the one asked for last.
+        constexpr std::int32_t PACK_ALLOC_FLAGS = 0x40000000;
+        void LoadPackAtMenu()
+        {
+            static std::string tried;
+            static std::optional<std::chrono::steady_clock::time_point> pendingSince;
+            // (loaded, or the game alive a while after: not one that broke it)
+            if (pendingSince && std::chrono::steady_clock::now() - *pendingSince > std::chrono::seconds(15))
+            {
+                pendingSince.reset();
+                MarkLoading({});
+                LOG_INFO("T6: the pack {} loaded at the menu (the game went on); {} assets now", tried, CountAssets());
+            }
+            std::string pack;
+            {
+                std::lock_guard lock(filmPackMutex);
+                pack = filmPack;
+            }
+            if (pack.empty() || pack == tried || std::ranges::find(FrozenPacks(), pack) != FrozenPacks().end())
+                return;
+            tried = pack;
+            if (IsZoneLoaded(pack))
+                return;
+            static std::string name;
+            static XZoneInfo info{};
+            name = pack;
+            info = {name.c_str(), PACK_ALLOC_FLAGS, 0};
+            LOG_INFO("T6: the pack {} loads at the menu (allocated {:#x}); {} assets before", pack, PACK_ALLOC_FLAGS,
+                     CountAssets());
+            MarkLoading(pack);
+            pendingSince = std::chrono::steady_clock::now();
+            DB_LoadXAssets_Trampoline(&info, 1, 0, 0);
+        }
+    }  // namespace
+
     void Update()
     {
+        if (Mod::GetGameInterface()->GetGameState() == Types::GameState::MainMenu)
+            LoadPackAtMenu();
         if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
             return;
         // a pack asked for: the one the next film loads with its map (this film's, if it's loaded already)
@@ -1580,8 +1626,8 @@ namespace IWXMVM::T6::Props
         }
         else
         {
-            LOG_INFO("T6: the pack {} loads with the next film", wanted);
-            packError = "Load the film again to load these animations";
+            LOG_INFO("T6: the pack {} loads at the menu, after this film", wanted);
+            packError = "End the film (Escape, End Film): it loads at the menu, then play the film again";
         }
         BuildCatalog();
     }

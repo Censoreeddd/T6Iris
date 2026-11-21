@@ -203,6 +203,9 @@ namespace IWXMVM::T6::Signatures
             > CG_PlaySoundAlias;
         Sig("?? ?? ?? ?? ?? 85 ED 74 51 80 7D 00 00 74 4B 8B C5 8D 50 01", GAType::Code, 0) > SND_HashName;
         Sig("8D 2C FF 8D 2C ED ?? ?? ?? ?? 8D 64 24", GAType::Data, 6, Lambda::DereferenceAddress) > g_zoneFlags;
+        // the zones themselves (g_zones, 0x1804908, 0x4C bytes each, the name first): a loaded zone's entry (above,
+        // 4 bytes before its flags) has the index of its zone in its first u16 (0x4FF9A0)
+        Sig("6B C0 4C 51 8D 56 08 52 05 ?? ?? ?? ??", GAType::Data, 9, Lambda::DereferenceAddress) > g_zones;
         // R_AddOmniLightToScene(origin, radius, r, g, b, intensity) (0x726F00): what the effects add their lights with
         Sig("?? ?? ?? ?? ?? F8 83 EC 0C 80 3D ?? ?? ?? ?? 00 56 0F 84 ?? ?? ?? ?? 83 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? "
             "0F 57 C9 F3 0F 10 45 0C 0F 2F C8",
