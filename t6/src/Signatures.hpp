@@ -125,6 +125,12 @@ namespace IWXMVM::T6::Signatures
         Sig("8B 4C 24 20 51 83 EC 0C F3 0F 11 4C 24 08 F3 0F 10 4C 24 38 F3 0F ?? ?? ?? ?? ?? ?? ?? ?? 24 52 50 ?? ?? ?? "
             "?? ?? 83 C4 24",
             GAType::Code, 33, Lambda::FollowCall) > XAnimSetGoalWeight;
+        // the XAnimSetGoalWeight above clears its siblings (0x8DE070: each of the same "separate" group, 0x40, given
+        // goal weight 0), as the script's setanimknob; this one (0x535690), the script's setanim, only sets the goal
+        // weight of a node the tree already has (and does nothing to one it hasn't)
+        Sig("?? ?? ?? ?? ?? ?? ?? ?? F3 0F 10 4C 24 0C 0F 2F C1 0F 57 C0 76 09 0F 28 C8 F3 0F 11 4C 24 0C 53 8B 5C 24 28 55",
+            GAType::Code, 0)
+            > XAnimSetGoalWeightOnly;
         Sig("F3 0F 10 44 24 0C 6A FF 51 ?? ?? ?? ?? 24 57 56 ?? ?? ?? ?? ?? 83 C4 10", GAType::Code, 16,
             Lambda::FollowCall) > XAnimSetTime;
         // the trees' XAnimInfo nodes (0x2B6EE40, 0x40 bytes each: next sibling +0xA, first child +0xC, parent +0xE,
