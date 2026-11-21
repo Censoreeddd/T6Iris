@@ -887,7 +887,8 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
     bool nothing = depthMode < 1.5f ? z >= 1.0f : z <= 0.0f;
     return nothing ? float4(0.0f, 1.0f, 0.0f, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
 }
-// Its Normal pass: which way what's drawn faces the camera, from the depth buffer (X right red, Y up green, towards
+)"
+                                                R"(// Its Normal pass: which way what's drawn faces the camera, from the depth buffer (X right red, Y up green, towards
 // the camera blue, each -1 to 1 as 0 to 1), black where nothing is; direction holds the view's half angle tangents
 float3 viewPosition(float2 uv)
 {
