@@ -1394,7 +1394,8 @@ namespace IWXMVM::T6::Props
             for (std::uint32_t i = 0; zoneInfo && i < count && i < 32; ++i)
             {
                 const std::string_view name = zoneInfo[i].name ? zoneInfo[i].name : "";
-                names += std::format(" {}({:#x})", name.empty() ? "-" : name, zoneInfo[i].allocFlags);
+                names += std::format(" {}({:#x}{})", name.empty() ? "-" : name, zoneInfo[i].allocFlags,
+                                     zoneInfo[i].freeFlags ? std::format(", free {:#x}", zoneInfo[i].freeFlags) : "");
                 if (name.starts_with("mp_") && name.find("_load") == std::string_view::npos &&
                     name.find("_patch") == std::string_view::npos)
                     level = &zoneInfo[i];
@@ -1545,10 +1546,11 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
-        // A pack loaded at the main menu (as the console's loadzone does, which let the film play), with an allocation
-        // of its own no level's load frees (0x40000000: the game's are 0x1 to 0x20000000), so it stays for the films
-        // after; queued for the database thread, not synced. Once a game: the one asked for last.
-        constexpr std::int32_t PACK_ALLOC_FLAGS = 0x40000000;
+        // A pack loaded at the main menu as the console's loadzone does (which let the film play): with its allocation,
+        // 0x1000000, the one the game frees and loads again itself around its other zones (the zones' memory is a
+        // stack: an allocation of its own, 0x40000000, made the next load fail, "free does not match allocation");
+        // queued for the database thread, not synced. Once a game: the one asked for last.
+        constexpr std::int32_t PACK_ALLOC_FLAGS = 0x1000000;
         void LoadPackAtMenu()
         {
             static std::string tried;
