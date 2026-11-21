@@ -157,7 +157,6 @@ namespace IWXMVM::UI
         // the side panel: its area and the icon rail in the background's colour, and the card the tabs show on,
         // raised a little with a soft shadow under it (glass: the wallpaper frosted under a see-through card, its
         // edge lit)
-        panelFrom = draw->VtxBuffer.Size;
         const auto area = Layout::GetPanelArea();
         const auto rail = Layout::GetRail();
         const auto card = Layout::GetPanel();
