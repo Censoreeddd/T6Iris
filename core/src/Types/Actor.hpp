@@ -68,6 +68,16 @@ namespace IWXMVM::Types
         // are the ones above
         Agr,       // the A.G.R. tank drone
         Guardian,  // the microwave turret
+        Uav,
+        CounterUav,
+        HunterKiller,
+        StealthChopper,
+        EscortDrone,  // the Overwatch drone
+        Dragonfire,   // the quad rotor
+        VtolWarship,
+        Lodestar,     // the Pegasus drone
+        Warthog,      // the A-10
+        LightningStrike,  // the F-38s
     };
 
     // How a killstreak moves: on wheels, flying with rotors or wings, standing and aiming, or falling

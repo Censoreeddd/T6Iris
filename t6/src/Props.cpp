@@ -3205,6 +3205,10 @@ namespace IWXMVM::T6::Props
             for (const auto& effect : Killstreaks::GetEffects(info, Killstreaks::GetLook(info, actor.models.front())))
                 if (Killstreaks::IsEffectRowOn(actor, effect.row))
                     wanted.push_back(effect);
+            // (a helicopter's engine smoke as damaged as it is set to be)
+            if (Killstreaks::CanBeDamaged(info))
+                if (const auto smoke = Killstreaks::GetDamageEffect(actor.damage); !smoke.empty())
+                    wanted.push_back({.effect = smoke, .tag = Killstreaks::DAMAGE_TAG});
             std::erase_if(running, [&](const RunningEffect& effect) {
                 const bool keep = effect.obj == drawn.obj && std::ranges::any_of(wanted, [&](const auto& want) {
                                       return want.effect == effect.effect && want.tag == effect.tag;

@@ -465,6 +465,12 @@ namespace IWXMVM::UI
                     case Types::Killstreak::SpyPlane:
                     case Types::Killstreak::Napalm:
                     case Types::Killstreak::RollingThunder:
+                    case Types::Killstreak::Uav:
+                    case Types::Killstreak::CounterUav:
+                    case Types::Killstreak::HunterKiller:
+                    case Types::Killstreak::Lodestar:
+                    case Types::Killstreak::Warthog:
+                    case Types::Killstreak::LightningStrike:
                         return ICON_FA_PLANE;
                     case Types::Killstreak::SentryGun:
                     case Types::Killstreak::SamTurret:
