@@ -63,13 +63,13 @@ namespace IWXMVM::UI
         if (!graphicsManager.IsGizmoShown())
             return;
 
-        // an actor walking a path faces along it, so its gizmo doesn't turn it (as on the Actors tab)
-        bool canTurn = true;
+        // (an actor walking a path turns its whole path around where it stands, as on the Actors tab)
+        bool onPath = false;
         if (graphicsManager.GetGizmoTarget() == GFX::GizmoTarget::Actor)
         {
             const auto selected = Components::Actors::GetSelected();
             const auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
-            canTurn = !actor || actor->movement != Types::ActorMovement::Path;
+            onPath = actor && actor->movement == Types::ActorMovement::Path;
         }
 
         struct Button
@@ -84,8 +84,8 @@ namespace IWXMVM::UI
             {ICON_FA_MAXIMIZE, GFX::GizmoMode::TranslateLocal, "Move along its own axes", "view.gizmo.local"},
             {ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, GFX::GizmoMode::TranslateGlobal, "Move along the world's axes",
              "view.gizmo.world"},
-            {ICON_FA_ROTATE, GFX::GizmoMode::Rotate, canTurn ? "Turn" : "An actor walking a path faces along it",
-             "view.gizmo.rotate", !canTurn},
+            {ICON_FA_ROTATE, GFX::GizmoMode::Rotate, onPath ? "Turn its whole path around where it stands" : "Turn",
+             "view.gizmo.rotate"},
         }};
 
         const auto& style = ImGui::GetStyle();
