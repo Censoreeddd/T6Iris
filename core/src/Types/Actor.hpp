@@ -64,6 +64,10 @@ namespace IWXMVM::Types
         RollingThunder,      // the B-52
         SentryGun,
         SamTurret,
+        // Black Ops 2's own (see KillstreakLogic::UseBlackOps2): the RC-XD, Sentry Gun, Care Package and its drone
+        // are the ones above
+        Agr,       // the A.G.R. tank drone
+        Guardian,  // the microwave turret
     };
 
     // How a killstreak moves: on wheels, flying with rotors or wings, standing and aiming, or falling

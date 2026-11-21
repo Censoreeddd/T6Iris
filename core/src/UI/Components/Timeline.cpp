@@ -458,6 +458,7 @@ namespace IWXMVM::UI
                 switch (*killstreak)
                 {
                     case Types::Killstreak::RcXd:
+                    case Types::Killstreak::Agr:
                         return ICON_FA_CAR;
                     case Types::Killstreak::CarePackage:
                         return ICON_FA_BOX;
@@ -467,6 +468,7 @@ namespace IWXMVM::UI
                         return ICON_FA_PLANE;
                     case Types::Killstreak::SentryGun:
                     case Types::Killstreak::SamTurret:
+                    case Types::Killstreak::Guardian:
                         return ICON_FA_CROSSHAIRS;
                     default:
                         return ICON_FA_HELICOPTER;

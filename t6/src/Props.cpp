@@ -12,6 +12,9 @@
 #include "Components/ActorLogic.hpp"
 #include "Components/PoseLogic.hpp"
 #include "Components/Rendering.hpp"
+#include "Components/KillstreakLogic.hpp"
+#include "Components/VehicleLogic.hpp"
+#include "Components/CharacterLogic.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Mod.hpp"
 #include "Utilities/HookManager.hpp"
@@ -1503,6 +1506,8 @@ namespace IWXMVM::T6::Props
 
     void Install()
     {
+        // (the killstreaks are Black Ops 2's: their models, speeds and looks)
+        Components::KillstreakLogic::UseBlackOps2();
         HookManager::CreateHook(GetGameAddresses().R_AddDObjToScene(), reinterpret_cast<std::uintptr_t>(R_AddDObjToScene_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&R_AddDObjToScene_Trampoline));
         {
@@ -2305,6 +2310,72 @@ namespace IWXMVM::T6::Props
         return count;
     }
 
+    namespace
+    {
+        // What of the killstreaks and dogs the game has loaded, once a film: their models (and which of the tags
+        // Black Ops' killstreaks are posed and lit by they have), effects and animations, by the names they go by, for
+        // giving Black Ops 2's their own wheels, guns and effects
+        void LogKillstreakAssets(const std::set<std::string>& names,
+                                 const decltype(modelPointers)& pointers)
+        {
+            static std::set<std::string> logged;
+            const auto matches = [](std::string_view name, std::span<const char* const> parts) {
+                return std::ranges::any_of(parts,
+                                           [&](const char* part) { return name.find(part) != std::string_view::npos; });
+            };
+            constexpr std::array MODEL_PARTS{"drone", "turret", "supply_drop", "shepherd", "rcxd", "rcbomb", "ai_tank",
+                                             "killstreak", "veh_t6"};
+            constexpr std::array FX_PARTS{"rcbomb", "rc_car", "rcxd", "drone", "turret", "supply", "sentry", "microwave",
+                                          "ai_tank", "agr", "killstreak", "dog", "guardian", "carepackage", "care_package"};
+            constexpr std::array ANIM_PARTS{"shepherd", "dog", "drone", "turret", "tank", "rcxd", "rcbomb", "sentry",
+                                            "supply", "crate", "microwave", "guardian", "veh_"};
+            constexpr std::array TAGS{
+                "tag_origin",        "tag_body",          "tag_turret",          "tag_barrel",        "tag_flash",
+                "tag_aim",           "tag_aim_pitch",     "tag_spin",            "tag_player",        "tag_driver",
+                "tag_gunner",        "tag_fx",            "tag_light",           "tag_rotor",         "tag_rotor_fl",
+                "tag_rotor_fr",      "tag_rotor_rl",      "tag_rotor_rr",        "tag_wheel_front_left",
+                "tag_wheel_front_right", "tag_wheel_back_left", "tag_wheel_back_right", "left_wheel_01_jnt",
+                "left_wheel_02_jnt", "right_wheel_01_jnt", "right_wheel_02_jnt", "tag_flash_gunner1", "tag_rocket1",
+                "tag_rocket2",       "tag_missile_left",  "tag_missile_right",   "tag_turret_pitch",  "tag_turret_yaw",
+                "tag_barrel_spin",   "tag_lid",           "tag_cargo",           "tag_engine_left",   "tag_engine_right",
+                "tag_headlight_left", "tag_headlight_right", "tag_light_front",  "tag_light_back",    "tag_treads_left",
+                "tag_treads_right",  "tag_antenna",       "tag_camera",          "tag_dish",          "tag_ads"};
+            typedef std::uint32_t(__cdecl * SL_FindString_t)(const char* text);
+            const auto SL_FindString = reinterpret_cast<SL_FindString_t>(GetGameAddresses().SL_FindString());
+            for (const auto& name : names)
+            {
+                if (!matches(name, MODEL_PARTS) || !logged.insert("model " + name).second)
+                    continue;
+                std::string has;
+                if (const auto found = pointers.find(name); found != pointers.end())
+                {
+                    const auto model = found->second;
+                    const auto boneNames = *reinterpret_cast<const std::uint16_t* const*>(model + 8);
+                    const auto count = CountBones(model);
+                    for (const auto tag : TAGS)
+                    {
+                        const auto id = static_cast<std::uint16_t>(SL_FindString(tag) & 0xFFFF);
+                        if (id && boneNames && std::find(boneNames, boneNames + count, id) != boneNames + count)
+                            has += std::format(" {}", tag);
+                    }
+                    has = std::format("{} bones;{}", count, has.empty() ? " none of the tags" : has);
+                }
+                LOG_INFO("T6: killstreak model {}: {}", name, has);
+            }
+            ForEachAsset([&](const XAssetEntry& entry) {
+                const bool fx = entry.type == ASSET_TYPE_FX, anim = entry.type == ASSET_TYPE_XANIMPARTS;
+                if (!fx && !anim)
+                    return;
+                const auto name = GetAssetName(entry);
+                if (!name || !*name || *name == ',' || !matches(name, fx ? std::span<const char* const>(FX_PARTS)
+                                                                         : std::span<const char* const>(ANIM_PARTS)))
+                    return;
+                if (logged.insert(std::format("{} {}", fx ? "fx" : "anim", name)).second)
+                    LOG_INFO("T6: killstreak {} {}", fx ? "effect" : "animation", name);
+            });
+        }
+    }  // namespace
+
     void BuildCatalog()
     {
         std::unique_lock lock(catalogMutex);
@@ -2399,6 +2470,46 @@ namespace IWXMVM::T6::Props
             if (!character.head.empty())
                 character.heads = {character.head};
             catalog->characters.push_back(std::move(character));
+        }
+        // the killstreaks and dogs it has loaded: their models, and a character of each (its looks its bodies)
+        {
+            using Kind = Types::ActorCatalog::ModelKind;
+            const auto addModel = [&](const std::string& name) {
+                if (!catalog->FindModel(name))
+                    catalog->models.push_back(
+                        {.name = name, .kind = Kind::Body, .source = "Multiplayer", .bones = bonesOf[name]});
+            };
+            for (const auto& info : Components::KillstreakLogic::GetAll())
+            {
+                if (!names.contains(std::string(info.models.front())))
+                    continue;
+                Types::Character character;
+                character.id = "map/" + std::string(info.models.front());
+                character.name = std::string(info.name);
+                character.kind = Types::Character::Kind::Killstreak;
+                character.body = std::string(info.models.front());
+                for (const auto model : info.models)
+                    if (names.contains(std::string(model)))
+                    {
+                        addModel(std::string(model));
+                        character.bodies.emplace_back(model);
+                    }
+                catalog->characters.push_back(std::move(character));
+            }
+            for (const auto dog : Components::CharacterLogic::MAP_DOGS)
+            {
+                if (!names.contains(std::string(dog)))
+                    continue;
+                addModel(std::string(dog));
+                Types::Character character;
+                character.id = "map/" + std::string(dog);
+                character.name = dog.ends_with("_black") ? "German shepherd (black vest)" : "German shepherd";
+                character.kind = Types::Character::Kind::Dog;
+                character.body = std::string(dog);
+                character.bodies = {character.body};
+                catalog->characters.push_back(std::move(character));
+            }
+            LogKillstreakAssets(names, modelPointers);
         }
         catalog->mapProps.assign(mapNames.begin(), mapNames.end());
 
@@ -2856,6 +2967,31 @@ namespace IWXMVM::T6::Props
         }
     }  // namespace
 
+    namespace
+    {
+        // A car lying on the ground under its four wheels (as T5's, traced from a little above to below each)
+        void LayOnGround(const Components::KillstreakLogic::Wheels& wheels, glm::vec3& origin, glm::vec3& angles)
+        {
+            const auto yaw = glm::radians(angles.y);
+            const glm::vec2 forward(std::cos(yaw), std::sin(yaw));
+            const glm::vec2 left(-forward.y, forward.x);
+            const auto ground = [&](float ahead, float aside) {
+                const auto at = glm::vec2(origin) + forward * ahead + left * aside;
+                const auto hit = Functions::TraceMap(glm::vec3(at, origin.z + 32.0f), glm::vec3(at, origin.z - 96.0f));
+                return hit ? hit->z : origin.z;
+            };
+            const auto frontLeft = ground(wheels.front, wheels.track);
+            const auto frontRight = ground(wheels.front, -wheels.track);
+            const auto backLeft = ground(-wheels.back, wheels.track);
+            const auto backRight = ground(-wheels.back, -wheels.track);
+            angles.x = glm::degrees(
+                std::atan2((backLeft + backRight - frontLeft - frontRight) / 2.0f, wheels.front + wheels.back));
+            angles.z = glm::degrees(
+                std::atan2((frontLeft + backLeft - frontRight - backRight) / 2.0f, 2.0f * std::max(wheels.track, 1.0f)));
+            origin.z = (frontLeft + frontRight + backLeft + backRight) / 4.0f;
+        }
+    }  // namespace
+
     void AddToScene()
     {
         // (a frame much slower than the ones before, for the log: how long since the last, and how long the actors
@@ -3005,9 +3141,28 @@ namespace IWXMVM::T6::Props
                     if (std::ranges::find(upcoming, actor.clips[i].animation) == upcoming.end())
                         upcoming.push_back(actor.clips[i].animation);
             }
+            // (a killstreak as the game's vehicle code moves it: a car on the ground under its wheels, leaning; a
+            // helicopter tilted and drifting where it hovers; the care package falling from its drone)
+            auto position = placement.position;
+            glm::vec3 angles(0.0f, placement.yaw, 0.0f);
+            if (const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models))
+            {
+                const auto& info = Components::KillstreakLogic::Get(*killstreak);
+                if (const auto body = Components::Actors::GetVehicleBody(actor, tick))
+                {
+                    if (info.vehicleClass == Types::VehicleClass::Car)
+                        LayOnGround(info.wheels, position, angles);
+                    else
+                    {
+                        position += body->drift;
+                        angles.x = body->pitch;
+                        angles.z = body->roll;
+                    }
+                }
+                position.z += Components::VehicleLogic::GetDropHeight(actor, tick);
+            }
             drawing = Drawing::Person;
-            Draw(actor.id, own.models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
-                 glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
+            Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
             drawing = Drawing::Game;
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())

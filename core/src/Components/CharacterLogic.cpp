@@ -34,7 +34,8 @@ namespace IWXMVM::Components::CharacterLogic
             return choices;
         }
 
-        constexpr std::array<std::string_view, 3> DOG_MODELS{"german_shepherd", "german_sheperd_dog", "zombie_wolf"};
+        constexpr std::array<std::string_view, 5> DOG_MODELS{"german_shepherd", "german_sheperd_dog", "zombie_wolf",
+                                                             "german_shepherd_vest", "german_shepherd_vest_black"};
 
         Character::Kind ParseKind(std::string_view kind)
         {

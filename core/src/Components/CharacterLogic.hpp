@@ -31,7 +31,9 @@ namespace IWXMVM::Components::CharacterLogic
     std::unordered_map<std::string, ModelKind> GetModelKinds(const std::vector<Character>& characters);
 
     // multiplayer's dogs, which every map has loaded (the dogs killstreak's)
-    inline constexpr std::array<std::string_view, 1> MAP_DOGS{"german_shepherd"};
+    // (Black Ops 2's in its vests, the friendly team's and the enemy's)
+    inline constexpr std::array<std::string_view, 3> MAP_DOGS{"german_shepherd", "german_shepherd_vest",
+                                                              "german_shepherd_vest_black"};
     // whether an actor of these models is a dog: the map's, the campaign's or a Zombies hellhound. Where the game can be
     // asked, Actors::GetActorKind tells it from the bones; this one needs nothing loaded
     bool IsDog(std::span<const std::string> models);

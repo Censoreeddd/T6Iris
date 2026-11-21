@@ -81,8 +81,14 @@ namespace IWXMVM::UI::ActorActions
 
     namespace
     {
-        // the dog the dog starting points add
-        constexpr std::string_view DOG = Components::CharacterLogic::MAP_DOGS[0];
+        // the dog the dog starting points add: the first of the map's dogs it has loaded
+        std::string_view FindDog(const Types::ActorCatalog& catalog)
+        {
+            for (const auto dog : Components::CharacterLogic::MAP_DOGS)
+                if (catalog.FindModel(dog))
+                    return dog;
+            return Components::CharacterLogic::MAP_DOGS[0];
+        }
 
         ActorLogic::Body GetStartBody(Types::ActorKind kind)
         {
@@ -98,7 +104,7 @@ namespace IWXMVM::UI::ActorActions
             return "Finding the characters of this map...";
         if (kind == Types::ActorKind::Dog)
         {
-            if (!catalog->FindModel(DOG))
+            if (!catalog->FindModel(FindDog(*catalog)))
                 return "This map has no dog";
             if (start == Start::Shoot)
                 return "A dog holds no weapon";
@@ -203,8 +209,8 @@ namespace IWXMVM::UI::ActorActions
                                            dog ? std::string() : Components::Actors::GetStartWeapon());
         if (dog)
         {
-            actor.models = {std::string(DOG)};
-            actor.character = "map/" + std::string(DOG);
+            actor.models = {std::string(FindDog(*catalog))};
+            actor.character = "map/" + actor.models.front();
             actor.name = Components::Actors::MakeName("Dog");
         }
         else

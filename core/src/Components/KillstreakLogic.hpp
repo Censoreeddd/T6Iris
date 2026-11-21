@@ -140,6 +140,11 @@ namespace IWXMVM::Components::KillstreakLogic
         float spinRate = 0.0f;
     };
 
+    // Which game's killstreaks these are: Black Ops' (the default), else Black Ops 2's (its models, speeds and looks),
+    // set by the game once at its start
+    void UseBlackOps2();
+    bool UsesBlackOps2();
+
     std::span<const Info> GetAll();
     const Info& Get(Types::Killstreak killstreak);
     // the killstreak a model is one of (any of its looks), none for others

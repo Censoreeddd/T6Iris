@@ -382,6 +382,105 @@ namespace IWXMVM::Components::KillstreakLogic
              .deaths = DESTROYED},
         }};
 
+        // Black Ops 2's ground killstreaks (maps/mp/killstreaks/_rcbomb.gsc, _ai_tank.gsc, _turret_killstreak.gsc,
+        // _supplydrop.gsc): their models; their wheels, guns and effects are Black Ops' until their own are read from
+        // the game (the log's "T6: killstreak" lines)
+        constexpr std::array T6_RCXD_MODELS{std::string_view("veh_t6_drone_rcxd"),
+                                            std::string_view("veh_t6_drone_rcxd_alt")};
+        constexpr std::array T6_AGR_MODELS{std::string_view("veh_t6_drone_tank"),
+                                           std::string_view("veh_t6_drone_tank_alt")};
+        // ai_tank_drone_mp: a slow tank, on treads (none steer or roll)
+        constexpr std::array<ActorLogic::SpeedPreset, 2> T6_AGR_PRESETS{{
+            {"Half", FromMph(5.0f), STAND, Gait::Walk},
+            {"Full", FromMph(10.0f), STAND, Gait::Run},
+        }};
+        constexpr Wheels T6_AGR_WHEELS{.radius = 6.0f,
+                                       .front = 20.0f,
+                                       .back = 20.0f,
+                                       .track = 14.0f,
+                                       .maxSteer = 30.0f,
+                                       .grip = 1.0f,
+                                       .body = "tag_body"};
+        constexpr std::array T6_SENTRY_MODELS{std::string_view("t6_wpn_turret_sentry_gun")};
+        constexpr std::array T6_GUARDIAN_MODELS{std::string_view("t6_wpn_turret_ads_world")};
+        constexpr std::array T6_CRATE_MODELS{std::string_view("t6_wpn_supply_drop_ally"),
+                                             std::string_view("t6_wpn_supply_drop_axis"),
+                                             std::string_view("t6_wpn_supply_drop_trap")};
+        constexpr std::array T6_DRONE_MODELS{std::string_view("veh_t6_drone_supply"),
+                                             std::string_view("veh_t6_drone_supply_alt")};
+        constexpr std::array<ActorLogic::SpeedPreset, 3> T6_DRONE_PRESETS{{
+            {"Slow", FromMph(20.0f), STAND, Gait::Walk},
+            {"Coming in", FromMph(60.0f), STAND, Gait::Run},
+            {"Leaving", FromMph(120.0f), STAND, Gait::Sprint},
+        }};
+
+        constexpr std::array<Info, 6> T6_KILLSTREAKS{{
+            {.killstreak = Killstreak::RcXd,
+             .name = "RC-XD",
+             .vehicleClass = VehicleClass::Car,
+             .models = T6_RCXD_MODELS,
+             .presets = RCXD_PRESETS,
+             .acceleration = FromMph(30.0f),
+             .maxPitch = 10.0f,
+             .maxRoll = 10.0f,
+             .tiltTime = 0.25f,
+             .wheels = RCXD_WHEELS,
+             .fireDrop = FireDrop::Detonate,
+             .seat = "tag_player",
+             .deaths = DETONATE},
+            {.killstreak = Killstreak::Agr,
+             .name = "A.G.R.",
+             .vehicleClass = VehicleClass::Car,
+             .models = T6_AGR_MODELS,
+             .presets = T6_AGR_PRESETS,
+             .acceleration = FromMph(10.0f),
+             .maxPitch = 4.0f,
+             .maxRoll = 4.0f,
+             .tiltTime = 0.4f,
+             .wheels = T6_AGR_WHEELS,
+             .seat = "tag_player",
+             .deaths = EXPLODE},
+            {.killstreak = Killstreak::SentryGun,
+             .name = "Sentry Gun",
+             .vehicleClass = VehicleClass::Turret,
+             .models = T6_SENTRY_MODELS,
+             .weapon = "auto_gun_turret_mp",
+             .deaths = DESTROYED},
+            {.killstreak = Killstreak::Guardian,
+             .name = "Guardian",
+             .vehicleClass = VehicleClass::Turret,
+             .models = T6_GUARDIAN_MODELS,
+             .weapon = "microwave_turret_mp",
+             .deaths = DESTROYED},
+            {.killstreak = Killstreak::CarePackage,
+             .name = "Care Package",
+             .vehicleClass = VehicleClass::Crate,
+             .models = T6_CRATE_MODELS,
+             .fireDrop = FireDrop::Detonate,
+             .deaths = DETONATE},
+            {.killstreak = Killstreak::CarePackageChopper,
+             .name = "Care Package drone",
+             .vehicleClass = VehicleClass::Helicopter,
+             .models = T6_DRONE_MODELS,
+             .presets = T6_DRONE_PRESETS,
+             .acceleration = FromMph(40.0f),
+             .flyHeight = 850.0f,
+             .maxPitch = 25.0f,
+             .maxRoll = 35.0f,
+             .tiltTime = 0.8f,
+             .hoverDrift = 30.0f,
+             .fireDrop = FireDrop::Crate,
+             .deaths = EXPLODE},
+        }};
+        std::atomic<bool> blackOps2 = false;
+
+        std::span<const Info> Table()
+        {
+            if (blackOps2)
+                return T6_KILLSTREAKS;
+            return KILLSTREAKS;
+        }
+
         constexpr std::array CAR_MOTIONS{MOTION_IDLE, MOTION_DRIVE};
         constexpr std::array HELICOPTER_MOTIONS{MOTION_HOVER, MOTION_FLY};
         constexpr std::array PLANE_MOTIONS{MOTION_FLY};
@@ -389,19 +488,31 @@ namespace IWXMVM::Components::KillstreakLogic
         constexpr std::array CRATE_MOTIONS{MOTION_IDLE, MOTION_DROP};
     }  // namespace
 
+    void UseBlackOps2()
+    {
+        blackOps2 = true;
+    }
+
+    bool UsesBlackOps2()
+    {
+        return blackOps2;
+    }
+
     std::span<const Info> GetAll()
     {
-        return KILLSTREAKS;
+        return Table();
     }
 
     const Info& Get(Types::Killstreak killstreak)
     {
-        return KILLSTREAKS[std::min(static_cast<std::size_t>(killstreak), KILLSTREAKS.size() - 1)];
+        const auto table = Table();
+        const auto found = std::ranges::find(table, killstreak, &Info::killstreak);
+        return found != table.end() ? *found : table.front();
     }
 
     std::optional<Types::Killstreak> FindByModel(std::string_view model)
     {
-        for (const auto& info : KILLSTREAKS)
+        for (const auto& info : Table())
             if (std::ranges::find(info.models, model) != info.models.end())
                 return info.killstreak;
         return std::nullopt;
