@@ -3639,6 +3639,18 @@ namespace IWXMVM::ActorLogic
         return Place(actor, tick, animations).placement;
     }
 
+    void TurnPath(Types::Actor& actor, glm::vec2 pivot, float degrees)
+    {
+        for (auto& point : actor.path)
+        {
+            const auto turned = pivot + glm::vec2(Turn(glm::dvec2(glm::vec2(point) - pivot), degrees));
+            point.x = turned.x;
+            point.y = turned.y;
+        }
+        if (!actor.facesPath)
+            actor.yaw = std::remainder(actor.yaw + degrees, 360.0f);
+    }
+
     void ApplyPlacement(Types::Actor& actor, std::uint32_t tick, glm::vec3 position, float yaw,
                         const AnimationLookup& animations)
     {
@@ -3674,15 +3686,9 @@ namespace IWXMVM::ActorLogic
                 const auto turn = std::remainder(yaw - placed.yaw, 360.0f);
                 if (std::abs(turn) > 1e-4f)
                 {
-                    const auto pivot = glm::vec2(position);
-                    for (auto& point : actor.path)
-                    {
-                        const auto turned = pivot + glm::vec2(Turn(glm::dvec2(glm::vec2(point) - pivot), turn));
-                        point.x = turned.x;
-                        point.y = turned.y;
-                    }
-                    if (!actor.facesPath)
-                        actor.yaw = std::remainder(actor.yaw + turn, 360.0f);
+                    TurnPath(actor, glm::vec2(position), turn);
+                    LOG_DEBUG("Actor {}'s path turned {:.2f} deg around ({:.0f} {:.0f}): its first point at ({:.0f} {:.0f})",
+                              actor.id, turn, position.x, position.y, actor.path.front().x, actor.path.front().y);
                 }
                 break;
             }

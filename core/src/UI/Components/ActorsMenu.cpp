@@ -5130,6 +5130,23 @@ namespace IWXMVM::UI
                         actor.yaw = std::remainder(yaw, 360.0f);
                 }
             }
+            // the whole path turned around where it stands on it, by dragging (as the gizmo's Rotate does)
+            if (actor.path.size() >= 2)
+            {
+                static float turned = 0.0f;
+                Label("Turn path");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                float value = turned;
+                if (ImGui::DragFloat("##actorTurnPath", &value, 0.5f, -360.0f, 360.0f, "%.1f deg"))
+                {
+                    const auto pivot = glm::vec2(Components::Actors::EvaluatePlacement(actor, tick).position);
+                    ActorLogic::TurnPath(actor, pivot, value - turned);
+                    turned = value;
+                }
+                if (!ImGui::IsItemActive())
+                    turned = 0.0f;
+                ImGui::SetItemTooltip("Drag to turn its whole path around where it stands on it");
+            }
         }
         else if (actor.movement == Movement::Keyframes && body.kind == Types::ActorKind::Vehicle)
             RenderLocomotion(actor);

@@ -658,6 +658,10 @@ namespace IWXMVM::ActorLogic
 
     // Moves an actor to stand there at a tick: its position, its key at that tick (added if need be), or its whole
     // path; where its clips' root motion has moved it from there by then, as EvaluatePlacement has it
+    // An actor's whole path turned about up around a point (where it stands on it), by degrees to the left; one that
+    // faces its own way (facesPath off) turns with it
+    void TurnPath(Types::Actor& actor, glm::vec2 pivot, float degrees);
+
     void ApplyPlacement(Types::Actor& actor, std::uint32_t tick, glm::vec3 position, float yaw,
                         const AnimationLookup& animations);
 
