@@ -35,7 +35,7 @@ namespace IWXMVM::UI
     namespace
     {
         // F1's animation, in seconds: the editor coming in, and going
-        constexpr float OVERLAY_IN = 0.5f, OVERLAY_OUT = 0.22f;
+        constexpr float OVERLAY_IN = 0.42f, OVERLAY_OUT = 0.24f;
     }  // namespace
 
     void UIManager::ShutdownImGui()
@@ -385,33 +385,34 @@ namespace IWXMVM::UI
             GetUIComponent<ActorsMenu>(Component::ActorsMenu)->ShowPage(*page);
     }
 
-    // F1's animation. Shown, the game's picture shrinks from the whole screen into the view, and the editor's parts
-    // slide in whole from off the screen, one just after another (the menu bar down, the panel from the right, the
-    // timeline up), settling softly; only what lies behind them (the background) fades. Hidden, the same backwards,
-    // quicker. It moves what the windows drew this frame (their vertices), as the sections' reveal does.
+    // F1's animation, with nothing see-through: the game's picture shrinks from the whole screen into the view while
+    // the editor's parts slide in whole from the screen's edges, all on one curve, so each part's edge meets the
+    // picture's edge as they go and nothing overlaps (the menu bar down from the top, the panel from the right, the
+    // timeline up from the bottom). Hidden, the same backwards, quicker. It moves what the windows drew this frame
+    // (their vertices), as the sections' reveal does.
     void UIManager::AnimateOverlay()
     {
         const auto since = static_cast<float>(ImGui::GetTime() - overlayToggledAt);
         const float duration = hideOverlay ? OVERLAY_OUT : OVERLAY_IN;
         if (since >= duration || since < 0.0f)
             return;
-        // how far in a part is (0 off the screen, 1 in place): shown, eased out (quick, then settling) after its
-        // delay; hidden, eased in, all together
-        const auto progress = [&](float delay) {
-            if (hideOverlay)
-            {
-                const auto t = std::clamp(since / OVERLAY_OUT, 0.0f, 1.0f);
-                return 1.0f - t * t * t;
-            }
-            const auto t = std::clamp((since - delay) / (OVERLAY_IN - 0.1f), 0.0f, 1.0f);
-            return 1.0f - std::pow(1.0f - t, 5.0f);
-        };
+        const auto t = since / duration;
+        // 0 off the screen (the picture whole), 1 in place: shown eased out (quick, then settling), hidden eased in
+        const auto shown = hideOverlay ? 1.0f - t * t * t : 1.0f - std::pow(1.0f - t, 4.0f);
+        const auto away = 1.0f - shown;
 
         const auto display = ImGui::GetIO().DisplaySize;
         const auto view = Layout::GetView();
-        const auto fade = [&](ImDrawVert& vertex, float alpha) {
-            const auto a = static_cast<float>((vertex.col >> IM_COL32_A_SHIFT) & 0xFF) * std::clamp(alpha, 0.0f, 1.0f);
-            vertex.col = (vertex.col & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a + 0.5f) << IM_COL32_A_SHIFT);
+        if (view.GetWidth() <= 0 || view.GetHeight() <= 0)
+            return;
+        // the edges' travel: the panel's left edge from the screen's right, the timeline's top from its bottom, the
+        // menu bar's bottom from its top; the picture's edges travel the same, so they stay together
+        const ImVec2 panelAway(display.x - view.Max.x, 0.0f);
+        const ImVec2 timelineAway(0.0f, display.y - view.Max.y);
+        const ImVec2 menuAway(0.0f, -view.Min.y);
+        const auto slide = [&](ImDrawVert& vertex, ImVec2 by) {
+            vertex.pos.x += by.x * away;
+            vertex.pos.y += by.y * away;
         };
         for (auto* window : ImGui::GetCurrentContext()->Windows)
         {
@@ -420,10 +421,9 @@ namespace IWXMVM::UI
             const auto* root = window->RootWindow ? window->RootWindow : window;
             const std::string_view name = root->Name;
             auto& vertices = window->DrawList->VtxBuffer;
-            if (name == "GameView" && view.GetWidth() > 0 && view.GetHeight() > 0)
+            if (name == "GameView")
             {
-                // the picture from the whole screen into the view
-                const auto shown = progress(0.0f);
+                // the picture (and the view's bar) from the whole screen into the view
                 for (auto& vertex : vertices)
                 {
                     const ImVec2 full((vertex.pos.x - view.Min.x) / view.GetWidth() * display.x,
@@ -433,54 +433,25 @@ namespace IWXMVM::UI
                 }
                 continue;
             }
-            // the parts, whole, from off the screen's edge they're nearest
-            ImVec2 away(0, 0);
-            float delay = 0.0f;
-            bool slides = true;
-            if (name == "##MainMenuBar")
-                away.y = -(view.Min.y + 2.0f);
-            else if (name == "Background")
+            if (name == "Background")
             {
-                // the backdrop fades; the panel's card, rail and shadow slide in with the panel
+                // the backdrop stays (the picture covers it, uncovering it as it shrinks); the panel's card, rail and
+                // shadow slide with the panel
                 const auto from = std::clamp(Background::panelFrom, 0, vertices.Size);
-                const auto backdrop = progress(0.0f), panel = progress(0.035f);
-                const auto panelAway = display.x - view.Max.x + 2.0f;
-                for (int i = 0; i < vertices.Size; ++i)
-                {
-                    if (i < from)
-                        fade(vertices[i], backdrop);
-                    else
-                        vertices[i].pos.x += panelAway * (1.0f - panel);
-                }
+                for (int i = from; i < vertices.Size; ++i)
+                    slide(vertices[i], panelAway);
                 continue;
             }
+            if (name == "##MainMenuBar")
+                for (auto& vertex : vertices)
+                    slide(vertex, menuAway);
             else if (root->Pos.y >= view.Max.y - 1.0f)
-            {
-                away.y = display.y - root->Pos.y + 2.0f;
-                delay = 0.07f;
-            }
+                for (auto& vertex : vertices)
+                    slide(vertex, timelineAway);
             else if (root->Pos.x >= view.Max.x - 1.0f)
-            {
-                away.x = display.x - view.Max.x + 2.0f;
-                delay = 0.035f;
-            }
-            else
-                slides = false;
-            const auto shown = progress(delay);
-            for (auto& vertex : vertices)
-            {
-                if (slides)
-                {
-                    vertex.pos.x += away.x * (1.0f - shown);
-                    vertex.pos.y += away.y * (1.0f - shown);
-                }
-                else
-                    fade(vertex, shown);
-            }
+                for (auto& vertex : vertices)
+                    slide(vertex, panelAway);
         }
-        const auto shown = progress(0.0f);
-        for (auto& vertex : ImGui::GetForegroundDrawList(ImGui::GetMainViewport())->VtxBuffer)
-            fade(vertex, shown);
     }
 
     void UIManager::ToggleOverlay()
