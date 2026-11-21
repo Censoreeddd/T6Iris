@@ -640,8 +640,11 @@ namespace IWXMVM::UI
                     ImGui::SetNextItemWidth(width);
                     ImGui::ColorEdit3(id, glm::value_ptr(value));
                 };
-                color("Team 1 Color", "##killfeedTeam1Color", visuals.hudInfo.killfeedTeam1Color);
-                color("Team 2 Color", "##killfeedTeam2Color", visuals.hudInfo.killfeedTeam2Color);
+                if (Mod::GetGameInterface()->HasKillfeedColors())
+                {
+                    color("Team 1 Color", "##killfeedTeam1Color", visuals.hudInfo.killfeedTeam1Color);
+                    color("Team 2 Color", "##killfeedTeam2Color", visuals.hudInfo.killfeedTeam2Color);
+                }
             }
             EndSection(Section::Hud);
         }

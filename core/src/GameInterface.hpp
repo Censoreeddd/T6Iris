@@ -411,6 +411,11 @@ namespace IWXMVM
         {
             return false;
         }
+        // whether the killfeed's team colours (Types::HudInfo::killfeedTeam1Color) do anything
+        virtual bool HasKillfeedColors()
+        {
+            return true;
+        }
         // a dvar's value as a .cfg would set it ("1", "0.5 0.5 1", a string), none for no such dvar
         virtual std::optional<std::string> GetDvarText(std::string_view name)
         {

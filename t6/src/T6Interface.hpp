@@ -557,6 +557,12 @@ namespace IWXMVM::T6
             return hud;
         }
 
+        // (the 2D elements' colours left out)
+        bool HasKillfeedColors() override
+        {
+            return false;
+        }
+
         bool AppliesHudInModCameras() override
         {
             return true;
