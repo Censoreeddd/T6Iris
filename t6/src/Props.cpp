@@ -2375,6 +2375,20 @@ namespace IWXMVM::T6::Props
                             has += std::format(" {}", tag);
                     }
                     has = std::format("{} bones;{}", count, has.empty() ? " none of the tags" : has);
+                    // (every bone by name, of the killstreaks', from the script strings' text)
+                    const auto buffer = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().scrStrings());
+                    if (buffer && boneNames && name.starts_with("veh_t6_") && name.find("dead") == std::string::npos &&
+                        name.find("civ_") == std::string::npos)
+                    {
+                        std::string all;
+                        for (std::uint32_t b = 0; b < count; ++b)
+                        {
+                            const auto text = reinterpret_cast<const char*>(buffer + 24u * boneNames[b] + 4);
+                            if (!IsBadReadPtr(text, 1))
+                                all += std::format(" {}", std::string_view(text, strnlen(text, 64)));
+                        }
+                        LOG_INFO("T6: killstreak model {} bones:{}", name, all);
+                    }
                 }
                 LOG_INFO("T6: killstreak model {}: {}", name, has);
             }
