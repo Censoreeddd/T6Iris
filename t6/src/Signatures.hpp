@@ -174,6 +174,17 @@ namespace IWXMVM::T6::Signatures
         // does (0x7BEDB0), the alias's name hashed by SND_HashName (0x58A9D0)
         Sig("?? ?? ?? ?? ?? 0F 10 44 24 18 56 57 50 51 8B 4C 24 24 F3 0F 11 04 24", GAType::Code, 0)
             > FX_PlayOrientedEffect;
+        // the scene's effects that loop, kept till their bar ends: FX_SpawnEffect(system, def, msecBegin, origin,
+        // axis, 0x7FF, 0x1FF, 0xFF, 0, 0x3FF, offset, 0, 0, -1, scale, 0) (0x5C1C70) as FX_PlayOrientedEffect calls it
+        // before letting its reference go; FX_KillEffect(localClientNum, handle, immediately) (0x5FBD70), the effects
+        // system (*0x21B29E4) +0x2D4 its being up
+        Sig("68 FF 03 00 00 6A 00 68 FF 00 00 00 68 FF 01 00 00 68 FF 07 00 00 51 8B 4C 24 40 52 50 51 57 ?? ?? ?? ?? ?? 8B F0",
+            GAType::Code, 31, Lambda::FollowCall)
+            > FX_SpawnEffect;
+        Sig("?? ?? ?? ?? ?? 80 B8 D4 02 00 00 00 56 8B F0 74 21 8B 4C 24 0C 51 50 E8", GAType::Code, 0) > FX_KillEffect;
+        Sig("8B 44 24 1C 6A FF 8B 3D ?? ?? ?? ?? 6A 00 6A 00 68", GAType::Data, 8,
+            Lambda::DereferenceAddress)
+            > fx_system;
         Sig("A1 ?? ?? ?? ?? 8B 98 8C 80 04 00 6A 01 6A 01 E8", GAType::Data, 1, Lambda::DereferenceAddress) > cgArray;
         Sig("8D 4C 24 28 23 C1 50 68 FE 03 00 00 56 ?? ?? ?? ?? ?? 50", GAType::Code, 13, Lambda::FollowCall)
             > CG_PlaySoundAlias;

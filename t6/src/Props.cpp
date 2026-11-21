@@ -11,6 +11,7 @@
 #include "Components/Loadouts.hpp"
 #include "Components/ActorLogic.hpp"
 #include "Components/PoseLogic.hpp"
+#include "Utilities/MathUtils.hpp"
 #include "Mod.hpp"
 #include "Utilities/HookManager.hpp"
 
@@ -1399,8 +1400,14 @@ namespace IWXMVM::T6::Props
         BuildCatalog();
     }
 
+    namespace
+    {
+        void ForgetSceneEffects();
+    }
+
     void OnFilmStarted()
     {
+        ForgetSceneEffects();
         // (the game freed the DObjs with the last map)
         drawnModels.clear();
         retired.clear();
@@ -2143,7 +2150,16 @@ namespace IWXMVM::T6::Props
                 effectDefs.emplace(name, entry.header);
         });
         for (const auto& [name, def] : effectDefs)
+        {
             catalog->effects.push_back(name);
+            // how it plays by itself, for the scene's effects: FxEffectDef's looping life (ms, 0x7FFFFFFF till it is
+            // stopped) at +0x14, and how many of its elements loop and play once, the u16s at +0x8 and +0xA
+            const auto bytes = static_cast<const std::uint8_t*>(def);
+            catalog->effectInfo[name] = {
+                static_cast<std::uint32_t>(std::max(*reinterpret_cast<const std::int32_t*>(bytes + 0x14), 0)),
+                static_cast<std::uint32_t>(std::max<std::int16_t>(*reinterpret_cast<const std::int16_t*>(bytes + 0x8), 0)),
+                static_cast<std::uint32_t>(std::max<std::int16_t>(*reinterpret_cast<const std::int16_t*>(bytes + 0xA), 0))};
+        }
         ReadWeapons();
         Components::Loadouts::SetCatalog(MakeWeaponCatalog(names));
         // the characters' models, and a character of each body (a full body on its own, a body with a head of the
@@ -2486,6 +2502,152 @@ namespace IWXMVM::T6::Props
                     break;
             }
         }
+        // The scene's effects (Add Effect..., on their own, not an actor's): each play of its bar spawned as the
+        // timeline passes its begin, from as far back as the playhead is into it; one that loops kept (FX_SpawnEffect)
+        // and killed at its play's end, one that plays once let go to end by itself. What was spawned for one ends at
+        // once when it changes, is hidden or deleted, and when the playhead jumps (then what is on is spawned again).
+        struct SceneEffect
+        {
+            Types::Actor actor;                                                             // as its plays were spawned
+            std::map<std::uint32_t, std::pair<std::int32_t, ActorLogic::EffectPlay>> kept;  // by begin
+            std::set<std::uint32_t> begun;  // the begins of the plays spawned since the last jump
+        };
+        std::map<std::uint32_t, SceneEffect> sceneEffects;
+        std::optional<std::uint32_t> sceneEffectsTick;
+
+        void KillEffect(std::int32_t handle, bool immediately)
+        {
+            typedef void(__cdecl * FX_KillEffect_t)(std::int32_t localClientNum, std::int32_t handle,
+                                                    std::int32_t immediately);
+            if (handle)
+                reinterpret_cast<FX_KillEffect_t>(GetGameAddresses().FX_KillEffect())(0, handle, immediately ? 1 : 0);
+        }
+
+        void EndSceneEffect(SceneEffect& effect, bool cut)
+        {
+            for (const auto& [begin, kept] : effect.kept)
+                KillEffect(kept.first, cut);
+            effect.kept.clear();
+            effect.begun.clear();
+        }
+
+        // an effect in the world, from msecBegin; kept: its handle, to kill (else let go, 0)
+        std::int32_t SpawnWorldEffect(const void* def, const float (&origin)[3], const float (&axis)[3][3],
+                                      std::int32_t msecBegin, bool keep)
+        {
+            if (!def)
+                return 0;
+            if (!keep)
+            {
+                typedef std::int32_t(__cdecl * FX_PlayOrientedEffect_t)(std::int32_t localClientNum, const void* def,
+                                                                        std::int32_t startTime, const float* origin,
+                                                                        const float(*axis)[3], float scale,
+                                                                        std::int32_t);
+                reinterpret_cast<FX_PlayOrientedEffect_t>(GetGameAddresses().FX_PlayOrientedEffect())(
+                    0, def, msecBegin, origin, axis, 1.0f, 0);
+                return 0;
+            }
+            const auto system = *reinterpret_cast<void* const*>(GetGameAddresses().fx_system());
+            if (!system)
+                return 0;
+            typedef std::int32_t(__cdecl * FX_SpawnEffect_t)(
+                void* system, const void* def, std::int32_t msecBegin, const float* origin, const float(*axis)[3],
+                std::uint32_t dobjHandle, std::uint32_t bone, std::uint32_t sortOrder, std::uint32_t owner,
+                std::uint32_t markEntnum, const float* offset, std::int32_t, std::int32_t, std::int32_t, float scale,
+                std::int32_t);
+            // (no DObj, bone, sort order or owner: one of the world's, as the game's playfx spawns it)
+            static constexpr float NO_OFFSET[3] = {};
+            return reinterpret_cast<FX_SpawnEffect_t>(GetGameAddresses().FX_SpawnEffect())(
+                system, def, msecBegin, origin, axis, 0x7FF, 0x1FF, 0xFF, 0, 0x3FF, NO_OFFSET, 0, 0, -1, 1.0f, 0);
+        }
+
+        void PlaySceneEffects(std::uint32_t tick)
+        {
+            const auto catalog = Components::Actors::GetCatalog();
+            const auto cg = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+            if (!catalog || !cg)
+                return;
+            const auto time = *reinterpret_cast<const std::int32_t*>(cg + 0x4808C);
+            const bool jumped =
+                !sceneEffectsTick || tick < *sceneEffectsTick || tick - *sceneEffectsTick > MAX_EVENT_STEP;
+            sceneEffectsTick = tick;
+
+            // gone, hidden or changed: what it spawned ends at once; after a jump all of it does
+            for (auto it = sceneEffects.begin(); it != sceneEffects.end();)
+            {
+                const auto actor = std::ranges::find(scene, it->first, &Types::Actor::id);
+                const auto& was = it->second.actor;
+                if (actor == scene.end() || actor->hidden || actor->effect != was.effect ||
+                    actor->position != was.position || actor->yaw != was.yaw)
+                {
+                    EndSceneEffect(it->second, true);
+                    it = sceneEffects.erase(it);
+                    continue;
+                }
+                if (jumped)
+                    EndSceneEffect(it->second, true);
+                ++it;
+            }
+
+            for (const auto& actor : scene)
+            {
+                if (!actor.effect || actor.hidden)
+                    continue;
+                const auto def = effectDefs.find(actor.effect->name);
+                const auto info = catalog->effectInfo.find(actor.effect->name);
+                if (def == effectDefs.end() || info == catalog->effectInfo.end())
+                    continue;
+                auto& state = sceneEffects[actor.id];
+                state.actor = actor;
+
+                // its looping plays that are over end, their particles let finish (or cut at once at the bar's end)
+                for (auto it = state.kept.begin(); it != state.kept.end();)
+                {
+                    const auto& [handle, play] = it->second;
+                    if (tick < play.end && tick >= play.begin)
+                    {
+                        ++it;
+                        continue;
+                    }
+                    KillEffect(handle, play.cut);
+                    it = state.kept.erase(it);
+                }
+
+                // facing its way: its x axis where it fires, as the game's angles turn it
+                const auto turned =
+                    MathUtils::AnglesToAxis(glm::vec3(actor.effect->pitch, actor.yaw, actor.effect->roll));
+                float axis[3][3];
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                        axis[i][j] = turned[i][j];
+                const float origin[3] = {actor.position.x, actor.position.y, actor.position.z};
+                for (const auto& play : ActorLogic::GetEffectPlays(actor, info->second, tick))
+                {
+                    if (!state.begun.insert(play.begin).second)
+                        continue;
+                    const auto msecBegin =
+                        time - static_cast<std::int32_t>(std::min(tick - play.begin, ActorLogic::MAX_EFFECT_CATCH_UP));
+                    const auto handle = SpawnWorldEffect(def->second, origin, axis, msecBegin, play.kept);
+                    if (play.kept && handle)
+                        state.kept[play.begin] = {handle, play};
+                }
+            }
+        }
+
+        // (with a map: the game's effects went with it)
+        void ForgetSceneEffects()
+        {
+            sceneEffects.clear();
+            sceneEffectsTick.reset();
+        }
+
+        void StopSceneEffects()
+        {
+            for (auto& [id, effect] : sceneEffects)
+                EndSceneEffect(effect, true);
+            sceneEffects.clear();
+            sceneEffectsTick.reset();
+        }
     }  // namespace
 
     void AddToScene()
@@ -2639,6 +2801,9 @@ namespace IWXMVM::T6::Props
                         PlayEvent(actor, drawn->second, *fired.event);
         }
 
+        // the scene's effects, on their own
+        PlaySceneEffects(tick);
+
         // the browser's preview, in front of the camera as a prop put in the scene goes
         if (const auto preview = Components::Props::GetPreview())
             Draw(PREVIEW_KEY, {preview->model}, Functions::FindPlace(preview->origin, preview->direction, PLACE_AHEAD),
@@ -2657,6 +2822,7 @@ namespace IWXMVM::T6::Props
 
     void ReleaseAll()
     {
+        StopSceneEffects();
         for (const auto& [key, drawn] : drawnModels)
             Release(drawn);
         drawnModels.clear();
