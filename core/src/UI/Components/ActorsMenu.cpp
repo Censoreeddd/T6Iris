@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "ActorsMenu.hpp"
+#include "imgui_internal.h"
 
 #include "UI/Theme.hpp"
 
@@ -748,8 +749,24 @@ namespace IWXMVM::UI
         // A popup sizes itself to what it holds, so the parts get sizes of their own; sized from what is left, they
         // shrank a little every frame
         const auto fontSize = ImGui::GetFontSize();
-        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        if (!ImGui::BeginPopup(popupId))
+        // A window of its own the size and place it was left at (first, the parts' sizes, in the middle): moved by its
+        // title bar, sized by its edges and corner, folded to its title bar by its arrow or a double-click on it (and
+        // unfolded the same), as long as it's open
+        static ImVec2 browserSize{}, browserPosition{};
+        static bool browserPlaced = false;
+        {
+            const auto& style = ImGui::GetStyle();
+            const auto defaultSize = ImVec2(fontSize * (12 + 26 + 16) + style.ItemSpacing.x * 2 + style.WindowPadding.x * 2,
+                                            fontSize * 26 + ImGui::GetFrameHeightWithSpacing() + ImGui::GetFrameHeight() +
+                                                style.WindowPadding.y * 2);
+            ImGui::SetNextWindowSize(browserPlaced ? browserSize : defaultSize, ImGuiCond_Appearing);
+            ImGui::SetNextWindowSizeConstraints(ImVec2(fontSize * 40, fontSize * 14), ImVec2(FLT_MAX, FLT_MAX));
+            if (browserPlaced)
+                ImGui::SetNextWindowPos(browserPosition, ImGuiCond_Appearing);
+            else
+                ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        }
+        if (!ImGui::BeginPopupEx(ImGui::GetID(popupId), ImGuiWindowFlags_NoSavedSettings))
             return false;
 
         static std::string hovered;
@@ -786,10 +803,13 @@ namespace IWXMVM::UI
             return fits && animation.index < fits->size() && !(*fits)[animation.index];
         };
 
-        const auto height = fontSize * 26;
+        // (the list taking what the window's size leaves)
+        const auto available = ImGui::GetContentRegionAvail();
+        const auto height = std::max(fontSize * 8, available.y - ImGui::GetFrameHeightWithSpacing());
         const auto categoryWidth = fontSize * 12;
         const auto previewWidth = fontSize * 16;
-        const auto listWidth = fontSize * 26;
+        const auto listWidth =
+            std::max(fontSize * 12, available.x - categoryWidth - previewWidth - ImGui::GetStyle().ItemSpacing.x * 2);
         const auto& categories = AnimationCatalogLogic::GetCategories();
         // opened from an animation: on those like it, the nearest first (the same gait's by speed, deaths, idles)
         static std::string likeThis;
@@ -1170,6 +1190,9 @@ namespace IWXMVM::UI
 
         if (chosen)
             ImGui::CloseCurrentPopup();
+        browserSize = ImGui::GetWindowSize();
+        browserPosition = ImGui::GetWindowPos();
+        browserPlaced = true;
         ImGui::EndPopup();
         return chosen;
     }
