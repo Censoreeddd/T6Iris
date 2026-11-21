@@ -5,6 +5,7 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Components/CaptureManager.hpp"
 #include "UI/UIManager.hpp"
+#include "Renderer.hpp"
 #include "UI/Components/TimelineGraph.hpp"
 
 namespace IWXMVM::UI::Layout
@@ -128,8 +129,34 @@ namespace IWXMVM::UI::Layout
         const auto top = UIManager::Get().GetUIComponent(Component::MenuBar)->GetSize().y;
         const auto fontSize = ImGui::GetFontSize();
         const auto railWidth = GetRailWidth();
-        const auto layout = LayoutMath::Fit(std::max(display.x - railWidth, 0.0f), std::max(display.y - top, 0.0f),
-                                            fontSize, GetSizes(), IsTimelineShown(), TimelineGraph::IsOpen());
+        auto layout = LayoutMath::Fit(std::max(display.x - railWidth, 0.0f), std::max(display.y - top, 0.0f), fontSize,
+                                      GetSizes(), IsTimelineShown(), TimelineGraph::IsOpen());
+        // In a demo, the view as the game's frame is shaped (its back buffer, else the window), so the picture fills
+        // it without bars: a view too tall gives what's over to the timeline under it, one too wide to the panel
+        // beside it. (Under the view's bar, GameView::DrawTopBar, which is the combo's height and its margins.)
+        if (IsTimelineShown())
+        {
+            auto aspect = display.y > 0 ? display.x / display.y : 0.0f;
+            if (const auto backBuffer = Renderer::GetBackBufferSize(); backBuffer && backBuffer->x > 0 && backBuffer->y > 0)
+                aspect = backBuffer->x / backBuffer->y;
+            const auto bar = ImGui::GetFrameHeight() + 20.0f;
+            const auto pictureHeight = layout.viewHeight - bar;
+            if (aspect > 0 && layout.viewWidth > 0 && pictureHeight > 0)
+            {
+                if (layout.viewWidth / pictureHeight < aspect)
+                {
+                    const auto height = std::floor(layout.viewWidth / aspect + bar);
+                    layout.timelineHeight += layout.viewHeight - height;
+                    layout.viewHeight = height;
+                }
+                else
+                {
+                    const auto width = std::floor(pictureHeight * aspect);
+                    layout.panelWidth += layout.viewWidth - width;
+                    layout.viewWidth = width;
+                }
+            }
+        }
         view = ImRect(0, top, layout.viewWidth, top + layout.viewHeight);
         panelArea = ImRect(layout.viewWidth, top, display.x - railWidth, top + layout.viewHeight);
         rail = ImRect(display.x - railWidth, top, display.x, top + layout.viewHeight);

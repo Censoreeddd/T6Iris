@@ -701,7 +701,8 @@ namespace IWXMVM::UI
         if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
         {
             DrawTopBar();
-            topBarHeight = ImGui::GetItemRectSize().y + 30;
+            // (the combo and a margin under it as above it, as UI::Layout makes room for)
+            topBarHeight = ImGui::GetFrameHeight() + 20;
         }
 
         auto viewportSize = ImGui::GetContentRegionMax();
