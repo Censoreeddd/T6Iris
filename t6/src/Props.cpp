@@ -1238,14 +1238,24 @@ namespace IWXMVM::T6::Props
             const char* name;
             const char* group;
         };
-        constexpr std::array<PackInfo, 7> PACKS = {{
+        // (and each one's looks for the maps of other climates: desert, snow and rain, as those maps load them)
+        constexpr std::array<PackInfo, 16> PACKS = {{
             {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
+            {"faction_seals_snow_mp", "Navy SEALs (snow)", "Multiplayer"},
+            {"faction_seals_wet_mp", "Navy SEALs (rain)", "Multiplayer"},
             {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
+            {"faction_pmc_snow_mp", "Mercenaries (snow)", "Multiplayer"},
             {"faction_pla_mp", "PLA", "Multiplayer"},
+            {"faction_pla_wet_mp", "PLA (rain)", "Multiplayer"},
             {"faction_isa_mp", "ISA", "Multiplayer"},
+            {"faction_isa_sand_mp", "ISA (desert)", "Multiplayer"},
             {"faction_cd_mp", "Cordis Die", "Multiplayer"},
+            {"faction_cd_sand_mp", "Cordis Die (desert)", "Multiplayer"},
             {"faction_fbi_mp", "FBI", "Multiplayer"},
             {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
+            {"faction_multiteam_sand_mp", "Multi-team (desert)", "Multiplayer"},
+            {"faction_multiteam_snow_mp", "Multi-team (snow)", "Multiplayer"},
+            {"faction_multiteam_wet_mp", "Multi-team (rain)", "Multiplayer"},
         }};
         std::mutex packMutex;
         bool packedNamed = false;  // the campaign animations' bones' script strings made for this film
