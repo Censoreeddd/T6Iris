@@ -45,9 +45,11 @@ namespace IWXMVM::UI::Theme
         auto& c = ImGui::GetStyle().Colors;
         c[ImGuiCol_Text] = Vec4(p.text);
         c[ImGuiCol_TextDisabled] = Vec4(p.muted);
-        c[ImGuiCol_WindowBg] = Vec4(p.bg);
+        // glass: the windows see-through, so the wallpaper (UI::Background) shows under them, frosted
+        const bool glass = PreferencesConfiguration::Get().uiGlass;
+        c[ImGuiCol_WindowBg] = Vec4(p.bg, glass ? 0.55f : 1.0f);
         c[ImGuiCol_ChildBg] = Vec4(p.bg, 0.0f);
-        c[ImGuiCol_PopupBg] = Vec4(Mix(p.surface, p.raised, 0.35f), 0.98f);
+        c[ImGuiCol_PopupBg] = Vec4(Mix(p.surface, p.raised, 0.35f), glass ? 0.94f : 0.98f);
         // (borders and rules softened toward the background: lines that separate without boxing things in)
         c[ImGuiCol_Border] = Vec4(Mix(p.border, p.bg, 0.25f));
         c[ImGuiCol_BorderShadow] = Vec4(p.bg, 0.0f);
@@ -59,7 +61,7 @@ namespace IWXMVM::UI::Theme
         c[ImGuiCol_TitleBg] = Vec4(p.surface);
         c[ImGuiCol_TitleBgActive] = Vec4(p.raised);
         c[ImGuiCol_TitleBgCollapsed] = Vec4(p.surface);
-        c[ImGuiCol_MenuBarBg] = Vec4(p.surface);
+        c[ImGuiCol_MenuBarBg] = Vec4(p.surface, glass ? 0.5f : 1.0f);
         c[ImGuiCol_ScrollbarBg] = Vec4(p.bg, 0.0f);
         c[ImGuiCol_ScrollbarGrab] = Vec4(Mix(p.raised, p.text, 0.06f));
         c[ImGuiCol_ScrollbarGrabHovered] = Vec4(hover);

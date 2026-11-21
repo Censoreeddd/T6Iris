@@ -32,6 +32,10 @@ namespace IWXMVM
         float uiRounding = 0.0f;
         int uiSpacing = 1;
         bool uiBorders = false;
+        // glass: the editor's panels see-through and frosted over a wallpaper (an image file's path; empty for a soft
+        // backdrop of the palette's own)
+        bool uiGlass = false;
+        std::string uiWallpaper;
         // the editor's font: "" Rubik (its own), a Windows font's name (UI::Fonts), or a .ttf / .otf file's path
         std::string uiFont;
 

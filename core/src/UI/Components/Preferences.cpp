@@ -113,6 +113,35 @@ namespace IWXMVM::UI
         constexpr std::array SPACINGS = {"Compact", "Normal", "Roomy"};
         styled |= ImGui::Combo("##uiSpacing", &preferences.uiSpacing, SPACINGS.data(), static_cast<int>(SPACINGS.size()));
         styled |= ImGui::Checkbox("Borders round fields and buttons", &preferences.uiBorders);
+        styled |= ImGui::Checkbox("Glass panels", &preferences.uiGlass);
+        ImGui::SetItemTooltip("See-through, frosted panels over a wallpaper");
+        if (preferences.uiGlass)
+        {
+            row("Wallpaper");
+            const std::string wallpaper = preferences.uiWallpaper.empty()
+                                              ? "The palette's own"
+                                              : std::filesystem::path(preferences.uiWallpaper).filename().string();
+            if (ImGui::BeginCombo("##uiWallpaper", wallpaper.c_str()))
+            {
+                if (ImGui::Selectable("The palette's own", preferences.uiWallpaper.empty()))
+                {
+                    preferences.uiWallpaper.clear();
+                    changed = true;
+                }
+                if (ImGui::Selectable("An image file..."))
+                {
+                    if (const auto path = PathUtils::OpenFileDialog(
+                            false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                            "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.dds\0All Files\0*.*\0", "png"))
+                    {
+                        preferences.uiWallpaper = path->string();
+                        changed = true;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("The picture behind the glass panels (PNG, JPG, BMP or DDS)");
+        }
         if (styled)
         {
             UIManager::Get().ApplyPalette();
