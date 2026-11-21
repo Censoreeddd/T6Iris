@@ -32,6 +32,12 @@
 
 namespace IWXMVM::UI
 {
+    namespace
+    {
+        // F1's animation, in seconds: the editor coming in, and going
+        constexpr float OVERLAY_IN = 0.34f, OVERLAY_OUT = 0.2f;
+    }  // namespace
+
     void UIManager::ShutdownImGui()
     {
         LOG_DEBUG("Shutting down ImGui");
@@ -135,7 +141,8 @@ namespace IWXMVM::UI
             ActorActions::Update();
             GetUIComponent<DemoLoader>(Component::DemoLoader)->Update();
 
-            if (!hideOverlay)
+            // (hidden a moment ago: still drawn as it goes, see AnimateOverlay)
+            if (!hideOverlay || ImGui::GetTime() - overlayToggledAt < OVERLAY_OUT)
             {
                 Layout::Update();
                 GetUIComponent(Component::Background)->Render();
@@ -168,6 +175,7 @@ namespace IWXMVM::UI
             ImGui::EndFrame();
             // (the sections opened a moment ago unrolling, to what was drawn this frame)
             ImGuiEx::ApplyReveals();
+            AnimateOverlay();
             ImGui::Render();
             ScaleDrawDataToBackBuffer(ImGui::GetDrawData());
             Renderer::RenderImGui(ImGui::GetDrawData());
@@ -377,9 +385,72 @@ namespace IWXMVM::UI
             GetUIComponent<ActorsMenu>(Component::ActorsMenu)->ShowPage(*page);
     }
 
+    // F1's animation. Shown, the game's picture shrinks from the whole screen into the view as the panel slides in
+    // from the right, the timeline up from the bottom and the menu bar down from the top, all fading in; hidden, the
+    // same backwards, quicker. It moves what the windows drew this frame (their vertices), as the sections' reveal does.
+    void UIManager::AnimateOverlay()
+    {
+        const auto since = static_cast<float>(ImGui::GetTime() - overlayToggledAt);
+        const float duration = hideOverlay ? OVERLAY_OUT : OVERLAY_IN;
+        if (since >= duration || since < 0.0f)
+            return;
+        const auto t = since / duration;
+        // shown: 0 to 1, eased out (a quick start that settles); hidden: 1 to 0, eased in
+        const auto shown = hideOverlay ? 1.0f - t * t : 1.0f - std::pow(1.0f - t, 3.0f);
+        const auto hidden = 1.0f - shown;
+
+        const auto display = ImGui::GetIO().DisplaySize;
+        const auto view = Layout::GetView();
+        const auto panelWidth = display.x - view.Max.x;
+        const auto timelineHeight = display.y - view.Max.y;
+        const auto menuHeight = view.Min.y;
+        auto fade = [&](ImDrawVert& vertex, float alpha) {
+            const auto a = static_cast<float>((vertex.col >> IM_COL32_A_SHIFT) & 0xFF) * std::clamp(alpha, 0.0f, 1.0f);
+            vertex.col = (vertex.col & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a + 0.5f) << IM_COL32_A_SHIFT);
+        };
+        for (auto* window : ImGui::GetCurrentContext()->Windows)
+        {
+            if (!window->Active || !window->DrawList || window->DrawList->VtxBuffer.Size == 0)
+                continue;
+            const auto* root = window->RootWindow ? window->RootWindow : window;
+            const std::string_view name = root->Name;
+            auto& vertices = window->DrawList->VtxBuffer;
+            if (name == "GameView" && view.GetWidth() > 0 && view.GetHeight() > 0)
+            {
+                // the picture from the whole screen into the view; its bar and hints fading in
+                for (auto& vertex : vertices)
+                {
+                    const ImVec2 full((vertex.pos.x - view.Min.x) / view.GetWidth() * display.x,
+                                      (vertex.pos.y - view.Min.y) / view.GetHeight() * display.y);
+                    vertex.pos.x = full.x + (vertex.pos.x - full.x) * shown;
+                    vertex.pos.y = full.y + (vertex.pos.y - full.y) * shown;
+                }
+                continue;
+            }
+            // the rest by where it is: the menu bar up, the timeline down, the panel and the rail to the right, the
+            // background and anything else fading
+            ImVec2 move(0, 0);
+            if (name == "##MainMenuBar")
+                move.y = -menuHeight * 1.2f;
+            else if (root->Pos.y >= view.Max.y - 1.0f && name != "Background")
+                move.y = timelineHeight * 0.6f;
+            else if (root->Pos.x >= view.Max.x - 1.0f)
+                move.x = panelWidth * 0.5f;
+            for (auto& vertex : vertices)
+            {
+                vertex.pos.x += move.x * hidden;
+                vertex.pos.y += move.y * hidden;
+                fade(vertex, shown);
+            }
+        }
+        for (auto& vertex : ImGui::GetForegroundDrawList()->VtxBuffer)
+            fade(vertex, shown);
+    }
+
     void UIManager::ToggleOverlay()
     {
         hideOverlay = !hideOverlay;
+        overlayToggledAt = ImGui::GetTime();
         Mod::GetGameInterface()->SetMouseMode(hideOverlay ? Types::MouseMode::Passthrough : Types::MouseMode::Capture);
     }
 

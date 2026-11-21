@@ -214,6 +214,9 @@ namespace IWXMVM::UI
         bool uiComponentsInitialized = false;
 
         bool hideOverlay = false;
+        // F1's animation: when the editor was last shown or hidden (it is drawn on while it goes)
+        double overlayToggledAt = -10.0;
+        void AnimateOverlay();
         bool showImGuiDemo = false;
         bool showDebugPanel = false;
 
