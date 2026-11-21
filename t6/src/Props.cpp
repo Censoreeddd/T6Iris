@@ -1406,19 +1406,19 @@ namespace IWXMVM::T6::Props
                 std::lock_guard lock(filmPackMutex);
                 pack = filmPack;
             }
-            // The film's pack handed just before the map, on its own, allocated as the console's loadzone does
-            // (0x1000000): as the game itself hands a zone loadzone loaded once a film starts (it frees those first,
-            // free 0x1f800000), which let the film play. (Among the map's own zones, the game ended the film,
-            // EXE_DEMOFINISHED; loaded at the menu, the film's start freed it.)
+            DB_QueueZones_Trampoline(zoneInfo, count);
+            // The film's pack handed just after the map, on its own, allocated as the map's own zones are (0x8000): so
+            // it's freed with the map when the film ends (free 0x80018000), on top of the zone stack. (Before the map
+            // as 0x1000000, the map's own call freed it again, free 0xb800000; among the map's zones, the game ended
+            // the film, EXE_DEMOFINISHED; loaded at the menu, the film's start freed it.)
             if (level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
                 !IsZoneLoaded(pack))
             {
-                XZoneInfo info{pack.c_str(), 0x1000000, 0};
-                LOG_INFO("T6: the pack {} is handed before the map {} (allocated 0x1000000)", pack, level->name);
+                XZoneInfo info{pack.c_str(), 0x8000, 0};
+                LOG_INFO("T6: the pack {} is handed after the map {} (allocated 0x8000)", pack, level->name);
                 MarkLoading(pack);
                 DB_QueueZones_Trampoline(&info, 1);
             }
-            DB_QueueZones_Trampoline(zoneInfo, count);
         }
 
         void __cdecl DB_LoadXAssets_Hook(XZoneInfo* zoneInfo, std::uint32_t count, std::int32_t sync, std::int32_t unknown)
