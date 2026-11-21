@@ -1,11 +1,30 @@
 T6iris - Iris Studio for Black Ops II (Redacted)
 ================================================
 
-A movie-making editor for Black Ops II films (theater demos): free, dolly and orbit
+A movie-making editor for Black Ops II films (theater demos): free, dolly and bone
 cameras, keyframes, depth of field with bokeh, lens flares, lens dirt, camera
 lenses and shake, sky replacement, colour grading and recording to video.
 
-New in 1.2 (a test release):
+Made by Censored & Nano.
+
+New in 1.3 (a test release):
+- Killstreaks as actors: RC-XD, A.G.R., Sentry Gun, Guardian, Care Package, dogs,
+  and the air ones (UAV, Hunter Killer, Stealth Chopper, Escort Drone, Dragonfire,
+  VTOL Warship, Lodestar, Warthog, Lightning Strike...), with moving parts
+  (wheels, rotors, turrets), their lights, exhaust and blasts, and guns that fire.
+- Shoots at: an actor can aim at another actor; it turns to face it, and its shots
+  flash toward it and hit it.
+- A new editor look: the tabs as icons on the right, the panel as a card, and
+  Glass panels (Preferences > Style): a liquid gradient whose colours you pick,
+  or your own wallpaper. Smoother tab, page and section animations, and more
+  compact controls.
+- In a film, the view keeps the game's shape, so the picture fills it.
+- Multi-pass recording made simpler: named streams (Full frame, Green screen,
+  World only, No gun, Gun only, Depth, Normals), and the green screen can keep
+  players, actors or props.
+- Run a game .cfg (Look tab), and go back to the defaults after.
+
+New in 1.2:
 - The multiplayer gun animations (pt_): firing, reloading, raising, putting away,
   grenade throws and flinches for every weapon, played on the upper body over the
   legs, with previews in the browser and on the actor.
@@ -22,7 +41,6 @@ New in 1.1: actors and props in your films.
 - Guns in the hand and on the back, with their attachments and multiplayer camos.
 - Events on the timeline: shots (muzzle flash, sound, casing), hits (blood) and
   effects on a bone; show and hide.
-- More characters from the other factions (Actors > Look > More characters...).
 
 
 INSTALL
