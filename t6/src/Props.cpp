@@ -634,6 +634,19 @@ namespace IWXMVM::T6::Props
             const auto parts = animationParts.find(name);
             return parts != animationParts.end() && *(parts->second + PARTS_ASSET_TYPE) == ASSET_TYPE_UPPER_BODY;
         }
+        // the legs an upper body pt_ one is shown over, by its name: its stance (prone, crouched, else standing) with
+        // the gun it's for where the game has that stance's (a pistol's, a launcher's), as the players hold them
+        std::string StanceUnder(std::string_view name)
+        {
+            const std::string base = name.find("prone") != std::string_view::npos    ? "pb_prone_aim"
+                                     : name.find("crouch") != std::string_view::npos ? "pb_crouch_alert"
+                                                                                     : "pb_stand_alert";
+            for (const auto gun : {"pistol", "rpg"})
+                if (name.find(gun) != std::string_view::npos)
+                    if (const auto withGun = base + "_" + gun; animationParts.contains(withGun))
+                        return withGun;
+            return base;
+        }
         // how many of a tree's animations, the additive ones last, aren't additive
         std::size_t CountNormal(const std::vector<std::string>& names)
         {
@@ -2848,9 +2861,11 @@ namespace IWXMVM::T6::Props
                 const auto elapsed = static_cast<float>(GetTickCount64() - previewStart - PREVIEW_DELAY) / 1000.0f;
                 shown.animations = {{.animation = *previewing, .time = elapsed, .weight = 1.0f}};
                 // (an upper body one over the legs' idle, as a clip of it plays)
-                if (previewing->starts_with("pt_") && animationParts.contains("pb_stand_alert"))
-                    shown.animations.push_back(
-                        {.animation = "pb_stand_alert", .time = elapsed, .weight = ActorLogic::LEGS_WEIGHT});
+                // (a pt_ one over its own stance's legs: crouched, prone or standing, with its gun's)
+                if (previewing->starts_with("pt_"))
+                    if (const auto legs = StanceUnder(*previewing); animationParts.contains(legs))
+                        shown.animations.push_back(
+                            {.animation = legs, .time = elapsed, .weight = ActorLogic::LEGS_WEIGHT});
             }
             // (with no clip showing, a person stands in the players' idle, not its model's T of a rest pose)
             if (shown.animations.empty() && Components::Actors::GetActorKind(actor) == Types::ActorKind::Human)
@@ -2965,9 +2980,7 @@ namespace IWXMVM::T6::Props
             return std::nullopt;
         // (an upper body pt_ one over its stance's legs, as it plays over them: prone, crouched or standing)
         const bool upperBody = *(parts->second + PARTS_ASSET_TYPE) == ASSET_TYPE_UPPER_BODY;
-        const std::string_view stance = animation.find("prone") != std::string_view::npos    ? "pb_prone_aim"
-                                        : animation.find("crouch") != std::string_view::npos ? "pb_crouch_alert"
-                                                                                             : "pb_stand_alert";
+        const auto stance = upperBody ? StanceUnder(animation) : std::string();
         const auto underParts = upperBody ? animationParts.find(stance) : animationParts.end();
         const auto body = ViewModel(found->second);
         if (!body)
@@ -2988,7 +3001,7 @@ namespace IWXMVM::T6::Props
         const DecodedPose* under = nullptr;
         if (underParts != animationParts.end())
         {
-            const auto underKey = std::pair(std::string(stance), std::string(model));
+            const auto underKey = std::pair(stance, std::string(model));
             auto below = decodedPoses.find(underKey);
             if (below == decodedPoses.end())
                 below = decodedPoses.emplace(underKey, Decode(underParts->second, *body)).first;
