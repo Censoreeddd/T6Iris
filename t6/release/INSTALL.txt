@@ -5,7 +5,16 @@ A movie-making editor for Black Ops II films (theater demos): free, dolly and or
 cameras, keyframes, depth of field with bokeh, lens flares, lens dirt, camera
 lenses and shake, sky replacement, colour grading and recording to video.
 
-New in 1.1 (a test release): actors and props in your films.
+New in 1.2 (a test release):
+- The multiplayer gun animations (pt_): firing, reloading, raising, putting away,
+  grenade throws and flinches for every weapon, played on the upper body over the
+  legs, with previews in the browser and on the actor.
+- Effects on their own: Add > Add Effect... puts any of the map's effects (fire,
+  smoke, explosions) where the camera looks, on its own bar on the timeline.
+- Smoother editing of actors' events (a Hit's death no longer lags the panel), and
+  blends between an actor's clips weighed properly.
+
+New in 1.1: actors and props in your films.
 - Add actors (any multiplayer character, body and head) and props (the map's models);
   move and turn them with the gizmo (click one; R switches move/rotate).
 - Animations: every multiplayer full-body animation, and the campaign's (from
@@ -57,8 +66,9 @@ IF IT DOESN'T SHOW UP
 KNOWN LIMITS (TEST RELEASE)
 ---------------------------
 
-- Actors' Look event (turning the head), shot tracers and bullet impacts, and
-  effect actors added on their own don't play yet.
+- Actors' Look event (turning the head), shot tracers and bullet impacts don't
+  play yet.
+- A gun animation that walks (pt_reload_crouchwalk) previews over still legs.
 - An effect on an actor plays where the bone is when it goes off; it doesn't
   follow the bone after.
 - Gold, Diamond and the other special camos aren't there yet; a camo shows once

@@ -2531,57 +2531,6 @@ namespace IWXMVM::T6::Props
                 PlayEffect(*reinterpret_cast<const void* const*>(def + WEAPDEF_WORLD_SHELL), origin, axis);
         }
 
-        // what shows on an actor, for the log: its tree's nodes (entry, weight, an additive node's flag) and some of
-        // its bones from where it stands (a T pose has the wrists out level with the shoulders)
-        std::map<std::uint32_t, int> probes;
-        void LogPose(std::uint32_t id, const Drawn& drawn)
-        {
-            const auto infos = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().xanimInfos());
-            std::string nodes;
-            if (drawn.tree && infos)
-            {
-                const auto info = [&](std::uint16_t index) { return infos + static_cast<std::size_t>(index) * 0x40; };
-                const auto u16 = [](const std::uint8_t* at, std::size_t offset) {
-                    return *reinterpret_cast<const std::uint16_t*>(at + offset);
-                };
-                std::function<void(std::uint16_t, int)> walk = [&](std::uint16_t index, int depth) {
-                    for (int guard = 0; index && guard < 64; ++guard)
-                    {
-                        const auto at = info(index);
-                        const bool leaf = u16(at, 0x12) != 0;
-                        const auto entry = u16(at, 0x10);
-                        const auto weight = *reinterpret_cast<const float*>(at + 0x2C);
-                        nodes += std::format(" {}[{} {:.2f}/{:.2f}{}]", std::string(depth, '>'), entry, weight,
-                                             *reinterpret_cast<const float*>(at + 0x28),
-                                             leaf ? "" : (u16(at, 0x14) & 0x10 ? " additive" : " node"));
-                        if (!leaf)
-                            walk(u16(at, 0xC), depth + 1);
-                        index = u16(at, 0xA);
-                    }
-                };
-                const auto root = *reinterpret_cast<const std::uint16_t*>(static_cast<std::uint8_t*>(drawn.tree) + 4);
-                walk(root, 0);
-            }
-            std::string bones;
-            const auto entity = GetEntity(drawn.handle);
-            for (const auto tag : {"j_head", "j_wrist_le", "j_wrist_ri", "j_ankle_le", "j_ankle_ri"})
-            {
-                float axis[3][3]{}, origin[3]{};
-                if (entity && GetTag(drawn, tag, axis, origin))
-                {
-                    const auto at = reinterpret_cast<const float*>(entity + POSE_ORIGIN);
-                    bones += std::format(" {} ({:.0f} {:.0f} {:.0f})", tag, origin[0] - at[0], origin[1] - at[1],
-                                         origin[2] - at[2]);
-                }
-                else
-                    bones += std::format(" {} -", tag);
-            }
-            std::string names;
-            for (std::size_t i = 0; i < drawn.animations.size(); ++i)
-                names += std::format(" {}={}", i, drawn.animations[i]);
-            LOG_DEBUG("T6: actor {}'s tree:{}; entries:{}; bones:{}", id, nodes.empty() ? " none" : nodes, names, bones);
-        }
-
         void PlayEvent(const Types::Actor& actor, const Drawn& drawn, const Types::ActorEvent& event)
         {
             switch (event.type)
@@ -2891,7 +2840,6 @@ namespace IWXMVM::T6::Props
                 if (auto& last = lastShown[actor.id]; last != names)
                 {
                     last = names;
-                    probes[actor.id] = 3;
                     LOG_DEBUG("T6: actor {} ({} clips) shows: {}", actor.id, actor.clips.size(),
                               names.empty() ? "nothing" : names);
                 }
@@ -2925,13 +2873,6 @@ namespace IWXMVM::T6::Props
             }
             Draw(actor.id, own.models, placement.position, glm::vec3(0.0f, placement.yaw, 0.0f), 1.0f,
                  glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
-            // (a few frames after what it shows changed: how its tree weighs it and where its limbs are, for the log)
-            if (auto probe = probes.find(actor.id); probe != probes.end() && --probe->second <= 0)
-            {
-                probes.erase(probe);
-                if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
-                    LogPose(actor.id, drawn->second);
-            }
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
                     for (const auto& fired : Components::Actors::GetFiredEvents(actor, eventsFrom, tick))
