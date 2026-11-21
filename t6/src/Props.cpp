@@ -1501,6 +1501,38 @@ namespace IWXMVM::T6::Props
             R_AddDObjToScene_Trampoline(obj, pose, entnum, renderFlags, lightingOrigin, a, b, c, d, e, f, scale, g);
         }
 
+        // A call (5 bytes, E8) skipped by a short jump over it (EB 03), or put back: written as one 16-bit store, so a
+        // render worker running past it sees one or the other. Only where the bytes are the game's (t6mpv43).
+        void SkipCall(std::uintptr_t at, const std::array<std::uint8_t, 5>& original, bool skip)
+        {
+            auto* code = reinterpret_cast<std::uint8_t*>(at);
+            const bool skipped = code[0] == 0xEB && code[1] == 0x03;
+            if ((skipped ? std::memcmp(code + 2, original.data() + 2, 3) : std::memcmp(code, original.data(), 5)) != 0)
+            {
+                LOG_WARN("T6: the call at {:#x} isn't the game's as known, so it's left as it is", at);
+                return;
+            }
+            if (skipped == skip)
+                return;
+            DWORD protection = 0;
+            if (!VirtualProtect(code, 2, PAGE_EXECUTE_READWRITE, &protection))
+                return;
+            const auto value = static_cast<SHORT>(skip ? 0x03EB : (original[0] | (original[1] << 8)));
+            InterlockedExchange16(reinterpret_cast<volatile SHORT*>(code), value);
+            VirtualProtect(code, 2, protection, &protection);
+            FlushInstructionCache(GetCurrentProcess(), code, 2);
+        }
+
+        // The map's geometry and static models left out of the scene, as the release game has no dvars for it: the
+        // render jobs r_add_bsp (0x753360) and r_add_staticmodel (0x7534b0) skip the calls that add their surfaces
+        // (0x76E3F0, 0x74DEC0), still closing their (empty) draw lists. Out of the depth too, so a Green screen's green
+        // (from the depth) takes their place.
+        void LeaveOutWorld(bool off)
+        {
+            SkipCall(0x7533A3, {0xE8, 0x48, 0xB0, 0x01, 0x00}, off);
+            SkipCall(0x7534F1, {0xE8, 0xCA, 0xA9, 0xFF, 0xFF}, off);
+        }
+
         // the world's geometry and effects off while a pass shows the players alone, as they were after
         void ApplyPassElements()
         {
@@ -1535,6 +1567,7 @@ namespace IWXMVM::T6::Props
             }
             if (!off)
                 saved.clear();
+            LeaveOutWorld(off);
             LOG_INFO("T6: the world's {} for the pass", off ? "left out" : "drawn again");
         }
     }  // namespace
