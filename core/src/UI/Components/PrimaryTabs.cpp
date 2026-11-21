@@ -409,9 +409,14 @@ namespace IWXMVM::UI
             const auto size = std::floor(rail.GetWidth() - fontSize * 0.7f);
             const auto left = std::floor((rail.GetWidth() - size) * 0.5f);
             const auto rounding = ImGui::GetStyle().FrameRounding + fontSize * 0.1f;
-            for (const auto& button : TABS)
+            // the icons spread down the rail, each in an even share of its height (the icon at the share's middle)
+            const auto padding = ImGui::GetStyle().WindowPadding.y;
+            const auto share =
+                std::max((rail.GetHeight() - padding * 2) / static_cast<float>(TABS.size()), size + fontSize * 0.35f);
+            for (std::size_t i = 0; i < TABS.size(); i++)
             {
-                ImGui::SetCursorPosX(left);
+                const auto& button = TABS[i];
+                ImGui::SetCursorPos(ImVec2(left, std::floor(padding + share * static_cast<float>(i) + (share - size) * 0.5f)));
                 const bool selected = UIManager::Get().GetSelectedTab() == button.tab;
                 if (ImGui::InvisibleButton(std::format("##tab.{}", button.name).c_str(), ImVec2(size, size)))
                     UIManager::Get().SelectTab(button.tab);
