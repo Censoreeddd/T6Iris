@@ -1349,7 +1349,8 @@ namespace IWXMVM::T6::Props
         }
         std::filesystem::path FrozeFile()
         {
-            return GameFolder() / "T6iris-packs-that-broke-a-film.txt";
+            // (a new list for the packs loaded among the map's zones: those that broke a film appended after them may not)
+            return GameFolder() / "T6iris-packs-that-broke-a-film-2.txt";
         }
 
         std::vector<std::string> ReadLines(const std::filesystem::path& path)
@@ -1439,19 +1440,42 @@ namespace IWXMVM::T6::Props
             if (level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
                 !IsPackLoaded(pack) && count < 16)
             {
+                // (each of its zones the map doesn't bring or have already, among the map's: after the last zone
+                // allocated as the map is and before the localized ones, the database loading them in that order; and
+                // its localized zone, en_<zone>, with the map's. Appended at the end, after the localized ones, the
+                // film's loading stalled there for good.)
                 std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
-                // (each of its zones the map doesn't bring or have already: all the teams' at most, under the
-                // database's 32 a call)
+                std::vector<std::string> localized;
+                localized.reserve(16);
+                const XZoneInfo* localizedLevel = nullptr;
+                for (std::uint32_t i = 0; i < count; ++i)
+                    if (zoneInfo[i].name && std::string_view(zoneInfo[i].name).starts_with("en_mp_"))
+                        localizedLevel = &zoneInfo[i];
+                std::size_t added = 0;
                 for (const auto zone : GetPackZones(pack))
                 {
                     const bool handed = std::ranges::any_of(zones, [&](const XZoneInfo& info) {
                         return info.name && std::string_view(info.name) == zone;
                     });
-                    if (!handed && !IsZoneLoaded(zone) && zones.size() < 30)
-                        zones.push_back({zone.data(), level->allocFlags, 0});
+                    if (handed || IsZoneLoaded(zone) || zones.size() >= 30)
+                        continue;
+                    auto at = zones.begin();
+                    for (auto it = zones.begin(); it != zones.end(); ++it)
+                        if (it->allocFlags == level->allocFlags)
+                            at = it + 1;
+                    zones.insert(at, {zone.data(), level->allocFlags, 0});
+                    ++added;
+                    if (localizedLevel)
+                    {
+                        localized.push_back("en_" + std::string(zone));
+                        zones.push_back({localized.back().c_str(), localizedLevel->allocFlags, 0});
+                    }
                 }
-                LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x}): {} zones", pack, level->name,
-                         level->allocFlags, zones.size() - count);
+                std::string order;
+                for (const auto& info : zones)
+                    order += std::format(" {}", info.name ? info.name : "-");
+                LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x}): {} zones; the database is handed{}",
+                         pack, level->name, level->allocFlags, added, order);
                 MarkLoading(pack);
                 // (the names are copied as it's handed them)
                 DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
