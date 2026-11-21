@@ -64,6 +64,7 @@ namespace IWXMVM::D3D11
         // a multi-pass capture's Depth and players' passes (DrawStreamPass)
         ID3D11PixelShader* depthPassShader = nullptr;
         ID3D11PixelShader* greenPassShader = nullptr;
+        ID3D11PixelShader* normalPassShader = nullptr;
         bool passShadersTried = false;
         ID3D11PixelShader* lensPrepareShader = nullptr;
         ID3D11PixelShader* lensGatherShader = nullptr;
@@ -296,6 +297,7 @@ namespace IWXMVM::D3D11
             SafeRelease(probeShader);
             SafeRelease(depthPassShader);
             SafeRelease(greenPassShader);
+            SafeRelease(normalPassShader);
             passShadersTried = false;
             SafeRelease(probeTexture);
             SafeRelease(probeTarget);
@@ -885,6 +887,31 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
     bool nothing = depthMode < 1.5f ? z >= 1.0f : z <= 0.0f;
     return nothing ? float4(0.0f, 1.0f, 0.0f, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
 }
+// Its Normal pass: which way what's drawn faces the camera, from the depth buffer (X right red, Y up green, towards
+// the camera blue, each -1 to 1 as 0 to 1), black where nothing is; direction holds the view's half angle tangents
+float3 viewPosition(float2 uv)
+{
+    float d = sceneDepth(uv);
+    return float3((uv.x * 2.0f - 1.0f) * direction.x * d, (1.0f - uv.y * 2.0f) * direction.y * d, d);
+}
+float4 normalPass(VS_OUTPUT input) : SV_Target
+{
+    float d = sceneDepth(input.uv);
+    if (d >= 900000.0f)
+        return float4(0.0f, 0.0f, 0.0f, 1.0f);
+    float3 p = viewPosition(input.uv);
+    // (each way, the nearer neighbour's side: an edge's other side would bend it)
+    float3 right = viewPosition(input.uv + float2(pixel.x, 0.0f)) - p;
+    float3 left = p - viewPosition(input.uv - float2(pixel.x, 0.0f));
+    float3 down = viewPosition(input.uv + float2(0.0f, pixel.y)) - p;
+    float3 up = p - viewPosition(input.uv - float2(0.0f, pixel.y));
+    float3 dx = abs(right.z) < abs(left.z) ? right : left;
+    float3 dy = abs(down.z) < abs(up.z) ? down : up;
+    float3 n = cross(dx, dy);
+    float len = length(n);
+    n = len > 0.0f ? n / len : float3(0.0f, 0.0f, -1.0f);
+    return float4(n.x * 0.5f + 0.5f, n.y * 0.5f + 0.5f, -n.z * 0.5f + 0.5f, 1.0f);
+}
 )";
 
         struct BlurConstants
@@ -1448,9 +1475,12 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
             }
             const bool depthPass = (passes && capture.GetCurrentPass().type == Components::PassType::Depth) ||
                                    previewed == Components::PassType::Depth;
-            const bool greenPass = !depthPass && Components::Rendering::GetRenderingFlags() ==
-                                                     Types::RenderingFlags_DrawPlayers;
-            if (!depthPass && !greenPass)
+            const bool normalPass = !depthPass &&
+                                    ((passes && capture.GetCurrentPass().type == Components::PassType::Normal) ||
+                                     previewed == Components::PassType::Normal);
+            const bool greenPass = !depthPass && !normalPass &&
+                                   Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawPlayers;
+            if (!depthPass && !greenPass && !normalPass)
                 return;
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
@@ -1462,6 +1492,12 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
             {
                 ID3DBlob* depthCode = nullptr;
                 ID3DBlob* greenCode = nullptr;
+                ID3DBlob* normalCode = nullptr;
+                if (CompileBlurShader("normalPass", "ps_4_0", normalCode) &&
+                    FAILED(device->CreatePixelShader(normalCode->GetBufferPointer(), normalCode->GetBufferSize(),
+                                                     nullptr, &normalPassShader)))
+                    normalPassShader = nullptr;
+                SafeRelease(normalCode);
                 if (!CompileBlurShader("depthPass", "ps_4_0", depthCode) ||
                     !CompileBlurShader("greenPass", "ps_4_0", greenCode) ||
                     FAILED(device->CreatePixelShader(depthCode->GetBufferPointer(), depthCode->GetBufferSize(), nullptr,
@@ -1476,9 +1512,18 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
                 SafeRelease(depthCode);
                 SafeRelease(greenCode);
             }
-            const auto shader = depthPass ? depthPassShader : greenPassShader;
+            const auto shader = depthPass ? depthPassShader : normalPass ? normalPassShader : greenPassShader;
             if (!shader)
                 return;
+            // (the Normal pass's view: its half angles)
+            const auto view = normalPass ? Components::Tracking::GetView() : std::nullopt;
+            if (normalPass && !view)
+            {
+                static bool told = false;
+                if (!std::exchange(told, true))
+                    LOG_WARN("A multi-pass capture's Normal pass has no view to work from; left as drawn");
+                return;
+            }
             const auto [where, zNear] = Components::LensFlare::GetDepthBuffer();
             const auto hardwareView = UsableDepth(where, "depth buffer");
             if (!hardwareView)
@@ -1506,6 +1551,11 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
             // (the depth buffer's way round as the lens found it; BO2's is reversed, 0 far)
             constants.depthMode = depthMode == 1 ? 1.0f : 2.0f;
             constants.zNear = std::max(zNear, 0.001f);
+            if (view)
+            {
+                constants.direction[0] = std::max(view->tanHalfFovX, 0.001f);
+                constants.direction[1] = std::max(view->tanHalfFovY, 0.001f);
+            }
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
                 return;

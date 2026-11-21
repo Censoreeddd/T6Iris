@@ -857,13 +857,10 @@ namespace IWXMVM::Components
         if (IsD3D11())
         {
             // passes draw each frame differently: a D3D11 game's by its own (the game's settle frames, D3D11.cpp's
-            // Depth and players' passes), which have no Normal yet
-            const bool normals = std::ranges::any_of(captureSettings.passes,
-                                                     [](const PassData& pass) { return pass.type == PassType::Normal; });
-            if (MultiPassEnabled() && (passSettle == 0 || normals))
+            // Depth, Normal and players' passes)
+            if (MultiPassEnabled() && passSettle == 0)
             {
-                const auto why = normals ? "A Normal pass can't be recorded in this game yet: remove it to record"
-                                         : "Passes can't be recorded in this game yet: remove them to record";
+                const auto why = "Passes can't be recorded in this game yet: remove them to record";
                 LOG_ERROR("{}", why);
                 UI::Toasts::Show(why);
                 StopCapture();
