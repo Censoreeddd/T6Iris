@@ -443,7 +443,7 @@ namespace IWXMVM::UI
                 fade(vertex, shown);
             }
         }
-        for (auto& vertex : ImGui::GetForegroundDrawList()->VtxBuffer)
+        for (auto& vertex : ImGui::GetForegroundDrawList(ImGui::GetMainViewport())->VtxBuffer)
             fade(vertex, shown);
     }
 
