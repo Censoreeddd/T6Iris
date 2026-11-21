@@ -23,24 +23,25 @@ namespace IWXMVM
         bool showKeybindHints = true;
 
         // the editor's palette (UI::Palettes), as the launcher keeps it too; "custom" the user's own, of these (0xRRGGBB)
-        std::string palette = "mono";
-        std::uint32_t customBackground = 0x1A1D24;
-        std::uint32_t customText = 0xDDE2EA;
-        std::uint32_t customAccent = 0x4FA3FF;
+        // (a first start's: the T6Iris look, black glass with white text)
+        std::string palette = "custom";
+        std::uint32_t customBackground = 0x000000;
+        std::uint32_t customText = 0xFFFFFF;
+        std::uint32_t customAccent = 0x000000;
         // the editor's shape: corners' rounding (0 square to 1 round), spacing (0 compact, 1 as it was, 2 roomy), and
         // frames' borders
-        float uiRounding = 0.0f;
-        int uiSpacing = 1;
-        bool uiBorders = false;
+        float uiRounding = 1.0f;
+        int uiSpacing = 2;
+        bool uiBorders = true;
         // glass: the editor's panels see-through and frosted over a wallpaper (an image file's path; empty for a soft
         // backdrop of the palette's own)
         bool uiGlass = true;
         std::string uiWallpaper;
         // the glass's liquid gradient (without a wallpaper): its glow's colour and the deep colour it glows in, which
         // the editor's own colours come from too (0xRRGGBB)
-        std::uint32_t uiGlassColor = 0x7B5CFF;
-        std::uint32_t uiGlassBase = 0x110C22;
-        // the editor's font: "" Rubik (its own), a Windows font's name (UI::Fonts), or a .ttf / .otf file's path
+        std::uint32_t uiGlassColor = 0x000000;
+        std::uint32_t uiGlassBase = 0x000000;
+        // the editor's font: "" Alte Haas Grotesk (its own), a Windows font's name (UI::Fonts), or a .ttf / .otf file's path
         std::string uiFont;
 
         // the game mod the Demo tab last switched to (its name, empty for none), which

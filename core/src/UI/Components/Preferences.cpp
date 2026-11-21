@@ -149,8 +149,8 @@ namespace IWXMVM::UI
             ImGui::SameLine();
             if (ImGui::SmallButton("Reset##uiGlassReset"))
             {
-                preferences.uiGlassColor = 0x7B5CFF;
-                preferences.uiGlassBase = 0x110C22;
+                preferences.uiGlassColor = 0x000000;
+                preferences.uiGlassBase = 0x000000;
                 tinted = true;
             }
             if (tinted)
@@ -169,14 +169,14 @@ namespace IWXMVM::UI
         ImGui::Dummy(ImVec2(0, 4));
         ImGui::TextDisabled("Font");
         row("Font");
-        const std::string shown = preferences.uiFont.empty() ? "Rubik (Iris)"
+        const std::string shown = preferences.uiFont.empty() ? "Alte Haas Grotesk (T6Iris)"
                                   : std::filesystem::path(preferences.uiFont).has_extension()
                                       ? std::filesystem::path(preferences.uiFont).filename().string()
                                       : preferences.uiFont;
         bool fontChanged = false;
         if (ImGui::BeginCombo("##uiFont", shown.c_str()))
         {
-            if (ImGui::Selectable("Rubik (Iris)", preferences.uiFont.empty()))
+            if (ImGui::Selectable("Alte Haas Grotesk (T6Iris)", preferences.uiFont.empty()))
             {
                 preferences.uiFont.clear();
                 fontChanged = true;

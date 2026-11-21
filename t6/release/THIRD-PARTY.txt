@@ -10,7 +10,7 @@ T6iris is based on Iris Studio, a fork of IWXMVM (GPL-3.0). It includes:
   tinyobjloader           MIT              https://github.com/tinyobjloader/tinyobjloader
   IconFontCppHeaders      zlib             https://github.com/juliettef/IconFontCppHeaders
   Font Awesome (font)     SIL OFL 1.1      https://fontawesome.com
-  Rubik (font)            SIL OFL 1.1      https://fonts.google.com/specimen/Rubik
+  Alte Haas Grotesk (font) freeware, by Yann Le Coroller   www.yannlecoroller.com
   ReShade add-on API      BSD-3-Clause     https://github.com/crosire/reshade
   tinyexr                 BSD-3-Clause     https://github.com/syoyo/tinyexr
   miniz                   MIT              https://github.com/richgel999/miniz
