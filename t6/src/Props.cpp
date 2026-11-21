@@ -3094,7 +3094,8 @@ namespace IWXMVM::T6::Props
 
         // A killstreak's moving parts at a tick, where it stands and faces: its pose animation shown at full weight
         void PoseKillstreak(const Types::Actor& actor, const Components::KillstreakLogic::Info& info,
-                            std::uint32_t tick, glm::vec3 position, float yaw, ActorLogic::TreeWeights& shown)
+                            std::uint32_t tick, glm::vec3 position, float yaw,
+                            const std::optional<Components::VehicleLogic::Body>& body, ActorLogic::TreeWeights& shown)
         {
             namespace Vehicles = Components::VehicleLogic;
             // each bone, turned from its own rotation: in its parent's axes (the wheels', so the left and right ones
@@ -3107,7 +3108,6 @@ namespace IWXMVM::T6::Props
             };
             std::vector<Turn> turns;
             const auto toQuat = [](glm::vec3 angles) { return glm::quat_cast(MathUtils::AnglesToAxis(angles)); };
-            const auto body = Components::Actors::GetVehicleBody(actor, tick);
             for (const auto& joint : Vehicles::GetJoints(info, body.value_or(Vehicles::Body{})))
                 turns.push_back({std::string(joint.bone), body ? toQuat(joint.angles) : glm::quat(1, 0, 0, 0), true});
             // its guns: at what its Look events look at (from a little above where it stands, the way it faces),
@@ -3476,7 +3476,8 @@ namespace IWXMVM::T6::Props
             if (const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models))
             {
                 const auto& info = Components::KillstreakLogic::Get(*killstreak);
-                if (const auto body = Components::Actors::GetVehicleBody(actor, tick))
+                const auto body = Components::Actors::GetVehicleBody(actor, tick);
+                if (body)
                 {
                     if (info.vehicleClass == Types::VehicleClass::Car)
                         LayOnGround(info.wheels, position, angles);
@@ -3488,7 +3489,7 @@ namespace IWXMVM::T6::Props
                     }
                 }
                 position.z += Components::VehicleLogic::GetDropHeight(actor, tick);
-                PoseKillstreak(actor, info, tick, position, angles.y, shown);
+                PoseKillstreak(actor, info, tick, position, angles.y, body, shown);
             }
             drawing = Drawing::Person;
             Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);

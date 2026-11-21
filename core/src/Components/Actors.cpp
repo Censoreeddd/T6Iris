@@ -16,6 +16,7 @@
 #include "Utilities/PathUtils.hpp"
 
 #include <set>
+#include <unordered_map>
 #include "Configuration/Configuration.hpp"
 #include "Components/Playback.hpp"
 #include "Components/Loadouts.hpp"
@@ -1146,10 +1147,38 @@ namespace IWXMVM::Components::Actors
         if (!killstreak)
             return std::nullopt;
         const auto lookup = GetAnimationLookup();
-        return VehicleLogic::GetBody(
-            KillstreakLogic::Get(*killstreak), tick,
-            [&](std::uint32_t at) { return EvaluatePlacement(actor, at); },
-            ActorLogic::GetPathProgress(actor, tick, lookup), actor.id);
+        // (its body is measured from where it is about the tick, forty or so placements each time: those kept while
+        // the actor is as it was, so a frame works out only the new ones; a plane's long pass took 100 ms a frame)
+        struct Placements
+        {
+            Types::Actor actor;
+            std::uint32_t measured = 0;
+            const void* catalog = nullptr;
+            std::unordered_map<std::uint32_t, Types::ActorPlacement> at;
+        };
+        static std::mutex cacheMutex;
+        static std::map<std::uint32_t, Placements> cache;
+        const auto catalog = GetCatalog();
+        const auto measuredNow = measured.load();
+        std::unique_lock lock(cacheMutex);
+        auto& kept = cache[actor.id];
+        if (kept.measured != measuredNow || kept.catalog != catalog.get() || kept.at.size() > 4096 ||
+            !(kept.actor == actor))
+        {
+            kept.actor = actor;
+            kept.measured = measuredNow;
+            kept.catalog = catalog.get();
+            kept.at.clear();
+        }
+        const auto placementAt = [&](std::uint32_t at) {
+            if (const auto found = kept.at.find(at); found != kept.at.end())
+                return found->second;
+            const auto placement = EvaluatePlacement(actor, at);
+            kept.at.emplace(at, placement);
+            return placement;
+        };
+        return VehicleLogic::GetBody(KillstreakLogic::Get(*killstreak), tick, placementAt,
+                                     ActorLogic::GetPathProgress(actor, tick, lookup), actor.id);
     }
 
     // the breed of a dog of a character: Zombies' dogs are hellhounds
