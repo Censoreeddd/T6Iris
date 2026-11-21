@@ -1270,13 +1270,10 @@ namespace IWXMVM::T6::Props
             const auto flags = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().g_zoneFlags());
             if (!count || !flags || *count <= 0 || *count > 64)
                 return false;
-            // (the name in the zone itself: the entry's own was empty)
-            const auto zones = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().g_zones());
             for (std::int32_t i = 0; i < *count; ++i)
             {
-                const auto index = *reinterpret_cast<const std::uint16_t*>(flags + i * 0x48 - 4);
-                const auto name = reinterpret_cast<const char*>(zones + index * 0x4C);
-                if (index < 64 && std::string_view(name, strnlen(name, 64)) == zone)
+                const auto name = reinterpret_cast<const char*>(flags + i * 0x48 + 4);
+                if (std::string_view(name, strnlen(name, 64)) == zone)
                     return true;
             }
             return false;
@@ -1318,7 +1315,7 @@ namespace IWXMVM::T6::Props
         }
         std::filesystem::path FrozeFile()
         {
-            return GameFolder() / "T6iris-packs-that-broke-a-film-menu.txt";
+            return GameFolder() / "T6iris-packs-that-broke-a-film.txt";
         }
 
         std::vector<std::string> ReadLines(const std::filesystem::path& path)
@@ -1394,8 +1391,7 @@ namespace IWXMVM::T6::Props
             for (std::uint32_t i = 0; zoneInfo && i < count && i < 32; ++i)
             {
                 const std::string_view name = zoneInfo[i].name ? zoneInfo[i].name : "";
-                names += std::format(" {}({:#x}{})", name.empty() ? "-" : name, zoneInfo[i].allocFlags,
-                                     zoneInfo[i].freeFlags ? std::format(", free {:#x}", zoneInfo[i].freeFlags) : "");
+                names += std::format(" {}({:#x})", name.empty() ? "-" : name, zoneInfo[i].allocFlags);
                 if (name.starts_with("mp_") && name.find("_load") == std::string_view::npos &&
                     name.find("_patch") == std::string_view::npos)
                     level = &zoneInfo[i];
@@ -1406,19 +1402,19 @@ namespace IWXMVM::T6::Props
                 std::lock_guard lock(filmPackMutex);
                 pack = filmPack;
             }
-            DB_QueueZones_Trampoline(zoneInfo, count);
-            // The film's pack handed just after the map, on its own, allocated as the map's own zones are (0x8000): so
-            // it's freed with the map when the film ends (free 0x80018000), on top of the zone stack. (Before the map
-            // as 0x1000000, the map's own call freed it again, free 0xb800000; among the map's zones, the game ended
-            // the film, EXE_DEMOFINISHED; loaded at the menu, the film's start freed it.)
             if (level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
-                !IsZoneLoaded(pack))
+                !IsZoneLoaded(pack) && count < 16)
             {
-                XZoneInfo info{pack.c_str(), 0x8000, 0};
-                LOG_INFO("T6: the pack {} is handed after the map {} (allocated 0x8000)", pack, level->name);
+                std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
+                zones.push_back({pack.c_str(), level->allocFlags, 0});
+                LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x})", pack, level->name,
+                         level->allocFlags);
                 MarkLoading(pack);
-                DB_QueueZones_Trampoline(&info, 1);
+                // (the names are copied as it's handed them)
+                DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
+                return;
             }
+            DB_QueueZones_Trampoline(zoneInfo, count);
         }
 
         void __cdecl DB_LoadXAssets_Hook(XZoneInfo* zoneInfo, std::uint32_t count, std::int32_t sync, std::int32_t unknown)
@@ -1542,51 +1538,8 @@ namespace IWXMVM::T6::Props
         requestedPack = zone;
     }
 
-    namespace
-    {
-        // A pack loaded at the main menu as the console's loadzone does (which let the film play): with its allocation,
-        // 0x1000000, the one the game frees and loads again itself around its other zones (the zones' memory is a
-        // stack: an allocation of its own, 0x40000000, made the next load fail, "free does not match allocation");
-        // queued for the database thread, not synced. Once a game: the one asked for last.
-        constexpr std::int32_t PACK_ALLOC_FLAGS = 0x1000000;
-        void LoadPackAtMenu()
-        {
-            static std::string tried;
-            static std::optional<std::chrono::steady_clock::time_point> pendingSince;
-            // (loaded, or the game alive a while after: not one that broke it)
-            if (pendingSince && std::chrono::steady_clock::now() - *pendingSince > std::chrono::seconds(15))
-            {
-                pendingSince.reset();
-                MarkLoading({});
-                LOG_INFO("T6: the pack {} loaded at the menu (the game went on); {} assets now", tried, CountAssets());
-            }
-            std::string pack;
-            {
-                std::lock_guard lock(filmPackMutex);
-                pack = filmPack;
-            }
-            if (pack.empty() || pack == tried || std::ranges::find(FrozenPacks(), pack) != FrozenPacks().end())
-                return;
-            tried = pack;
-            if (IsZoneLoaded(pack))
-                return;
-            static std::string name;
-            static XZoneInfo info{};
-            name = pack;
-            info = {name.c_str(), PACK_ALLOC_FLAGS, 0};
-            LOG_INFO("T6: the pack {} loads at the menu (allocated {:#x}); {} assets before", pack, PACK_ALLOC_FLAGS,
-                     CountAssets());
-            MarkLoading(pack);
-            pendingSince = std::chrono::steady_clock::now();
-            DB_LoadXAssets_Trampoline(&info, 1, 0, 0);
-        }
-    }  // namespace
-
     void Update()
     {
-        // (not at the menu: the film's start frees what was loaded there)
-        if (false && Mod::GetGameInterface()->GetGameState() == Types::GameState::MainMenu)
-            LoadPackAtMenu();
         if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
             return;
         // a pack asked for: the one the next film loads with its map (this film's, if it's loaded already)
@@ -1628,7 +1581,7 @@ namespace IWXMVM::T6::Props
         else
         {
             LOG_INFO("T6: the pack {} loads with the next film", wanted);
-            packError = "Load the film again (Escape, End Film, then play it) to load these characters";
+            packError = "Load the film again to load these animations";
         }
         BuildCatalog();
     }
