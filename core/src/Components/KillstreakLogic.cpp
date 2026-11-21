@@ -500,11 +500,13 @@ namespace IWXMVM::Components::KillstreakLogic
         }};
         constexpr std::array<Effect, 2> T6_UAV_EFFECTS{{
             {"vehicle/light/fx_u2_lights_red", "tag_origin", Team::Both, EffectRow::Lights},
-            {"vehicle/exhaust/fx_exhaust_u2_spyplane_burner", "tag_origin", Team::Both, EffectRow::Afterburners},
+            {"vehicle/exhaust/fx_exhaust_u2_spyplane_burner", "*afterburner|exhaust|nozzle|engine", Team::Both,
+             EffectRow::Afterburners},
         }};
         constexpr std::array<Effect, 2> T6_CUAV_EFFECTS{{
             {"vehicle/light/fx_cuav_lights_red", "tag_origin", Team::Both, EffectRow::Lights},
-            {"vehicle/exhaust/fx_exhaust_cuav_afterburner", "tag_origin", Team::Both, EffectRow::Afterburners},
+            {"vehicle/exhaust/fx_exhaust_cuav_afterburner", "*afterburner|exhaust|nozzle|engine", Team::Both,
+             EffectRow::Afterburners},
         }};
         constexpr std::array<Effect, 1> T6_HK_EFFECTS{{
             {"weapon/missile/fx_missile_drone_light_red", "tag_origin", Team::Both, EffectRow::Lights},
@@ -514,7 +516,8 @@ namespace IWXMVM::Components::KillstreakLogic
             {"vehicle/exhaust/fx_exhaust_a10_contrail", "tag_engine_right", Team::Both, EffectRow::Contrails},
         }};
         constexpr std::array<Effect, 1> T6_F38_EFFECTS{{
-            {"vehicle/exhaust/fx_exhaust_f35_afterburner", "tag_origin", Team::Both, EffectRow::Afterburners},
+            {"vehicle/exhaust/fx_exhaust_f35_afterburner", "*afterburner|exhaust|nozzle|engine", Team::Both,
+             EffectRow::Afterburners},
         }};
         // their rotors: the Stealth Chopper's main and tail ones, the Dragonfire's four
         constexpr std::array<Rotor, 2> T6_HELI_ROTORS{{{"main_rotor_jnt"}, {"tail_rotor_jnt", true, 2400.0f}}};

@@ -3288,15 +3288,70 @@ namespace IWXMVM::T6::Props
                 NO_OFFSET, 0, 0, -1, 1.0f, 0);
         }
 
+        // The bones of a drawn model a tag stands for: itself, or for "*a|b|c" those whose names have the first of
+        // a, b, c any has (a jet's engines, named as the game's artists named them), else its origin
+        std::vector<std::string> ResolveTags(const Drawn& drawn, std::string_view tag)
+        {
+            if (!tag.starts_with('*'))
+                return {std::string(tag)};
+            std::vector<std::string> names;
+            const auto model = drawn.models.empty() ? modelPointers.end() : modelPointers.find(drawn.models.front());
+            const auto buffer = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().scrStrings());
+            if (model != modelPointers.end() && buffer)
+            {
+                const auto boneNames = *reinterpret_cast<const std::uint16_t* const*>(model->second + 8);
+                for (std::uint32_t b = 0; boneNames && b < CountBones(model->second); ++b)
+                {
+                    const auto text = reinterpret_cast<const char*>(buffer + 24u * boneNames[b] + 4);
+                    if (!IsBadReadPtr(text, 1))
+                        names.emplace_back(text, strnlen(text, 64));
+                }
+            }
+            for (std::size_t from = 1; from <= tag.size();)
+            {
+                const auto bar = std::min(tag.find('|', from), tag.size());
+                const auto part = tag.substr(from, bar - from);
+                std::vector<std::string> found;
+                for (const auto& name : names)
+                    if (!part.empty() && name.find(part) != std::string::npos)
+                        found.push_back(name);
+                if (!found.empty())
+                    return found;
+                from = bar + 1;
+            }
+            return {"tag_origin"};
+        }
+
         void RunKillstreakEffects(const Types::Actor& actor, const Components::KillstreakLogic::Info& info,
                                   const Drawn& drawn)
         {
             namespace Killstreaks = Components::KillstreakLogic;
             auto& running = killstreakEffects[actor.id];
+            // (each on the bones its tag stands for: kept for the DObj, as they don't change with it)
+            static std::map<std::pair<const void*, std::string>, std::vector<std::string>, std::less<>> resolved;
+            std::vector<std::string> tagNames;  // owns the tags wanted's point into
+            tagNames.reserve(64);
             std::vector<Killstreaks::Effect> wanted;
             for (const auto& effect : Killstreaks::GetEffects(info, Killstreaks::GetLook(info, actor.models.front())))
                 if (Killstreaks::IsEffectRowOn(actor, effect.row))
-                    wanted.push_back(effect);
+                {
+                    auto& tags = resolved[{drawn.obj, std::string(effect.tag)}];
+                    if (tags.empty())
+                    {
+                        tags = ResolveTags(drawn, effect.tag);
+                        if (effect.tag.starts_with('*'))
+                            for (const auto& tag : tags)
+                                LOG_DEBUG("T6: actor {}'s {} goes on {} ({})", actor.id, effect.effect, tag, effect.tag);
+                    }
+                    for (const auto& tag : tags)
+                        if (tagNames.size() < tagNames.capacity())
+                        {
+                            tagNames.push_back(tag);
+                            auto on = effect;
+                            on.tag = tagNames.back();
+                            wanted.push_back(on);
+                        }
+                }
             // (a helicopter's engine smoke as damaged as it is set to be)
             if (Killstreaks::CanBeDamaged(info))
                 if (const auto smoke = Killstreaks::GetDamageEffect(actor.damage); !smoke.empty())
