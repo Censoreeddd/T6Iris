@@ -1450,6 +1450,27 @@ namespace IWXMVM::T6::Props
                                            void* e, float f, float scale, int g)
         {
             const auto flags = Components::Rendering::GetRenderingFlags();
+            // (for finding why a pass shows what it shouldn't: what it draws and leaves out, by entity, every 2 s)
+            static std::map<int, std::pair<int, int>> seen;  // entnum: drawn, left out
+            static ULONGLONG lastReport = 0;
+            bool left = false;
+            const auto report = [&] {
+                auto& counts = seen[drawing == Drawing::Game ? entnum : (drawing == Drawing::Person ? -100 : -200)];
+                (left ? counts.second : counts.first)++;
+                if (const auto now = GetTickCount64(); now - lastReport > 2000)
+                {
+                    lastReport = now;
+                    std::string text;
+                    for (const auto& [number, count] : seen)
+                        text += std::format(" {}:{}/{}", number == -100 ? std::string("actors")
+                                                         : number == -200 ? std::string("props")
+                                                                          : std::to_string(number),
+                                            count.first, count.second);
+                    LOG_DEBUG("T6: the pass (flags {:#x}, keeps {:#x}) drew/left out of the DObjs, by entity:{}",
+                              static_cast<int>(flags), Components::Rendering::GetGreenScreenKeeps(), text);
+                    seen.clear();
+                }
+            };
             if (flags != Types::RenderingFlags_DrawEverything)
             {
                 const bool player = drawing == Drawing::Game && entnum >= 0 && entnum < MAX_CLIENTS;
@@ -1463,10 +1484,19 @@ namespace IWXMVM::T6::Props
                                       : drawing == Drawing::Prop   ? Components::Rendering::GreenScreen_Props
                                                                    : 0u;
                     if (!(keeps & kind))
+                    {
+                        left = true;
+                        report();
                         return;
+                    }
                 }
                 else if (!(flags & (person ? Types::RenderingFlags_DrawPlayers : Types::RenderingFlags_DrawWorld)))
+                {
+                    left = true;
+                    report();
                     return;
+                }
+                report();
             }
             R_AddDObjToScene_Trampoline(obj, pose, entnum, renderFlags, lightingOrigin, a, b, c, d, e, f, scale, g);
         }

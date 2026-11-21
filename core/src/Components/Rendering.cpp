@@ -23,6 +23,12 @@ namespace IWXMVM::Components::Rendering
     {
 		if (auto cg_drawgun = Mod::GetGameInterface()->GetDvar("cg_drawgun"))
 		    cg_drawgun->value->int32 = drawGun;
+        else
+        {
+            static bool told = false;
+            if (!std::exchange(told, true))
+                LOG_WARN("No cg_drawgun dvar: the first person gun can't be shown or hidden for a pass");
+        }
 	}
 
     Types::RenderingFlags GetRenderingFlags()
@@ -81,6 +87,13 @@ namespace IWXMVM::Components::Rendering
 
     void SetVisiblePass(const PassData& pass)
     {
+        static std::optional<VisibleElements> last;
+        if (last != pass.elements)
+        {
+            last = pass.elements;
+            LOG_INFO("A pass's elements: {} (keeps players {}, actors {}, props {})",
+                     magic_enum::enum_name(pass.elements), pass.keepPlayers, pass.keepActors, pass.keepProps);
+        }
         SetVisibleElements(pass.elements);
         greenScreenKeeps = (pass.keepPlayers ? GreenScreen_Players : 0u) | (pass.keepActors ? GreenScreen_Actors : 0u) |
                            (pass.keepProps ? GreenScreen_Props : 0u);
