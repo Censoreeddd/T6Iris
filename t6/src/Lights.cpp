@@ -107,6 +107,9 @@ namespace IWXMVM::T6::Lights
         const bool reporting = GetTickCount64() - lastReport > 3000;
         if (reporting)
             lastReport = GetTickCount64();
+        // the game draws one spot light a frame (more are added to its list, but only one lights anything), so the
+        // first spot is a spot and the others are drawn as point lights where their beams land, as near as it goes
+        bool spotUsed = false;
         const auto tick = Components::Playback::GetActorTick();
         const auto timelineTick = Components::Playback::GetTimelineTick();
         const auto keys = Components::Lights::GetKeys();
@@ -144,8 +147,21 @@ namespace IWXMVM::T6::Lights
                                       actor.name, state->kind == Types::LightKind::Spot ? "spot" : "omni",
                                       placed.position.x, placed.position.y, placed.position.z, state->radius,
                                       state->color.r, state->color.g, state->color.b);
-            if (state->kind == Types::LightKind::Spot)
+            if (state->kind == Types::LightKind::Spot && !spotUsed)
+            {
+                spotUsed = true;
                 AddSpot(*state, placed);
+            }
+            else if (state->kind == Types::LightKind::Spot && glm::length(placed.direction) > 0.001f)
+            {
+                // (a point light a third of the way along the beam, as wide as the cone is there and a little more)
+                auto point = *state;
+                const auto along = state->radius * 0.35f;
+                const auto halfAngle = glm::radians(std::clamp(state->cone, 2.0f, 170.0f) * 0.5f);
+                point.radius = std::clamp(along * std::tan(halfAngle) * 2.0f + state->radius * 0.25f, 32.0f,
+                                          state->radius);
+                AddOmni(point, placed.position + glm::normalize(placed.direction) * along);
+            }
             else
                 AddOmni(*state, placed.position);
         }
