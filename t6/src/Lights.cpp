@@ -101,6 +101,12 @@ namespace IWXMVM::T6::Lights
         if (std::ranges::none_of(scene, [](const Types::Actor& actor) { return actor.light.has_value(); }))
             return;
 
+        // (for finding why lights don't show: what was added, and the scene's count after, every 3 s)
+        static ULONGLONG lastReport = 0;
+        std::string report;
+        const bool reporting = GetTickCount64() - lastReport > 3000;
+        if (reporting)
+            lastReport = GetTickCount64();
         const auto tick = Components::Playback::GetActorTick();
         const auto timelineTick = Components::Playback::GetTimelineTick();
         const auto keys = Components::Lights::GetKeys();
@@ -112,7 +118,11 @@ namespace IWXMVM::T6::Lights
             const auto state = LightLogic::GetState(
                 sceneActor, keys && found != keys->end() ? found->second : LightLogic::Keys{}, tick, timelineTick);
             if (!state)
+            {
+                if (reporting)
+                    report += std::format(" [{}: no state at this tick]", sceneActor.name);
                 continue;
+            }
 
             const auto actor = Components::Lights::WithKeyedPlacement(sceneActor, timelineTick);
             auto placed = LightLogic::Place(actor);
@@ -129,10 +139,19 @@ namespace IWXMVM::T6::Lights
                 LOG_DEBUG("T6: adding light {} at ({:.0f}, {:.0f}, {:.0f}), radius {:.0f}", actor.name,
                           placed.position.x, placed.position.y, placed.position.z, state->radius);
             }
+            if (reporting)
+                report += std::format(" [{} {} at ({:.0f}, {:.0f}, {:.0f}) radius {:.0f} colour ({:.2f}, {:.2f}, {:.2f})]",
+                                      actor.name, state->kind == Types::LightKind::Spot ? "spot" : "omni",
+                                      placed.position.x, placed.position.y, placed.position.z, state->radius,
+                                      state->color.r, state->color.g, state->color.b);
             if (state->kind == Types::LightKind::Spot)
                 AddSpot(*state, placed);
             else
                 AddOmni(*state, placed.position);
         }
+        if (reporting)
+            LOG_DEBUG("T6: lights added this frame:{}; the scene's lights now {}, r_dlightLimit {}", report,
+                      *reinterpret_cast<const int*>(0x3553BFC),
+                      Functions::GetDvarNumber("r_dlightLimit").value_or(-1.0f));
     }
 }  // namespace IWXMVM::T6::Lights
