@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "UI/Toasts.hpp"
 #include "D3D11.hpp"
 
 #include "MinHook.h"
@@ -536,7 +537,12 @@ namespace IWXMVM::D3D11
             // (only its present: the game's frame has its effects, the editor is drawn after them; its own settings
             // stay in its menu, with no section or keys in the editor)
             if (!ReShade::InitializeForPresent(&OnReShadeStage))
+            {
                 reshadePresent = false;
+                // (an older ReShade, or one without add-on support: its effects are drawn over the editor too)
+                UI::Toasts::Show("Your ReShade doesn't take T6Iris as an add-on, so its effects cover the editor too. "
+                                 "Install the latest ReShade with full add-on support (reshade.me) to fix that");
+            }
         }
 
         // The screen blur: one triangle over the frame, taking many taps along a line through each pixel (centred on it
@@ -1376,12 +1382,16 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             view->GetDevice(&viewDevice);
             const bool sameDevice = viewDevice == device;
             SafeRelease(viewDevice);
-            const bool usable = sameDevice && desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D;
+            // (with ReShade in the game, the device this has is its wrapper of the game's, and the game's views keep
+            // the device under it: the same device, so they're used too; without ReShade, another device's isn't)
+            const bool reshadeWrapped = !sameDevice && reshadeFoundAt != 0;
+            const bool usable = (sameDevice || reshadeWrapped) && desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D;
             static std::set<std::string> logged;
             if (logged.insert(kind).second)
                 LOG_INFO("The game's {} for the lens blur: format {}, dimension {}, {}", kind,
                          static_cast<int>(desc.Format), static_cast<int>(desc.ViewDimension),
-                         usable ? "used" : (sameDevice ? "not a 2D texture: not used" : "another device's: not used"));
+                         usable ? (reshadeWrapped ? "the device under ReShade's: used" : "used")
+                                : (sameDevice || reshadeWrapped ? "not a 2D texture: not used" : "another device's: not used"));
             return usable ? view : nullptr;
         }
 
