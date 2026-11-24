@@ -23,6 +23,7 @@
 #include "UI/Layout.hpp"
 #include "UI/AreaMap.hpp"
 #include "UI/ViewMenu.hpp"
+#include "UI/ActorActions.hpp"
 #include "UI/ImGuiEx/KeyframeableControls.hpp"
 #include "Components/Actors.hpp"
 #include "Components/LiveActors.hpp"
@@ -129,6 +130,84 @@ namespace IWXMVM::UI
                     ImGui::SetTooltip("%s (%s)", button.tooltip, key.c_str());
             }
 
+            overlay.emplace_back(min, max);
+            ImGuiEx::Keyframeable::RecordRect(button.name, min, max);
+            min.x = max.x + spacing;
+        }
+
+        // the selected point of its path, after them: take it out, insert one before the next, or click more after it
+        if (!onPath || graphicsManager.IsPlacingPathPoints())
+            return;
+        const auto selected = Components::Actors::GetSelected();
+        const auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
+        const auto point = Components::Actors::GetSelectedWaypoint();
+        if (!actor || !point || *point >= actor->path.size())
+            return;
+        const auto id = actor->id;
+        const auto at = *point;
+        const bool last = at + 1 >= actor->path.size();
+        const auto middle = last ? actor->path[at] : (actor->path[at] + actor->path[at + 1]) * 0.5f;
+        min.x += spacing * 4;
+        // (its name, as a chip)
+        const auto name = at == 0 ? std::string("Start") : std::format("Point {}", at);
+        const auto nameSize = ImGui::CalcTextSize(name.c_str());
+        const auto nameMax = min + ImVec2(nameSize.x + style.FramePadding.x * 2, size);
+        drawList->AddRectFilled(min, nameMax, ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
+        drawList->AddText(ImFloor(ImVec2(min.x + style.FramePadding.x, min.y + (size - nameSize.y) * 0.5f)),
+                          ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+        overlay.emplace_back(min, nameMax);
+        min.x = nameMax.x + spacing;
+
+        struct PointButton
+        {
+            const char* icon;
+            std::string tooltip;
+            const char* name;
+            bool disabled;
+            std::function<void()> run;
+        };
+        const auto deleteKey = Commands::GetShortcut("edit.delete");
+        const std::array<PointButton, 3> pointButtons = {{
+            {ICON_FA_TRASH,
+             actor->path.size() <= 1 ? std::string("A path keeps at least one point")
+             : deleteKey.empty()     ? std::string("Removes this point")
+                                     : std::format("Removes this point ({})", deleteKey),
+             "view.point.delete", actor->path.size() <= 1, [id, at] { ActorActions::DeletePathPoint(id, at); }},
+            {ICON_FA_CODE_COMMIT,
+             last ? std::string("The last point: click more after it with Add points")
+                  : std::string("Puts a point halfway to the next one"),
+             "view.point.insert", last,
+             [id, at, middle] {
+                 ActorActions::InsertPathPoint(id, at, middle + glm::vec3(0.0f, 0.0f, 64.0f),
+                                               glm::vec3(0.0f, 0.0f, -1.0f));
+             }},
+            {ICON_FA_PLUS, "Add points after this one: click the ground for each, Enter when done", "view.point.add",
+             false,
+             [at] {
+                 Components::Actors::SelectWaypoint(at);
+                 GFX::GraphicsManager::Get().SetPlacingPathPoints(true);
+             }},
+        }};
+        for (const auto& button : pointButtons)
+        {
+            const auto max = min + ImVec2(size, size);
+            const bool hovered = viewHovered && ImGui::IsMouseHoveringRect(min, max);
+            if (hovered && !button.disabled && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            {
+                button.run();
+                wasGizmoButtonClickedThisFrame = true;
+            }
+            const auto color = button.disabled                                        ? ImGuiCol_Button
+                               : hovered && ImGui::IsMouseDown(ImGuiMouseButton_Left) ? ImGuiCol_ButtonActive
+                               : hovered                                              ? ImGuiCol_ButtonHovered
+                                                                                      : ImGuiCol_Button;
+            const auto alpha = button.disabled ? style.DisabledAlpha : 1.0f;
+            drawList->AddRectFilled(min, max, ImGui::GetColorU32(color, alpha), style.FrameRounding);
+            const auto iconSize = ImGui::CalcTextSize(button.icon);
+            drawList->AddText(ImFloor(min + (ImVec2(size, size) - iconSize) * 0.5f),
+                              ImGui::GetColorU32(ImGuiCol_Text, alpha), button.icon);
+            if (hovered)
+                ImGui::SetTooltip("%s", button.tooltip.c_str());
             overlay.emplace_back(min, max);
             ImGuiEx::Keyframeable::RecordRect(button.name, min, max);
             min.x = max.x + spacing;

@@ -5140,12 +5140,12 @@ namespace IWXMVM::UI
         if (mode && MODES[*mode] != actor.movement)
         {
             const auto placement = Components::Actors::EvaluatePlacement(actor, tick);
-            // a path: from where it stands, its points clicked next (as Walk to...)
+            // a path: from where it stands, its points clicked next, walked by the clips it has (no walk added: a
+            // gait adds one)
             if (MODES[*mode] == Movement::Path && !ActorActions::GetWalkUnavailableReason(actor.id, true))
             {
                 Components::Actors::Update(actor);
-                const auto gaits = Components::Actors::GetGaits(actor);
-                ActorActions::WalkOn(actor.id, gaits.empty() ? std::nullopt : std::optional(Types::ActorGait::Walk));
+                ActorActions::StartPath(actor.id);
                 actor = *Components::Actors::GetActor(actor.id);
                 return;
             }

@@ -107,6 +107,10 @@ namespace IWXMVM::UI::ActorActions
     // walks on from where it stands at the playhead along the points clicked in the view next (Click to place), at a
     // gait if given
     void WalkOn(std::uint32_t id, std::optional<Types::ActorGait> gait = std::nullopt, bool crouched = false);
+    // Path mode on its own (the Movement page's Path): a path from where it stands, its points clicked next, walked by
+    // the clips it has (the first from the playhead whose animation walks, fitted to it), and no clip added. Without a
+    // clip that walks it stays at the path's start, which a gait's walk then takes along it.
+    void StartPath(std::uint32_t id);
     // why it can't walk (attached; by clicked points, with keys), none when it can
     std::optional<std::string> GetWalkUnavailableReason(std::uint32_t id, bool clickedPoints);
     // looks at the camera from the playhead (a Look event there)

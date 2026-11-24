@@ -673,6 +673,53 @@ namespace IWXMVM::UI::ActorActions
         PlacePoints(*actor, clip, guessedSpeed);
     }
 
+    void StartPath(std::uint32_t id)
+    {
+        auto actor = Components::Actors::GetActor(id);
+        if (!actor || actor->movement == Types::ActorMovement::Path || GetWalkUnavailableReason(id, true))
+            return;
+        const auto tick = GetTick();
+        // the clip that walks it: the first from the playhead whose animation walks (and is let to)
+        const Types::ActorClip* walk = nullptr;
+        float speed = 0.0f;
+        for (const auto& clip : actor->clips)
+        {
+            if (clip.End() <= tick || !clip.moves)
+                continue;
+            if (const auto how = Components::Actors::GetClipWalk(*actor, clip); how.angle)
+            {
+                walk = &clip;
+                speed = how.speed;
+                break;
+            }
+        }
+        // from where it is as that clip starts (or at the playhead); the clips before then stood, as they did
+        const auto from = walk ? walk->start : tick;
+        const auto walkId = walk ? walk->id : 0u;
+        const auto start = Components::Actors::EvaluatePlacement(*actor, std::min(from, tick)).position;
+        actor->movement = Types::ActorMovement::Path;
+        actor->path = {start};
+        for (auto& clip : actor->clips)
+            if (clip.start < std::min(from, tick))
+                clip.moves = false;
+        Change(*actor, std::format("path for {}", actor->name));
+        if (walkId != 0)
+        {
+            PlacePoints(*actor, walkId, speed);
+            Toasts::Show(std::format("Click the ground where {} goes, {} when done", actor->name, GetFinishKey()));
+        }
+        else
+        {
+            Components::Actors::Select(id);
+            Components::Actors::SelectWaypoint(std::nullopt);
+            GFX::SetPlacingPathPoints(true);
+            UIManager::Get().ShowPicked(PanelLogic::Kind::Actor);
+            Toasts::Show(std::format("Click the ground for its points, {} when done. None of {}'s clips walk, so it "
+                                     "stays at the start: give a clip a walking animation, or pick a gait",
+                                     GetFinishKey(), actor->name));
+        }
+    }
+
     void LookAtCamera(std::uint32_t id)
     {
         auto actor = Components::Actors::GetActor(id);
