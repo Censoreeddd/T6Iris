@@ -69,6 +69,11 @@ namespace IWXMVM
         }
 
         virtual void ExecuteNewServerCommands() = 0;
+        // Before anything is hooked: waits, if the game needs it, until it's far enough along (its window and
+        // device made) for the hooks and the renderer's probe to go in
+        virtual void WaitForGame()
+        {
+        }
         virtual void InstallHooksAndPatches() = 0;
         virtual void SetupEventListeners() = 0;
 

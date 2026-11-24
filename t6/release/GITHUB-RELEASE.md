@@ -11,7 +11,10 @@ Get **T6iris-1.3.4.zip** from the assets below, then follow `INSTALL.txt` inside
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
 3. Copy `T6iris-campaign-animations.bin` next to `t6mp.exe` for the campaign's animations.
-4. Start the game with Redacted, and press **F1** to show or hide the editor.
+4. Open `Redacted.ini` in the Black Ops II folder and, under `[Plugins]`, set `AllowUnofficial = 1` (add both lines if they aren't there).
+5. Start the game with Redacted, and press **F1** to show or hide the editor.
+
+If the game crashes as it starts, try it with other plugins taken out of the `Plugins` folder, and send `IWXMVM.log`.
 
 ## What's in it
 
@@ -50,6 +53,9 @@ Get **T6iris-1.3.4.zip** from the assets below, then follow `INSTALL.txt` inside
 ## New in 1.3.4
 
 - **Recording works when your Black Ops II folder has spaces in its name** (for example `E:\games\bo2 t6`). Before, ffmpeg couldn't start there, so a capture finished but no video was saved. If you're on 1.3.3 and your recordings never appear, update to this.
+- **No more crash as the game starts on fast PCs** (Redacted's *Unhandled exception caught*): T6Iris now waits for the game's window before it hooks anything. A crash in the first minutes is written to `IWXMVM.log`, with any plugins involved.
+- **With ReShade:** the lens flare on the picture, the sky's replacement, the depth pass and the lens blur work even when ReShade can't take T6Iris as an add-on, and the editor tells you how to keep ReShade's effects off it.
+- **Install:** Redacted only loads T6Iris with `AllowUnofficial = 1` under `[Plugins]` in `Redacted.ini` (step 4 under *Download*). Without it the game starts but the editor never opens.
 
 ## New in 1.3.3
 

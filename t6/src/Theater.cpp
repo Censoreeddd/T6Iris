@@ -380,11 +380,13 @@ namespace IWXMVM::T6::Theater
 
     namespace
     {
-        // A diagnostic for films started from the Demo tab: for a minute after one, the first few crashing exceptions
-        // are logged (where, the registers, the game's return addresses on the stack) before the game's own handler
-        // sees them. Nothing is handled here.
+        // A diagnostic for the game's start and for films: for a while after the mod loads and after a film starts,
+        // the first few crashing exceptions are logged (where, the registers, the return addresses on the stack in the
+        // game and in its plugins) before the game's own handler sees them. Nothing is handled here.
         std::atomic<std::uint64_t> crashWatchUntil = 0;
         std::atomic<int> crashesLogged = 0;
+        // (reading the stack can raise an exception of its own, which comes back here)
+        thread_local bool inCrashLog = false;
 
         bool IsGameCode(std::uintptr_t address)
         {
@@ -395,6 +397,31 @@ namespace IWXMVM::T6::Theater
                 return std::pair(base, base + nt->OptionalHeader.SizeOfImage);
             }();
             return address >= range.first && address < range.second;
+        }
+
+        std::string Lower(std::string text)
+        {
+            for (auto& c : text)
+                if (c >= 'A' && c <= 'Z')
+                    c = static_cast<char>(c + ('a' - 'A'));
+            return text;
+        }
+
+        // a module in the game's folder or below it (the game, its plugins, ReShade's dll), not Windows'
+        bool IsGameFolderModule(std::uintptr_t address)
+        {
+            static const auto folder = [] {
+                char path[MAX_PATH]{};
+                GetModuleFileNameA(nullptr, path, MAX_PATH);
+                return Lower(std::filesystem::path(path).parent_path().string());
+            }();
+            HMODULE module = nullptr;
+            char name[MAX_PATH]{};
+            if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                    reinterpret_cast<LPCSTR>(address), &module) ||
+                !GetModuleFileNameA(module, name, MAX_PATH))
+                return false;
+            return Lower(name).starts_with(folder);
         }
 
         std::string DescribeAddress(std::uintptr_t address)
@@ -415,8 +442,9 @@ namespace IWXMVM::T6::Theater
             const bool crash = code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION ||
                                code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_STACK_OVERFLOW ||
                                code == EXCEPTION_PRIV_INSTRUCTION || code == 0xC0000374;  // STATUS_HEAP_CORRUPTION
-            if (!crash || GetTickCount64() > crashWatchUntil || crashesLogged.fetch_add(1) >= 4)
+            if (!crash || inCrashLog || GetTickCount64() > crashWatchUntil || crashesLogged.fetch_add(1) >= 4)
                 return EXCEPTION_CONTINUE_SEARCH;
+            inCrashLog = true;
 
             const auto* c = info->ContextRecord;
             std::string line = std::format("T6: exception {:#x} at {}", static_cast<std::uint32_t>(code),
@@ -429,10 +457,12 @@ namespace IWXMVM::T6::Theater
                                 c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
             LOG_ERROR("{}", line);
 
-            // the game's code addresses on the stack, most of them return addresses
+            // the game's code addresses on the stack, most of them return addresses, and its plugins' (by module)
             std::string stack;
+            std::string plugins;
             int found = 0;
-            for (std::uintptr_t p = c->Esp; p < c->Esp + 0x1000 && found < 24; p += 4)
+            int foundInPlugins = 0;
+            for (std::uintptr_t p = c->Esp; p < c->Esp + 0x1000 && (found < 24 || foundInPlugins < 12); p += 4)
             {
                 std::uintptr_t value = 0;
                 if (IsBadReadPtr(reinterpret_cast<const void*>(p), 4))
@@ -440,11 +470,19 @@ namespace IWXMVM::T6::Theater
                 value = *reinterpret_cast<const std::uintptr_t*>(p);
                 if (IsGameCode(value))
                 {
-                    stack += std::format(" {:#x}", value);
+                    if (found < 24)
+                        stack += std::format(" {:#x}", value);
                     ++found;
+                }
+                else if (value > 0x10000 && foundInPlugins < 12 && IsGameFolderModule(value))
+                {
+                    plugins += " " + DescribeAddress(value);
+                    ++foundInPlugins;
                 }
             }
             LOG_ERROR("T6: the game's addresses on the stack:{}", stack);
+            if (!plugins.empty())
+                LOG_ERROR("T6: plugins' addresses on the stack:{}", plugins);
 
             // the address space left: a 32-bit game short of it fails its allocations, and goes on with null pointers
             std::uint64_t freeBytes = 0;
@@ -468,15 +506,16 @@ namespace IWXMVM::T6::Theater
                                  sizeof(counters));
             LOG_ERROR("T6: address space free {} MB (largest block {} MB), the game's own memory {} MB",
                       freeBytes >> 20, largest >> 20, static_cast<std::uint64_t>(counters.PrivateUsage) >> 20);
+            inCrashLog = false;
             return EXCEPTION_CONTINUE_SEARCH;
         }
 
-        void WatchForCrash()
+        void WatchForCrash(std::uint32_t milliseconds = 60000)
         {
             static const auto handler = AddVectoredExceptionHandler(1, LogCrash);
             (void)handler;
             crashesLogged = 0;
-            crashWatchUntil = GetTickCount64() + 60000;
+            crashWatchUntil = GetTickCount64() + milliseconds;
         }
 
         // the lobby's chosen film (SetTheaterFileInfo, 0x977330, copies it to 0x3208198 through 0x585130)
@@ -658,6 +697,11 @@ namespace IWXMVM::T6::Theater
                 LOG_WARN("T6: not playing {}: {}", file.filename().string(), error);
         }
     }  // namespace
+
+    void WatchForCrashes(std::uint32_t milliseconds)
+    {
+        WatchForCrash(milliseconds);
+    }
 
     void InstallHooks()
     {

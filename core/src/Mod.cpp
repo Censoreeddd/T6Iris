@@ -81,6 +81,7 @@ namespace IWXMVM
             Components::ReloadProfiles::Initialize();
             Components::PoseSignatures::Initialize();
 
+            gameInterface->WaitForGame();
             LOG_DEBUG("Installing game hooks and patches...");
             Renderer::Initialize();
             gameInterface->InstallHooksAndPatches();

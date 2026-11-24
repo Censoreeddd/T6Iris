@@ -1,5 +1,6 @@
 #pragma once
 #include "StdInclude.hpp"
+#include <thread>
 #include "GameInterface.hpp"
 
 #include "D3D11.hpp"
@@ -65,6 +66,56 @@ namespace IWXMVM::T6
                 // Mod::Initialize stops here, before anything is hooked
                 throw;
             }
+        }
+
+        // The hooks and the renderer's probe (a D3D11 device and swap chain of its own, for Present's address) go in
+        // once the game has its window and device. Every start that worked had them by then, as reading the catalog
+        // took a few seconds; on a fast PC the mod got here first, made its probe device as the game made its own,
+        // and the game crashed before its first frame (Redacted's "Unhandled exception caught").
+        void WaitForGame() override
+        {
+            // (a crash at the start is logged: where, and the game's and plugins' addresses on the stack)
+            Theater::WatchForCrashes(180000);
+
+            const auto findWindow = [] {
+                struct Search
+                {
+                    HWND window = nullptr;
+                } search;
+                EnumWindows(
+                    [](HWND window, LPARAM parameter) -> BOOL {
+                        DWORD process = 0;
+                        GetWindowThreadProcessId(window, &process);
+                        if (process != GetCurrentProcessId() || !IsWindowVisible(window))
+                            return TRUE;
+                        char className[64]{};
+                        GetClassNameA(window, className, static_cast<int>(std::size(className)));
+                        if (std::string_view(className) != "CoDBlackOps")
+                            return TRUE;
+                        reinterpret_cast<Search*>(parameter)->window = window;
+                        return FALSE;
+                    },
+                    reinterpret_cast<LPARAM>(&search));
+                return search.window;
+            };
+
+            const auto start = GetTickCount64();
+            if (findWindow())
+                return;
+            LOG_INFO("T6: waiting for the game's window before hooking");
+            constexpr std::uint64_t TIMEOUT_MS = 120000;
+            while (!findWindow())
+            {
+                if (GetTickCount64() - start > TIMEOUT_MS)
+                {
+                    LOG_WARN("T6: the game's window didn't show in {} s; hooking anyway", TIMEOUT_MS / 1000);
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            // the game makes its device just after its window
+            std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+            LOG_INFO("T6: the game's window is up after {} ms", GetTickCount64() - start);
         }
 
         void InstallHooksAndPatches() override
