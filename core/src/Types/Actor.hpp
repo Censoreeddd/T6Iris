@@ -282,8 +282,7 @@ namespace IWXMVM::Types
         // where it doesn't walk the path, moves the actor as far as its animation moves the root (a death falls where
         // it falls, see ActorLogic::RootMotion), else the actor stays in place
         bool rootMotion = true;
-        // a death's gun: 0 as the animation has it, 1 held in the hand (kept on the wrist as it was at rest), 2 falling
-        // from the hand (a quarter of the way in) to lie on the ground
+        // a death's gun: 0 as the animation has it, 1 held in the dead hand
         std::uint8_t deathGun = 0;
         ActorChain chain = ActorChain::None;
         // how far it turns the actor by its end (degrees to the left), as the game turns its AI through a turn: none

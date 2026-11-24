@@ -503,7 +503,6 @@ namespace IWXMVM::T6::Props
             const void* catalog = nullptr;
             bool gunless = false;  // left without its guns (a Green screen's without them)
             bool magazineOut = false;  // its gun's magazine out (in a reload, see Drops)
-            bool gunDropped = false;   // its gun fallen from its hand (in a death)
             bool gunHeld = false;      // its gun held in its dead hand, drawn on its own (in a death)
             std::vector<std::string> models;
             std::vector<std::string> heldModels;  // its gun as drawn on its own, held
@@ -3110,18 +3109,16 @@ namespace IWXMVM::T6::Props
             reinterpret_cast<CG_SpawnTracer_t>(GetGameAddresses().CG_SpawnTracer())(0, &muzzle.x, &end.x, entity, 0, 0);
         }
 
-        // ---- Drops: a reload's magazine falling from the gun, and a death's gun from the hand -----------------------
+        // ---- Drops: a reload's magazine falling from the gun -----------------------------------------------------
         //
         // Each is worked out from the timeline: a clip of a reload (its animation's name says so) takes the magazine
         // (the gun's model of its own on tag_clip) off the gun from when its profile says it comes out (else a quarter
-        // of the way) until the new one goes in (else two thirds); a death clip that drops the gun (ActorClip::deathGun 2)
-        // takes the gun off the hand a quarter of the way into it. What leaves falls from where it was as it left (the
-        // drawn DObj's bone the frame before), to the ground under it, and lies there on its side: the latest three
-        // magazines of an actor, and its gun, for as long as the clip's tick has passed.
+        // of the way) until the new one goes in (else two thirds). It falls from where it was as it left (the drawn
+        // DObj's bone the frame before), to the ground under it, and lies there on its side: the latest three magazines
+        // of an actor, for as long as the clip's tick has passed. (A death's gun held in the dead hand goes with them.)
         struct DropState
         {
             bool magazineOut = false;
-            bool gunDropped = false;
             bool gunHeld = false;  // a death's gun in the dead hand, drawn on its own (see HeldPlace)
         };
         struct Drop
@@ -3133,11 +3130,11 @@ namespace IWXMVM::T6::Props
             std::uint32_t tick = 0;  // when it left
             bool settled = false;    // seen only once it had landed (the playhead went past it): lying there already
         };
-        // by actor, clip and kind (0 a magazine, 1 a gun)
+        // by actor, clip and kind (0, a magazine)
         std::map<std::tuple<std::uint32_t, std::uint32_t, int>, Drop> drops;
         constexpr std::size_t MAX_DROPPED_MAGAZINES = 3;
         constexpr float DROP_GRAVITY = 800.0f;
-        constexpr float MAGAZINE_REST = 1.0f, GUN_REST = 2.5f;
+        constexpr float MAGAZINE_REST = 1.0f;
 
         // How high a model lying on its side (as a drop lies: rolled a quarter turn) has its origin off the ground: half
         // its width by its bounds (XModel's radius, mins and maxs, after its collision surfaces and bone info), else
@@ -3325,46 +3322,12 @@ namespace IWXMVM::T6::Props
                     }
                     continue;
                 }
-                // a death's gun: held in the hand with its grip all through it (Hold), or until it lets go (Drop); not
-                // once a clip after it has started (the actor up again)
-                if (!IsDeath(clip, animation) || clip.deathGun == 0 ||
-                    std::ranges::any_of(actor.clips, [&](const auto& other) {
+                // a death's gun held in the dead hand (Hold); not once a clip after it has started (the actor up again)
+                if (IsDeath(clip, animation) && clip.deathGun == 1 &&
+                    std::ranges::none_of(actor.clips, [&](const auto& other) {
                         return other.start > clip.start && other.start <= tick;
                     }))
-                    continue;
-                const auto at = ClipTick(clip, duration, 0.25f);
-                if (clip.deathGun == 1 || tick < at)
-                {
                     state.gunHeld = true;
-                    state.gunDropped = false;
-                    continue;
-                }
-                state.gunHeld = false;
-                state.gunDropped = true;
-                const std::tuple<std::uint32_t, std::uint32_t, int> key{actor.id, clip.id, 1};
-                live.insert(key);
-                if (drops.contains(key) || drawn == drawnModels.end() || !drawn->second.obj)
-                    continue;
-                // (from where the hand held it as it lets go)
-                float axis[3][3]{}, origin[3]{};
-                if (!HeldPlace(drawn->second, axis, origin) && !GetTag(drawn->second, "tag_weapon_right", axis, origin))
-                    continue;
-                const glm::vec3 position(origin[0], origin[1], origin[2]);
-                Drop drop;
-                AddWeapon(drop.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
-                drop.origin = position;
-                drop.angles = AxisToAngles(axis);
-                const auto hit = Functions::TraceMapSurface(drop.origin + glm::vec3(0.0f, 0.0f, 4.0f),
-                                                            drop.origin - glm::vec3(0.0f, 0.0f, 400.0f));
-                // (no map under it: where the actor stands)
-                float feet[3][3]{}, standing[3]{};
-                const auto ground = hit ? hit->point.z
-                                        : GetTag(drawn->second, "tag_origin", feet, standing) ? standing[2]
-                                                                                              : drop.origin.z - 40.0f;
-                drop.ground = ground + RestHeight(drop.models.front(), GUN_REST);
-                drop.tick = at;
-                drop.settled = tick > at + 250;
-                drops[key] = std::move(drop);
             }
             // (those of this actor whose clip has gone, or the playhead went back before, go; and its oldest magazines
             // past the latest few)
@@ -4379,10 +4342,10 @@ namespace IWXMVM::T6::Props
             auto& own = actorModels[actor.id];
             const bool gunless = Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawPlayers &&
                                  !(Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_Guns);
-            // (its gun's magazine out in a reload, or the gun fallen from its hand in a death, which fall on their own)
+            // (its gun's magazine out in a reload, which falls on its own; its gun held in its dead hand, drawn on its own)
             const auto drops = UpdateDrops(actor, tick);
             if (own.generation != sceneGeneration || own.catalog != catalogNow.get() || own.gunless != gunless ||
-                own.magazineOut != drops.magazineOut || own.gunDropped != drops.gunDropped ||
+                own.magazineOut != drops.magazineOut ||
                 own.gunHeld != drops.gunHeld)
             {
                 own.gunHeld = drops.gunHeld;
@@ -4390,12 +4353,11 @@ namespace IWXMVM::T6::Props
                 own.catalog = catalogNow.get();
                 own.gunless = gunless;
                 own.magazineOut = drops.magazineOut;
-                own.gunDropped = drops.gunDropped;
                 own.models = actor.models;
                 own.heldModels.clear();
                 if (!gunless && !actor.weapon.empty() && drops.gunHeld)
                     AddWeapon(own.heldModels, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
-                else if (!gunless && !actor.weapon.empty() && !drops.gunDropped)
+                else if (!gunless && !actor.weapon.empty())
                     AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right",
                               !drops.magazineOut);
                 if (!gunless && !actor.stowedWeapon.empty())
