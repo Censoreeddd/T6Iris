@@ -1693,7 +1693,9 @@ namespace IWXMVM::GFX
         const std::array axisColors{glm::vec3(0.89f, 0.23f, 0.23f), glm::vec3(0.23f, 0.82f, 0.29f),
                                     glm::vec3(0.23f, 0.39f, 0.89f)};
         bool lightClicked = false;
-        for (const auto& actor : Components::Actors::GetActors())
+        // (the scene's actors, copied once for the frame's lights and people)
+        const auto sceneActors = Components::Actors::GetActors();
+        for (const auto& actor : sceneActors)
         {
             if (!actor.light || actor.hidden)
                 continue;
@@ -1879,7 +1881,7 @@ namespace IWXMVM::GFX
                 drawLine(ring, color, width + 0.5f);
             };
             std::optional<Types::Actor> chosen;
-            for (const auto& actor : Components::Actors::GetActors())
+            for (const auto& actor : sceneActors)
             {
                 if (actor.light || !Components::Actors::IsVisible(actor, actorTick))
                     continue;
