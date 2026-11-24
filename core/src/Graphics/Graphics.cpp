@@ -1053,7 +1053,7 @@ namespace IWXMVM::GFX
                 Components::Lights::WithKeyedPlacement(placedActor, Components::Playback::GetTimelineTick());
             if (const auto& follow = actor.light->follow)
                 if (const auto bone = Mod::GetGameInterface()->GetTargetBone(follow->target, follow->bone))
-                    return Components::LightLogic::Place(actor, bone->position, bone->axes);
+                    return Components::LightLogic::Place(actor, bone->position, bone->axes, bone->yaw);
             return Components::LightLogic::Place(actor);
         }
     }  // namespace

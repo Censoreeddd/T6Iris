@@ -139,7 +139,9 @@ namespace IWXMVM::Components::LightLogic
         bool operator==(const Placed&) const = default;
     };
     Placed Place(const Types::Actor& actor);
-    Placed Place(const Types::Actor& actor, glm::vec3 bonePosition, const glm::mat3& boneAxes);
+    // On a bone: from its offset along the bone's axes, its aim turned with the bone; or, with the follow's distance,
+    // that far back along its Aim (its yaw turned with the one it's on, targetYaw) shining at the bone
+    Placed Place(const Types::Actor& actor, glm::vec3 bonePosition, const glm::mat3& boneAxes, float targetYaw = 0.0f);
 
     // The rectangle of the view a light's sphere can touch, in pixels: the additive pass draws the view's surfaces once
     // per light, and only this much of them. Worked out from the corners of the cube around the sphere, so it is never

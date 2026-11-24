@@ -139,7 +139,7 @@ namespace IWXMVM::T6::Lights
             {
                 if (const auto bone = Mod::GetGameInterface()->GetTargetBone(follow->target, follow->bone))
                 {
-                    const auto target = LightLogic::Place(actor, bone->position, bone->axes);
+                    const auto target = LightLogic::Place(actor, bone->position, bone->axes, bone->yaw);
                     const auto [entry, fresh] = followed.try_emplace(actor.light->id, Followed{target, tick});
                     auto& last = entry->second;
                     // (eased over its Steady as the film plays on; without one, or after a jump back or far ahead,

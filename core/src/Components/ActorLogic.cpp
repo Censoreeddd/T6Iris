@@ -6580,7 +6580,8 @@ namespace IWXMVM::ActorLogic
                         {"bone", follow->bone},
                         {"offset", {follow->offset.x, follow->offset.y, follow->offset.z}},
                         {"firstPerson", static_cast<int>(follow->firstPerson)},
-                        {"steady", follow->steady}};
+                        {"steady", follow->steady},
+                        {"distance", follow->distance}};
             }
             // (a prop's on its own)
             // (the Mortar Team's points)
@@ -6734,7 +6735,8 @@ namespace IWXMVM::ActorLogic
                         .offset = vector(*follow, "offset", {}),
                         .firstPerson = static_cast<Types::LightFirstPerson>(std::clamp(
                             follow->value("firstPerson", 0), 0, static_cast<int>(Types::LightFirstPerson::ViewGun))),
-                        .steady = std::clamp(follow->value("steady", 0.0f), 0.0f, 0.5f)};
+                        .steady = std::clamp(follow->value("steady", 0.0f), 0.0f, 0.5f),
+                        .distance = std::clamp(follow->value("distance", 0.0f), 0.0f, 1000.0f)};
             }
             if (const auto mortar = node.find("mortar"); mortar != node.end() && mortar->is_object())
             {

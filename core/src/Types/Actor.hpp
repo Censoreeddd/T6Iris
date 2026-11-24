@@ -583,6 +583,8 @@ namespace IWXMVM::Types
         glm::vec3 offset{};
         LightFirstPerson firstPerson = LightFirstPerson::Auto;
         float steady = 0.0f;
+        // how far back from the bone it sits, shining at it along its Aim (turned with the one it's on): 0 on the bone
+        float distance = 0.0f;
 
         bool operator==(const LightFollow&) const = default;
     };

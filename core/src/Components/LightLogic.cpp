@@ -381,10 +381,17 @@ namespace IWXMVM::Components::LightLogic
         return {actor.position, actor.light ? GetAim(actor.light->pitch, actor.yaw) : glm::vec3(1.0f, 0.0f, 0.0f)};
     }
 
-    Placed Place(const Types::Actor& actor, glm::vec3 bonePosition, const glm::mat3& boneAxes)
+    Placed Place(const Types::Actor& actor, glm::vec3 bonePosition, const glm::mat3& boneAxes, float targetYaw)
     {
         if (!actor.light || !actor.light->follow)
             return Place(actor);
+        if (const auto distance = actor.light->follow->distance; distance > 0.0f)
+        {
+            // (a light set back from the body, lighting it: its beam along its Aim, as the one it's on turns)
+            const auto aim = GetAim(actor.light->pitch, actor.yaw + targetYaw);
+            const auto at = bonePosition + boneAxes * actor.light->follow->offset;
+            return {at - aim * distance, aim};
+        }
         return {bonePosition + boneAxes * actor.light->follow->offset,
                 boneAxes * GetAim(actor.light->pitch, actor.yaw)};
     }
