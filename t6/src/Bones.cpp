@@ -2,16 +2,13 @@
 #include "Bones.hpp"
 
 #include "Addresses.hpp"
+#include "Structures.hpp"
 #include "Mod.hpp"
 
 namespace IWXMVM::T6::Bones
 {
     namespace
     {
-        constexpr std::size_t ENTITY_SIZE = 0x380;
-        constexpr std::size_t ENTITY_NUMBER = 0x1DC;
-        constexpr std::size_t ENTITY_TYPE = 0x2B4;
-        constexpr std::int16_t ET_PLAYER = 1;
         // what was asked for is looked up for this many updates after it was last asked for
         constexpr int KEEP_UPDATES = 120;
 
@@ -46,19 +43,19 @@ namespace IWXMVM::T6::Bones
             names = std::move(read);
         }
 
-        std::uintptr_t GetEntity(std::int32_t id)
+        Structures::centity_t* GetEntity(std::int32_t id)
         {
             if (id < 0 || id >= MAX_ENTITIES)
-                return 0;
-            const auto entities = *reinterpret_cast<const std::uintptr_t*>(GetGameAddresses().cgEntities());
-            return entities ? entities + static_cast<std::uintptr_t>(id) * ENTITY_SIZE : 0;
+                return nullptr;
+            const auto entities = *reinterpret_cast<Structures::centity_t* const*>(GetGameAddresses().cgEntities());
+            return entities ? entities + id : nullptr;
         }
 
-        void* GetDObj(std::uintptr_t entity)
+        void* GetDObj(const Structures::centity_t* entity)
         {
             typedef void*(__cdecl * Com_GetClientDObj_t)(int handle, int localClientNum);
             const auto Com_GetClientDObj = reinterpret_cast<Com_GetClientDObj_t>(GetGameAddresses().Com_GetClientDObj());
-            return Com_GetClientDObj(*reinterpret_cast<const std::int32_t*>(entity + ENTITY_NUMBER), 0);
+            return Com_GetClientDObj(entity->nextState.number, 0);
         }
 
         Types::BoneData LookUp(std::int32_t entityId, const std::string& name)
@@ -76,18 +73,45 @@ namespace IWXMVM::T6::Bones
             if (!tag)
                 return {.id = -1};
 
-            typedef int(__cdecl * CG_DObjGetWorldTagMatrix_t)(void* pose, void* obj, std::uint32_t tagName,
-                                                               float (*axis)[3], float* origin);
-            const auto CG_DObjGetWorldTagMatrix =
-                reinterpret_cast<CG_DObjGetWorldTagMatrix_t>(GetGameAddresses().CG_DObjGetWorldTagMatrix());
             float axis[3][3]{};
             float origin[3]{};
-            if (!CG_DObjGetWorldTagMatrix(reinterpret_cast<void*>(entity), obj, tag, axis, origin))
+            if (!GetWorldBone(entity, obj, tag, axis, origin))
                 return {.id = -1};
             return {.id = static_cast<std::int32_t>(tag), .position = glm::make_vec3(origin),
                     .rotation = glm::make_mat3(&axis[0][0])};
         }
     }  // namespace
+
+    std::optional<std::uint8_t> GetBoneIndex(void* obj, std::uint32_t tagName, std::int32_t modelIndex)
+    {
+        if (!obj || !tagName)
+            return std::nullopt;
+        typedef int(__cdecl * DObjGetBoneIndex_t)(void* obj, std::uint32_t tagName, std::uint8_t* index,
+                                                  std::int32_t modelIndex);
+        std::uint8_t index = 0xFE;  // (no guess)
+        if (!reinterpret_cast<DObjGetBoneIndex_t>(GetGameAddresses().DObjGetBoneIndex())(obj, tagName & 0xFFFF, &index,
+                                                                                         modelIndex) ||
+            index == 0xFF)
+            return std::nullopt;
+        return index;
+    }
+
+    bool GetWorldBoneByIndex(void* pose, void* obj, std::uint8_t boneIndex, float (&axis)[3][3], float (&origin)[3])
+    {
+        if (!pose || !obj)
+            return false;
+        typedef int(__cdecl * CG_DObjGetWorldBoneMatrix_t)(void* pose, void* obj, std::int32_t boneIndex,
+                                                            float (*axis)[3], float* origin);
+        return reinterpret_cast<CG_DObjGetWorldBoneMatrix_t>(GetGameAddresses().CG_DObjGetWorldBoneMatrix())(
+                   pose, obj, boneIndex, axis, origin) != 0;
+    }
+
+    bool GetWorldBone(void* pose, void* obj, std::uint32_t tagName, float (&axis)[3][3], float (&origin)[3],
+                      std::int32_t modelIndex)
+    {
+        const auto index = GetBoneIndex(obj, tagName, modelIndex);
+        return index && GetWorldBoneByIndex(pose, obj, *index, axis, origin);
+    }
 
     std::vector<Types::Entity> GetEntities()
     {
@@ -102,8 +126,7 @@ namespace IWXMVM::T6::Bones
                 entities.push_back({.id = i, .type = Types::EntityType::Unsupported, .clientNum = -1});
                 continue;
             }
-            const auto type = *reinterpret_cast<const std::int16_t*>(entity + ENTITY_TYPE);
-            const bool player = type == ET_PLAYER && i < MAX_CLIENTS;
+            const bool player = entity->nextState.eType == Structures::ET_PLAYER && i < MAX_CLIENTS;
             // (whether it has a model is the client thread's to ask; elsewhere a player is taken as there)
             const bool valid = player && (!onClient || GetDObj(entity) != nullptr);
             entities.push_back({.id = i,

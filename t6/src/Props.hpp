@@ -5,8 +5,8 @@
 // The Actors tab's props (models of the map on their own, Types::ActorPlacedProp) and its catalog of the models loaded.
 //
 // A prop is drawn as the client draws its own models: a DObj of the model (Com_ClientDObjCreate, 0x565FF0) on a handle
-// of the client's entities from the top of cg_entities (1,792 of 0x380 bytes, the pose at the start: its origin at
-// +0x2C and angles at +0x38), handed to the renderer each frame with R_AddDObjToScene (0x7269C0) as the client's
+// of the client's entities from the top of cg_entities (Structures::centity_t, handles 0 to 1791, the pose at the
+// start; the DObj handle 1792 is the first person gun's, whose pose is in cg_t), handed to the renderer each frame with R_AddDObjToScene (0x7269C0) as the client's
 // general entities are (0x7A1DD0). The models are found in the assets' hash table (0x131D740, 0x9600 chains of
 // entries of 16 bytes from 0x14342E0, as T5's).
 namespace IWXMVM::T6::Props

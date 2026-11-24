@@ -71,6 +71,20 @@ namespace IWXMVM::T6::Signatures
         // 0 when the model hasn't it; T5's signature without its first bytes. Its twin at 0x4A1210 gives the origin only.
         Sig("?? ?? ?? ?? ?? 24 20 56 57 8B 7C 24 24 6A FF 8D 44 24 0F 50 51 57 C6 44 24 1B FE E8", GAType::Code, 0)
             > CG_DObjGetWorldTagMatrix;
+        // CG_DObjGetWorldBoneMatrix(pose, obj, boneIndex, axis[3][3], origin[3]) (0x5E8AC0): a bone's place in the world
+        // by its index in the DObj (CG_DObjCalcBone, 0x607820, then the DObj's matrices, 0x6E6450), 1 when it has one.
+        // CG_DObjGetWorldTagMatrix is DObjGetBoneIndex with any model (-1) and then this.
+        Sig("?? ?? ?? ?? ?? EC 08 56 8B 74 24 18 57 8B 7C 24 18 56 57 50 E8 ?? ?? ?? ?? 57 E8 ?? ?? ?? ?? 83 C4 10 85 C0 74 "
+            "07 C1 E6 05",
+            GAType::Code, 0)
+            > CG_DObjGetWorldBoneMatrix;
+        // DObjGetBoneIndex(obj, tagName, &index, modelIndex) (0x46B2E0): a bone's index in the DObj, by its script
+        // string, in that model of the DObj or the first that has it (modelIndex -1); index in is a guess (0xFE none),
+        // 0xFF out when there's none
+        Sig("?? ?? ?? ?? ?? 0F B6 00 3D FF 00 00 00 75 04 33 C0 59 C3 8B 4C 24 08 53 0F B6 59 09 56 57 8B 79 78 0F B6 49 "
+            "0A",
+            GAType::Code, 0)
+            > DObjGetBoneIndex;
         // SL_FindString(text) (0x6B8EB0): a script string's number, 0 when there's none (it makes none)
         Sig("?? ?? ?? ?? ?? C2 56 8D 70 01 8D 9B 00 00 00 00 8A 08 40 84 C9 75 F9 2B C6 40 50 52 E8", GAType::Code, 0)
             > SL_FindString;

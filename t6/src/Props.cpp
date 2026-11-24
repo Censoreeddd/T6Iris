@@ -5,6 +5,8 @@
 
 #include "Addresses.hpp"
 #include "Functions.hpp"
+#include "Bones.hpp"
+#include "Structures.hpp"
 #include "Components/Actors.hpp"
 #include "Components/Playback.hpp"
 #include "Components/Props.hpp"
@@ -58,14 +60,10 @@ namespace IWXMVM::T6::Props
         };
         static_assert(sizeof(DObjModel) == 0x24);
 
-        // the client's entities: 1,792 of them, each with its pose at the start
-        constexpr std::size_t ENTITY_SIZE = 0x380;
-        constexpr std::size_t POSE_ORIGIN = 0x2C;
-        constexpr std::size_t POSE_ANGLES = 0x38;
-        constexpr std::size_t ENTITY_NUMBER = 0x1DC;
-        // the handles props take, from the top of the client's entities (those the game gives its own client
-        // entities start well under them)
-        constexpr std::int32_t TOP_HANDLE = 0x6FF;
+        // the handles props take, from the top of the client's entities (cg_entities, Structures::centity_t: those the
+        // game gives its own client entities start well under them). The DObj handle above them, 1792, is the first
+        // person gun's, which has no entity.
+        constexpr std::int32_t TOP_HANDLE = Structures::MAX_CLIENT_ENTITIES - 1;
         constexpr std::int32_t MAX_HANDLES = 64;
 
         // a prop's place on the ground when it's put in the scene: in front of the camera, without a trace of the map
@@ -510,10 +508,12 @@ namespace IWXMVM::T6::Props
             return reinterpret_cast<Com_GetClientDObj_t>(GetGameAddresses().Com_GetClientDObj())(handle, 0);
         }
 
-        std::uint8_t* GetEntity(std::int32_t handle)
+        Structures::centity_t* GetEntity(std::int32_t handle)
         {
-            const auto entities = *reinterpret_cast<std::uint8_t* const*>(GetGameAddresses().cgEntities());
-            return entities ? entities + static_cast<std::size_t>(handle) * ENTITY_SIZE : nullptr;
+            if (handle < 0 || handle >= Structures::MAX_CLIENT_ENTITIES)
+                return nullptr;
+            const auto entities = *reinterpret_cast<Structures::centity_t* const*>(GetGameAddresses().cgEntities());
+            return entities ? entities + handle : nullptr;
         }
 
         template <typename Visit>
@@ -1080,8 +1080,8 @@ namespace IWXMVM::T6::Props
                     return;
                 }
                 const auto entity = GetEntity(*handle);
-                std::memset(entity, 0, ENTITY_SIZE);
-                *reinterpret_cast<std::int32_t*>(entity + ENTITY_NUMBER) = *handle;
+                std::memset(entity, 0, sizeof(Structures::centity_t));
+                entity->nextState.number = *handle;
                 // (the tags hidden: bits of the DObj's hidePartBits, 0x5C, by the bones of its models one after another)
                 for (const auto& [tag, entry] : hides)
                 {
@@ -1162,8 +1162,8 @@ namespace IWXMVM::T6::Props
             const auto entity = GetEntity(drawn.handle);
             if (!entity)
                 return;
-            std::memcpy(entity + POSE_ORIGIN, &origin.x, sizeof(float) * 3);
-            std::memcpy(entity + POSE_ANGLES, &angles.x, sizeof(float) * 3);
+            std::memcpy(entity->pose.origin, &origin.x, sizeof(float) * 3);
+            std::memcpy(entity->pose.angles, &angles.x, sizeof(float) * 3);
             if (shown && drawn.tree)
                 Animate(drawn, *shown);
 
@@ -2812,12 +2812,8 @@ namespace IWXMVM::T6::Props
         // a bone of a drawn actor in the world: its place and axes; none for a bone it hasn't
         bool GetTag(const Drawn& drawn, const char* tag, float (&axis)[3][3], float (&origin)[3])
         {
-            typedef int(__cdecl * CG_DObjGetWorldTagMatrix_t)(void* pose, void* obj, std::uint32_t tagName,
-                                                               float (*axis)[3], float* origin);
             const auto entity = GetEntity(drawn.handle);
-            return entity && drawn.obj &&
-                   reinterpret_cast<CG_DObjGetWorldTagMatrix_t>(GetGameAddresses().CG_DObjGetWorldTagMatrix())(
-                       entity, drawn.obj, ScriptString(tag), axis, origin) != 0;
+            return entity && drawn.obj && Bones::GetWorldBone(entity, drawn.obj, ScriptString(tag), axis, origin);
         }
 
         void PlayEffect(const void* def, const float (&origin)[3], const float (&axis)[3][3])
@@ -3024,7 +3020,7 @@ namespace IWXMVM::T6::Props
                         const auto entity = GetEntity(drawn.handle);
                         if (!entity)
                             break;
-                        std::memcpy(origin, entity + POSE_ORIGIN, sizeof(origin));
+                        std::memcpy(origin, entity->pose.origin, sizeof(origin));
                         origin[2] += hit ? 48.0f : 0.0f;
                         axis[0][2] = 1.0f;
                         axis[1][1] = 1.0f;

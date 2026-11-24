@@ -1,5 +1,6 @@
 #pragma once
 #include "StdInclude.hpp"
+#include <cstddef>
 
 namespace IWXMVM::T6::Structures
 {
@@ -94,6 +95,220 @@ namespace IWXMVM::T6::Structures
         THEATER_CAMERA_THIRD_PERSON = 1,
         THEATER_CAMERA_FREE = 2,
     };
+
+    // ---- The client's entities (cg_entities): from Mal's BO2 structures, checked against what T6iris found -------
+
+    using vec3_t = float[3];
+    using vec4_t = float[4];
+
+    union Weapon
+    {
+        struct
+        {
+            std::uint32_t weaponIdx : 8;
+            std::uint32_t attachment1 : 6;
+            std::uint32_t attachment2 : 6;
+            std::uint32_t attachment3 : 6;
+            std::uint32_t padding : 6;
+        } parts;
+        std::uint32_t weaponData;
+    };
+    static_assert(sizeof(Weapon) == 4);
+
+    struct trajectory_t
+    {
+        std::uint8_t trType;
+        char pad0[0x3];
+        std::int32_t trTime;
+        std::int32_t trDuration;
+        vec3_t trBase;
+        vec3_t trDelta;
+    };
+    static_assert(sizeof(trajectory_t) == 0x24);
+
+    struct LerpEntityStatePlayer
+    {
+        float leanf;
+        std::int32_t movementDir;
+        std::int32_t moveType;
+        Weapon primaryWeapon;
+        Weapon stowedWeapon;
+        Weapon offhandWeapon;
+        Weapon meleeWeapon;
+        std::uint8_t meleeWeaponCamo;
+        std::uint8_t meleeWeaponModel;
+        std::uint8_t vehicleType;
+        std::uint8_t vehicleAnimBoneIndex;
+        std::uint8_t vehicleSeat;
+        std::uint8_t stowedWeaponCamo;
+        std::uint8_t weaponHeat;
+        std::uint8_t proneLegsAngle;
+    };
+    static_assert(sizeof(LerpEntityStatePlayer) == 0x24);
+
+    struct LerpEntityStatePrimaryLight
+    {
+        std::uint8_t colorAndExp[4];
+        float intensity;
+        float radius;
+        float cosHalfFovOuter;
+        float cosHalfFovInner;
+        std::uint32_t mixerIndex;
+    };
+
+    union LerpEntityStateTypeUnion
+    {
+        LerpEntityStatePlayer player;
+        LerpEntityStatePrimaryLight primaryLight;
+        char pad0[0x24];
+    };
+
+    struct LerpEntityState
+    {
+        std::int32_t eFlags;
+        std::int32_t eFlags2;
+        trajectory_t pos;
+        trajectory_t apos;
+        LerpEntityStateTypeUnion u;
+        std::uint16_t useCount;
+        char pad0[0x2];
+        std::uint32_t clientFields;
+    };
+    static_assert(sizeof(LerpEntityState) == 0x7C);
+
+    struct renderOptions_s
+    {
+        std::uint32_t options;  // camo 6 bits, lens 4, reticle 6, its colour 3, emblem, tag, player 5, facepaint 6
+    };
+
+    struct clientLinkInfo_t
+    {
+        std::int16_t parentEnt;
+        std::uint8_t tagIndex;
+        std::uint8_t flags;
+    };
+
+    struct entityState_s
+    {
+        std::int32_t number;
+        LerpEntityState lerp;
+        std::int32_t time2;
+        std::uint32_t loopSoundId;
+        std::int32_t solid;
+        renderOptions_s renderOptions;
+        char un2[16];
+        char un3[4];
+        std::uint32_t partBits[5];
+        clientLinkInfo_t clientLinkInfo;
+        std::int32_t clientMask[1];
+        std::uint8_t events[4];
+        std::uint32_t eventParms[4];
+        std::uint32_t eventParm;
+        std::int16_t eType;
+        std::int16_t groundEntityNum;
+        char index[0x2];
+        std::int16_t otherEntityNum;
+        std::int16_t attackerEntityNum;
+        std::int16_t enemyModel;
+        Weapon weapon;
+        Weapon lastStandPrevWeapon;
+        std::uint16_t targetname;
+        std::int16_t loopSoundFade;
+        std::int16_t eventSequence;
+        std::uint8_t surfType;
+        std::uint8_t clientNum;
+        std::uint8_t iHeadIcon;
+        std::uint8_t weaponModel;
+        char un1[0x2];
+    };
+    static_assert(sizeof(entityState_s) == 0xF8);
+    static_assert(offsetof(entityState_s, eType) == 0xD8);
+
+    struct GfxSkinCacheEntry
+    {
+        std::uint32_t frameCount;
+        std::int32_t skinnedCachedOffset;
+        std::uint16_t numSkinnedVerts;
+        std::uint16_t ageCount;
+    };
+
+    struct ShaderConstantSet
+    {
+        vec4_t value[7];
+        std::uint8_t constantSource[7];
+        std::uint8_t used;
+    };
+    static_assert(sizeof(ShaderConstantSet) == 0x78);
+
+    // the pose: what the renderer and the skeleton take of an entity (an entity is its own pose, at its start)
+    struct cpose_t
+    {
+        std::uint16_t lightingHandle;
+        std::uint8_t eType;
+        std::uint8_t eTypeUnion;
+        std::uint8_t localClientNum;
+        std::uint8_t isRagdoll;
+        char pad0[0x2];
+        std::int32_t ragdollHandle;
+        std::int32_t physObjId;
+        std::int32_t physUserBody;
+        std::int32_t killcamRagdollHandle;
+        std::int32_t physUserBodyProneFeet;
+        std::uint8_t destructiblePose;
+        char pad1[0x3];
+        std::int32_t startBurnTime;
+        float wetness;
+        std::int32_t cullIn;
+        vec3_t origin;
+        vec3_t angles;
+        vec3_t absmin;
+        vec3_t absmax;
+        GfxSkinCacheEntry skinCacheEntry;
+        char entityTypeData[0x80];  // by its type: a player's, a turret's, a vehicle's, an effect's, an actor's...
+        ShaderConstantSet constantSet;
+    };
+    static_assert(sizeof(cpose_t) == 0x160);
+    static_assert(offsetof(cpose_t, origin) == 0x2C);
+    static_assert(offsetof(cpose_t, angles) == 0x38);
+
+    struct XAnimTree_s;
+
+    // one of cg_entities ([cgEntities], 1,792 of them: handles 0 to 1791). Mal's has 0x1C bytes more at the end, which
+    // the array's 0x188000 bytes leave no room for.
+    struct centity_t
+    {
+        cpose_t pose;
+        LerpEntityState prevState;
+        entityState_s nextState;
+        std::int16_t previousEventSequence;
+        char pad0[0x2];
+        std::int32_t miscTime;
+        std::int32_t lastMuzzleFlash;
+        std::int32_t numShotsFiredLast;
+        std::uint16_t attachModelNames[2];
+        std::uint16_t attachTagNames[2];
+        XAnimTree_s* tree;
+        char pad1[0x24];
+        void* droppedWeaponDobjInfo;
+        std::int32_t nextSlideFX;
+        std::uint16_t flagIndex;
+        std::uint16_t flagState;
+        char pad2[0x18];
+        vec3_t oldLinkOrigin;
+        vec3_t originError;
+        vec3_t anglesError;
+        char pad3[0x20];
+        centity_t* updateDelayedNext;
+    };
+    static_assert(sizeof(centity_t) == 0x380);
+    static_assert(offsetof(centity_t, nextState) == 0x1DC);
+    static_assert(offsetof(centity_t, nextState) + offsetof(entityState_s, eType) == 0x2B4);
+
+    constexpr std::int32_t MAX_CLIENT_ENTITIES = 1792;
+    // The client's DObjs have one handle more than its entities: 1792 is the first person gun's (the view model),
+    // whose pose isn't an entity's but in cg_t. (Black Ops' is 1536, most of Infinity Ward's games' 2048.)
+    constexpr std::int32_t VIEWMODEL_DOBJ_HANDLE = MAX_CLIENT_ENTITIES;
+    constexpr std::int16_t ET_PLAYER = 1;
 
     // KEYCATCH_* as T5 has them; console, UI and chat are tested the same way in T6's CL_MouseEvent and key code
     constexpr std::int32_t KEYCATCH_CONSOLE = 0x1;
