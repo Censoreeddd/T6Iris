@@ -423,6 +423,9 @@ namespace IWXMVM::D3D11
             SafeRelease(device);
         }
 
+        // the swap chains made again and buffers resized (see GetResetCount)
+        std::atomic<std::uint32_t> resetCount = 0;
+
         // Whether this swap chain is the game's: the first one to present is, and later one for the same window, which
         // the game makes when it restarts its renderer. Any other (an overlay's own) passes through.
         bool Adopt(IDXGISwapChain* swapChain)
@@ -442,6 +445,7 @@ namespace IWXMVM::D3D11
 
             if (gameSwapChain)
             {
+                ++resetCount;
                 LOG_INFO("The game made its swap chain again");
                 ReleaseBackBufferView();
                 if (swapChainDevice != device)
@@ -4083,6 +4087,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         {
             // (whichever it's called on: with ReShade the game's is ReShade's, and this may be either)
             ReleaseBackBufferView();
+            ++resetCount;
             return ResizeBuffers(swapChain, bufferCount, width, height, format, flags);
         }
 
@@ -4309,6 +4314,11 @@ float4 main(PS_INPUT input) : SV_Target
     ID3D11DeviceContext* GetContext()
     {
         return context;
+    }
+
+    std::uint32_t GetResetCount()
+    {
+        return resetCount.load();
     }
 
     std::optional<ImVec2> GetBackBufferSize()

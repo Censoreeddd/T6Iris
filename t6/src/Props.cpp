@@ -2000,6 +2000,76 @@ namespace IWXMVM::T6::Props
         std::map<std::string, const void*, std::less<>> effectDefs;
         // a bullet's impact on each of the game's surface types (see FindImpactEffect), once the effects are known
         std::vector<const void*> impactEffects;
+        // The game's surface types (by the surface flags' bits 20-24), as its table at 0xD64550 names them
+        constexpr std::array<std::string_view, 32> SURFACE_NAMES{
+            "default", "bark",    "brick", "carpet",  "cloth",   "concrete", "dirt",       "flesh",
+            "foliage", "glass",   "grass", "gravel",  "ice",     "metal",    "mud",        "paper",
+            "plaster", "rock",    "sand",  "snow",    "water",   "wood",     "asphalt",    "ceramic",
+            "plastic", "rubber",  "cushion", "fruit", "paintedmetal", "player", "tallgrass", "riotshield"};
+        // a footstep's effect on each surface type, from the map's footstep effects table (FootstepFXTableDef: its
+        // name, then an effect for each of the 32 surface types), else from the effects named for footsteps
+        constexpr std::int32_t ASSET_TYPE_FOOTSTEPFX_TABLE = 58;
+        std::vector<const void*> footstepEffects;
+
+        void ReadFootstepEffects()
+        {
+            footstepEffects.assign(32, nullptr);
+            std::set<const void*> known;
+            for (const auto& [name, def] : effectDefs)
+                known.insert(def);
+            // (the default table, else any: only pointers to effects loaded count, so a table read wrong gives none)
+            std::string tableName;
+            std::size_t found = 0;
+            ForEachAsset([&](const XAssetEntry& entry) {
+                if (entry.type != ASSET_TYPE_FOOTSTEPFX_TABLE)
+                    return;
+                const auto name = GetAssetName(entry);
+                const std::string_view view = name ? name : "";
+                if (found > 0 && view != "mp_default_footstepfxtable")
+                    return;
+                const auto table = static_cast<const void* const*>(entry.header);
+                if (IsBadReadPtr(table, sizeof(void*) * 33))
+                    return;
+                std::vector<const void*> effects(32, nullptr);
+                std::size_t valid = 0;
+                for (std::size_t i = 0; i < 32; ++i)
+                    if (known.contains(table[1 + i]))
+                    {
+                        effects[i] = table[1 + i];
+                        ++valid;
+                    }
+                if (valid > 0 && (valid > found || view == "mp_default_footstepfxtable"))
+                {
+                    footstepEffects = std::move(effects);
+                    found = valid;
+                    tableName = view;
+                }
+            });
+            // (none: the effects named for footsteps, a surface's own or a general one)
+            if (found == 0)
+            {
+                const void* general = nullptr;
+                for (const auto& [name, def] : effectDefs)
+                    if (name.find("footstep") != std::string::npos || name.find("foot_step") != std::string::npos)
+                    {
+                        if (!general)
+                            general = def;
+                        for (std::size_t i = 0; i < SURFACE_NAMES.size(); ++i)
+                            if (!footstepEffects[i] && name.find(SURFACE_NAMES[i]) != std::string::npos)
+                                footstepEffects[i] = def;
+                    }
+                for (auto& effect : footstepEffects)
+                    if (!effect)
+                        effect = general;
+                if (general)
+                    tableName = "the effects named for footsteps";
+            }
+            std::size_t surfaces = 0;
+            for (const auto effect : footstepEffects)
+                surfaces += effect != nullptr;
+            LOG_INFO("T6: footstep effects for {} of 32 surfaces, from {}", surfaces,
+                     tableName.empty() ? std::string("nothing (none loaded)") : tableName);
+        }
         // the catalog's camos' sets (its camo 0 none, -1)
         std::vector<std::int32_t> camoSetIndex;
 
@@ -2527,6 +2597,7 @@ namespace IWXMVM::T6::Props
         // the effects, for actors' events
         effectDefs.clear();
         impactEffects.clear();
+        footstepEffects.clear();
         ForEachAsset([&](const XAssetEntry& entry) {
             if (entry.type != ASSET_TYPE_FX)
                 return;
@@ -2544,6 +2615,7 @@ namespace IWXMVM::T6::Props
                 static_cast<std::uint32_t>(std::max<std::int16_t>(*reinterpret_cast<const std::int16_t*>(bytes + 0x8), 0)),
                 static_cast<std::uint32_t>(std::max<std::int16_t>(*reinterpret_cast<const std::int16_t*>(bytes + 0xA), 0))};
         }
+        ReadFootstepEffects();
         ReadWeapons();
         Components::Loadouts::SetCatalog(MakeWeaponCatalog(names));
         // the characters' models, and a character of each body (a full body on its own, a body with a head of the
@@ -2929,12 +3001,6 @@ namespace IWXMVM::T6::Props
             return point;
         }
 
-        // The game's surface types (by the surface flags' bits 20-24), as its table at 0xD64550 names them
-        constexpr std::array<std::string_view, 32> SURFACE_NAMES{
-            "default", "bark",    "brick", "carpet",  "cloth",   "concrete", "dirt",       "flesh",
-            "foliage", "glass",   "grass", "gravel",  "ice",     "metal",    "mud",        "paper",
-            "plaster", "rock",    "sand",  "snow",    "water",   "wood",     "asphalt",    "ceramic",
-            "plastic", "rubber",  "cushion", "fruit", "paintedmetal", "player", "tallgrass", "riotshield"};
 
         // A bullet's impact on each kind of surface: the impacts/ effect loaded that names it (a bullet's, not a
         // knife's or an exit's; the shortest name), else one of a surface like it. Worked out once a film's effects
@@ -3030,6 +3096,71 @@ namespace IWXMVM::T6::Props
                                                      void* cent, std::uint32_t weapon, int);
             // (weapon 0's tracer: the default one, cg's)
             reinterpret_cast<CG_SpawnTracer_t>(GetGameAddresses().CG_SpawnTracer())(0, &muzzle.x, &end.x, entity, 0, 0);
+        }
+
+        // An actor's feet as it moves, for its footsteps: each foot's lowest height above where it stands seen so far
+        // (its height on the ground), whether it's lifted from it, and where the actor was the frame before
+        struct Feet
+        {
+            std::array<float, 2> ground{};
+            std::array<bool, 2> lifted{};
+            std::array<bool, 2> seen{};
+            glm::vec3 lastPosition{};
+            std::uint32_t lastTick = 0;
+        };
+        std::map<std::uint32_t, Feet> actorFeet;
+
+        // As a person or dog moves (playing on), each foot that comes down (back to its height on the ground after
+        // lifting a few units) kicks up the map's footstep effect for the surface under it
+        void PlayFootsteps(const Types::Actor& actor, const Drawn& drawn, glm::vec3 position, std::uint32_t tick)
+        {
+            constexpr float LIFT = 3.0f;     // up this far off its height on the ground, a foot is lifted
+            constexpr float DOWN = 1.25f;    // and back within this, it has come down
+            constexpr float MIN_SPEED = 25.0f;  // units a second the actor moves at least
+            auto& feet = actorFeet[actor.id];
+            const auto step = tick > feet.lastTick ? tick - feet.lastTick : 0u;
+            const auto speed = step > 0 && feet.lastTick != 0
+                                   ? glm::length(glm::vec2(position - feet.lastPosition)) * 1000.0f / static_cast<float>(step)
+                                   : 0.0f;
+            feet.lastPosition = position;
+            feet.lastTick = tick;
+            if (!actor.footsteps || footstepEffects.empty())
+                return;
+            constexpr std::array<std::array<const char*, 2>, 2> BONES{{{"j_ball_le", "j_ankle_le"},
+                                                                       {"j_ball_ri", "j_ankle_ri"}}};
+            for (std::size_t foot = 0; foot < 2; ++foot)
+            {
+                float axis[3][3]{}, origin[3]{};
+                if (!GetTag(drawn, BONES[foot][0], axis, origin) && !GetTag(drawn, BONES[foot][1], axis, origin))
+                    continue;
+                const auto height = origin[2] - position.z;
+                // (its height on the ground: the lowest it has been, rising slowly back toward it so a slope or a
+                // crouch doesn't keep it from stepping)
+                if (!feet.seen[foot])
+                {
+                    feet.seen[foot] = true;
+                    feet.ground[foot] = height;
+                }
+                feet.ground[foot] = std::min(feet.ground[foot] + 0.02f, height);
+                if (height > feet.ground[foot] + LIFT)
+                    feet.lifted[foot] = true;
+                else if (feet.lifted[foot] && height < feet.ground[foot] + DOWN)
+                {
+                    feet.lifted[foot] = false;
+                    if (speed < MIN_SPEED || step > 250)
+                        continue;
+                    // the ground under it, and its surface
+                    const glm::vec3 at(origin[0], origin[1], origin[2]);
+                    const auto hit = Functions::TraceMapSurface(at + glm::vec3(0.0f, 0.0f, 12.0f),
+                                                                at - glm::vec3(0.0f, 0.0f, 36.0f));
+                    if (!hit || hit->surface >= footstepEffects.size() || !footstepEffects[hit->surface])
+                        continue;
+                    float facing[3][3]{};
+                    AimAxis(facing, hit->normal);
+                    const float ground[3] = {hit->point.x, hit->point.y, hit->point.z};
+                    PlayEffect(footstepEffects[hit->surface], ground, facing);
+                }
+            }
         }
 
         // a shot of the actor's gun: its flash and sound at its muzzle, its casing from its ejection port, and its
@@ -3976,8 +4107,13 @@ namespace IWXMVM::T6::Props
                 }
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
+                {
                     for (const auto& fired : Components::Actors::GetFiredEvents(actor, eventsFrom, tick))
                         PlayEvent(actor, drawn->second, *fired.event);
+                    // (a person's or dog's footsteps as it moves)
+                    if (!Components::KillstreakLogic::FindByModels(actor.models))
+                        PlayFootsteps(actor, drawn->second, position, tick);
+                }
         }
 
         // the scene's effects, on their own

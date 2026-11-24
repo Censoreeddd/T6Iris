@@ -6521,6 +6521,7 @@ namespace IWXMVM::ActorLogic
                 {"keys", keys},
                 {"path", path},
                 {"followGround", actor.followGround},
+                {"footsteps", actor.footsteps},
                 {"facesPath", actor.facesPath},
                 {"weapon", actor.weapon},
                 {"shootAt", shotAt != scene.actors.end() && actor.shootAt != 0
@@ -6679,6 +6680,7 @@ namespace IWXMVM::ActorLogic
                     actor.path.emplace_back(point[0], point[1], point[2]);
             }
             actor.followGround = node.value("followGround", true);
+            actor.footsteps = node.value("footsteps", true);
             actor.facesPath = node.value("facesPath", true);
             // (scenes from before gaits walk their paths at pathSpeed, as they did)
             actor.stretches = StretchesFromJson(node.value("stretches", json::array()));

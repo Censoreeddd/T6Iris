@@ -365,10 +365,26 @@ namespace IWXMVM::UI
                                     ImGui::GetStyle().WindowPadding.x);
             const auto windowLabel =
                 std::format("Window ({})", captureManager.GetGameResolution().ToString());
-            const auto currentLabel = captureSettings.renderResolution
-                                          ? captureSettings.renderResolution->ToString()
-                                          : windowLabel;
-            if (ImGui::BeginCombo("##captureMenuRenderResolutionCombo", currentLabel.c_str()))
+            // (a size named with its shape: 16:9, 21:9 wide (and cinema's 2.39:1 scope), upright...)
+            const auto describe = [](const Components::Resolution& resolution) {
+                const auto ratio = static_cast<float>(resolution.width) / static_cast<float>(std::max(resolution.height, 1));
+                const char* shape = std::abs(ratio - 16.0f / 9.0f) < 0.02f    ? "16:9"
+                                    : ratio > 2.3f && ratio < 2.45f           ? "21:9 wide"
+                                    : std::abs(ratio - 1.896f) < 0.01f        ? "1.9:1 cinema"
+                                    : std::abs(ratio - 9.0f / 16.0f) < 0.02f  ? "9:16 upright"
+                                    : std::abs(ratio - 4.0f / 3.0f) < 0.02f   ? "4:3"
+                                                                               : "";
+                const auto name = resolution.height == 2160 || resolution.width == 4096 || resolution.width == 3840
+                                      ? " 4K"
+                                  : resolution.width == 2048 || resolution.height == 1440 ? " 2K"
+                                                                                          : "";
+                return *shape ? std::format("{}  ({}{})", resolution.ToString(), shape, name)
+                              : std::format("{}{}", resolution.ToString(), name);
+            };
+            const auto currentLabel = captureSettings.renderResolution ? describe(*captureSettings.renderResolution)
+                                                                       : windowLabel;
+            if (ImGui::BeginCombo("##captureMenuRenderResolutionCombo", currentLabel.c_str(),
+                                  ImGuiComboFlags_HeightLarge))
             {
                 if (ImGui::Selectable(windowLabel.c_str(), !captureSettings.renderResolution.has_value()))
                 {
@@ -377,18 +393,33 @@ namespace IWXMVM::UI
                 }
                 for (const auto& resolution : renderResolutions)
                 {
-                    if (ImGui::Selectable(resolution.ToString().c_str(),
-                                          captureSettings.renderResolution == resolution))
+                    if (ImGui::Selectable(describe(resolution).c_str(), captureSettings.renderResolution == resolution))
                     {
                         captureSettings.renderResolution = resolution;
                         captureSettings.resolution = resolution;
                     }
                 }
+                // any other size, typed in
+                ImGui::SeparatorText("Custom");
+                static int custom[2] = {3840, 1634};
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+                ImGui::InputInt2("##captureMenuCustomRender", custom);
+                custom[0] = std::clamp(custom[0] & ~1, 320, 8192);
+                custom[1] = std::clamp(custom[1] & ~1, 240, 8192);
+                ImGui::SameLine();
+                if (ImGui::Button("Use##captureMenuCustomRenderUse"))
+                {
+                    captureSettings.renderResolution = Components::Resolution{custom[0], custom[1]};
+                    captureSettings.resolution = *captureSettings.renderResolution;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SetItemTooltip("Width and height (even numbers, up to 8192)");
                 ImGui::EndCombo();
             }
             ImGui::SetItemTooltip(
-                "The game switches to this size while it captures, also above your screen's resolution.\n"
-                "Pick a smaller output resolution below to supersample it.");
+                "The game switches to this size while it captures, whatever your screen's size or shape (it's\n"
+                "rendered at it, and the window shows it scaled down). The output below is set to it; pick a\n"
+                "smaller one to supersample it.");
         }
 
         ImGui::AlignTextToFramePadding();

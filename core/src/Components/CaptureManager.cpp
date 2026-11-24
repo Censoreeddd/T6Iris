@@ -435,10 +435,15 @@ namespace IWXMVM::Components
         if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_RenderSize))
             return resolutions;
 
-        // (larger either way: a window of a 2,560 x 1,440 screen is shorter, and rendering at 1,440p is still more)
-        for (const auto resolution : {Resolution{1920, 1080}, Resolution{2560, 1440}, Resolution{3840, 2160}})
+        // 16:9 from 1080p to 4K, the wide ones (21:9, and cinema's 2K and 4K, flat and scope), and a phone's upright;
+        // any size of them, whatever the screen is (the game renders at it, its window scaled into the screen's)
+        for (const auto resolution :
+             {Resolution{1920, 1080}, Resolution{2560, 1440}, Resolution{3840, 2160}, Resolution{2560, 1080},
+              Resolution{3440, 1440}, Resolution{3840, 1600}, Resolution{5120, 2160}, Resolution{2048, 1080},
+              Resolution{2048, 858}, Resolution{4096, 2160}, Resolution{4096, 1716}, Resolution{1080, 1920},
+              Resolution{2160, 3840}})
         {
-            if (resolution.width > gameResolution.width || resolution.height > gameResolution.height)
+            if (!(resolution == gameResolution))
                 resolutions.push_back(resolution);
         }
         return resolutions;
@@ -452,7 +457,7 @@ namespace IWXMVM::Components
 
     void CaptureManager::StartRestart(RestartLogic::Kind kind)
     {
-        restart = RestartLogic::Start(kind, GetTickCount64(), D3D9::GetResetCount());
+        restart = RestartLogic::Start(kind, GetTickCount64(), (IsD3D11() ? D3D11::GetResetCount() : D3D9::GetResetCount()));
         restart->reshadeTimeout = reshadeTimeout.value_or(RestartLogic::RESHADE_TIMEOUT_MS);
         restart->holdTimeout = holdTimeout.value_or(RestartLogic::HOLD_TIMEOUT_MS);
         std::lock_guard lock(restartsMutex);
@@ -498,7 +503,7 @@ namespace IWXMVM::Components
         const auto reload = ReShade::GetReload();
         const auto now = GetTickCount64();
         const auto step = RestartLogic::Advance(*restart, now,
-                                                {.resets = D3D9::GetResetCount(),
+                                                {.resets = (IsD3D11() ? D3D11::GetResetCount() : D3D9::GetResetCount()),
                                                  .changed = changed,
                                                  .moving = Rewinding::IsRewinding(),
                                                  .reshade = {.present = reload.present,

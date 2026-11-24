@@ -5342,6 +5342,14 @@ namespace IWXMVM::UI
             ImGuiEx::Keyframeable::Record("actors.movement.ground");
             ImGui::SetItemTooltip("Keeps it on the ground below where it walks, between the points too");
         }
+        if (body.kind == Types::ActorKind::Human || body.kind == Types::ActorKind::Dog)
+        {
+            Label("");
+            ImGui::Checkbox("Footstep dust##actorFootsteps", &actor.footsteps);
+            ImGuiEx::Keyframeable::Record("actors.movement.footsteps");
+            ImGui::SetItemTooltip("As it moves, each foot that comes down kicks up the map's footstep effect for the "
+                                  "ground there (dust, dirt, splashes...)");
+        }
         // the gizmo (free and orbit cameras) moves along the actor's axes or the world's, or turns it
         Label("Gizmo");
         const auto gizmoMode = graphics.GetGizmoMode();

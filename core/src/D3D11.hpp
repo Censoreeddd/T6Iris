@@ -19,6 +19,8 @@ namespace IWXMVM::D3D11
     ID3D11DeviceContext* GetContext();
     // the size of the back buffer of the frame being drawn; none outside a frame
     std::optional<ImVec2> GetBackBufferSize();
+    // how often the game has made its swap chain again or resized its buffers (a vid_restart's), as D3D9's resets
+    std::uint32_t GetResetCount();
 
     // A copy of the game's frame for the game view, sized from the back buffer (ImGui scales it when it draws)
     struct GameViewTexture

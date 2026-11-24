@@ -202,7 +202,42 @@ namespace IWXMVM::T6
                                                 Types::Features_FilmtweakBrightness | Types::Features_ScreenBlur |
                                                 Types::Features_LensBlur | Types::Features_Shutter |
                                                 Types::Features_CameraShake | Types::Features_LensFlare |
-                                                Types::Features_SkyReplace);
+                                                Types::Features_SkyReplace | Types::Features_RenderSize);
+        }
+
+        // Rendering at a size of its own for a capture, whatever the screen (hotsampling): windowed, the game takes
+        // its size from r_customMode ("3840x1600") as it starts its renderer (R_GetWindowSettings, 0x736BB0), and
+        // makes its swap chain that size, which the window shows scaled; vid_restart starts it again. Going back
+        // puts r_fullscreen and r_customMode back as they were.
+        bool SetRenderSize(std::optional<std::pair<std::int32_t, std::int32_t>> size) override
+        {
+            static std::optional<std::pair<std::int32_t, std::string>> before;  // r_fullscreen, r_customMode
+            const auto fullscreen = Functions::FindDvar("r_fullscreen");
+            const auto customMode = Functions::FindDvar("r_customMode");
+            if (!fullscreen || !customMode)
+            {
+                LOG_ERROR("T6: r_fullscreen or r_customMode isn't there; the game can't render at another size");
+                return false;
+            }
+            if (size)
+            {
+                if (!before)
+                    before = std::pair(fullscreen->current.integer,
+                                       std::string(customMode->current.string ? customMode->current.string : ""));
+                LOG_INFO("T6: rendering at {}x{} for the capture (windowed, r_customMode), then back to r_fullscreen "
+                         "{} and r_customMode '{}'",
+                         size->first, size->second, before->first, before->second);
+                Functions::Cbuf_AddText(std::format("set r_fullscreen 0; set r_customMode {}x{}; vid_restart",
+                                                    size->first, size->second));
+                return true;
+            }
+            if (!before)
+                return true;
+            LOG_INFO("T6: back to r_fullscreen {} and r_customMode '{}'", before->first, before->second);
+            Functions::Cbuf_AddText(std::format("set r_fullscreen {}; set r_customMode \"{}\"; vid_restart",
+                                                before->first, before->second));
+            before.reset();
+            return true;
         }
 
         // ---- Window, device, input ---------------------------------------------------------------------------------
