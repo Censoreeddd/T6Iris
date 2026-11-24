@@ -2880,11 +2880,32 @@ namespace IWXMVM::T6::Props
 
         // A shot at an actor's target hitting it: the flesh hit on its chest bone (else where it aims), facing back
         // at the muzzle. Returns where it hit, none for an actor that shoots where it faces.
+        // whether an actor's death has played out by a tick: a clip of a death (the catalog's Deaths, or one named so)
+        // that ended by then
+        bool DeathPlayedOut(const Types::Actor& actor, std::uint32_t tick)
+        {
+            const auto catalog = Components::Actors::GetCatalog();
+            for (const auto& clip : actor.clips)
+            {
+                if (clip.End() > tick)
+                    continue;
+                const auto* animation = catalog ? catalog->FindAnimation(clip.animation) : nullptr;
+                if ((animation && Components::Actors::GetAnimationCategory(*animation) == "Deaths") ||
+                    clip.animation.find("death") != std::string::npos)
+                    return true;
+            }
+            return false;
+        }
+
         std::optional<glm::vec3> HitShootTarget(const Types::Actor& actor, const float (&muzzle)[3])
         {
             const auto tick = Components::Playback::GetActorTick();
             auto point = GetShootTarget(actor, tick);
             if (!point)
+                return std::nullopt;
+            // (one whose death has played out bleeds no more: the shot goes on along the gun, to the ground there)
+            if (const auto other = std::ranges::find(scene, actor.shootAt, &Types::Actor::id);
+                other != scene.end() && DeathPlayedOut(*other, tick))
                 return std::nullopt;
             float axis[3][3]{}, origin[3]{};
             if (const auto drawn = drawnModels.find(actor.shootAt);
