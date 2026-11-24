@@ -676,8 +676,10 @@ namespace IWXMVM::UI::TimelineSelection
             auto actor = Components::Actors::GetActor(actorId);
             if (!actor)
                 continue;
+            const auto before = *actor;
             std::erase_if(actor->clips,
                           [&](const Types::ActorClip& clip) { return Has(actorItems, Kind::Clip, clip.id); });
+            Components::Actors::DropUnwalkedPath(*actor, before);
             std::erase_if(actor->faceClips,
                           [&](const Types::ActorClip& clip) { return Has(actorItems, Kind::FaceClip, clip.id); });
             std::erase_if(actor->events,

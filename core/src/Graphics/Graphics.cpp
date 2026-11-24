@@ -1833,6 +1833,37 @@ namespace IWXMVM::GFX
         {
             const auto actorTick = Components::Playback::GetActorTick();
             const bool onActors = UI::UIManager::Get().IsShown(UI::Page::Actors);
+            // the selected actor's path point under the mouse, before the actors (so a click on it isn't one on
+            // them): a click selects it, and the gizmo then moves it (as Render's PickPathPoint)
+            if (const auto owner = selectedActor ? Components::Actors::GetActor(*selectedActor) : std::nullopt;
+                owner && onActors && owner->movement == Types::ActorMovement::Path && !placingPathPoints &&
+                mouseOverView && !heldAxis && !lightClicked && !objectHoveredThisFrame)
+            {
+                const auto mouse = glm::vec2(ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y);
+                std::optional<std::size_t> under;
+                float best = 10.0f;
+                for (std::size_t i = 0; i < owner->path.size(); ++i)
+                    if (const auto at = WorldToScreen(owner->path[i]); at && glm::distance(*at, mouse) < best)
+                    {
+                        best = glm::distance(*at, mouse);
+                        under = i;
+                    }
+                if (under)
+                {
+                    objectHoveredThisFrame = true;
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    if (const auto at = WorldToScreen(owner->path[*under]))
+                        drawList->AddCircle(ImVec2(at->x, at->y), 9.0f, withAlpha(glm::vec3(1.0f, 0.9f, 0.3f), 1.0f),
+                                            0, 2.0f);
+                    if (Input::KeyDown(ImGuiKey_MouseLeft))
+                    {
+                        Components::Actors::SelectWaypoint(*under);
+                        gizmoTarget = GizmoTarget::Actor;
+                        viewPickedActor = owner->id;
+                        UI::UIManager::Get().ShowPicked(UI::PanelLogic::Kind::Actor);
+                    }
+                }
+            }
             const auto hovered = !lightClicked && !heldAxis && !objectHoveredThisFrame ? PickActor(actorTick)
                                                                                          : std::nullopt;
             const auto ringAt = [&](glm::vec3 feet, glm::vec3 color) {
@@ -1867,13 +1898,17 @@ namespace IWXMVM::GFX
             {
                 gizmoShown = true;
                 const bool prop = chosen->placedProp.has_value();
+                // (a point of its path selected: the gizmo moves the point, along the world's axes or its own)
+                const auto waypoint = Components::Actors::GetSelectedWaypoint();
+                const bool onPoint = !prop && chosen->movement == Types::ActorMovement::Path && waypoint &&
+                                     *waypoint < chosen->path.size();
                 // (one on a path turns its whole path around where it stands, see ActorLogic::ApplyPlacement)
-                const bool canTurn = true;
+                const bool canTurn = !onPoint;
                 const bool turning = gizmoMode == GizmoMode::Rotate && canTurn;
                 // where it is and how it's turned: a prop's keys go by the timeline's tick
                 auto keyedProp = prop ? Components::Props::WithKeyedPlacementNow(*chosen, timelineTick) : *chosen;
                 const auto placement = Components::Actors::EvaluatePlacement(*chosen, actorTick);
-                auto position = prop ? keyedProp.position : placement.position;
+                auto position = prop ? keyedProp.position : onPoint ? chosen->path[*waypoint] : placement.position;
                 glm::vec3 turn = prop ? glm::vec3(keyedProp.placedProp->pitch, keyedProp.yaw, keyedProp.placedProp->roll)
                                       : glm::vec3(0.0f, placement.yaw, 0.0f);
                 const auto startPosition = position;
@@ -1882,7 +1917,7 @@ namespace IWXMVM::GFX
                 // smaller than a node's, so it fits a person. Its rings stand upright, turned by its yaw alone: the
                 // flat one turns its yaw, the one across its side its pitch, the one across its front its roll, so
                 // they don't tip into the ground as it does.
-                const auto lift = prop ? glm::vec3(0.0f) : glm::vec3(0.0f, 0.0f, 36.0f);
+                const auto lift = prop || onPoint ? glm::vec3(0.0f) : glm::vec3(0.0f, 0.0f, 36.0f);
                 const auto size = ViewLines::GetNodeSize(eyeForLights, position + lift) * 0.6f;
                 std::array<glm::vec3, 3> axes{};
                 std::array<std::vector<glm::vec3>, 3> shapes;
@@ -1976,6 +2011,8 @@ namespace IWXMVM::GFX
                             moved.placedProp->roll = turn.z;
                             UI::ActorActions::MoveProp(changed, moved, "move " + chosen->name);
                         }
+                        else if (onPoint)
+                            ActorLogic::MoveWaypoint(changed, *waypoint, position);
                         else
                             Components::Actors::ApplyPlacement(changed, actorTick, position, turn.y);
                         if (changed != *chosen)

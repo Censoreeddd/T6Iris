@@ -62,12 +62,10 @@ namespace IWXMVM::UI
     void GameView::DrawGizmoControls(bool viewHovered)
     {
         auto& graphicsManager = GFX::GraphicsManager::Get();
-        if (!graphicsManager.IsGizmoShown())
-            return;
+        const bool gizmoShown = graphicsManager.IsGizmoShown();
 
         // (an actor walking a path turns its whole path around where it stands, as on the Actors tab)
         bool onPath = false;
-        if (graphicsManager.GetGizmoTarget() == GFX::GizmoTarget::Actor)
         {
             const auto selected = Components::Actors::GetSelected();
             const auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
@@ -86,7 +84,9 @@ namespace IWXMVM::UI
             {ICON_FA_MAXIMIZE, GFX::GizmoMode::TranslateLocal, "Move along its own axes", "view.gizmo.local"},
             {ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, GFX::GizmoMode::TranslateGlobal, "Move along the world's axes",
              "view.gizmo.world"},
-            {ICON_FA_ROTATE, GFX::GizmoMode::Rotate, onPath ? "Turn its whole path around where it stands" : "Turn",
+            {ICON_FA_ROTATE, GFX::GizmoMode::Rotate,
+             onPath && !Components::Actors::GetSelectedWaypoint() ? "Turn its whole path around where it stands"
+                                                                  : "Turn",
              "view.gizmo.rotate"},
         }};
 
@@ -98,6 +98,8 @@ namespace IWXMVM::UI
         auto min = viewportPosition + ImVec2(offset, offset);
         for (const auto& button : buttons)
         {
+            if (!gizmoShown)
+                break;
             const auto max = min + ImVec2(size, size);
             const bool hovered = viewHovered && ImGui::IsMouseHoveringRect(min, max);
             const bool current = graphicsManager.GetGizmoMode() == button.mode;
@@ -136,7 +138,8 @@ namespace IWXMVM::UI
         }
 
         // the selected point of its path, after them: take it out, insert one before the next, or click more after it
-        if (!onPath || graphicsManager.IsPlacingPathPoints())
+        if (!onPath || graphicsManager.IsPlacingPathPoints() ||
+            !UIManager::Get().IsShown(PanelLogic::Page::Actors))
             return;
         const auto selected = Components::Actors::GetSelected();
         const auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
@@ -147,7 +150,8 @@ namespace IWXMVM::UI
         const auto at = *point;
         const bool last = at + 1 >= actor->path.size();
         const auto middle = last ? actor->path[at] : (actor->path[at] + actor->path[at + 1]) * 0.5f;
-        min.x += spacing * 4;
+        if (gizmoShown)
+            min.x += spacing * 4;
         // (its name, as a chip)
         const auto name = at == 0 ? std::string("Start") : std::format("Point {}", at);
         const auto nameSize = ImGui::CalcTextSize(name.c_str());

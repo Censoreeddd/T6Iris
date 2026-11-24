@@ -152,6 +152,9 @@ namespace IWXMVM::Components::Actors
     // how one of an actor's clips walks it along a path (see ActorLogic::GetClipWalk), and whether it moves it by its
     // root motion (ActorLogic::GetRootMotionUse)
     ActorLogic::ClipWalk GetClipWalk(const Types::Actor& actor, const Types::ActorClip& clip);
+    // After clips were taken out: a path none of its clips walks any more (its walk's bar deleted) goes, the actor
+    // standing where it started, so Path makes a new one; nothing changes while one still walks it, or none did before
+    void DropUnwalkedPath(Types::Actor& actor, const Types::Actor& before);
     ActorLogic::RootMotionUse GetRootMotionUse(const Types::Actor& actor, const Types::ActorClip& clip);
     // an actor's path as it walks it, with its corners rounded (see ActorLogic::RoundPath): its length, and points
     // along it for drawing it

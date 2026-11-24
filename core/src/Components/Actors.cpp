@@ -1265,6 +1265,36 @@ namespace IWXMVM::Components::Actors
         return ActorLogic::GetReloads(actor, until, GetAnimationLookup(), moments);
     }
 
+    void DropUnwalkedPath(Types::Actor& actor, const Types::Actor& before)
+    {
+        if (actor.movement != Types::ActorMovement::Path || actor.path.empty())
+            return;
+        // (its own walks: the path's starts, turns and stops are what planning put in around them)
+        const auto pathPiece = [](const Types::ActorClip& clip) {
+            return clip.chain == Types::ActorChain::Start || clip.chain == Types::ActorChain::Turn ||
+                   clip.chain == Types::ActorChain::Stop;
+        };
+        const auto walked = [&](const Types::Actor& each) {
+            return std::ranges::any_of(each.clips, [&](const Types::ActorClip& clip) {
+                return !pathPiece(clip) && clip.moves && GetClipWalk(each, clip).angle.has_value();
+            });
+        };
+        if (walked(actor) || !walked(before))
+            return;
+        // (the path's pieces go with it)
+        std::erase_if(actor.clips, [&](const Types::ActorClip& clip) {
+            return pathPiece(clip) || clip.chain == Types::ActorChain::Walk;
+        });
+        // (where it stands with nothing walking it: its path's start, facing along it)
+        const auto placement = EvaluatePlacement(actor, 0);
+        actor.movement = Types::ActorMovement::Still;
+        actor.position = placement.position;
+        actor.yaw = placement.yaw;
+        actor.path.clear();
+        actor.stretches.clear();
+        SelectWaypoint(std::nullopt);
+    }
+
     ActorLogic::ClipWalk GetClipWalk(const Types::Actor& actor, const Types::ActorClip& clip)
     {
         return ActorLogic::GetClipWalk(actor, clip, GetAnimationLookup());

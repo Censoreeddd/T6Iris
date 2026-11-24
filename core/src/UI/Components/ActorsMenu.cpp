@@ -6537,7 +6537,9 @@ namespace IWXMVM::UI
                     return;
                 if (remove)
                 {
+                    const auto before = actor;
                     std::erase_if(actor.clips, [&](const Types::ActorClip& entry) { return entry.id == *clip; });
+                    Components::Actors::DropUnwalkedPath(actor, before);
                     Components::Actors::SelectClip(std::nullopt);
                     deleted = "clip";
                 }
