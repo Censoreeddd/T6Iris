@@ -192,10 +192,19 @@ namespace IWXMVM::T6::Lights
             {
                 // (a point light a third of the way along the beam, as wide as the cone is there and a little more)
                 auto point = *state;
+                const auto& follow = actor.light->follow;
+                if (follow && follow->distance > 0.0f)
+                {
+                    // (one set back from a bone: at the bone, reaching as far past it as its Radius says)
+                    point.radius = std::max(state->radius - follow->distance, 8.0f);
+                    AddOmni(point, placed.position + glm::normalize(placed.direction) * follow->distance);
+                    continue;
+                }
                 const auto along = state->radius * 0.35f;
                 const auto halfAngle = glm::radians(std::clamp(state->cone, 2.0f, 170.0f) * 0.5f);
-                point.radius = std::clamp(along * std::tan(halfAngle) * 2.0f + state->radius * 0.25f, 32.0f,
-                                          state->radius);
+                // (no smaller than 32 units, unless the light is: a small one keeps its own)
+                point.radius = std::clamp(along * std::tan(halfAngle) * 2.0f + state->radius * 0.25f,
+                                          std::min(32.0f, state->radius), state->radius);
                 AddOmni(point, placed.position + glm::normalize(placed.direction) * along);
             }
             else
