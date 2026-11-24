@@ -234,7 +234,11 @@ namespace IWXMVM::T6::Functions
         if (!std::isfinite(fraction) || fraction >= 1.0f || fraction < 0.0f)
             return std::nullopt;
         const auto flags = *reinterpret_cast<const std::uint32_t*>(results + TRACE_SURFACE_FLAGS);
-        return MapHit{start + (end - start) * fraction, (flags >> 20) & 0x1F};
+        // (the trace's normal first, as T5's trace_t)
+        const auto normal = glm::make_vec3(reinterpret_cast<const float*>(results));
+        return MapHit{start + (end - start) * fraction, (flags >> 20) & 0x1F,
+                      glm::length(normal) > 0.5f && std::isfinite(normal.x) ? glm::normalize(normal)
+                                                                              : glm::vec3(0.0f, 0.0f, 1.0f)};
     }
 
     std::optional<glm::vec3> TraceMap(glm::vec3 start, glm::vec3 end)

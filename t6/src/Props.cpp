@@ -1998,6 +1998,8 @@ namespace IWXMVM::T6::Props
         // the effects by name, from the game's FX assets (33), for actors' events
         constexpr std::int32_t ASSET_TYPE_FX = 33;
         std::map<std::string, const void*, std::less<>> effectDefs;
+        // a bullet's impact on each of the game's surface types (see FindImpactEffect), once the effects are known
+        std::vector<const void*> impactEffects;
         // the catalog's camos' sets (its camo 0 none, -1)
         std::vector<std::int32_t> camoSetIndex;
 
@@ -2524,6 +2526,7 @@ namespace IWXMVM::T6::Props
         catalog->props.assign(names.begin(), names.end());
         // the effects, for actors' events
         effectDefs.clear();
+        impactEffects.clear();
         ForEachAsset([&](const XAssetEntry& entry) {
             if (entry.type != ASSET_TYPE_FX)
                 return;
@@ -2897,7 +2900,111 @@ namespace IWXMVM::T6::Props
             return point;
         }
 
-        // a shot of the actor's gun: its flash and sound at its muzzle, its casing from its ejection port
+        // The game's surface types (by the surface flags' bits 20-24), as its table at 0xD64550 names them
+        constexpr std::array<std::string_view, 32> SURFACE_NAMES{
+            "default", "bark",    "brick", "carpet",  "cloth",   "concrete", "dirt",       "flesh",
+            "foliage", "glass",   "grass", "gravel",  "ice",     "metal",    "mud",        "paper",
+            "plaster", "rock",    "sand",  "snow",    "water",   "wood",     "asphalt",    "ceramic",
+            "plastic", "rubber",  "cushion", "fruit", "paintedmetal", "player", "tallgrass", "riotshield"};
+
+        // A bullet's impact on each kind of surface: the impacts/ effect loaded that names it (a bullet's, not a
+        // knife's or an exit's; the shortest name), else one of a surface like it. Worked out once a film's effects
+        // are known.
+        const void* FindImpactEffect(std::uint32_t surface)
+        {
+            if (impactEffects.empty() && !effectDefs.empty())
+            {
+                impactEffects.assign(SURFACE_NAMES.size(), nullptr);
+                const auto pick = [&](std::string_view word) -> std::pair<std::string, const void*> {
+                    std::pair<std::string, const void*> best{"", nullptr};
+                    for (const auto& [name, def] : effectDefs)
+                    {
+                        if (!name.starts_with("impacts/") || name.find(word) == std::string::npos)
+                            continue;
+                        bool skip = false;
+                        for (const auto bad : {"knife", "exit", "viewmodel", "melee", "dog", "deathfx", "riotshield",
+                                               "explo", "grenade", "flame", "noblood"})
+                            skip = skip || (name.find(bad) != std::string::npos && word.find(bad) == std::string::npos);
+                        if (!skip && (!best.second || name.size() < best.first.size()))
+                            best = {name, def};
+                    }
+                    return best;
+                };
+                // (a surface without its own: one like it)
+                const std::map<std::string_view, std::vector<std::string_view>> alike{
+                    {"default", {"concrete", "dirt"}},  {"asphalt", {"asphalt", "concrete"}},
+                    {"plaster", {"plaster", "concrete"}}, {"rock", {"rock", "concrete"}},
+                    {"ceramic", {"ceramic", "glass", "concrete"}}, {"gravel", {"gravel", "dirt"}},
+                    {"mud", {"mud", "dirt"}},           {"sand", {"sand", "dirt"}},
+                    {"snow", {"snow", "dirt"}},         {"grass", {"grass", "dirt"}},
+                    {"tallgrass", {"grass", "dirt"}},   {"foliage", {"foliage", "grass", "dirt"}},
+                    {"paintedmetal", {"metal"}},        {"ice", {"ice", "glass"}},
+                    {"bark", {"bark", "wood"}},         {"carpet", {"carpet", "cloth", "dirt"}},
+                    {"cushion", {"cloth", "dirt"}},     {"paper", {"paper", "cloth", "wood"}},
+                    {"plastic", {"plastic", "metal"}},  {"rubber", {"rubber", "plastic", "dirt"}},
+                    {"fruit", {"fruit", "flesh_hit"}},  {"flesh", {"flesh_hit"}},
+                    {"player", {"flesh_hit"}},          {"riotshield", {"riotshield", "metal"}}};
+                std::string chosen;
+                std::size_t found = 0;
+                for (std::size_t i = 0; i < SURFACE_NAMES.size(); ++i)
+                {
+                    const auto name = SURFACE_NAMES[i];
+                    std::vector<std::string_view> words{name};
+                    if (const auto other = alike.find(name); other != alike.end())
+                        words = other->second;
+                    for (const auto word : words)
+                        if (const auto [effect, def] = pick(word); def)
+                        {
+                            impactEffects[i] = def;
+                            chosen += std::format(" {}={}", name, effect);
+                            ++found;
+                            break;
+                        }
+                }
+                // (the other surfaces as concrete or dirt is, else none)
+                for (auto& effect : impactEffects)
+                    if (!effect)
+                        effect = impactEffects[5] ? impactEffects[5] : impactEffects[6];
+                LOG_INFO("T6: bullet impacts for {} of {} surfaces:{}", found, SURFACE_NAMES.size(),
+                         chosen.empty() ? " none (no impacts/ effects loaded)" : chosen);
+            }
+            return surface < impactEffects.size() ? impactEffects[surface] : nullptr;
+        }
+
+        // A bullet from a muzzle: its tracer flying to what it hits (the actor it shoots at, else the map along the
+        // gun), and its impact where it hits the map, by the surface, out of it
+        void FireBullet(const Drawn& drawn, glm::vec3 muzzle, glm::vec3 forward, std::optional<glm::vec3> target)
+        {
+            constexpr float RANGE = 8192.0f;
+            if (glm::length(forward) < 0.001f)
+                return;
+            forward = glm::normalize(forward);
+            glm::vec3 end = target.value_or(muzzle + forward * RANGE);
+            if (!target)
+            {
+                if (const auto hit = Functions::TraceMapSurface(muzzle + forward * 2.0f, muzzle + forward * RANGE))
+                {
+                    end = hit->point;
+                    if (const auto effect = FindImpactEffect(hit->surface))
+                    {
+                        float axis[3][3]{};
+                        AimAxis(axis, hit->normal);
+                        const float at[3] = {hit->point.x, hit->point.y, hit->point.z};
+                        PlayEffect(effect, at, axis);
+                    }
+                }
+            }
+            const auto entity = GetEntity(drawn.handle);
+            if (!entity || glm::distance(muzzle, end) < 16.0f)
+                return;
+            typedef void(__cdecl * CG_SpawnTracer_t)(int localClientNum, const float* start, const float* end,
+                                                     void* cent, std::uint32_t weapon, int);
+            // (weapon 0's tracer: the default one, cg's)
+            reinterpret_cast<CG_SpawnTracer_t>(GetGameAddresses().CG_SpawnTracer())(0, &muzzle.x, &end.x, entity, 0, 0);
+        }
+
+        // a shot of the actor's gun: its flash and sound at its muzzle, its casing from its ejection port, and its
+        // bullet: a tracer to what it hits, and an impact there
         void Fire(const Types::Actor& actor, const Drawn& drawn)
         {
             const auto info = weaponInfo.find(actor.weapon);
@@ -2921,10 +3028,13 @@ namespace IWXMVM::T6::Props
             float axis[3][3]{}, origin[3]{};
             if (GetTag(drawn, "tag_flash", axis, origin))
             {
-                if (const auto hit = HitShootTarget(actor, origin))
+                const auto hit = HitShootTarget(actor, origin);
+                if (hit)
                     AimAxis(axis, *hit - glm::vec3(origin[0], origin[1], origin[2]));
                 PlayEffect(flash, origin, axis);
                 PlaySound(sound, origin);
+                FireBullet(drawn, glm::vec3(origin[0], origin[1], origin[2]),
+                           glm::vec3(axis[0][0], axis[0][1], axis[0][2]), hit);
             }
             if (GetTag(drawn, "tag_brass", axis, origin))
                 PlayEffect(*reinterpret_cast<const void* const*>(def + WEAPDEF_WORLD_SHELL), origin, axis);

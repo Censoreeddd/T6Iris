@@ -1667,9 +1667,10 @@ namespace IWXMVM::GFX
         const auto timelineTick = Components::Playback::GetTimelineTick();
         const auto selectedActor = Components::Actors::GetSelected();
         // the handle or ring of shapes nearest the mouse, within 8 px on the screen
-        const auto pickShape = [&](const std::array<std::vector<glm::vec3>, 3>& shapes) -> std::optional<int> {
+        const auto pickShape = [&](const std::array<std::vector<glm::vec3>, 3>& shapes,
+                                   float within = 8.0f) -> std::optional<int> {
             std::optional<int> picked;
-            float best = 8.0f;
+            float best = within;
             for (int i = 0; i < 3; ++i)
                 for (std::size_t k = 0; k + 1 < shapes[i].size(); ++k)
                 {
@@ -1956,12 +1957,14 @@ namespace IWXMVM::GFX
                     }
                 };
                 makeShapes();
-                hoveredHandle = !heldAxis && mouseOverView ? pickShape(shapes) : std::nullopt;
+                // (a ring a little easier to take hold of than an arrow)
+                hoveredHandle = !heldAxis && mouseOverView ? pickShape(shapes, turning ? 14.0f : 8.0f) : std::nullopt;
                 objectHoveredThisFrame |= hoveredHandle.has_value();
                 bool grabbed = false;
                 if (hoveredHandle && Input::KeyDown(ImGuiKey_MouseLeft))
                 {
                     heldAxis.emplace(TranslationGizmoData{*hoveredHandle, glm::vec3{}});
+                    heldAxis->startTurn = turn;
                     grabbed = true;
                 }
                 if (heldAxis)
@@ -1988,18 +1991,44 @@ namespace IWXMVM::GFX
                     }
                     else
                     {
-                        // degrees by the mouse's movement: its yaw, pitch or roll
-                        const auto delta = ImGui::GetIO().MouseDelta;
-                        const auto amount = (delta.x + delta.y) * 0.4f;
-                        if (amount != 0.0f)
+                        // The ring turns with the mouse going round the gizmo's middle on the screen, as far as it
+                        // goes round (seen from the side the ring's axis points to, a turn the other way round);
+                        // seen nearly edge on, by the mouse's movement across. Shift turns in steps of 15 degrees.
+                        const auto center = position + lift;
+                        const auto ringAxis = glm::mat3(glm::eulerAngleZYX(glm::radians(turn.y), 0.0f, 0.0f))[i];
+                        const auto facing = glm::dot(ringAxis, glm::normalize(GetFrameView().position - center));
+                        const auto middle = WorldToScreen(center);
+                        const auto mouse = glm::vec2(ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y);
+                        float step = 0.0f;
+                        if (middle && std::abs(facing) > 0.2f && glm::distance(mouse, *middle) > 6.0f)
                         {
-                            if (i == 2)
-                                turn.y = std::remainder(turn.y - delta.x * 0.4f, 360.0f);
-                            else if (i == 1)
-                                turn.x = std::clamp(turn.x + amount, -180.0f, 180.0f);
-                            else
-                                turn.z = std::remainder(turn.z + amount, 360.0f);
+                            const auto angle = glm::degrees(std::atan2(mouse.y - middle->y, mouse.x - middle->x));
+                            if (!std::isnan(heldAxis->lastAngle))
+                                step = std::remainder(angle - heldAxis->lastAngle, 360.0f) * (facing > 0.0f ? -1.0f : 1.0f);
+                            heldAxis->lastAngle = angle;
                         }
+                        else
+                        {
+                            heldAxis->lastAngle = std::numeric_limits<float>::quiet_NaN();
+                            const auto delta = ImGui::GetIO().MouseDelta;
+                            step = (i == 2 ? -delta.x : delta.x + delta.y) * 0.4f;
+                        }
+                        heldAxis->turned += step;
+                        auto amount = heldAxis->turned;
+                        if (ImGui::GetIO().KeyShift)
+                            amount = std::round(amount / 15.0f) * 15.0f;
+                        const auto& from = heldAxis->startTurn;
+                        if (i == 2)
+                            turn.y = std::remainder(from.y + amount, 360.0f);
+                        else if (i == 1)
+                            turn.x = std::clamp(from.x + amount, -180.0f, 180.0f);
+                        else
+                            turn.z = std::remainder(from.z + amount, 360.0f);
+                        // (how far it has turned, by the mouse)
+                        drawList->AddText(ImVec2(mouse.x + 16.0f, mouse.y + 8.0f), IM_COL32_WHITE,
+                                          std::format("{:+.0f}\xC2\xB0{}", amount,
+                                                      ImGui::GetIO().KeyShift ? "" : "  (Shift: 15\xC2\xB0 steps)")
+                                              .c_str());
                     }
                     if (position != startPosition || turn != startTurn)
                     {

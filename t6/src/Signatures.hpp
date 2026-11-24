@@ -78,6 +78,14 @@ namespace IWXMVM::T6::Signatures
             "07 C1 E6 05",
             GAType::Code, 0)
             > CG_DObjGetWorldBoneMatrix;
+        // CG_SpawnTracer(localClientNum, start[3], end[3], cent, weapon, 0) (0x47E800): a bullet's tracer flying from
+        // start to end, the weapon's tracer (its TracerDef, else the default one, cg's at 0x113F1AC); cent the
+        // shooter (its eType and team pick a friend's or an enemy's tracer, its number whether it's the local player)
+        Sig("?? ?? ?? ?? ?? 24 24 F3 0F 10 18 F3 0F 10 60 04 F3 0F 10 68 08 8B 44 24 28 F3 0F 10 00 F3 0F 10 48 04 F3 0F "
+            "10 50 08 F3 0F 5C C3 F3 0F 11 5C 24 04 F3 0F 5C CC F3 0F 11 64 24 08 0F 28 D9 F3 0F 59 D9 0F 28 E0 F3 0F 59 "
+            "E0 F3 0F 58 DC F3 0F 5C D5 0F 28 E2 F3 0F 59 E2 F3 0F 58 DC F3 0F 51 E3 55 8B 2D",
+            GAType::Code, 0)
+            > CG_SpawnTracer;
         // DObjGetBoneIndex(obj, tagName, &index, modelIndex) (0x46B2E0): a bone's index in the DObj, by its script
         // string, in that model of the DObj or the first that has it (modelIndex -1); index in is a guess (0xFE none),
         // 0xFF out when there's none

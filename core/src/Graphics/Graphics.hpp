@@ -1,5 +1,6 @@
 #pragma once
 #include "StdInclude.hpp"
+#include <limits>
 
 #include "Graphics/Resource.hpp"
 #include "Resources.hpp"
@@ -26,6 +27,11 @@ namespace IWXMVM::GFX
     {
         std::int32_t axisIndex{};
         glm::vec3 objectOffset{};
+        // a ring held: where the mouse was around the gizmo's middle on the screen (degrees, NaN for none), how far it
+        // has turned since it was grabbed, and how it was turned then
+        float lastAngle = std::numeric_limits<float>::quiet_NaN();
+        float turned = 0.0f;
+        glm::vec3 startTurn{};
     };
 
     class GraphicsManager
