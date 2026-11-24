@@ -267,7 +267,9 @@ namespace IWXMVM::T6::Props
             return view;
         }
 
-        std::optional<DecodedPose> Decode(const std::uint8_t* parts, const ModelView& body)
+        // (identity: those of its bones the animation turns not at all, as the game has them, given no turn rather than
+        // left at rest)
+        std::optional<DecodedPose> Decode(const std::uint8_t* parts, const ModelView& body, bool identity = false)
         {
             const auto numFrames = Read<std::uint16_t>(parts, PARTS_NUM_FRAMES);
             const auto framerate = Read<float>(parts, PARTS_FRAMERATE);
@@ -333,6 +335,9 @@ namespace IWXMVM::T6::Props
                     (rotation ? decoded.rotations : decoded.translations)[bodyBones[animBone]] = std::move(track);
             };
 
+            if (identity)
+                for (std::uint32_t i = 0; i < boneCount[PART_TYPE_NO_QUAT]; ++i)
+                    store(true, i, Track{.frames = {0}, .values = {glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)}});
             std::uint32_t bone = boneCount[PART_TYPE_NO_QUAT];
             for (const auto type : {PART_TYPE_HALF_QUAT, PART_TYPE_FULL_QUAT})
             {
@@ -3131,7 +3136,43 @@ namespace IWXMVM::T6::Props
         std::map<std::tuple<std::uint32_t, std::uint32_t, int>, Drop> drops;
         constexpr std::size_t MAX_DROPPED_MAGAZINES = 3;
         constexpr float DROP_GRAVITY = 800.0f;
-        constexpr float MAGAZINE_REST = 0.9f, GUN_REST = 1.5f;
+        constexpr float MAGAZINE_REST = 1.0f, GUN_REST = 2.5f;
+
+        // How high a model lying on its side (as a drop lies: rolled a quarter turn) has its origin off the ground: half
+        // its width by its bounds (XModel's radius, mins and maxs, after its collision surfaces and bone info), else
+        // the fallback
+        float RestHeight(const std::string& name, float fallback)
+        {
+            static std::map<std::string, float, std::less<>> made;
+            const auto modelName = name.substr(0, name.find('@'));
+            if (const auto found = made.find(modelName); found != made.end())
+                return found->second;
+            const auto pointer = modelPointers.find(modelName);
+            if (pointer == modelPointers.end())
+                return fallback;
+            float height = fallback;
+            for (const std::size_t at : {std::size_t{0xA8}, std::size_t{0xAC}})
+            {
+                const auto radius = Read<float>(pointer->second, at);
+                const auto mins = Read<glm::vec3>(pointer->second, at + 4);
+                const auto maxs = Read<glm::vec3>(pointer->second, at + 16);
+                bool valid = std::isfinite(radius) && radius > 0.5f && radius < 300.0f;
+                for (int i = 0; valid && i < 3; ++i)
+                    valid = std::isfinite(mins[i]) && std::isfinite(maxs[i]) && mins[i] < maxs[i] &&
+                            std::abs(mins[i]) <= radius * 1.05f + 1.0f && std::abs(maxs[i]) <= radius * 1.05f + 1.0f;
+                if (!valid)
+                    continue;
+                height = std::clamp(std::max(-mins.y, maxs.y), 0.25f, 8.0f);
+                LOG_DEBUG("T6: {} lies {:.2f} off the ground (its bounds at {:#x}: {:.1f} {:.1f} {:.1f} to {:.1f} "
+                          "{:.1f} {:.1f}, radius {:.1f})",
+                          modelName, height, at, mins.x, mins.y, mins.z, maxs.x, maxs.y, maxs.z, radius);
+                break;
+            }
+            if (height == fallback)
+                LOG_DEBUG("T6: {} lies {:.2f} off the ground (its bounds not found)", modelName, height);
+            made[modelName] = height;
+            return height;
+        }
 
         // A hand's grip of a gun: where tag_weapon_right is on the right wrist in an animation that holds the gun.
         // The game's death animations don't keep tag_weapon_right in the hand (the game lets go of the gun as a player
@@ -3158,9 +3199,12 @@ namespace IWXMVM::T6::Props
             if (parts == animationParts.end() || pointer == modelPointers.end())
                 return std::nullopt;  // (not loaded yet: tried again)
             std::optional<Grip> grip;
+            std::string why;
             const auto body = ViewModel(pointer->second);
-            const auto decoded = body ? Decode(parts->second, *body) : std::nullopt;
-            if (body && decoded)
+            const auto decoded = body ? Decode(parts->second, *body, true) : std::nullopt;
+            if (!body || !decoded)
+                why = "it doesn't decode";
+            else
             {
                 const auto tagName = static_cast<std::uint16_t>(ScriptString("tag_weapon_right"));
                 const auto wristName = static_cast<std::uint16_t>(ScriptString(GRIP_BONE));
@@ -3172,7 +3216,11 @@ namespace IWXMVM::T6::Props
                     if (body->boneNames[i] == wristName)
                         wrist = i;
                 }
-                if (tag && wrist && decoded->rotations[*tag])
+                if (!tag || !wrist)
+                    why = std::format("the body hasn't {}", tag ? GRIP_BONE : "tag_weapon_right");
+                else if (!decoded->rotations[*tag] && !decoded->translations[*tag])
+                    why = "it doesn't move tag_weapon_right";
+                else
                 {
                     const auto pose = PoseAt(*decoded, *body, 0.0f);
                     const auto inverse = glm::inverse(pose.rotations[*wrist]);
@@ -3180,13 +3228,17 @@ namespace IWXMVM::T6::Props
                                 .rotation = glm::normalize(inverse * pose.rotations[*tag])};
                     // (a hand's grip is within a few inches of the wrist: one further off isn't a grip)
                     if (glm::length(grip->position) > 12.0f)
+                    {
+                        why = std::format("tag_weapon_right is {:.1f} from the wrist", glm::length(grip->position));
                         grip.reset();
+                    }
                 }
             }
             LOG_DEBUG("T6: {}'s grip of a gun on {}: {}", animation, bodyModel,
-                      grip ? std::format("{:.1f} {:.1f} {:.1f} from {}", grip->position.x, grip->position.y,
-                                         grip->position.z, GRIP_BONE)
-                           : std::string("none"));
+                      grip ? std::format("{:.1f} {:.1f} {:.1f} from {}, turned {:.2f} {:.2f} {:.2f} {:.2f}",
+                                         grip->position.x, grip->position.y, grip->position.z, GRIP_BONE,
+                                         grip->rotation.w, grip->rotation.x, grip->rotation.y, grip->rotation.z)
+                           : "none, as " + why);
             made[key] = grip;
             return grip;
         }
@@ -3294,7 +3346,11 @@ namespace IWXMVM::T6::Props
                 drop.angles = AxisToAngles(axis);
                 const auto hit = Functions::TraceMapSurface(drop.origin + glm::vec3(0.0f, 0.0f, 4.0f),
                                                             drop.origin - glm::vec3(0.0f, 0.0f, 400.0f));
-                drop.ground = (hit ? hit->point.z : drop.origin.z - 40.0f) + rest;
+                float feet[3][3]{}, standing[3]{};
+                const auto ground = hit ? hit->point.z
+                                        : GetTag(drawn->second, "tag_origin", feet, standing) ? standing[2]
+                                                                                              : drop.origin.z - 40.0f;
+                drop.ground = ground + rest;
                 drop.tick = at;
                 drop.settled = tick > at + 250;
                 drops[key] = std::move(drop);
@@ -3322,7 +3378,8 @@ namespace IWXMVM::T6::Props
                     if (tick >= out)
                     {
                         state.magazineOut |= tick < in;
-                        record({actor.id, clip.id, 0}, out, magazine->tag.c_str(), {magazine->model}, MAGAZINE_REST);
+                        record({actor.id, clip.id, 0}, out, magazine->tag.c_str(), {magazine->model},
+                               RestHeight(magazine->model, MAGAZINE_REST));
                     }
                     continue;
                 }
@@ -3370,7 +3427,12 @@ namespace IWXMVM::T6::Props
                 drop.angles = AxisToAngles(axis);
                 const auto hit = Functions::TraceMapSurface(drop.origin + glm::vec3(0.0f, 0.0f, 4.0f),
                                                             drop.origin - glm::vec3(0.0f, 0.0f, 400.0f));
-                drop.ground = (hit ? hit->point.z : drop.origin.z - 40.0f) + GUN_REST;
+                // (no map under it: where the actor stands)
+                float feet[3][3]{}, standing[3]{};
+                const auto ground = hit ? hit->point.z
+                                        : GetTag(drawn->second, "tag_origin", feet, standing) ? standing[2]
+                                                                                              : drop.origin.z - 40.0f;
+                drop.ground = ground + RestHeight(drop.models.front(), GUN_REST);
                 drop.tick = at;
                 drop.settled = tick > at + 250;
                 drops[key] = std::move(drop);
