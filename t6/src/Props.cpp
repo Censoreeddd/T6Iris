@@ -504,7 +504,6 @@ namespace IWXMVM::T6::Props
             bool gunless = false;  // left without its guns (a Green screen's without them)
             bool magazineOut = false;  // its gun's magazine out (in a reload, see Drops)
             bool gunHeld = false;      // its gun held in its dead hand, drawn on its own (in a death)
-            bool gunFalls = false;     // its gun falling as its death has it, drawn on its own
             std::vector<std::string> models;
             std::vector<std::string> heldModels;  // its gun as drawn on its own, held
         };
@@ -3121,9 +3120,6 @@ namespace IWXMVM::T6::Props
         {
             bool magazineOut = false;
             bool gunHeld = false;  // a death's gun in the dead hand, drawn on its own (see HeldPlace)
-            // a death's gun as its animation has it (Auto), from when it started: drawn on its own, falling from the
-            // hand to where the animation puts it and kept above the ground (see FallingPlace)
-            std::optional<std::uint32_t> gunFallsFrom;
         };
         struct Drop
         {
@@ -3143,22 +3139,16 @@ namespace IWXMVM::T6::Props
         // How high a model lying on its side (as a drop lies: rolled a quarter turn) has its origin off the ground: half
         // its width by its bounds (XModel's radius, mins and maxs, after its collision surfaces and bone info), else
         // the fallback
-        struct Bounds
+        float RestHeight(const std::string& name, float fallback)
         {
-            glm::vec3 mins, maxs;
-        };
-        // a model's bounds (XModel's radius, mins and maxs, after its collision surfaces and bone info), by its name
-        // (a Draw name: "model@..."); none for one not loaded or without them
-        std::optional<Bounds> ModelBounds(const std::string& name)
-        {
-            static std::map<std::string, std::optional<Bounds>, std::less<>> made;
+            static std::map<std::string, float, std::less<>> made;
             const auto modelName = name.substr(0, name.find('@'));
             if (const auto found = made.find(modelName); found != made.end())
                 return found->second;
             const auto pointer = modelPointers.find(modelName);
             if (pointer == modelPointers.end())
-                return std::nullopt;
-            std::optional<Bounds> bounds;
+                return fallback;
+            float height = fallback;
             for (const std::size_t at : {std::size_t{0xA8}, std::size_t{0xAC}})
             {
                 const auto radius = Read<float>(pointer->second, at);
@@ -3170,34 +3160,16 @@ namespace IWXMVM::T6::Props
                             std::abs(mins[i]) <= radius * 1.05f + 1.0f && std::abs(maxs[i]) <= radius * 1.05f + 1.0f;
                 if (!valid)
                     continue;
-                bounds = Bounds{mins, maxs};
-                LOG_DEBUG("T6: {}'s bounds (at {:#x}): {:.1f} {:.1f} {:.1f} to {:.1f} {:.1f} {:.1f}, radius {:.1f}",
-                          modelName, at, mins.x, mins.y, mins.z, maxs.x, maxs.y, maxs.z, radius);
+                height = std::clamp(std::max(-mins.y, maxs.y), 0.25f, 8.0f);
+                LOG_DEBUG("T6: {} lies {:.2f} off the ground (its bounds at {:#x}: {:.1f} {:.1f} {:.1f} to {:.1f} "
+                          "{:.1f} {:.1f}, radius {:.1f})",
+                          modelName, height, at, mins.x, mins.y, mins.z, maxs.x, maxs.y, maxs.z, radius);
                 break;
             }
-            if (!bounds)
-                LOG_DEBUG("T6: {}'s bounds not found", modelName);
-            made[modelName] = bounds;
-            return bounds;
-        }
-
-        float RestHeight(const std::string& name, float fallback)
-        {
-            const auto bounds = ModelBounds(name);
-            return bounds ? std::clamp(std::max(-bounds->mins.y, bounds->maxs.y), 0.25f, 8.0f) : fallback;
-        }
-
-        // how far a model turned so (axes as rows) is to be lifted for none of it to be under a height
-        float LiftAbove(const Bounds& bounds, const float (&axis)[3][3], const glm::vec3& origin, float ground)
-        {
-            float lowest = FLT_MAX;
-            for (int corner = 0; corner < 8; ++corner)
-            {
-                const glm::vec3 c((corner & 1) ? bounds.maxs.x : bounds.mins.x, (corner & 2) ? bounds.maxs.y : bounds.mins.y,
-                                  (corner & 4) ? bounds.maxs.z : bounds.mins.z);
-                lowest = std::min(lowest, origin.z + c.x * axis[0][2] + c.y * axis[1][2] + c.z * axis[2][2]);
-            }
-            return std::max(ground - lowest, 0.0f);
+            if (height == fallback)
+                LOG_DEBUG("T6: {} lies {:.2f} off the ground (its bounds not found)", modelName, height);
+            made[modelName] = height;
+            return height;
         }
 
         // A gun held in a dead hand. The game's death animations don't keep tag_weapon_right in the hand (the game
@@ -3254,56 +3226,6 @@ namespace IWXMVM::T6::Props
                 axis[1][i] = -wrist[1][i];
                 axis[2][i] = wrist[2][i];
             }
-            return true;
-        }
-
-        // A death's gun as its animation has it: the game's death animations move tag_weapon_right from the hand to
-        // the ground in a moment (the length of the blend into them), and some of the way into it. It falls from the
-        // hand there as a thing falls (slow, then faster) over the time a fall from that height takes, turning as it
-        // goes, and none of it goes under the ground under it
-        constexpr float FALL_GRAVITY = 800.0f;
-        bool FallingPlace(const Drawn& drawn, const std::vector<std::string>& models, float seconds,
-                          float (&axis)[3][3], float (&origin)[3])
-        {
-            float toAxis[3][3]{}, to[3]{};
-            if (!GetTag(drawn, "tag_weapon_right", toAxis, to))
-                return false;
-            glm::vec3 target(to[0], to[1], to[2]);
-            const auto bounds = models.empty() ? std::nullopt : ModelBounds(models.front());
-            // (the ground under where it ends up)
-            const auto hit = Functions::TraceMapSurface(target + glm::vec3(0.0f, 0.0f, 24.0f),
-                                                        target - glm::vec3(0.0f, 0.0f, 200.0f));
-            const auto ground = hit ? std::optional(hit->point.z + 0.25f) : std::nullopt;
-            if (bounds && ground)
-                target.z += LiftAbove(*bounds, toAxis, target, *ground);
-
-            float fromAxis[3][3]{}, from[3]{};
-            float t = 1.0f;
-            if (HeldPlace(drawn, fromAxis, from))
-            {
-                const auto height = std::max(from[2] - target.z, 8.0f);
-                const auto duration = std::clamp(std::sqrt(2.0f * height / FALL_GRAVITY), 0.2f, 0.6f);
-                t = std::clamp(seconds / duration, 0.0f, 1.0f);
-            }
-            const auto toRows = [](const float (&a)[3][3]) {
-                return glm::quat_cast(glm::mat3(glm::vec3(a[0][0], a[0][1], a[0][2]), glm::vec3(a[1][0], a[1][1], a[1][2]),
-                                                glm::vec3(a[2][0], a[2][1], a[2][2])));
-            };
-            glm::vec3 place = target;
-            glm::quat turn = toRows(toAxis);
-            if (t < 1.0f)
-            {
-                place = glm::mix(glm::vec3(from[0], from[1], from[2]), target, t * t);
-                turn = glm::slerp(toRows(fromAxis), turn, t * t * (3.0f - 2.0f * t));
-            }
-            const auto m = glm::mat3_cast(glm::normalize(turn));
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
-                    axis[i][j] = m[i][j];
-            if (bounds && ground)
-                place.z += LiftAbove(*bounds, axis, place, *ground);
-            for (int i = 0; i < 3; ++i)
-                origin[i] = place[i];
             return true;
         }
 
@@ -3400,15 +3322,12 @@ namespace IWXMVM::T6::Props
                     }
                     continue;
                 }
-                // a death's gun: held in the dead hand (Holdgun), else falling as the animation has it; not once a
-                // clip after it has started (the actor up again)
-                if (IsDeath(clip, animation) && std::ranges::none_of(actor.clips, [&](const auto& other) {
+                // a death's gun held in the dead hand (Hold); not once a clip after it has started (the actor up again)
+                if (IsDeath(clip, animation) && clip.deathGun == 1 &&
+                    std::ranges::none_of(actor.clips, [&](const auto& other) {
                         return other.start > clip.start && other.start <= tick;
                     }))
-                {
-                    state.gunHeld = clip.deathGun == 1;
-                    state.gunFallsFrom = clip.deathGun == 1 ? std::nullopt : std::optional(clip.start);
-                }
+                    state.gunHeld = true;
             }
             // (those of this actor whose clip has gone, or the playhead went back before, go; and its oldest magazines
             // past the latest few)
@@ -4427,17 +4346,16 @@ namespace IWXMVM::T6::Props
             const auto drops = UpdateDrops(actor, tick);
             if (own.generation != sceneGeneration || own.catalog != catalogNow.get() || own.gunless != gunless ||
                 own.magazineOut != drops.magazineOut ||
-                own.gunHeld != drops.gunHeld || own.gunFalls != drops.gunFallsFrom.has_value())
+                own.gunHeld != drops.gunHeld)
             {
                 own.gunHeld = drops.gunHeld;
-                own.gunFalls = drops.gunFallsFrom.has_value();
                 own.generation = sceneGeneration;
                 own.catalog = catalogNow.get();
                 own.gunless = gunless;
                 own.magazineOut = drops.magazineOut;
                 own.models = actor.models;
                 own.heldModels.clear();
-                if (!gunless && !actor.weapon.empty() && (drops.gunHeld || drops.gunFallsFrom))
+                if (!gunless && !actor.weapon.empty() && drops.gunHeld)
                     AddWeapon(own.heldModels, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
                 else if (!gunless && !actor.weapon.empty())
                     AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right",
@@ -4491,16 +4409,12 @@ namespace IWXMVM::T6::Props
             drawing = Drawing::Person;
             Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
             drawing = Drawing::Game;
-            // (its gun held in its dead hand, where the hand is now, or falling from it)
+            // (its gun held in its dead hand, where the hand is now)
             if (!own.heldModels.empty())
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
                 {
                     float axis[3][3]{}, origin[3]{};
-                    const auto seconds = drops.gunFallsFrom && tick > *drops.gunFallsFrom
-                                             ? static_cast<float>(tick - *drops.gunFallsFrom) / 1000.0f
-                                             : 0.0f;
-                    if (drops.gunFallsFrom ? FallingPlace(drawn->second, own.heldModels, seconds, axis, origin)
-                                           : HeldPlace(drawn->second, axis, origin))
+                    if (HeldPlace(drawn->second, axis, origin))
                     {
                         drawing = Drawing::Prop;
                         Draw(HELD_KEY | actor.id, own.heldModels, glm::vec3(origin[0], origin[1], origin[2]),
