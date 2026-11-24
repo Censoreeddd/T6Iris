@@ -3218,10 +3218,11 @@ namespace IWXMVM::T6::Props
                 }
                 if (!tag || !wrist)
                     why = std::format("the body hasn't {}", tag ? GRIP_BONE : "tag_weapon_right");
-                else if (!decoded->rotations[*tag] && !decoded->translations[*tag])
-                    why = "it doesn't move tag_weapon_right";
                 else
                 {
+                    // (one it doesn't move stays as the body has it at rest on the wrist, as the game leaves it)
+                    if (!decoded->rotations[*tag] && !decoded->translations[*tag])
+                        LOG_DEBUG("T6: {} doesn't move tag_weapon_right: its grip as at rest", animation);
                     const auto pose = PoseAt(*decoded, *body, 0.0f);
                     const auto inverse = glm::inverse(pose.rotations[*wrist]);
                     grip = Grip{.position = inverse * (pose.positions[*tag] - pose.positions[*wrist]),
