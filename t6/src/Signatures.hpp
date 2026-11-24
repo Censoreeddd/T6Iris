@@ -97,6 +97,16 @@ namespace IWXMVM::T6::Signatures
         // buffers to R_GetWindowSettings' size (0x737230, by the byte after it, 0x35AE8C6), waits for it, and gives the
         // game the new size; the window stays as it is (DXGI scales the buffers into it)
         Sig("66 C7 05 ?? ?? ?? ?? 00 01 8B FF 6A 01 E8", GAType::Data, 3, Lambda::DereferenceAddress) > rendererResized;
+        // the renderer's vidConfig (0x35A9320, as R_StoreWindowSettings 0x7351E0 fills it from the window's size: the
+        // window's aspect ratio at +0x28, only ever 4:3, 16:10 or 16:9, nearest the size's, and the scene's pixels' at
+        // +0x2C) and the client's copy of it (0x11D073C, copied after a resize at 0x486EC4)
+        Sig("8B 48 14 89 0D ?? ?? ?? ?? 8B 50 18 89 15", GAType::Data, 5, Lambda::DereferenceAddress) > rendererVidConfig;
+        Sig("B9 10 00 00 00 BE ?? ?? ?? ?? BF ?? ?? ?? ?? F3 A5", GAType::Data, 11, Lambda::DereferenceAddress)
+            > clientVidConfig;
+        // what the render thread's resize (0x737230) calls once the buffers are resized (0x74AA60), before it says it's
+        // done (the client copies the vidConfig then)
+        Sig("8B 0D ?? ?? ?? ?? 8B 15 ?? ?? ?? ?? A1 ?? ?? ?? ?? 89 0D ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 89 15", GAType::Code, 0)
+            > R_AfterResize;
         // DObjGetBoneIndex(obj, tagName, &index, modelIndex) (0x46B2E0): a bone's index in the DObj, by its script
         // string, in that model of the DObj or the first that has it (modelIndex -1); index in is a guess (0xFE none),
         // 0xFF out when there's none

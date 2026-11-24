@@ -37,10 +37,39 @@ namespace IWXMVM::T6::RenderSize
             for (const auto at : {WINDOW_HEIGHT, WINDOW_DISPLAY_HEIGHT})
                 *reinterpret_cast<std::int32_t*>(window + at) = h;
         }
+
+        // vidConfig's aspect ratios: the window's (the game's own only 4:3, 16:10 or 16:9: a 21:9 size drew stretched)
+        // and the scene's pixels'
+        constexpr std::uintptr_t VIDCONFIG_ASPECT = 0x28, VIDCONFIG_PIXEL_ASPECT = 0x2C;
+
+        typedef void(__cdecl * R_AfterResize_t)();
+        R_AfterResize_t R_AfterResize_Trampoline = nullptr;
+
+        // (the size's own aspect ratio, square pixels, before the client copies the vidConfig: the picture as wide as
+        // the size, not stretched)
+        void __cdecl R_AfterResize_Hook()
+        {
+            R_AfterResize_Trampoline();
+            const auto w = width.load(), h = height.load();
+            if (w <= 0 || h <= 0)
+                return;
+            const auto aspect = static_cast<float>(w) / static_cast<float>(h);
+            for (const auto config : {GetGameAddresses().rendererVidConfig(), GetGameAddresses().clientVidConfig()})
+            {
+                const auto was = *reinterpret_cast<const float*>(config + VIDCONFIG_ASPECT);
+                *reinterpret_cast<float*>(config + VIDCONFIG_ASPECT) = aspect;
+                *reinterpret_cast<float*>(config + VIDCONFIG_PIXEL_ASPECT) = 1.0f;
+                if (config == GetGameAddresses().rendererVidConfig())
+                    LOG_DEBUG("T6: the picture's aspect ratio {:.4f} for {}x{} (the game's own {:.4f})", aspect, w, h,
+                              was);
+            }
+        }
     }  // namespace
 
     void Install()
     {
+        HookManager::CreateHook(GetGameAddresses().R_AfterResize(), reinterpret_cast<std::uintptr_t>(R_AfterResize_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&R_AfterResize_Trampoline));
         HookManager::CreateHook(GetGameAddresses().R_GetWindowSettings(),
                                 reinterpret_cast<std::uintptr_t>(R_GetWindowSettings_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&R_GetWindowSettings_Trampoline));
