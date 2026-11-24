@@ -2881,17 +2881,25 @@ namespace IWXMVM::T6::Props
         // A shot at an actor's target hitting it: the flesh hit on its chest bone (else where it aims), facing back
         // at the muzzle. Returns where it hit, none for an actor that shoots where it faces.
         // whether an actor's death has played out by a tick: a clip of a death (the catalog's Deaths, or one named so)
-        // that ended by then
+        // whose animation got to its end by then (its clip may go on after, holding the last frame)
         bool DeathPlayedOut(const Types::Actor& actor, std::uint32_t tick)
         {
             const auto catalog = Components::Actors::GetCatalog();
             for (const auto& clip : actor.clips)
             {
-                if (clip.End() > tick)
+                if (clip.start > tick)
                     continue;
                 const auto* animation = catalog ? catalog->FindAnimation(clip.animation) : nullptr;
-                if ((animation && Components::Actors::GetAnimationCategory(*animation) == "Deaths") ||
-                    clip.animation.find("death") != std::string::npos)
+                if (!(animation && Components::Actors::GetAnimationCategory(*animation) == "Deaths") &&
+                    clip.animation.find("death") == std::string::npos)
+                    continue;
+                auto end = clip.End();
+                if (animation && animation->duration > 0.0f)
+                {
+                    const auto played = std::max(animation->duration - clip.offset, 0.0f) / std::max(clip.speed, 0.01f);
+                    end = std::min(end, clip.start + static_cast<std::uint32_t>(played * 1000.0f));
+                }
+                if (tick >= end)
                     return true;
             }
             return false;
