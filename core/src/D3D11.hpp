@@ -21,6 +21,9 @@ namespace IWXMVM::D3D11
     std::optional<ImVec2> GetBackBufferSize();
     // how often the game has made its swap chain again or resized its buffers (a vid_restart's), as D3D9's resets
     std::uint32_t GetResetCount();
+    // the size the game's back buffers are resized to whatever it asks (a capture's render size, larger than the
+    // window Windows lets it have: the picture is scaled into it); none for the game's own
+    void SetBufferSizeOverride(std::optional<std::pair<std::int32_t, std::int32_t>> size);
 
     // A copy of the game's frame for the game view, sized from the back buffer (ImGui scales it when it draws)
     struct GameViewTexture

@@ -6522,6 +6522,7 @@ namespace IWXMVM::ActorLogic
                 {"path", path},
                 {"followGround", actor.followGround},
                 {"footsteps", actor.footsteps},
+                {"footstepDust", actor.footstepDust},
                 {"facesPath", actor.facesPath},
                 {"weapon", actor.weapon},
                 {"shootAt", shotAt != scene.actors.end() && actor.shootAt != 0
@@ -6681,6 +6682,7 @@ namespace IWXMVM::ActorLogic
             }
             actor.followGround = node.value("followGround", true);
             actor.footsteps = node.value("footsteps", true);
+            actor.footstepDust = std::clamp(node.value("footstepDust", 2), 1, 3);
             actor.facesPath = node.value("facesPath", true);
             // (scenes from before gaits walk their paths at pathSpeed, as they did)
             actor.stretches = StretchesFromJson(node.value("stretches", json::array()));

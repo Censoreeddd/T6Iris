@@ -3159,6 +3159,20 @@ namespace IWXMVM::T6::Props
                     AimAxis(facing, hit->normal);
                     const float ground[3] = {hit->point.x, hit->point.y, hit->point.z};
                     PlayEffect(footstepEffects[hit->surface], ground, facing);
+                    // (more: a puff of the ground kicked up, as a bullet's on it raises, on the soft and dusty
+                    // surfaces; Heavy a second one beside it)
+                    constexpr std::array<std::uint32_t, 13> DUSTY{1, 2, 5, 6, 8, 10, 11, 14, 16, 17, 18, 19, 22};
+                    if (actor.footstepDust >= 2 && std::ranges::find(DUSTY, hit->surface) != DUSTY.end())
+                        if (const auto puff = FindImpactEffect(hit->surface))
+                        {
+                            PlayEffect(puff, ground, facing);
+                            if (actor.footstepDust >= 3)
+                            {
+                                const float further[3] = {ground[0] + 3.0f, ground[1] + 3.0f, ground[2]};
+                                PlayEffect(puff, further, facing);
+                                PlayEffect(footstepEffects[hit->surface], further, facing);
+                            }
+                        }
                 }
             }
         }

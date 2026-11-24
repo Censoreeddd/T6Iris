@@ -5349,6 +5349,16 @@ namespace IWXMVM::UI
             ImGuiEx::Keyframeable::Record("actors.movement.footsteps");
             ImGui::SetItemTooltip("As it moves, each foot that comes down kicks up the map's footstep effect for the "
                                   "ground there (dust, dirt, splashes...)");
+            if (actor.footsteps)
+            {
+                Label("Dust");
+                constexpr std::array AMOUNTS{"Light", "Medium", "Heavy"};
+                ImGui::SliderInt("##actorFootstepDust", &actor.footstepDust, 1, 3,
+                                 AMOUNTS[std::clamp(actor.footstepDust, 1, 3) - 1], ImGuiSliderFlags_AlwaysClamp);
+                ImGuiEx::Keyframeable::Record("actors.movement.footstepdust");
+                ImGui::SetItemTooltip("Light: the game's own footstep. Medium: with a puff of the ground kicked up. "
+                                      "Heavy: with more of it");
+            }
         }
         // the gizmo (free and orbit cameras) moves along the actor's axes or the world's, or turns it
         Label("Gizmo");

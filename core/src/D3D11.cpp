@@ -425,6 +425,9 @@ namespace IWXMVM::D3D11
 
         // the swap chains made again and buffers resized (see GetResetCount)
         std::atomic<std::uint32_t> resetCount = 0;
+        // see SetBufferSizeOverride
+        std::atomic<std::int32_t> overrideWidth = 0;
+        std::atomic<std::int32_t> overrideHeight = 0;
 
         // Whether this swap chain is the game's: the first one to present is, and later one for the same window, which
         // the game makes when it restarts its renderer. Any other (an overlay's own) passes through.
@@ -4088,6 +4091,14 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             // (whichever it's called on: with ReShade the game's is ReShade's, and this may be either)
             ReleaseBackBufferView();
             ++resetCount;
+            // (a capture's render size: the window can't be that large, so the buffers are, whatever it asks)
+            if (const auto w = overrideWidth.load(), h = overrideHeight.load(); w > 0 && h > 0)
+            {
+                LOG_DEBUG("The game resizes its buffers to {}x{}: {}x{} instead, for the capture", width, height, w,
+                          h);
+                width = static_cast<UINT>(w);
+                height = static_cast<UINT>(h);
+            }
             return ResizeBuffers(swapChain, bufferCount, width, height, format, flags);
         }
 
@@ -4319,6 +4330,12 @@ float4 main(PS_INPUT input) : SV_Target
     std::uint32_t GetResetCount()
     {
         return resetCount.load();
+    }
+
+    void SetBufferSizeOverride(std::optional<std::pair<std::int32_t, std::int32_t>> size)
+    {
+        overrideWidth = size ? size->first : 0;
+        overrideHeight = size ? size->second : 0;
     }
 
     std::optional<ImVec2> GetBackBufferSize()
