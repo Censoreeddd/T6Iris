@@ -124,7 +124,7 @@ namespace IWXMVM::T6::Lights
             if (!sceneActor.light || sceneActor.hidden)
                 continue;
             const auto found = keys ? keys->find(sceneActor.light->id) : decltype(keys->end()){};
-            const auto state = LightLogic::GetState(
+            auto state = LightLogic::GetState(
                 sceneActor, keys && found != keys->end() ? found->second : LightLogic::Keys{}, tick, timelineTick);
             if (!state)
             {
@@ -166,6 +166,12 @@ namespace IWXMVM::T6::Lights
                 else if (const auto last = followed.find(actor.light->id); last != followed.end())
                     placed = last->second.placed;
             }
+            // (set back from a bone: its Radius is how far past the bone it reaches, so it lights the body and not
+            // what's behind it)
+            auto reach = *state;
+            if (const auto& follow = actor.light->follow; follow && follow->distance > 0.0f)
+                reach.radius = follow->distance + state->radius;
+            state = reach;
             if (!loggedFirst)
             {
                 loggedFirst = true;

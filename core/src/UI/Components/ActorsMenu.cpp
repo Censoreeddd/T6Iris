@@ -7319,7 +7319,8 @@ namespace IWXMVM::UI
                                    ImGuiSliderFlags_AlwaysClamp);
                 ImGuiEx::Keyframeable::Record("actors.light.distance");
                 ImGui::SetItemTooltip("Sets it back from the bone, shining at it along its Aim as the one it's on "
-                                      "turns, so it lights the body (On the bone: it shines out from inside it)");
+                                      "turns, so it lights the body; its Radius is then how far past the bone it "
+                                      "reaches (On the bone: it shines out from inside it)");
                 BeginLightRow("Steady");
                 ImGui::SliderFloat("##lightSteady", &light.follow->steady, 0.0f, 0.5f,
                                    light.follow->steady > 0.0f ? "%.2f s" : "Off", ImGuiSliderFlags_AlwaysClamp);
