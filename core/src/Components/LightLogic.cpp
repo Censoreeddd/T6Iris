@@ -381,13 +381,6 @@ namespace IWXMVM::Components::LightLogic
         return {actor.position, actor.light ? GetAim(actor.light->pitch, actor.yaw) : glm::vec3(1.0f, 0.0f, 0.0f)};
     }
 
-    void TurnTo(Placed& placed, glm::vec3 target)
-    {
-        const auto toward = target - placed.position;
-        if (glm::length(toward) > 1.0f)
-            placed.direction = glm::normalize(toward);
-    }
-
     Placed Place(const Types::Actor& actor, glm::vec3 bonePosition, const glm::mat3& boneAxes)
     {
         if (!actor.light || !actor.light->follow)

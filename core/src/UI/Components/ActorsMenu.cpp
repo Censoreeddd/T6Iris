@@ -7212,8 +7212,7 @@ namespace IWXMVM::UI
                 }
             }
 
-            // what it follows and, a spot, what it keeps turned to: a bone of an actor or a player, each picked from a
-            // list (None first), then the bone
+            // what it follows: a bone of an actor or a player, picked from a list (None first), then the bone
             const auto targetCombo = [&](const char* id, std::optional<Types::LightFollow>& slot, const char* noneLabel,
                                          const char* defaultBone, const std::string& record) {
                 const auto preview = slot ? DescribeFollowTarget(slot->target) : std::string(noneLabel);
@@ -7319,26 +7318,6 @@ namespace IWXMVM::UI
                                    light.follow->steady > 0.0f ? "%.2f s" : "Off", ImGuiSliderFlags_AlwaysClamp);
                 ImGuiEx::Keyframeable::Record("actors.light.steady");
                 ImGui::SetItemTooltip("Smooths the bone's sway over this long");
-            }
-
-            // a spot's: what it keeps turned to as they move
-            if (spot)
-            {
-                BeginLightRow("Aims at");
-                targetCombo("##lightAim", light.aim, "Its own aim", "j_spine4", "actors.light.aim");
-                ImGui::SetItemTooltip("Keeps turned to a bone of an actor or a player as they move (Its own aim: "
-                                      "where Aim and the gizmo turn it)");
-                if (light.aim)
-                {
-                    BeginLightRow("Aim bone");
-                    boneCombo("##lightAimBone", *light.aim, "actors.light.aimbone");
-                    ImGui::SetItemTooltip("The bone it keeps turned to (the chest by default)");
-                    BeginLightRow("Aim steady");
-                    ImGui::SliderFloat("##lightAimSteady", &light.aim->steady, 0.0f, 0.5f,
-                                       light.aim->steady > 0.0f ? "%.2f s" : "Off", ImGuiSliderFlags_AlwaysClamp);
-                    ImGuiEx::Keyframeable::Record("actors.light.aimsteady");
-                    ImGui::SetItemTooltip("Turns after the bone smoothly, over this long, instead of with every sway");
-                }
             }
         }
 

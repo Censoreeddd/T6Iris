@@ -140,8 +140,6 @@ namespace IWXMVM::Components::LightLogic
     };
     Placed Place(const Types::Actor& actor);
     Placed Place(const Types::Actor& actor, glm::vec3 bonePosition, const glm::mat3& boneAxes);
-    // a spot turned to a point (a bone it aims at), unless the point is where it is
-    void TurnTo(Placed& placed, glm::vec3 target);
 
     // The rectangle of the view a light's sphere can touch, in pixels: the additive pass draws the view's surfaces once
     // per light, and only this much of them. Worked out from the corners of the cube around the sphere, so it is never

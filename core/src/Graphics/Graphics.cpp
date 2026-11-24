@@ -1051,15 +1051,10 @@ namespace IWXMVM::GFX
         {
             const auto actor =
                 Components::Lights::WithKeyedPlacement(placedActor, Components::Playback::GetTimelineTick());
-            auto placed = Components::LightLogic::Place(actor);
             if (const auto& follow = actor.light->follow)
                 if (const auto bone = Mod::GetGameInterface()->GetTargetBone(follow->target, follow->bone))
-                    placed = Components::LightLogic::Place(actor, bone->position, bone->axes);
-            // (a spot turned to the bone it aims at)
-            if (const auto& aim = actor.light->aim; aim && actor.light->kind == Types::LightKind::Spot)
-                if (const auto bone = Mod::GetGameInterface()->GetTargetBone(aim->target, aim->bone))
-                    Components::LightLogic::TurnTo(placed, bone->position);
-            return placed;
+                    return Components::LightLogic::Place(actor, bone->position, bone->axes);
+            return Components::LightLogic::Place(actor);
         }
     }  // namespace
 
@@ -1699,10 +1694,12 @@ namespace IWXMVM::GFX
         bool lightClicked = false;
         for (const auto& actor : Components::Actors::GetActors())
         {
-            if (!actor.light || actor.hidden || actor.light->follow)
+            if (!actor.light || actor.hidden)
                 continue;
+            // (one on a bone where the bone has it: its dot shows there, and a click picks it; its offset moves it)
+            const bool onBone = actor.light->follow.has_value();
             const auto keyed = Components::Lights::WithKeyedPlacementNow(actor, timelineTick);
-            const auto placed = Components::LightLogic::Place(keyed);
+            const auto placed = onBone ? GetLightPlace(actor) : Components::LightLogic::Place(keyed);
             const bool spot = actor.light->kind == Types::LightKind::Spot;
             const bool selected = selectedActor == actor.id && gizmoTarget == GizmoTarget::Actor;
             const auto size = ViewLines::GetNodeSize(eyeForLights, placed.position);
@@ -1733,7 +1730,7 @@ namespace IWXMVM::GFX
             }
             if (hovered && selected && spot && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                 gizmoMode = static_cast<GizmoMode>((gizmoMode + 1) % GizmoMode::Count);
-            if (!selected || lightClicked)
+            if (!selected || lightClicked || onBone)
                 continue;
 
             // its gizmo

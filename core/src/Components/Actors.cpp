@@ -243,15 +243,14 @@ namespace IWXMVM::Components::Actors
                     remap(event.lookActor);
                 remap(actor.attachment.actor);
                 remap(actor.shootAt);
-                // (a light on an actor's bone, or turned to one)
-                if (actor.light)
-                    for (auto* follow : {&actor.light->follow, &actor.light->aim})
-                        if (*follow && (*follow)->target.kind == Types::BoneCameraTargetKind::Actor)
-                        {
-                            auto id = static_cast<std::uint32_t>((*follow)->target.id);
-                            remap(id);
-                            (*follow)->target.id = static_cast<std::int32_t>(id);
-                        }
+                // (a light on an actor's bone)
+                if (actor.light && actor.light->follow &&
+                    actor.light->follow->target.kind == Types::BoneCameraTargetKind::Actor)
+                {
+                    auto id = static_cast<std::uint32_t>(actor.light->follow->target.id);
+                    remap(id);
+                    actor.light->follow->target.id = static_cast<std::int32_t>(id);
+                }
                 // (a prop of a scene from before its keys gets an id for them)
                 if (actor.placedProp && !actor.placedProp->id)
                     actor.placedProp->id = PropLogic::MakeId(actors, *Props::GetKeyed());
