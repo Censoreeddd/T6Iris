@@ -86,6 +86,12 @@ namespace IWXMVM::T6::Signatures
             "E0 F3 0F 58 DC F3 0F 5C D5 0F 28 E2 F3 0F 59 E2 F3 0F 58 DC F3 0F 51 E3 55 8B 2D",
             GAType::Code, 0)
             > CG_SpawnTracer;
+        // R_GetWindowSettings(wndParms) (0x736BB0): the size the renderer starts at, as it starts (and vid_restart):
+        // fullscreen (a byte at +8) by r_fullscreen 1, the desktop's with 2, r_customMode's windowed if it has one,
+        // else r_mode's; the size at +0x1C/+0x20, copied to +0x14/+0x18
+        Sig("?? ?? ?? ?? ?? ?? 53 8B 5C 24 0C 56 57 50 E8 ?? ?? ?? ?? 83 C4 04 83 F8 01 0F 94 C1 88 4B 08", GAType::Code,
+            0)
+            > R_GetWindowSettings;
         // DObjGetBoneIndex(obj, tagName, &index, modelIndex) (0x46B2E0): a bone's index in the DObj, by its script
         // string, in that model of the DObj or the first that has it (modelIndex -1); index in is a guess (0xFE none),
         // 0xFF out when there's none

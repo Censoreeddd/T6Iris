@@ -124,6 +124,7 @@
     <ClCompile Include="src\Props.cpp" />
     <ClCompile Include="src\Cursor.cpp" />
     <ClCompile Include="src\Filmtweaks.cpp" />
+    <ClCompile Include="src\RenderSize.cpp" />
     <ClCompile Include="src\Entrypoint.cpp" />
     <ClCompile Include="src\Functions.cpp" />
     <ClCompile Include="src\Theater.cpp" />
@@ -141,6 +142,7 @@
     <ClInclude Include="src\Props.hpp" />
     <ClInclude Include="src\Cursor.hpp" />
     <ClInclude Include="src\Filmtweaks.hpp" />
+    <ClInclude Include="src\RenderSize.hpp" />
     <ClInclude Include="src\Functions.hpp" />
     <ClInclude Include="src\Patches.hpp" />
     <ClInclude Include="src\Signatures.hpp" />

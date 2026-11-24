@@ -13,6 +13,7 @@
 #include "Theater.hpp"
 #include "Cursor.hpp"
 #include "Filmtweaks.hpp"
+#include "RenderSize.hpp"
 #include "Camera.hpp"
 #include "Bones.hpp"
 #include "Props.hpp"
@@ -128,14 +129,12 @@ namespace IWXMVM::T6
             Cursor::Install();
             Filmtweaks::Install();
             Props::Install();
+            RenderSize::Install();
             LOG_INFO("T6: hooks installed (input, cameras, the party's match, the cursor, the colour grade)");
         }
 
         void SetupEventListeners() override
         {
-            // (a capture's render size asked for, see SetRenderSize)
-            Events::RegisterListener(EventType::OnFrame, [] { RunRenderSizeSwitch(); });
-
             // Once, at the first frame: the dvars and the console state as T6iris reads them, which the log shows
             // match the game (cg_fov 65 and timescale 1 by default, the console closed at the menu)
             Events::RegisterListener(EventType::OnFrame, [] {
@@ -208,81 +207,10 @@ namespace IWXMVM::T6
                                                 Types::Features_SkyReplace | Types::Features_RenderSize);
         }
 
-        // Rendering at a size of its own for a capture, whatever the screen (hotsampling). Windowed, the game takes its
-        // size from r_customMode ("3840x1600") as it changes its resolution (R_GetWindowSettings, 0x736BB0), which it
-        // does when r_fullscreen, r_mode or the monitor have changed (0x736E50, then 0x736ED0: the window resized,
-        // then its buffers). Windows keeps the window to the screen, so its buffers are resized to the size asked for
-        // instead (D3D11::SetBufferSizeOverride), the picture scaled into the window. Going back puts r_fullscreen and
-        // r_customMode back as they were. The change is asked for once r_customMode has been set (see
-        // RunRenderSizeSwitch).
-        struct RenderSizeSwitch
-        {
-            std::string customMode;  // what r_customMode is to be before r_fullscreen changes
-            std::int32_t fullscreen = 0;
-            std::uint64_t asked = 0;
-        };
-        inline static std::optional<std::pair<std::int32_t, std::string>> renderSizeBefore;  // r_fullscreen, mode
-        inline static std::mutex renderSizeMutex;
-        inline static std::optional<RenderSizeSwitch> renderSizeSwitch;
-
+        // a capture's render size, whatever the screen (see RenderSize.hpp)
         bool SetRenderSize(std::optional<std::pair<std::int32_t, std::int32_t>> size) override
         {
-            const auto fullscreen = Functions::FindDvar("r_fullscreen");
-            const auto customMode = Functions::FindDvar("r_customMode");
-            if (!fullscreen || !customMode)
-            {
-                LOG_ERROR("T6: r_fullscreen or r_customMode isn't there; the game can't render at another size");
-                return false;
-            }
-            std::lock_guard lock(renderSizeMutex);
-            if (size)
-            {
-                if (!renderSizeBefore)
-                    renderSizeBefore = std::pair(fullscreen->current.integer,
-                                                 std::string(customMode->current.string ? customMode->current.string
-                                                                                        : ""));
-                const auto mode = std::format("{}x{}", size->first, size->second);
-                LOG_INFO("T6: rendering at {} for the capture (windowed, r_customMode), then back to r_fullscreen {} "
-                         "and r_customMode '{}'",
-                         mode, renderSizeBefore->first, renderSizeBefore->second);
-                D3D11::SetBufferSizeOverride(size);
-                Functions::Cbuf_AddText(std::format("set r_customMode {}", mode));
-                renderSizeSwitch = RenderSizeSwitch{mode, 0, GetTickCount64()};
-                return true;
-            }
-            D3D11::SetBufferSizeOverride(std::nullopt);
-            if (!renderSizeBefore)
-                return true;
-            LOG_INFO("T6: back to r_fullscreen {} and r_customMode '{}'", renderSizeBefore->first,
-                     renderSizeBefore->second);
-            Functions::Cbuf_AddText(std::format("set r_customMode \"{}\"", renderSizeBefore->second));
-            renderSizeSwitch = RenderSizeSwitch{renderSizeBefore->second, renderSizeBefore->first, GetTickCount64()};
-            renderSizeBefore.reset();
-            return true;
-        }
-
-        // Each frame: once r_customMode is what the switch asked for, r_fullscreen is set and marked changed, which has
-        // the game change its resolution (also when it was that already)
-        static void RunRenderSizeSwitch()
-        {
-            std::lock_guard lock(renderSizeMutex);
-            if (!renderSizeSwitch)
-                return;
-            const auto customMode = Functions::FindDvar("r_customMode");
-            const auto fullscreen = Functions::FindDvar("r_fullscreen");
-            if (!customMode || !fullscreen)
-            {
-                renderSizeSwitch.reset();
-                return;
-            }
-            const std::string_view now = customMode->current.string ? customMode->current.string : "";
-            if (now != renderSizeSwitch->customMode && GetTickCount64() - renderSizeSwitch->asked < 3000)
-                return;
-            Functions::SetDvarNumber("r_fullscreen", static_cast<float>(renderSizeSwitch->fullscreen));
-            fullscreen->modified = true;
-            LOG_DEBUG("T6: r_fullscreen {} and r_customMode '{}': the game changes its resolution",
-                      renderSizeSwitch->fullscreen, now);
-            renderSizeSwitch.reset();
+            return RenderSize::Set(size);
         }
 
         // ---- Window, device, input ---------------------------------------------------------------------------------
