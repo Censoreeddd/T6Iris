@@ -3539,7 +3539,7 @@ namespace IWXMVM::UI
                     "##clipDeathGun",
                     {{ICON_FA_FILM, "Auto", "The gun goes as the death animation has it (many let it fall)", false,
                       clip->deathGun == 0, "actors.clip.gun.auto"},
-                     {ICON_FA_HAND, "Hold", "The hand keeps hold of the gun all through the death, where the dead hand is "
+                     {ICON_FA_HAND, "Holdgun", "The hand keeps hold of the gun all through the death, where the dead hand is "
                                                 "each frame", false,
                       clip->deathGun == 1, "actors.clip.gun.hold"}});
                 if (gunChoice)
