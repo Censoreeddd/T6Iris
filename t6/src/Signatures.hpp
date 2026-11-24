@@ -92,6 +92,11 @@ namespace IWXMVM::T6::Signatures
         Sig("?? ?? ?? ?? ?? ?? 53 8B 5C 24 0C 56 57 50 E8 ?? ?? ?? ?? 83 C4 04 83 F8 01 0F 94 C1 88 4B 08", GAType::Code,
             0)
             > R_GetWindowSettings;
+        // the main thread's "the renderer's size changed" (0x35AE8C5, which the resolution apply 0x736ED0 sets as r_mode
+        // or r_fullscreen change): at its next screen update (0x486E40) it has the render thread resize the swap chain's
+        // buffers to R_GetWindowSettings' size (0x737230, by the byte after it, 0x35AE8C6), waits for it, and gives the
+        // game the new size; the window stays as it is (DXGI scales the buffers into it)
+        Sig("66 C7 05 ?? ?? ?? ?? 00 01 8B FF 6A 01 E8", GAType::Data, 3, Lambda::DereferenceAddress) > rendererResized;
         // DObjGetBoneIndex(obj, tagName, &index, modelIndex) (0x46B2E0): a bone's index in the DObj, by its script
         // string, in that model of the DObj or the first that has it (modelIndex -1); index in is a guess (0xFE none),
         // 0xFF out when there's none

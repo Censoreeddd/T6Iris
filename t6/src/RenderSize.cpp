@@ -17,8 +17,6 @@ namespace IWXMVM::T6::RenderSize
 
         std::atomic<std::int32_t> width = 0;
         std::atomic<std::int32_t> height = 0;
-        // r_fullscreen before a fullscreen game was windowed for the size (none: left as it was)
-        std::optional<std::int32_t> fullscreenBefore;
         std::mutex mutex;
 
         typedef void(__cdecl * R_GetWindowSettings_t)(std::uint8_t* window);
@@ -30,9 +28,9 @@ namespace IWXMVM::T6::RenderSize
             const auto w = width.load(), h = height.load();
             if (!window || w <= 0 || h <= 0)
                 return;
-            LOG_INFO("T6: the renderer starts at {}x{} for the capture (the game's own {}x{})", w, h,
-                     *reinterpret_cast<const std::int32_t*>(window + WINDOW_WIDTH),
-                     *reinterpret_cast<const std::int32_t*>(window + WINDOW_HEIGHT));
+            LOG_DEBUG("T6: the renderer's size {}x{} for the capture (the game's own {}x{})", w, h,
+                      *reinterpret_cast<const std::int32_t*>(window + WINDOW_WIDTH),
+                      *reinterpret_cast<const std::int32_t*>(window + WINDOW_HEIGHT));
             window[WINDOW_FULLSCREEN] = 0;
             for (const auto at : {WINDOW_WIDTH, WINDOW_DISPLAY_WIDTH})
                 *reinterpret_cast<std::int32_t*>(window + at) = w;
@@ -52,32 +50,23 @@ namespace IWXMVM::T6::RenderSize
     {
         std::lock_guard lock(mutex);
         const auto fullscreen = Functions::FindDvar("r_fullscreen");
+        if (size && fullscreen && fullscreen->current.integer == 1)
+        {
+            LOG_ERROR("T6: can't render at {}x{} in fullscreen: set the game to windowed or borderless "
+                      "(r_fullscreen 0 or 2) first",
+                      size->first, size->second);
+            return false;
+        }
         if (size)
-        {
-            LOG_INFO("T6: rendering at {}x{} for the capture (the renderer restarted)", size->first, size->second);
-            width = size->first;
-            height = size->second;
-            D3D11::SetBufferSizeOverride(size);
-            // (fullscreen on a screen that hasn't the size: windowed while it renders at it)
-            if (fullscreen && fullscreen->current.integer == 1 && !fullscreenBefore)
-            {
-                fullscreenBefore = 1;
-                Functions::SetDvarNumber("r_fullscreen", 0.0f);
-            }
-        }
+            LOG_INFO("T6: rendering at {}x{} for the capture (the renderer's buffers resized)", size->first,
+                     size->second);
         else
-        {
-            LOG_INFO("T6: back to the game's own size (the renderer restarted)");
-            width = 0;
-            height = 0;
-            D3D11::SetBufferSizeOverride(std::nullopt);
-            if (fullscreenBefore)
-            {
-                Functions::SetDvarNumber("r_fullscreen", static_cast<float>(*fullscreenBefore));
-                fullscreenBefore.reset();
-            }
-        }
-        Functions::Cbuf_AddText("vid_restart");
+            LOG_INFO("T6: back to the game's own size (the renderer's buffers resized)");
+        width = size ? size->first : 0;
+        height = size ? size->second : 0;
+        D3D11::SetBufferSizeOverride(size);
+        // (the game's own "the size changed": its main thread has the renderer resize at its next screen update)
+        *reinterpret_cast<volatile std::uint8_t*>(GetGameAddresses().rendererResized()) = 1;
         return true;
     }
 }  // namespace IWXMVM::T6::RenderSize
