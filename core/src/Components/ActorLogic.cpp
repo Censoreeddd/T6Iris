@@ -6584,7 +6584,8 @@ namespace IWXMVM::ActorLogic
                 if (const auto& aim = light->aim)
                     list.back()["light"]["aim"] = {{"kind", static_cast<int>(aim->target.kind)},
                                                    {"id", aim->target.id},
-                                                   {"bone", aim->bone}};
+                                                   {"bone", aim->bone},
+                                                   {"steady", aim->steady}};
             }
             // (a prop's on its own)
             // (the Mortar Team's points)
@@ -6745,7 +6746,8 @@ namespace IWXMVM::ActorLogic
                                        std::clamp(aim->value("kind", 0), 0,
                                                   static_cast<int>(Types::BoneCameraTargetKind::Actor))),
                                    .id = aim->value("id", 0)},
-                        .bone = aim->value("bone", "")};
+                        .bone = aim->value("bone", ""),
+                        .steady = std::clamp(aim->value("steady", 0.0f), 0.0f, 0.5f)};
             }
             if (const auto mortar = node.find("mortar"); mortar != node.end() && mortar->is_object())
             {

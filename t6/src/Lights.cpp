@@ -20,8 +20,14 @@ namespace IWXMVM::T6::Lights
         std::optional<std::uint32_t> sceneGeneration;
         std::vector<Types::Actor> scene;
         std::map<std::uint32_t, LightLogic::Placed> followed;
-        // where the bone each spot aims at was last found, by the light's id
-        std::map<std::uint32_t, glm::vec3> aimedAt;
+        // where each spot aims, by the light's id: the bone it aims at as last found, eased toward it with its
+        // steady, and the tick it was at
+        struct Aimed
+        {
+            glm::vec3 at;
+            std::uint32_t tick;
+        };
+        std::map<std::uint32_t, Aimed> aimedAt;
         bool loggedFirst = false;
 
         // the linear colour back to the sRGB the game's call takes (it makes it linear again, as LightLogic::ToLinear)
@@ -143,9 +149,25 @@ namespace IWXMVM::T6::Lights
             if (const auto& aim = actor.light->aim; aim && state->kind == Types::LightKind::Spot)
             {
                 if (const auto bone = Mod::GetGameInterface()->GetTargetBone(aim->target, aim->bone))
-                    aimedAt[actor.light->id] = bone->position;
+                {
+                    const auto [entry, fresh] = aimedAt.try_emplace(actor.light->id, Aimed{bone->position, tick});
+                    auto& aimed = entry->second;
+                    // (eased over its steady as the film plays on; without one, or after a jump back or far ahead,
+                    // straight there; paused, as it was)
+                    if (!fresh && aim->steady <= 0.0f)
+                        aimed.at = bone->position;
+                    else if (!fresh && tick != aimed.tick)
+                    {
+                        const bool ease = tick > aimed.tick && tick - aimed.tick < 500;
+                        aimed.at = ease ? glm::mix(aimed.at, bone->position,
+                                                   1.0f - std::exp(-static_cast<float>(tick - aimed.tick) / 1000.0f /
+                                                                   aim->steady))
+                                        : bone->position;
+                    }
+                    aimed.tick = tick;
+                }
                 if (const auto at = aimedAt.find(actor.light->id); at != aimedAt.end())
-                    LightLogic::TurnTo(placed, at->second);
+                    LightLogic::TurnTo(placed, at->second.at);
             }
             if (!loggedFirst)
             {
