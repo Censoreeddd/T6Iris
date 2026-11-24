@@ -1272,6 +1272,35 @@ namespace IWXMVM::T6::Theater
 
     void OnFrame()
     {
+        // (a diagnostic: the game's error each time it shows one, as Com_Error puts it in these dvars for its popup,
+        // so a film the game drops, or anything else, says why in the log)
+        {
+            static std::array<std::string, 4> lastErrors;
+            static std::uint64_t lastErrorCheck = 0;
+            if (const auto now = GetTickCount64(); now - lastErrorCheck >= 250)
+            {
+                lastErrorCheck = now;
+                constexpr std::array<const char*, 4> NAMES = {"ui_errorTitle", "ui_errorMessage", "ui_errorMessageDebug",
+                                                              "com_errorMessage"};
+                bool changed = false;
+                std::array<std::string, 4> values;
+                for (std::size_t i = 0; i < NAMES.size(); ++i)
+                {
+                    const auto dvar = Functions::FindDvar(NAMES[i]);
+                    values[i] = dvar && dvar->type == Structures::DVAR_TYPE_STRING && dvar->current.string
+                                    ? dvar->current.string
+                                    : "";
+                    changed |= values[i] != lastErrors[i];
+                }
+                if (changed)
+                {
+                    lastErrors = values;
+                    if (std::ranges::any_of(values, [](const auto& value) { return !value.empty(); }))
+                        LOG_WARN("T6: the game's error: title '{}', message '{}', debug '{}', com_errorMessage '{}'",
+                                 values[0], values[1], values[2], values[3]);
+                }
+            }
+        }
         // (a diagnostic: the lobby's film each time ui_demoname changes, as the Theater's Select Film sets it)
         {
             static std::string lastDemoName;
