@@ -8,6 +8,7 @@
 #include "Bones.hpp"
 #include "Structures.hpp"
 #include "Components/Actors.hpp"
+#include "Components/ReloadProfiles.hpp"
 #include "Components/Playback.hpp"
 #include "Components/Props.hpp"
 #include "Components/Loadouts.hpp"
@@ -496,6 +497,8 @@ namespace IWXMVM::T6::Props
             std::optional<std::uint32_t> generation;
             const void* catalog = nullptr;
             bool gunless = false;  // left without its guns (a Green screen's without them)
+            bool magazineOut = false;  // its gun's magazine out (in a reload, see Drops)
+            bool gunDropped = false;   // its gun fallen from its hand (in a death)
             std::vector<std::string> models;
         };
         std::map<std::uint32_t, ActorModels> actorModels;
@@ -2204,7 +2207,7 @@ namespace IWXMVM::T6::Props
         // The entries Draw takes for a gun on a tag of the body (models[0]) with its attachments: "model@tag", its
         // attachments' "model@tag^parent^x^y^z^pitch^yaw^roll" on it, and "!tag^model" for each of its tags hidden
         void AddWeapon(std::vector<std::string>& models, const std::string& gun, const std::vector<std::string>& chosen,
-                       std::int32_t camo, const char* tag)
+                       std::int32_t camo, const char* tag, bool withMagazine = true)
         {
             const auto gunIndex = models.size();
             models.push_back(gun + "@" + tag);
@@ -2261,7 +2264,7 @@ namespace IWXMVM::T6::Props
             // its own models (a sniper's scope, unless an optic takes its place; its magazine, unless one does)
             for (const auto& part : info->second.parts)
             {
-                if (part.clip ? withoutClip : withoutBase)
+                if (part.clip ? withoutClip || !withMagazine : withoutBase)
                     continue;
                 models.push_back(std::format("{}@{}^{}^{}^{}^{}^{}^{}^{}", part.model, part.tag, gunIndex, part.offsets[0],
                                              part.offsets[1], part.offsets[2], part.rotations[0], part.rotations[1],
@@ -3096,6 +3099,180 @@ namespace IWXMVM::T6::Props
                                                      void* cent, std::uint32_t weapon, int);
             // (weapon 0's tracer: the default one, cg's)
             reinterpret_cast<CG_SpawnTracer_t>(GetGameAddresses().CG_SpawnTracer())(0, &muzzle.x, &end.x, entity, 0, 0);
+        }
+
+        // ---- Drops: a reload's magazine falling from the gun, and a death's gun from the hand -----------------------
+        //
+        // Each is worked out from the timeline: a clip of a reload (its animation's name says so) takes the magazine
+        // (the gun's model of its own on tag_clip) off the gun from when its profile says it comes out (else a quarter
+        // of the way) until the new one goes in (else two thirds); a death clip that drops the gun (ActorClip::dropGun)
+        // takes the gun off the hand a quarter of the way into it. What leaves falls from where it was as it left (the
+        // drawn DObj's bone the frame before), to the ground under it, and lies there on its side: the latest three
+        // magazines of an actor, and its gun, for as long as the clip's tick has passed.
+        struct DropState
+        {
+            bool magazineOut = false;
+            bool gunDropped = false;
+        };
+        struct Drop
+        {
+            std::vector<std::string> models;
+            glm::vec3 origin{0.0f};
+            glm::vec3 angles{0.0f};
+            float ground = 0.0f;  // where it lies, its middle that far above the ground's height
+            std::uint32_t tick = 0;  // when it left
+            bool settled = false;    // seen only once it had landed (the playhead went past it): lying there already
+        };
+        // by actor, clip and kind (0 a magazine, 1 a gun)
+        std::map<std::tuple<std::uint32_t, std::uint32_t, int>, Drop> drops;
+        constexpr std::size_t MAX_DROPPED_MAGAZINES = 3;
+        constexpr float DROP_GRAVITY = 800.0f;
+        constexpr float MAGAZINE_REST = 0.9f, GUN_REST = 1.5f;
+
+        // the game's angles (pitch down, yaw, roll) of axes, as Draw takes them
+        glm::vec3 AxisToAngles(const float (&axis)[3][3])
+        {
+            const glm::vec3 forward(axis[0][0], axis[0][1], axis[0][2]);
+            const glm::vec3 left(axis[1][0], axis[1][1], axis[1][2]);
+            const glm::vec3 up(axis[2][0], axis[2][1], axis[2][2]);
+            return {glm::degrees(-std::asin(std::clamp(forward.z, -1.0f, 1.0f))),
+                    glm::degrees(std::atan2(forward.y, forward.x)), glm::degrees(std::atan2(left.z, up.z))};
+        }
+
+        glm::vec3 MixAngles(glm::vec3 from, glm::vec3 to, float t)
+        {
+            glm::vec3 result;
+            for (int i = 0; i < 3; ++i)
+                result[i] = from[i] + std::remainder(to[i] - from[i], 360.0f) * std::clamp(t, 0.0f, 1.0f);
+            return result;
+        }
+
+        std::uint32_t ClipTick(const Types::ActorClip& clip, float duration, float fraction)
+        {
+            const auto seconds = std::max(fraction * duration - clip.offset, 0.0f) / std::max(clip.speed, 0.01f);
+            return std::min(clip.start + static_cast<std::uint32_t>(seconds * 1000.0f), clip.End());
+        }
+
+        // What of an actor's gun is off it at a tick, and the drops recorded from the drawn DObj as they leave
+        DropState UpdateDrops(const Types::Actor& actor, std::uint32_t tick)
+        {
+            DropState state;
+            std::set<std::tuple<std::uint32_t, std::uint32_t, int>> live;
+            const auto catalog = Components::Actors::GetCatalog();
+            if (actor.weapon.empty() || !catalog || actor.models.empty())
+            {
+                std::erase_if(drops, [&](const auto& entry) { return std::get<0>(entry.first) == actor.id; });
+                return state;
+            }
+            const auto info = weaponInfo.find(actor.weapon);
+            const WeaponPart* magazine = nullptr;
+            if (info != weaponInfo.end())
+                for (const auto& part : info->second.parts)
+                    if (part.clip)
+                        magazine = &part;
+            const auto drawn = drawnModels.find(actor.id);
+            const auto record = [&](std::tuple<std::uint32_t, std::uint32_t, int> key, std::uint32_t at,
+                                    const char* tag, std::vector<std::string> models, float rest) {
+                live.insert(key);
+                if (drops.contains(key) || drawn == drawnModels.end() || !drawn->second.obj)
+                    return;
+                float axis[3][3]{}, origin[3]{};
+                if (!GetTag(drawn->second, tag, axis, origin))
+                    return;
+                Drop drop;
+                drop.models = std::move(models);
+                drop.origin = glm::vec3(origin[0], origin[1], origin[2]);
+                drop.angles = AxisToAngles(axis);
+                const auto hit = Functions::TraceMapSurface(drop.origin + glm::vec3(0.0f, 0.0f, 4.0f),
+                                                            drop.origin - glm::vec3(0.0f, 0.0f, 400.0f));
+                drop.ground = (hit ? hit->point.z : drop.origin.z - 40.0f) + rest;
+                drop.tick = at;
+                drop.settled = tick > at + 250;
+                drops[key] = std::move(drop);
+            };
+            for (const auto& clip : actor.clips)
+            {
+                if (clip.start > tick)
+                    continue;
+                const auto* animation = catalog->FindAnimation(clip.animation);
+                const float duration = animation ? animation->duration : 0.0f;
+                if (duration <= 0.0f)
+                    continue;
+                // a reload's magazine (a knife's and a crossbow's have none)
+                if (magazine && clip.animation.find("reload") != std::string::npos &&
+                    clip.animation.find("knife") == std::string::npos &&
+                    clip.animation.find("crossbow") == std::string::npos)
+                {
+                    const auto profile = Components::ReloadProfiles::Get(clip.animation, actor.models.front(),
+                                                                         actor.weapon);
+                    if (profile && profile->kind == Types::ReloadKind::None &&
+                        profile->kindSource != Types::ReloadSource::None)
+                        continue;
+                    const auto out = ClipTick(clip, duration, profile && profile->out ? profile->out->time : 0.25f);
+                    const auto in = ClipTick(clip, duration, profile && profile->in ? profile->in->time : 0.65f);
+                    if (tick >= out)
+                    {
+                        state.magazineOut |= tick < in;
+                        record({actor.id, clip.id, 0}, out, magazine->tag.c_str(), {magazine->model}, MAGAZINE_REST);
+                    }
+                    continue;
+                }
+                // a death's gun
+                if (clip.dropGun && (Components::Actors::GetAnimationCategory(*animation) == "Deaths" ||
+                                     clip.animation.find("death") != std::string::npos))
+                {
+                    const auto at = ClipTick(clip, duration, 0.25f);
+                    if (tick < at)
+                        continue;
+                    state.gunDropped = true;
+                    std::vector<std::string> gun;
+                    AddWeapon(gun, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
+                    record({actor.id, clip.id, 1}, at, "tag_weapon_right", std::move(gun), GUN_REST);
+                }
+            }
+            // (those of this actor whose clip has gone, or the playhead went back before, go; and its oldest magazines
+            // past the latest few)
+            std::erase_if(drops, [&](const auto& entry) {
+                return std::get<0>(entry.first) == actor.id && !live.contains(entry.first);
+            });
+            std::vector<std::pair<std::uint32_t, std::tuple<std::uint32_t, std::uint32_t, int>>> magazines;
+            for (const auto& [key, drop] : drops)
+                if (std::get<0>(key) == actor.id && std::get<2>(key) == 0)
+                    magazines.emplace_back(drop.tick, key);
+            std::ranges::sort(magazines, std::greater<>{}, &decltype(magazines)::value_type::first);
+            for (std::size_t i = MAX_DROPPED_MAGAZINES; i < magazines.size(); ++i)
+                drops.erase(magazines[i].second);
+            return state;
+        }
+
+        // the drops, falling from where they left to the ground and lying there on their side
+        void DrawDrops(std::uint32_t tick, const std::set<std::uint32_t>& shownActors)
+        {
+            std::erase_if(drops, [&](const auto& entry) { return !shownActors.contains(std::get<0>(entry.first)); });
+            for (const auto& [key, drop] : drops)
+            {
+                const auto seconds = drop.settled ? 10.0f : static_cast<float>(tick - drop.tick) / 1000.0f;
+                const auto height = std::max(drop.origin.z - drop.ground, 0.0f);
+                const auto landing = std::sqrt(2.0f * height / DROP_GRAVITY);
+                const glm::vec3 flat(0.0f, drop.angles.y, 90.0f);
+                glm::vec3 position = drop.origin;
+                glm::vec3 angles;
+                if (seconds < landing)
+                {
+                    position.z -= 0.5f * DROP_GRAVITY * seconds * seconds;
+                    angles = MixAngles(drop.angles, flat, seconds / std::max(landing, 0.01f) * 0.6f);
+                }
+                else
+                {
+                    position.z = drop.ground;
+                    angles = MixAngles(MixAngles(drop.angles, flat, 0.6f), flat, (seconds - landing) / 0.15f);
+                }
+                const auto drawKey = 0x40000000u | ((std::get<0>(key) & 0xFFFFu) << 12) |
+                                     ((std::get<1>(key) & 0x7FFu) << 1) | static_cast<std::uint32_t>(std::get<2>(key));
+                drawing = Drawing::Prop;
+                Draw(drawKey, drop.models, position, angles, 1.0f);
+                drawing = Drawing::Game;
+            }
         }
 
         // An actor's feet as it moves, for its footsteps: each foot's lowest height above where it stands seen so far
@@ -4066,14 +4243,20 @@ namespace IWXMVM::T6::Props
             auto& own = actorModels[actor.id];
             const bool gunless = Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawPlayers &&
                                  !(Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_Guns);
-            if (own.generation != sceneGeneration || own.catalog != catalogNow.get() || own.gunless != gunless)
+            // (its gun's magazine out in a reload, or the gun fallen from its hand in a death, which fall on their own)
+            const auto drops = UpdateDrops(actor, tick);
+            if (own.generation != sceneGeneration || own.catalog != catalogNow.get() || own.gunless != gunless ||
+                own.magazineOut != drops.magazineOut || own.gunDropped != drops.gunDropped)
             {
                 own.generation = sceneGeneration;
                 own.catalog = catalogNow.get();
                 own.gunless = gunless;
+                own.magazineOut = drops.magazineOut;
+                own.gunDropped = drops.gunDropped;
                 own.models = actor.models;
-                if (!gunless && !actor.weapon.empty())
-                    AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
+                if (!gunless && !actor.weapon.empty() && !drops.gunDropped)
+                    AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right",
+                              !drops.magazineOut);
                 if (!gunless && !actor.stowedWeapon.empty())
                     AddWeapon(own.models, actor.stowedWeapon, actor.stowedAttachments, actor.stowedCamo,
                               "tag_stowed_back");
@@ -4142,6 +4325,15 @@ namespace IWXMVM::T6::Props
                     if (!Components::KillstreakLogic::FindByModels(actor.models))
                         PlayFootsteps(actor, drawn->second, position, tick);
                 }
+        }
+
+        // what fell from the actors' guns (only for those drawn this frame)
+        {
+            std::set<std::uint32_t> shown;
+            for (const auto& actor : scene)
+                if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
+                    shown.insert(actor.id);
+            DrawDrops(tick, shown);
         }
 
         // the scene's effects, on their own

@@ -3529,6 +3529,22 @@ namespace IWXMVM::UI
 
             afterChosen = RenderClipAfter(actor, *clip);
             RenderClipRootMotion(actor, *clip);
+            // a death's: whether the hand holds the gun or drops it
+            if (animation && !actor.weapon.empty() &&
+                (Components::Actors::GetAnimationCategory(*animation) == "Deaths" ||
+                 clip->animation.find("death") != std::string::npos))
+            {
+                Label("Gun");
+                const auto gunChoice = ButtonRow(
+                    "##clipDropGun",
+                    {{ICON_FA_HAND, "Hold", "The hand holds the gun as it dies", false, !clip->dropGun,
+                      "actors.clip.gun.hold"},
+                     {ICON_FA_ARROW_DOWN, "Drop", "The gun falls from the hand a little into the death and lies on "
+                                                  "the ground",
+                      false, clip->dropGun, "actors.clip.gun.drop"}});
+                if (gunChoice)
+                    clip->dropGun = *gunChoice == 1;
+            }
 
             if (walks && clip->moves)
                 RenderClipWalkDetails(actor, *clip);
