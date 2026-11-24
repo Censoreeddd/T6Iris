@@ -3540,8 +3540,8 @@ namespace IWXMVM::UI
                     {{ICON_FA_FILM, "Auto", "The gun goes as the animation moves it (the game's deaths throw it to the "
                                                  "ground at once)", false, clip->deathGun == 0,
                       "actors.clip.gun.auto"},
-                     {ICON_FA_HAND, "Hold", "The hand keeps hold of the gun all through the death, gripped as in the clip "
-                                                "before (else the gun's idle)", false,
+                     {ICON_FA_HAND, "Hold", "The hand keeps hold of the gun all through the death, where the dead hand is "
+                                                "each frame", false,
                       clip->deathGun == 1, "actors.clip.gun.hold"},
                      {ICON_FA_ARROW_DOWN, "Drop", "The gun falls from the hand a little into the death and lies on "
                                                   "the ground",

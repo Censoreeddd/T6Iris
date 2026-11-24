@@ -504,8 +504,9 @@ namespace IWXMVM::T6::Props
             bool gunless = false;  // left without its guns (a Green screen's without them)
             bool magazineOut = false;  // its gun's magazine out (in a reload, see Drops)
             bool gunDropped = false;   // its gun fallen from its hand (in a death)
-            std::string heldTag;       // its gun on its wrist with its grip (in a death), else on tag_weapon_right
+            bool gunHeld = false;      // its gun held in its dead hand, drawn on its own (in a death)
             std::vector<std::string> models;
+            std::vector<std::string> heldModels;  // its gun as drawn on its own, held
         };
         std::map<std::uint32_t, ActorModels> actorModels;
         std::vector<Types::Actor> scene;
@@ -3121,7 +3122,7 @@ namespace IWXMVM::T6::Props
         {
             bool magazineOut = false;
             bool gunDropped = false;
-            std::string heldTag;  // a death's gun on the wrist with the hand's grip (GripTag), else empty
+            bool gunHeld = false;  // a death's gun in the dead hand, drawn on its own (see HeldPlace)
         };
         struct Drop
         {
@@ -3174,75 +3175,13 @@ namespace IWXMVM::T6::Props
             return height;
         }
 
-        // A hand's grip of a gun: where tag_weapon_right is on the right wrist in an animation that holds the gun.
-        // The game's death animations don't keep tag_weapon_right in the hand (the game lets go of the gun as a player
-        // dies: they move it to the ground in their first frames), so a gun held through a death, or let go from the
-        // hand, goes by this instead
-        struct Grip
-        {
-            glm::vec3 position{0.0f};
-            glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
-        };
-        constexpr auto GRIP_BONE = "j_wrist_ri";
-
-        // the grip in an animation (at its first frame) on a body; none if it doesn't move tag_weapon_right
-        std::optional<Grip> GripOf(const std::string& animation, const std::string& bodyModel)
-        {
-            static std::map<std::pair<std::string, std::string>, std::optional<Grip>> made;
-            const auto key = std::pair(animation, bodyModel);
-            if (const auto found = made.find(key); found != made.end())
-                return found->second;
-            if (packBusy)
-                return std::nullopt;
-            const auto parts = animationParts.find(animation);
-            const auto pointer = modelPointers.find(bodyModel);
-            if (parts == animationParts.end() || pointer == modelPointers.end())
-                return std::nullopt;  // (not loaded yet: tried again)
-            std::optional<Grip> grip;
-            std::string why;
-            const auto body = ViewModel(pointer->second);
-            const auto decoded = body ? Decode(parts->second, *body, true) : std::nullopt;
-            if (!body || !decoded)
-                why = "it doesn't decode";
-            else
-            {
-                const auto tagName = static_cast<std::uint16_t>(ScriptString("tag_weapon_right"));
-                const auto wristName = static_cast<std::uint16_t>(ScriptString(GRIP_BONE));
-                std::optional<std::uint32_t> tag, wrist;
-                for (std::uint32_t i = 0; i < body->numBones; ++i)
-                {
-                    if (body->boneNames[i] == tagName)
-                        tag = i;
-                    if (body->boneNames[i] == wristName)
-                        wrist = i;
-                }
-                if (!tag || !wrist)
-                    why = std::format("the body hasn't {}", tag ? GRIP_BONE : "tag_weapon_right");
-                else
-                {
-                    // (one it doesn't move stays as the body has it at rest on the wrist, as the game leaves it)
-                    if (!decoded->rotations[*tag] && !decoded->translations[*tag])
-                        LOG_DEBUG("T6: {} doesn't move tag_weapon_right: its grip as at rest", animation);
-                    const auto pose = PoseAt(*decoded, *body, 0.0f);
-                    const auto inverse = glm::inverse(pose.rotations[*wrist]);
-                    grip = Grip{.position = inverse * (pose.positions[*tag] - pose.positions[*wrist]),
-                                .rotation = glm::normalize(inverse * pose.rotations[*tag])};
-                    // (a hand's grip is within a few inches of the wrist: one further off isn't a grip)
-                    if (glm::length(grip->position) > 12.0f)
-                    {
-                        why = std::format("tag_weapon_right is {:.1f} from the wrist", glm::length(grip->position));
-                        grip.reset();
-                    }
-                }
-            }
-            LOG_DEBUG("T6: {}'s grip of a gun on {}: {}", animation, bodyModel,
-                      grip ? std::format("{:.1f} {:.1f} {:.1f} from {}, turned {:.2f} {:.2f} {:.2f} {:.2f}",
-                                         grip->position.x, grip->position.y, grip->position.z, GRIP_BONE,
-                                         grip->rotation.w, grip->rotation.x, grip->rotation.y, grip->rotation.z)
-                           : "none, as " + why);
-            made[key] = grip;
-            return grip;
-        }
+        // A gun held in a dead hand. The game's death animations don't keep tag_weapon_right in the hand (the game
+        // lets go of a dying player's gun: they move it to the ground in their first frames), so a gun held through a
+        // death (Hold, and Drop until it lets go) is drawn on its own each frame where the right hand holds it as the
+        // death moves it: from the wrist a hand's length toward the fingers and a little toward the thumb, turned as
+        // the wrist is, about on its length (the way T6MVM's Holdgun in wrist places a corpse's gun)
+        constexpr float HELD_TOWARD_FINGERS = 12.0f, HELD_TOWARD_THUMB = 5.0f;
+        constexpr std::uint32_t HELD_KEY = 0x20000000u;  // | the actor's id
 
         bool IsDeath(const Types::ActorClip& clip, const Types::ActorCatalog::Animation* animation)
         {
@@ -3250,45 +3189,47 @@ namespace IWXMVM::T6::Props
                    clip.animation.find("death") != std::string::npos;
         }
 
-        // an actor's grip of its gun for a death: that of its clip before (the latest that holds the gun), else of its
-        // gun's standing idle
-        std::optional<Grip> FindGrip(const Types::Actor& actor, const Types::ActorClip& death)
+        bool HeldPlace(const Drawn& drawn, float (&axis)[3][3], float (&origin)[3])
         {
-            if (actor.models.empty())
+            float wrist[3][3]{}, at[3]{};
+            if (!GetTag(drawn, "j_wrist_ri", wrist, at))
+                return false;
+            const glm::vec3 from(at[0], at[1], at[2]);
+            glm::vec3 place = from;
+            // (the direction to the first of a finger's bones the body has)
+            const auto toward = [&](std::initializer_list<const char*> names) -> std::optional<glm::vec3> {
+                for (const auto name : names)
+                {
+                    float unused[3][3]{}, bone[3]{};
+                    if (!GetTag(drawn, name, unused, bone))
+                        continue;
+                    const auto direction = glm::vec3(bone[0], bone[1], bone[2]) - from;
+                    if (glm::length(direction) > 0.01f)
+                        return glm::normalize(direction);
+                }
                 return std::nullopt;
-            const auto catalog = Components::Actors::GetCatalog();
-            const Types::ActorClip* before = nullptr;
-            for (const auto& clip : actor.clips)
-                if (clip.start < death.start && (!before || clip.start > before->start) &&
-                    !IsDeath(clip, catalog ? catalog->FindAnimation(clip.animation) : nullptr))
-                    before = &clip;
-            if (before)
-                if (const auto grip = GripOf(before->animation, actor.models.front()))
-                    return grip;
-            const auto idle = ActorLogic::FindStanceIdle(
-                Components::Actors::GetBody(actor).gun, Types::ActorStance::Stand,
-                [](std::string_view name) { return animationParts.contains(name); });
-            if (!idle.empty())
-                if (const auto grip = GripOf(idle, actor.models.front()))
-                    return grip;
-            for (const auto name : {"pt_stand_core_pose", "pb_stand_alert", "casual_stand_idle"})
-                if (animationParts.contains(name))
-                    if (const auto grip = GripOf(name, actor.models.front()))
-                        return grip;
-            return std::nullopt;
-        }
-
-        glm::vec3 AxisToAngles(const float (&axis)[3][3]);
-
-        // a gun on the wrist with a grip, as Draw takes it ("j_wrist_ri^0^x^y^z^pitch^yaw^roll")
-        std::string GripTag(const Grip& grip)
-        {
-            const auto m = glm::mat3_cast(grip.rotation);
-            const float axis[3][3] = {{m[0][0], m[0][1], m[0][2]}, {m[1][0], m[1][1], m[1][2]},
-                                      {m[2][0], m[2][1], m[2][2]}};
-            const auto angles = AxisToAngles(axis);
-            return std::format("{}^0^{}^{}^{}^{}^{}^{}", GRIP_BONE, grip.position.x, grip.position.y, grip.position.z,
-                               angles.x, angles.y, angles.z);
+            };
+            const auto fingers = toward({"j_mid_ri_1", "j_ring_ri_1", "j_index_ri_1", "j_mid_ri_2"});
+            const auto thumb = toward({"j_thumb_ri_3", "j_thumb_ri_2", "j_thumb_ri_1"});
+            static bool logged = false;
+            if (!logged)
+            {
+                logged = true;
+                LOG_DEBUG("T6: a held gun goes by the wrist{}{}", fingers ? ", the fingers" : " (no finger bones)",
+                          thumb ? " and the thumb" : " (no thumb bones)");
+            }
+            if (fingers)
+                place += *fingers * HELD_TOWARD_FINGERS;
+            if (thumb)
+                place += *thumb * HELD_TOWARD_THUMB;
+            for (int i = 0; i < 3; ++i)
+            {
+                origin[i] = place[i];
+                axis[0][i] = -wrist[0][i];
+                axis[1][i] = -wrist[1][i];
+                axis[2][i] = wrist[2][i];
+            }
+            return true;
         }
 
         // the game's angles (pitch down, yaw, roll) of axes, as Draw takes them
@@ -3391,37 +3332,24 @@ namespace IWXMVM::T6::Props
                         return other.start > clip.start && other.start <= tick;
                     }))
                     continue;
-                const auto grip = FindGrip(actor, clip);
                 const auto at = ClipTick(clip, duration, 0.25f);
                 if (clip.deathGun == 1 || tick < at)
                 {
-                    state.heldTag = grip ? GripTag(*grip) : std::string();
+                    state.gunHeld = true;
                     state.gunDropped = false;
                     continue;
                 }
-                state.heldTag.clear();
+                state.gunHeld = false;
                 state.gunDropped = true;
                 const std::tuple<std::uint32_t, std::uint32_t, int> key{actor.id, clip.id, 1};
                 live.insert(key);
                 if (drops.contains(key) || drawn == drawnModels.end() || !drawn->second.obj)
                     continue;
-                // (from where the hand holds it as it lets go: the wrist with the grip, as the animation's
-                // tag_weapon_right is already on the ground)
+                // (from where the hand held it as it lets go)
                 float axis[3][3]{}, origin[3]{};
-                if (!GetTag(drawn->second, grip ? GRIP_BONE : "tag_weapon_right", axis, origin))
+                if (!HeldPlace(drawn->second, axis, origin) && !GetTag(drawn->second, "tag_weapon_right", axis, origin))
                     continue;
-                glm::vec3 position(origin[0], origin[1], origin[2]);
-                if (grip)
-                {
-                    const glm::mat3 wrist(glm::vec3(axis[0][0], axis[0][1], axis[0][2]),
-                                          glm::vec3(axis[1][0], axis[1][1], axis[1][2]),
-                                          glm::vec3(axis[2][0], axis[2][1], axis[2][2]));
-                    position += wrist * grip->position;
-                    const auto held = wrist * glm::mat3_cast(grip->rotation);
-                    for (int i = 0; i < 3; ++i)
-                        for (int j = 0; j < 3; ++j)
-                            axis[i][j] = held[i][j];
-                }
+                const glm::vec3 position(origin[0], origin[1], origin[2]);
                 Drop drop;
                 AddWeapon(drop.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
                 drop.origin = position;
@@ -4455,21 +4383,21 @@ namespace IWXMVM::T6::Props
             const auto drops = UpdateDrops(actor, tick);
             if (own.generation != sceneGeneration || own.catalog != catalogNow.get() || own.gunless != gunless ||
                 own.magazineOut != drops.magazineOut || own.gunDropped != drops.gunDropped ||
-                own.heldTag != drops.heldTag)
+                own.gunHeld != drops.gunHeld)
             {
-                own.heldTag = drops.heldTag;
+                own.gunHeld = drops.gunHeld;
                 own.generation = sceneGeneration;
                 own.catalog = catalogNow.get();
                 own.gunless = gunless;
                 own.magazineOut = drops.magazineOut;
                 own.gunDropped = drops.gunDropped;
                 own.models = actor.models;
-                if (!gunless && !actor.weapon.empty() && !drops.gunDropped)
-                {
-                    // (held through a death: on the wrist with the hand's grip)
-                    AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo,
-                              drops.heldTag.empty() ? "tag_weapon_right" : drops.heldTag.c_str(), !drops.magazineOut);
-                }
+                own.heldModels.clear();
+                if (!gunless && !actor.weapon.empty() && drops.gunHeld)
+                    AddWeapon(own.heldModels, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
+                else if (!gunless && !actor.weapon.empty() && !drops.gunDropped)
+                    AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right",
+                              !drops.magazineOut);
                 if (!gunless && !actor.stowedWeapon.empty())
                     AddWeapon(own.models, actor.stowedWeapon, actor.stowedAttachments, actor.stowedCamo,
                               "tag_stowed_back");
@@ -4519,6 +4447,19 @@ namespace IWXMVM::T6::Props
             drawing = Drawing::Person;
             Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
             drawing = Drawing::Game;
+            // (its gun held in its dead hand, where the hand is now)
+            if (!own.heldModels.empty())
+                if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
+                {
+                    float axis[3][3]{}, origin[3]{};
+                    if (HeldPlace(drawn->second, axis, origin))
+                    {
+                        drawing = Drawing::Prop;
+                        Draw(HELD_KEY | actor.id, own.heldModels, glm::vec3(origin[0], origin[1], origin[2]),
+                             AxisToAngles(axis), 1.0f);
+                        drawing = Drawing::Game;
+                    }
+                }
             // (its lights, and the RC-XD's treads as it drives)
             if (const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models))
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
