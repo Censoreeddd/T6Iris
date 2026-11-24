@@ -504,7 +504,7 @@ namespace IWXMVM::T6::Props
             bool gunless = false;  // left without its guns (a Green screen's without them)
             bool magazineOut = false;  // its gun's magazine out (in a reload, see Drops)
             bool gunHeld = false;      // its gun held in its dead hand, drawn on its own (in a death)
-            bool gunFalls = false;     // its gun falling as its death has it, drawn on its own
+            bool gunDropped = false;   // its gun let go of in a death, falling as a drop
             std::vector<std::string> models;
             std::vector<std::string> heldModels;  // its gun as drawn on its own, held
         };
@@ -3121,24 +3121,23 @@ namespace IWXMVM::T6::Props
         {
             bool magazineOut = false;
             bool gunHeld = false;  // a death's gun in the dead hand, drawn on its own (see HeldPlace)
-            // a death's gun as its animation has it (Auto), from when it started: drawn on its own, falling from the
-            // hand to where the animation puts it and kept above the ground (see FallingPlace)
-            std::optional<std::uint32_t> gunFallsFrom;
+            bool gunDropped = false;  // a death's gun (Auto) let go of as it starts, falling as a drop
         };
         struct Drop
         {
             std::vector<std::string> models;
             glm::vec3 origin{0.0f};
             glm::vec3 angles{0.0f};
-            float ground = 0.0f;  // where it lies, its middle that far above the ground's height
+            float ground = 0.0f;  // the ground's height under it
+            float rest = 0.0f;    // how high it lies off the ground, for a model without bounds
             std::uint32_t tick = 0;  // when it left
             bool settled = false;    // seen only once it had landed (the playhead went past it): lying there already
         };
-        // by actor, clip and kind (0, a magazine)
+        // by actor, clip and kind (0 a magazine, 1 a gun)
         std::map<std::tuple<std::uint32_t, std::uint32_t, int>, Drop> drops;
         constexpr std::size_t MAX_DROPPED_MAGAZINES = 3;
         constexpr float DROP_GRAVITY = 800.0f;
-        constexpr float MAGAZINE_REST = 1.0f;
+        constexpr float MAGAZINE_REST = 1.0f, GUN_REST = 2.5f;
 
         // How high a model lying on its side (as a drop lies: rolled a quarter turn) has its origin off the ground: half
         // its width by its bounds (XModel's radius, mins and maxs, after its collision surfaces and bone info), else
@@ -3257,56 +3256,6 @@ namespace IWXMVM::T6::Props
             return true;
         }
 
-        // A death's gun as its animation has it: the game's death animations move tag_weapon_right from the hand to
-        // the ground in a moment (the length of the blend into them), and some of the way into it. It falls from the
-        // hand there as a thing falls (slow, then faster) over the time a fall from that height takes, turning as it
-        // goes, and none of it goes under the ground under it
-        constexpr float FALL_GRAVITY = 800.0f;
-        bool FallingPlace(const Drawn& drawn, const std::vector<std::string>& models, float seconds,
-                          float (&axis)[3][3], float (&origin)[3])
-        {
-            float toAxis[3][3]{}, to[3]{};
-            if (!GetTag(drawn, "tag_weapon_right", toAxis, to))
-                return false;
-            glm::vec3 target(to[0], to[1], to[2]);
-            const auto bounds = models.empty() ? std::nullopt : ModelBounds(models.front());
-            // (the ground under where it ends up)
-            const auto hit = Functions::TraceMapSurface(target + glm::vec3(0.0f, 0.0f, 24.0f),
-                                                        target - glm::vec3(0.0f, 0.0f, 200.0f));
-            const auto ground = hit ? std::optional(hit->point.z + 0.25f) : std::nullopt;
-            if (bounds && ground)
-                target.z += LiftAbove(*bounds, toAxis, target, *ground);
-
-            float fromAxis[3][3]{}, from[3]{};
-            float t = 1.0f;
-            if (HeldPlace(drawn, fromAxis, from))
-            {
-                const auto height = std::max(from[2] - target.z, 8.0f);
-                const auto duration = std::clamp(std::sqrt(2.0f * height / FALL_GRAVITY), 0.2f, 0.6f);
-                t = std::clamp(seconds / duration, 0.0f, 1.0f);
-            }
-            const auto toRows = [](const float (&a)[3][3]) {
-                return glm::quat_cast(glm::mat3(glm::vec3(a[0][0], a[0][1], a[0][2]), glm::vec3(a[1][0], a[1][1], a[1][2]),
-                                                glm::vec3(a[2][0], a[2][1], a[2][2])));
-            };
-            glm::vec3 place = target;
-            glm::quat turn = toRows(toAxis);
-            if (t < 1.0f)
-            {
-                place = glm::mix(glm::vec3(from[0], from[1], from[2]), target, t * t);
-                turn = glm::slerp(toRows(fromAxis), turn, t * t * (3.0f - 2.0f * t));
-            }
-            const auto m = glm::mat3_cast(glm::normalize(turn));
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
-                    axis[i][j] = m[i][j];
-            if (bounds && ground)
-                place.z += LiftAbove(*bounds, axis, place, *ground);
-            for (int i = 0; i < 3; ++i)
-                origin[i] = place[i];
-            return true;
-        }
-
         // the game's angles (pitch down, yaw, roll) of axes, as Draw takes them
         glm::vec3 AxisToAngles(const float (&axis)[3][3])
         {
@@ -3355,7 +3304,7 @@ namespace IWXMVM::T6::Props
                 if (drops.contains(key) || drawn == drawnModels.end() || !drawn->second.obj)
                     return;
                 float axis[3][3]{}, origin[3]{};
-                if (!GetTag(drawn->second, tag, axis, origin))
+                if (tag ? !GetTag(drawn->second, tag, axis, origin) : !HeldPlace(drawn->second, axis, origin))
                     return;
                 Drop drop;
                 drop.models = std::move(models);
@@ -3367,7 +3316,8 @@ namespace IWXMVM::T6::Props
                 const auto ground = hit ? hit->point.z
                                         : GetTag(drawn->second, "tag_origin", feet, standing) ? standing[2]
                                                                                               : drop.origin.z - 40.0f;
-                drop.ground = ground + rest;
+                drop.ground = ground;
+                drop.rest = rest;
                 drop.tick = at;
                 drop.settled = tick > at + 250;
                 drops[key] = std::move(drop);
@@ -3407,7 +3357,14 @@ namespace IWXMVM::T6::Props
                     }))
                 {
                     state.gunHeld = clip.deathGun == 1;
-                    state.gunFallsFrom = clip.deathGun == 1 ? std::nullopt : std::optional(clip.start);
+                    state.gunDropped = clip.deathGun != 1;
+                    // (let go of as it starts, from the hand: the animation's tag_weapon_right is on the ground at once)
+                    if (state.gunDropped)
+                    {
+                        std::vector<std::string> gun;
+                        AddWeapon(gun, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
+                        record({actor.id, clip.id, 1}, clip.start, nullptr, std::move(gun), GUN_REST);
+                    }
                 }
             }
             // (those of this actor whose clip has gone, or the playhead went back before, go; and its oldest magazines
@@ -3431,22 +3388,32 @@ namespace IWXMVM::T6::Props
             std::erase_if(drops, [&](const auto& entry) { return !shownActors.contains(std::get<0>(entry.first)); });
             for (const auto& [key, drop] : drops)
             {
-                const auto seconds = drop.settled ? 10.0f : static_cast<float>(tick - drop.tick) / 1000.0f;
-                const auto height = std::max(drop.origin.z - drop.ground, 0.0f);
-                const auto landing = std::sqrt(2.0f * height / DROP_GRAVITY);
+                // (it falls straight down as a thing falls, turning smoothly onto its side as it goes, and lies on
+                // the ground with none of it under it: no bounce, no snap at the end)
+                const auto seconds = drop.settled ? 10.0f
+                                     : tick > drop.tick ? static_cast<float>(tick - drop.tick) / 1000.0f
+                                                        : 0.0f;
+                const auto bounds = ModelBounds(drop.models.front());
                 const glm::vec3 flat(0.0f, drop.angles.y, 90.0f);
+                const auto lyingHeight = [&](const glm::vec3& at) {
+                    if (!bounds)
+                        return drop.rest;
+                    float axis[3][3]{};
+                    const auto m = MathUtils::AnglesToAxis(at);
+                    for (int i = 0; i < 3; ++i)
+                        for (int j = 0; j < 3; ++j)
+                            axis[i][j] = m[i][j];
+                    return LiftAbove(*bounds, axis, glm::vec3(0.0f), 0.0f);
+                };
+                const auto restZ = drop.ground + lyingHeight(flat);
+                const auto height = std::max(drop.origin.z - restZ, 0.0f);
+                const auto landing = std::max(std::sqrt(2.0f * height / DROP_GRAVITY), 0.12f);
+                const auto u = std::clamp(seconds / landing, 0.0f, 1.0f);
+                const auto angles = MixAngles(drop.angles, flat, u * u * (3.0f - 2.0f * u));
                 glm::vec3 position = drop.origin;
-                glm::vec3 angles;
-                if (seconds < landing)
-                {
-                    position.z -= 0.5f * DROP_GRAVITY * seconds * seconds;
-                    angles = MixAngles(drop.angles, flat, seconds / std::max(landing, 0.01f) * 0.6f);
-                }
-                else
-                {
-                    position.z = drop.ground;
-                    angles = MixAngles(MixAngles(drop.angles, flat, 0.6f), flat, (seconds - landing) / 0.15f);
-                }
+                position.z = std::max(drop.origin.z - 0.5f * DROP_GRAVITY * seconds * seconds, restZ);
+                // (turning, none of it under the ground either)
+                position.z = std::max(position.z, drop.ground + lyingHeight(angles));
                 const auto drawKey = 0x40000000u | ((std::get<0>(key) & 0xFFFFu) << 12) |
                                      ((std::get<1>(key) & 0x7FFu) << 1) | static_cast<std::uint32_t>(std::get<2>(key));
                 drawing = Drawing::Prop;
@@ -4427,19 +4394,19 @@ namespace IWXMVM::T6::Props
             const auto drops = UpdateDrops(actor, tick);
             if (own.generation != sceneGeneration || own.catalog != catalogNow.get() || own.gunless != gunless ||
                 own.magazineOut != drops.magazineOut ||
-                own.gunHeld != drops.gunHeld || own.gunFalls != drops.gunFallsFrom.has_value())
+                own.gunHeld != drops.gunHeld || own.gunDropped != drops.gunDropped)
             {
                 own.gunHeld = drops.gunHeld;
-                own.gunFalls = drops.gunFallsFrom.has_value();
+                own.gunDropped = drops.gunDropped;
                 own.generation = sceneGeneration;
                 own.catalog = catalogNow.get();
                 own.gunless = gunless;
                 own.magazineOut = drops.magazineOut;
                 own.models = actor.models;
                 own.heldModels.clear();
-                if (!gunless && !actor.weapon.empty() && (drops.gunHeld || drops.gunFallsFrom))
+                if (!gunless && !actor.weapon.empty() && drops.gunHeld)
                     AddWeapon(own.heldModels, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
-                else if (!gunless && !actor.weapon.empty())
+                else if (!gunless && !actor.weapon.empty() && !drops.gunDropped)
                     AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right",
                               !drops.magazineOut);
                 if (!gunless && !actor.stowedWeapon.empty())
@@ -4491,16 +4458,12 @@ namespace IWXMVM::T6::Props
             drawing = Drawing::Person;
             Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
             drawing = Drawing::Game;
-            // (its gun held in its dead hand, where the hand is now, or falling from it)
+            // (its gun held in its dead hand, where the hand is now)
             if (!own.heldModels.empty())
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
                 {
                     float axis[3][3]{}, origin[3]{};
-                    const auto seconds = drops.gunFallsFrom && tick > *drops.gunFallsFrom
-                                             ? static_cast<float>(tick - *drops.gunFallsFrom) / 1000.0f
-                                             : 0.0f;
-                    if (drops.gunFallsFrom ? FallingPlace(drawn->second, own.heldModels, seconds, axis, origin)
-                                           : HeldPlace(drawn->second, axis, origin))
+                    if (HeldPlace(drawn->second, axis, origin))
                     {
                         drawing = Drawing::Prop;
                         Draw(HELD_KEY | actor.id, own.heldModels, glm::vec3(origin[0], origin[1], origin[2]),
