@@ -3536,14 +3536,16 @@ namespace IWXMVM::UI
             {
                 Label("Gun");
                 const auto gunChoice = ButtonRow(
-                    "##clipDropGun",
-                    {{ICON_FA_HAND, "Hold", "The hand holds the gun as it dies", false, !clip->dropGun,
-                      "actors.clip.gun.hold"},
+                    "##clipDeathGun",
+                    {{ICON_FA_FILM, "Auto", "The gun goes as the animation moves it", false, clip->deathGun == 0,
+                      "actors.clip.gun.auto"},
+                     {ICON_FA_HAND, "Hold", "The hand keeps hold of the gun all through the death", false,
+                      clip->deathGun == 1, "actors.clip.gun.hold"},
                      {ICON_FA_ARROW_DOWN, "Drop", "The gun falls from the hand a little into the death and lies on "
                                                   "the ground",
-                      false, clip->dropGun, "actors.clip.gun.drop"}});
+                      false, clip->deathGun == 2, "actors.clip.gun.drop"}});
                 if (gunChoice)
-                    clip->dropGun = *gunChoice == 1;
+                    clip->deathGun = static_cast<std::uint8_t>(*gunChoice);
             }
 
             if (walks && clip->moves)

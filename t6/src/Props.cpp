@@ -499,6 +499,7 @@ namespace IWXMVM::T6::Props
             bool gunless = false;  // left without its guns (a Green screen's without them)
             bool magazineOut = false;  // its gun's magazine out (in a reload, see Drops)
             bool gunDropped = false;   // its gun fallen from its hand (in a death)
+            bool gunHeld = false;      // its gun kept on its wrist (in a death)
             std::vector<std::string> models;
         };
         std::map<std::uint32_t, ActorModels> actorModels;
@@ -895,7 +896,9 @@ namespace IWXMVM::T6::Props
                     return std::ranges::find(drawn.animations, name) == drawn.animations.end();
                 });
             };
-            if (found != drawnModels.end() && shown && lacks(found->second))
+            // (made again for other models, as a magazine leaves the gun: its animations kept too, so the blends of
+            // what it plays don't jump)
+            if (found != drawnModels.end() && shown && (lacks(found->second) || found->second.models != names))
             {
                 // (those it had as well, so the tree isn't made again each time the actor goes between two; of those
                 // not its clips', as the browser's previews, the latest few only: a tree of every one hovered grew to
@@ -3105,7 +3108,7 @@ namespace IWXMVM::T6::Props
         //
         // Each is worked out from the timeline: a clip of a reload (its animation's name says so) takes the magazine
         // (the gun's model of its own on tag_clip) off the gun from when its profile says it comes out (else a quarter
-        // of the way) until the new one goes in (else two thirds); a death clip that drops the gun (ActorClip::dropGun)
+        // of the way) until the new one goes in (else two thirds); a death clip that drops the gun (ActorClip::deathGun 2)
         // takes the gun off the hand a quarter of the way into it. What leaves falls from where it was as it left (the
         // drawn DObj's bone the frame before), to the ground under it, and lies there on its side: the latest three
         // magazines of an actor, and its gun, for as long as the clip's tick has passed.
@@ -3113,6 +3116,7 @@ namespace IWXMVM::T6::Props
         {
             bool magazineOut = false;
             bool gunDropped = false;
+            bool gunHeld = false;  // a death's Hold: the gun kept on the wrist as it is at rest
         };
         struct Drop
         {
@@ -3128,6 +3132,51 @@ namespace IWXMVM::T6::Props
         constexpr std::size_t MAX_DROPPED_MAGAZINES = 3;
         constexpr float DROP_GRAVITY = 800.0f;
         constexpr float MAGAZINE_REST = 0.9f, GUN_REST = 1.5f;
+
+        glm::vec3 AxisToAngles(const float (&axis)[3][3]);
+
+        // Where a body's tag_weapon_right is on its parent bone at rest, as an attachment there ("j_wrist_ri^0^x^y^z^
+        // pitch^yaw^roll"), so a gun on it stays in the hand however an animation moves tag_weapon_right; empty for a
+        // body without it
+        std::string WristHold(const std::string& body)
+        {
+            static std::map<std::string, std::string, std::less<>> made;
+            if (const auto found = made.find(body); found != made.end())
+                return found->second;
+            std::string hold;
+            const auto pointer = modelPointers.find(body);
+            const auto view = pointer != modelPointers.end() ? ViewModel(pointer->second) : std::nullopt;
+            if (view)
+            {
+                const auto rest = GetRestBones(*view);
+                const auto tag = static_cast<std::uint16_t>(ScriptString("tag_weapon_right"));
+                for (std::uint32_t b = view->numRootBones; b < view->numBones; ++b)
+                {
+                    if (view->boneNames[b] != tag || rest[b].parent < 0)
+                        continue;
+                    const auto parent = view->boneNames[rest[b].parent];
+                    std::string parentName;
+                    for (const auto name : {"j_wrist_ri", "j_wristtwist_ri", "j_gun", "j_elbow_ri"})
+                        if (static_cast<std::uint16_t>(ScriptString(name)) == parent)
+                            parentName = name;
+                    if (parentName.empty())
+                        break;
+                    const auto m = glm::mat3_cast(rest[b].rotation);
+                    const float axis[3][3] = {{m[0][0], m[0][1], m[0][2]}, {m[1][0], m[1][1], m[1][2]},
+                                              {m[2][0], m[2][1], m[2][2]}};
+                    const auto angles = AxisToAngles(axis);
+                    const auto& t = rest[b].translation;
+                    hold = std::format("{}^0^{}^{}^{}^{}^{}^{}", parentName, t.x, t.y, t.z, angles.x, angles.y,
+                                       angles.z);
+                    break;
+                }
+            }
+            if (!view)
+                return hold;  // (its model not looked up yet: tried again)
+            LOG_DEBUG("T6: a death's held gun on {}: {}", body, hold.empty() ? "tag_weapon_right (no wrist found)" : hold);
+            made[body] = hold;
+            return hold;
+        }
 
         // the game's angles (pitch down, yaw, roll) of axes, as Draw takes them
         glm::vec3 AxisToAngles(const float (&axis)[3][3])
@@ -3218,8 +3267,11 @@ namespace IWXMVM::T6::Props
                     continue;
                 }
                 // a death's gun
-                if (clip.dropGun && (Components::Actors::GetAnimationCategory(*animation) == "Deaths" ||
-                                     clip.animation.find("death") != std::string::npos))
+                const bool death = Components::Actors::GetAnimationCategory(*animation) == "Deaths" ||
+                                   clip.animation.find("death") != std::string::npos;
+                if (death && clip.deathGun == 1)
+                    state.gunHeld = true;
+                if (death && clip.deathGun == 2)
                 {
                     const auto at = ClipTick(clip, duration, 0.25f);
                     if (tick < at)
@@ -4246,8 +4298,10 @@ namespace IWXMVM::T6::Props
             // (its gun's magazine out in a reload, or the gun fallen from its hand in a death, which fall on their own)
             const auto drops = UpdateDrops(actor, tick);
             if (own.generation != sceneGeneration || own.catalog != catalogNow.get() || own.gunless != gunless ||
-                own.magazineOut != drops.magazineOut || own.gunDropped != drops.gunDropped)
+                own.magazineOut != drops.magazineOut || own.gunDropped != drops.gunDropped ||
+                own.gunHeld != drops.gunHeld)
             {
+                own.gunHeld = drops.gunHeld;
                 own.generation = sceneGeneration;
                 own.catalog = catalogNow.get();
                 own.gunless = gunless;
@@ -4255,8 +4309,12 @@ namespace IWXMVM::T6::Props
                 own.gunDropped = drops.gunDropped;
                 own.models = actor.models;
                 if (!gunless && !actor.weapon.empty() && !drops.gunDropped)
-                    AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right",
-                              !drops.magazineOut);
+                {
+                    // (held through a death: on the wrist, where tag_weapon_right is on it at rest)
+                    const auto held = drops.gunHeld ? WristHold(actor.models.front()) : std::string();
+                    AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo,
+                              held.empty() ? "tag_weapon_right" : held.c_str(), !drops.magazineOut);
+                }
                 if (!gunless && !actor.stowedWeapon.empty())
                     AddWeapon(own.models, actor.stowedWeapon, actor.stowedAttachments, actor.stowedCamo,
                               "tag_stowed_back");

@@ -6185,7 +6185,7 @@ namespace IWXMVM::ActorLogic
                 {"notetrackShots", clip.notetrackShots},
                 {"notetrackSounds", clip.notetrackSounds},
                 {"rootMotion", clip.rootMotion},
-                {"dropGun", clip.dropGun},
+                {"deathGun", clip.deathGun},
                 {"chain", static_cast<int>(clip.chain)},
             };
             if (clip.turn)
@@ -6230,7 +6230,9 @@ namespace IWXMVM::ActorLogic
             clip.grip = node.value("grip", true);
             // (scenes from before root motion get it too: their deaths slid to stay where they started)
             clip.rootMotion = node.value("rootMotion", true);
-            clip.dropGun = node.value("dropGun", false);
+            // (a project from before Auto: its Drop as "dropGun")
+            clip.deathGun = static_cast<std::uint8_t>(
+                std::clamp(node.value("deathGun", node.value("dropGun", false) ? 2 : 0), 0, 2));
             clip.chain = static_cast<Types::ActorChain>(
                 std::clamp(node.value("chain", 0), 0, static_cast<int>(Types::ActorChain::Walk)));
             if (const auto turn = node.find("turn"); turn != node.end() && turn->is_number())
