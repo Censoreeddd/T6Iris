@@ -1,6 +1,7 @@
 #pragma once
 #include "StdInclude.hpp"
 #include "Types/AnimationPose.hpp"
+#include "Types/BoneCamera.hpp"
 
 // The Actors tab's props (models of the map on their own, Types::ActorPlacedProp) and its catalog of the models loaded.
 //
@@ -28,4 +29,8 @@ namespace IWXMVM::T6::Props
     // A loaded model in a loaded animation at a time from 0 to 1, decoded from the animation's data, for the animation
     // browser's preview (GameInterface::GetAnimationPoseByName); none while a pack loads. Any thread.
     std::optional<Types::AnimationPose> GetAnimationPose(std::string_view animation, std::string_view model, float time);
+    // A bone of an actor as it's drawn this frame (its gun's too: tag_flash, tag_weapon_right...), for what follows
+    // or aims at it (lights, the bone camera); none while it isn't drawn or hasn't the bone. On the game's thread it's
+    // looked up then (after AddToScene); elsewhere it's the one found last, and looked up each frame from then on.
+    std::optional<Types::TargetBone> GetActorBone(std::uint32_t actorId, const std::string& bone);
 }  // namespace IWXMVM::T6::Props

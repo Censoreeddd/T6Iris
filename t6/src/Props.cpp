@@ -3582,6 +3582,7 @@ namespace IWXMVM::T6::Props
 
     void AddToScene()
     {
+        sceneThread = GetCurrentThreadId();
         // (a frame much slower than the ones before, for the log: how long since the last, and how long the actors
         // took of the one before)
         const auto startedAt = std::chrono::steady_clock::now();
@@ -3803,6 +3804,66 @@ namespace IWXMVM::T6::Props
                 Retire(drawn);
             return gone;
         });
+        LookUpRequestedActorBones();
+    }
+
+    namespace
+    {
+        // the bones of actors asked for off the game's thread, looked up at the end of each frame (see GetActorBone)
+        std::atomic<DWORD> sceneThread = 0;
+        std::mutex actorBoneMutex;
+        using ActorBoneKey = std::pair<std::uint32_t, std::string>;
+        std::map<ActorBoneKey, Types::TargetBone> actorBones;  // under actorBoneMutex
+        std::set<ActorBoneKey> actorBoneRequests;              // under actorBoneMutex
+
+        std::optional<Types::TargetBone> LookUpActorBone(std::uint32_t actorId, const std::string& name)
+        {
+            const auto found = drawnModels.find(actorId);
+            if (found == drawnModels.end() || !found->second.obj || name.empty())
+                return std::nullopt;
+            float axis[3][3]{}, origin[3]{};
+            if (!GetTag(found->second, name.c_str(), axis, origin))
+                return std::nullopt;
+            const auto entity = GetEntity(found->second.handle);
+            Types::TargetBone bone;
+            bone.position = glm::vec3(origin[0], origin[1], origin[2]);
+            bone.axes = glm::mat3(glm::vec3(axis[0][0], axis[0][1], axis[0][2]),
+                                  glm::vec3(axis[1][0], axis[1][1], axis[1][2]),
+                                  glm::vec3(axis[2][0], axis[2][1], axis[2][2]));
+            bone.origin = entity ? glm::vec3(entity->pose.origin[0], entity->pose.origin[1], entity->pose.origin[2])
+                                 : bone.position;
+            bone.yaw = entity ? entity->pose.angles[1] : 0.0f;
+            return bone;
+        }
+
+        // at the end of the frame, the ones asked for off the game's thread
+        void LookUpRequestedActorBones()
+        {
+            std::set<ActorBoneKey> asked;
+            {
+                std::lock_guard lock(actorBoneMutex);
+                asked.swap(actorBoneRequests);
+            }
+            std::map<ActorBoneKey, Types::TargetBone> found;
+            for (const auto& key : asked)
+                if (const auto bone = LookUpActorBone(key.first, key.second))
+                    found[key] = *bone;
+            std::lock_guard lock(actorBoneMutex);
+            for (const auto& key : asked)
+                actorBones.erase(key);
+            actorBones.merge(found);
+        }
+    }  // namespace
+
+    std::optional<Types::TargetBone> GetActorBone(std::uint32_t actorId, const std::string& name)
+    {
+        const ActorBoneKey key{actorId, name};
+        if (GetCurrentThreadId() == sceneThread.load())
+            return LookUpActorBone(actorId, name);
+        std::lock_guard lock(actorBoneMutex);
+        actorBoneRequests.insert(key);
+        const auto found = actorBones.find(key);
+        return found != actorBones.end() ? std::optional(found->second) : std::nullopt;
     }
 
     void ReleaseAll()

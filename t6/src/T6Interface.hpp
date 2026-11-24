@@ -858,6 +858,24 @@ namespace IWXMVM::T6
             return Bones::GetPlayerName(clientNum);
         }
 
+        // an actor's bones as it's drawn (its gun's too), as a player's are
+        std::optional<Types::TargetBone> GetTargetBone(const Types::BoneCameraTarget& target,
+                                                       const std::string& name) override
+        {
+            if (target.kind == Types::BoneCameraTargetKind::Actor)
+                return target.id > 0 ? Props::GetActorBone(static_cast<std::uint32_t>(target.id), name) : std::nullopt;
+            return GameInterface::GetTargetBone(target, name);
+        }
+
+        std::vector<std::string> GetTargetBones(const Types::BoneCameraTarget& target) override
+        {
+            auto bones = GetSupportedBoneNames();
+            // (an actor's chest and neck, and the gun on its back, too)
+            if (target.kind == Types::BoneCameraTargetKind::Actor)
+                bones.insert(bones.end(), {"j_spine4", "j_neck", "tag_stowed_back"});
+            return bones;
+        }
+
         constexpr std::vector<std::string> GetSupportedBoneNames() override
         {
             // T5's, with the eye (BO2's player models have them all)

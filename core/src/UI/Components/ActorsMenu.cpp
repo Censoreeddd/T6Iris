@@ -7309,6 +7309,75 @@ namespace IWXMVM::UI
                 ImGuiEx::Keyframeable::Record("actors.light.steady");
                 ImGui::SetItemTooltip("Smooths the bone's sway over this long");
             }
+
+            // a spot's: what it keeps turned to, a bone of an actor or a player, as they move
+            if (spot)
+            {
+                BeginLightRow("Aims at");
+                const auto aimed = light.aim ? std::optional(light.aim->target.kind) : std::nullopt;
+                if (followButton("Its own##aimNone", "Aims where its Aim and the gizmo turn it", !aimed,
+                                 "actors.light.aim.none"))
+                    light.aim.reset();
+                ImGui::SameLine();
+                if (followButton("Actor...##aimActor", "Keeps turned to a bone of an actor as it moves",
+                                 aimed == Types::BoneCameraTargetKind::Actor, "actors.light.aim.actor"))
+                    ImGui::OpenPopup("##lightAimActor");
+                ImGui::SameLine();
+                if (followButton("Player...##aimPlayer", "Keeps turned to a bone of a player as they move",
+                                 aimed == Types::BoneCameraTargetKind::Player, "actors.light.aim.player"))
+                    ImGui::OpenPopup("##lightAimPlayer");
+                const auto aimMenu = [&](const char* popup, Types::BoneCameraTargetKind kind, const char* name,
+                                         const char* none) {
+                    if (!ImGui::BeginPopup(popup))
+                        return;
+                    auto any = false;
+                    for (const auto& target : GetFollowTargets())
+                    {
+                        if (target.kind != kind)
+                            continue;
+                        any = true;
+                        const bool chosen = light.aim && light.aim->target == target;
+                        if (ImGui::Selectable(DescribeFollowTarget(target).c_str(), chosen))
+                        {
+                            auto aim = light.aim.value_or(Types::LightFollow{.bone = "j_spine4"});
+                            aim.target = target;
+                            light.aim = aim;
+                        }
+                        ImGuiEx::Keyframeable::Record(std::format("actors.light.aim.{}{}", name, target.id));
+                    }
+                    if (!any)
+                        ImGui::TextDisabled("%s", none);
+                    ImGui::EndPopup();
+                };
+                aimMenu("##lightAimActor", Types::BoneCameraTargetKind::Actor, "actor", "No actors");
+                aimMenu("##lightAimPlayer", Types::BoneCameraTargetKind::Player, "player", "No players");
+                if (light.aim)
+                {
+                    BeginLightRow("Aim target");
+                    ImGui::TextUnformatted(DescribeFollowTarget(light.aim->target).c_str());
+                    const auto bones = Mod::GetGameInterface()->GetTargetBones(light.aim->target);
+                    const auto [ordered, named] = Components::BoneCameraLogic::OrderBones(bones);
+                    BeginLightRow("Aim bone");
+                    if (ImGui::BeginCombo("##lightAimBone", DescribeFollowBone(light.aim->bone).c_str(),
+                                          ImGuiComboFlags_HeightLarge))
+                    {
+                        for (std::size_t i = 0; i < ordered.size(); ++i)
+                        {
+                            if (i == named && named > 0)
+                                ImGui::Separator();
+                            if (ImGui::Selectable(DescribeFollowBone(ordered[i]).c_str(),
+                                                  ordered[i] == light.aim->bone))
+                                light.aim->bone = ordered[i];
+                            ImGuiEx::Keyframeable::Record("actors.light.aimbone." + ordered[i]);
+                        }
+                        if (ordered.empty())
+                            ImGui::TextDisabled("Its bones show once it is drawn");
+                        ImGui::EndCombo();
+                    }
+                    ImGuiEx::Keyframeable::Record("actors.light.aimbone");
+                    ImGui::SetItemTooltip("The bone it keeps turned to (the chest by default)");
+                }
+            }
         }
 
         if (header(ICON_FA_BOLT " Flicker", "flicker"))

@@ -1051,10 +1051,15 @@ namespace IWXMVM::GFX
         {
             const auto actor =
                 Components::Lights::WithKeyedPlacement(placedActor, Components::Playback::GetTimelineTick());
+            auto placed = Components::LightLogic::Place(actor);
             if (const auto& follow = actor.light->follow)
                 if (const auto bone = Mod::GetGameInterface()->GetTargetBone(follow->target, follow->bone))
-                    return Components::LightLogic::Place(actor, bone->position, bone->axes);
-            return Components::LightLogic::Place(actor);
+                    placed = Components::LightLogic::Place(actor, bone->position, bone->axes);
+            // (a spot turned to the bone it aims at)
+            if (const auto& aim = actor.light->aim; aim && actor.light->kind == Types::LightKind::Spot)
+                if (const auto bone = Mod::GetGameInterface()->GetTargetBone(aim->target, aim->bone))
+                    Components::LightLogic::TurnTo(placed, bone->position);
+            return placed;
         }
     }  // namespace
 

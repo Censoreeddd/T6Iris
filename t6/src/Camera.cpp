@@ -281,10 +281,11 @@ namespace IWXMVM::T6::Camera
 
             CG_CalcViewValues_Trampoline(localClientNum);
             UpdateRefdef();
-            // the scene's lights, as the effects add theirs this frame
+            // the scene's actors and props, then its lights (which can be on the actors' bones, as drawn this frame),
+            // as the effects add theirs this frame
+            Props::AddToScene();
             if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
                 Lights::AddToScene();
-                Props::AddToScene();
         }
 
         // The theater's camera writes the view again after CG_CalcViewValues (in its third person, free and dolly

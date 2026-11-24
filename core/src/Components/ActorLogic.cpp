@@ -6581,6 +6581,10 @@ namespace IWXMVM::ActorLogic
                         {"offset", {follow->offset.x, follow->offset.y, follow->offset.z}},
                         {"firstPerson", static_cast<int>(follow->firstPerson)},
                         {"steady", follow->steady}};
+                if (const auto& aim = light->aim)
+                    list.back()["light"]["aim"] = {{"kind", static_cast<int>(aim->target.kind)},
+                                                   {"id", aim->target.id},
+                                                   {"bone", aim->bone}};
             }
             // (a prop's on its own)
             // (the Mortar Team's points)
@@ -6735,6 +6739,13 @@ namespace IWXMVM::ActorLogic
                         .firstPerson = static_cast<Types::LightFirstPerson>(std::clamp(
                             follow->value("firstPerson", 0), 0, static_cast<int>(Types::LightFirstPerson::ViewGun))),
                         .steady = std::clamp(follow->value("steady", 0.0f), 0.0f, 0.5f)};
+                if (const auto aim = light->find("aim"); aim != light->end() && aim->is_object())
+                    actor.light->aim = Types::LightFollow{
+                        .target = {.kind = static_cast<Types::BoneCameraTargetKind>(
+                                       std::clamp(aim->value("kind", 0), 0,
+                                                  static_cast<int>(Types::BoneCameraTargetKind::Actor))),
+                                   .id = aim->value("id", 0)},
+                        .bone = aim->value("bone", "")};
             }
             if (const auto mortar = node.find("mortar"); mortar != node.end() && mortar->is_object())
             {

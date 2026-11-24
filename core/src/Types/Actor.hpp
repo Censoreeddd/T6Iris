@@ -609,6 +609,9 @@ namespace IWXMVM::Types
         std::uint32_t start = 0;     // its bar on the timeline, ticks
         std::uint32_t end = 0;
         std::optional<LightFollow> follow;
+        // a spot's: a bone of an actor or a player it keeps turned to as they move, wherever it is (its offset,
+        // first person and steady aren't used)
+        std::optional<LightFollow> aim;
 
         bool operator==(const ActorLight&) const = default;
     };
