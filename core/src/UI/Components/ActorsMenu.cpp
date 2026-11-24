@@ -5356,8 +5356,8 @@ namespace IWXMVM::UI
                 ImGui::SliderInt("##actorFootstepDust", &actor.footstepDust, 1, 3,
                                  AMOUNTS[std::clamp(actor.footstepDust, 1, 3) - 1], ImGuiSliderFlags_AlwaysClamp);
                 ImGuiEx::Keyframeable::Record("actors.movement.footstepdust");
-                ImGui::SetItemTooltip("Light: the game's own footstep. Medium: twice as much of its dust. Heavy: three "
-                                      "times");
+                ImGui::SetItemTooltip("Light: the game's own footstep. Medium: with the dust kicked up from the "
+                                      "ground (dirt, snow, concrete). Heavy: more of both");
             }
         }
         // the gizmo (free and orbit cameras) moves along the actor's axes or the world's, or turns it

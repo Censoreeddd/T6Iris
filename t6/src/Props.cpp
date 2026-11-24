@@ -3122,6 +3122,8 @@ namespace IWXMVM::T6::Props
             const auto speed = step > 0 && feet.lastTick != 0
                                    ? glm::length(glm::vec2(position - feet.lastPosition)) * 1000.0f / static_cast<float>(step)
                                    : 0.0f;
+            // (which way it goes, for the dust it kicks up behind it)
+            const auto moved = glm::vec2(position - feet.lastPosition);
             feet.lastPosition = position;
             feet.lastTick = tick;
             if (!actor.footsteps || footstepEffects.empty())
@@ -3158,13 +3160,31 @@ namespace IWXMVM::T6::Props
                     float facing[3][3]{};
                     AimAxis(facing, hit->normal);
                     const float ground[3] = {hit->point.x, hit->point.y, hit->point.z};
-                    // (more of the same dust, not a bullet's puff: the footstep again beside it, Medium once more and
-                    // Heavy twice, a little apart so they spread)
-                    constexpr std::array<std::array<float, 2>, 2> SPREAD{{{3.0f, -2.0f}, {-2.5f, 3.0f}}};
-                    for (std::int32_t extra = 0; extra < actor.footstepDust - 1 && extra < 2; ++extra)
+                    // More, Medium and Heavy: the dust a wheel kicks up from that ground as it goes slowly (the RC-XD's,
+                    // of dust, snow or concrete; none on water), laid along the way it goes; Heavy also as a wheel
+                    // turning sharply throws it, and the footstep again beside it
+                    if (actor.footstepDust < 2)
+                        continue;
+                    const auto kind = Components::KillstreakLogic::GetTreadSurface(hit->surface);
+                    if (!kind.empty() && Components::KillstreakLogic::GetSurfaceName(hit->surface) != "water")
                     {
-                        const float beside[3] = {ground[0] + SPREAD[extra][0], ground[1] + SPREAD[extra][1],
-                                                 ground[2]};
+                        float along[3][3]{};
+                        const auto way = glm::length(moved) > 0.01f ? glm::normalize(moved)
+                                                                    : glm::vec2(std::cos(glm::radians(actor.yaw)),
+                                                                                std::sin(glm::radians(actor.yaw)));
+                        AimAxis(along, glm::vec3(way, 0.0f));
+                        std::vector<std::string_view> suffixes{"_slow"};
+                        if (actor.footstepDust >= 3)
+                            suffixes.push_back("_peel");
+                        for (const auto suffix : suffixes)
+                            if (const auto def =
+                                    effectDefs.find(std::format("vehicle/treadfx/fx_treadfx_rcbomb_{}{}", kind, suffix));
+                                def != effectDefs.end())
+                                PlayEffect(def->second, ground, along);
+                    }
+                    if (actor.footstepDust >= 3)
+                    {
+                        const float beside[3] = {ground[0] + 3.0f, ground[1] - 2.0f, ground[2]};
                         PlayEffect(footstepEffects[hit->surface], beside, facing);
                     }
                 }

@@ -673,7 +673,7 @@ namespace IWXMVM::Types
         float pace = 1.0f;         // the stretches' speeds scaled
         bool followGround = true;  // on a path, kept on the ground below it
         bool footsteps = true;     // its feet kick up dust (the map's footstep effect for the ground) as it moves
-        std::int32_t footstepDust = 2;  // how much: 1 the game's footstep, 2 and 3 it twice and three times
+        std::int32_t footstepDust = 2;  // how much: 1 the game's footstep, 2 with the ground's dust kicked up, 3 more
         // on a path, turned the way it walks (as its clips walk: a strafe faces off it); off, it faces its own yaw
         // (with the turns its clips' root motion makes) wherever the path takes it
         bool facesPath = true;
