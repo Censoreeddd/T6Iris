@@ -3919,8 +3919,8 @@ namespace IWXMVM::ActorLogic
     const std::vector<std::string_view>& GetEffectCategories()
     {
         static const std::vector<std::string_view> categories{
-            "The map's own", "Environment", "Destructibles", "Explosions", "Impacts", "Vehicles",
-            "Weapons",       "Bodies",      "Trails",        "Other"};
+            "The map's own", "Other maps", "Environment", "Destructibles", "Explosions", "Impacts",
+            "Vehicles",      "Weapons",    "Bodies",      "Trails",        "Other"};
         return categories;
     }
 

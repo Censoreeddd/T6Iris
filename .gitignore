@@ -7,3 +7,5 @@ __pycache__/
 
 /t6/tools/animations/build/
 /t6/tools/animations/*.bin
+/t6/tools/effects/build/
+/t6/tools/effects/*.ff

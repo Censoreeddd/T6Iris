@@ -19,6 +19,7 @@
 #include "Components/VehicleLogic.hpp"
 #include "Components/CharacterLogic.hpp"
 #include "Components/CameraManager.hpp"
+#include "Configuration/PreferencesConfiguration.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Mod.hpp"
 #include "Utilities/HookManager.hpp"
@@ -1313,6 +1314,23 @@ namespace IWXMVM::T6::Props
         // file in the game's folder, for the films after a restart too.
         std::mutex filmPackMutex;
         std::string filmPack;  // under filmPackMutex
+
+        // The other maps' effects: the multiplayer maps' own effects in a zone of their own (zone\all\t6iris_fx.ff,
+        // which t6\tools\effects writes from the maps' zones: the effects and what they draw with, and nothing two
+        // zones can't both have, see dbZoneNames), handed to the database with each film's map, allocated as the map
+        // is so the game frees it with the map. Handed and not seen loaded by the film's start, it's left out from
+        // then on (the packs' list of those that broke a film, kept in the game's folder).
+        constexpr std::string_view EFFECTS_ZONE = "t6iris_fx";
+        // the assets its effects are (FxEffectDef, 76 bytes) and its physics presets (PhysPreset, 84), by type, whose
+        // pools the game made for one map's
+        constexpr std::int32_t ASSET_TYPE_PHYSPRESET = 1;
+        constexpr std::int32_t ASSET_TYPE_FX = 33;
+        constexpr std::size_t PHYSPRESET_SIZE = 84;
+        constexpr std::size_t FX_DEF_SIZE = 76;
+        std::chrono::steady_clock::time_point effectsZoneHandedAt;  // on the game's thread
+        std::atomic<bool> effectsZoneHanded = false;  // with a map, and its film hasn't started since
+        std::atomic<bool> effectsZoneBroke = false;   // this session
+        std::atomic<bool> effectsZoneLoaded = false;  // with the film that plays
     }  // namespace
 
     namespace
@@ -1394,6 +1412,85 @@ namespace IWXMVM::T6::Props
             else
                 std::ofstream(PendingFile(), std::ios::trunc) << pack << "\n";
         }
+
+        // More entries for an asset pool than the game has (see dbAssetPools): on its list of free ones, which is all
+        // an allocation or a free of an asset touches. On the game's thread as it hands the database its zones, the
+        // database's own idle then. They're never given back.
+        void ExtendPool(std::int32_t type, std::size_t entrySize, std::size_t count)
+        {
+            const auto pools = reinterpret_cast<void*** >(GetGameAddresses().dbAssetPools());
+            if (IsBadReadPtr(pools + type, sizeof(void*)) || !pools[type] || IsBadReadPtr(pools[type], sizeof(void*)))
+            {
+                LOG_WARN("T6: the pool of the assets of type {} isn't where it's looked for: not made larger", type);
+                return;
+            }
+            const auto memory = static_cast<std::uint8_t*>(
+                VirtualAlloc(nullptr, entrySize * count, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+            if (!memory)
+                return;
+            void** const freeHead = pools[type];
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                const auto entry = memory + i * entrySize;
+                *reinterpret_cast<void**>(entry) = *freeHead;
+                *freeHead = entry;
+            }
+            LOG_INFO("T6: {} more entries for the assets of type {}", count, type);
+        }
+
+        // how many asset entries are free, up to a limit (see dbFreeAssetEntries)
+        std::size_t CountFreeAssetEntries(std::size_t limit)
+        {
+            std::size_t count = 0;
+            auto entry = *reinterpret_cast<const void* const*>(GetGameAddresses().dbFreeAssetEntries());
+            while (entry && count < limit && !IsBadReadPtr(entry, sizeof(void*)))
+            {
+                ++count;
+                entry = *static_cast<const void* const*>(entry);
+            }
+            return count;
+        }
+
+        std::filesystem::path EffectsZoneFile()
+        {
+            return GameFolder() / "zone" / "all" / (std::string(EFFECTS_ZONE) + ".ff");
+        }
+
+        // Whether the other maps' effects go with the map the database is handed now
+        constexpr std::size_t EFFECTS_ZONE_ENTRIES = 4000;  // the asset entries it takes at most, with room to spare
+        bool WantsEffectsZone()
+        {
+            if (!PreferencesConfiguration::Get().otherMapEffects || effectsZoneBroke || IsZoneLoaded(EFFECTS_ZONE))
+                return false;
+            std::error_code error;
+            if (!std::filesystem::exists(EffectsZoneFile(), error))
+                return false;
+            const std::string zone(EFFECTS_ZONE);
+            if (std::ranges::find(FrozenPacks(), zone) != FrozenPacks().end())
+                return false;
+            // (handed with the map before, whose film never started with it: it broke that film; handed again at
+            // once, it's the same load)
+            if (effectsZoneHanded && std::chrono::steady_clock::now() - effectsZoneHandedAt < std::chrono::seconds(10))
+                return false;
+            if (effectsZoneHanded.exchange(false))
+            {
+                effectsZoneBroke = true;
+                std::ofstream(FrozeFile(), std::ios::app) << zone << "\n";
+                MarkLoading({});
+                LOG_WARN("T6: the film handed the other maps' effects didn't start with them: they're left out from "
+                         "now on (delete {} to try them again)",
+                         FrozeFile().string());
+                return false;
+            }
+            if (const auto free = CountFreeAssetEntries(EFFECTS_ZONE_ENTRIES); free < EFFECTS_ZONE_ENTRIES)
+            {
+                LOG_WARN("T6: only {} asset entries are free, too few for the other maps' effects: left out of this "
+                         "film",
+                         free);
+                return false;
+            }
+            return true;
+        }
     }  // namespace
 
     namespace
@@ -1414,6 +1511,30 @@ namespace IWXMVM::T6::Props
                     level = &zoneInfo[i];
             }
             LOG_DEBUG("T6: the database is handed zones{}", names);
+            // the other maps' effects with the film's map: after the last zone allocated as the map is, before the
+            // localized ones (the order the game hands them in), as large as its pools need be
+            if (level && count < 30 && WantsEffectsZone())
+            {
+                static std::once_flag extended;
+                std::call_once(extended, [] {
+                    ExtendPool(ASSET_TYPE_FX, FX_DEF_SIZE, 1600);
+                    ExtendPool(ASSET_TYPE_PHYSPRESET, PHYSPRESET_SIZE, 32);
+                });
+                std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
+                auto at = zones.begin();
+                for (auto it = zones.begin(); it != zones.end(); ++it)
+                    if (it->allocFlags == level->allocFlags)
+                        at = it + 1;
+                zones.insert(at, {EFFECTS_ZONE.data(), level->allocFlags, 0});
+                effectsZoneHanded = true;
+                effectsZoneHandedAt = std::chrono::steady_clock::now();
+                MarkLoading(std::string(EFFECTS_ZONE));
+                LOG_INFO("T6: the other maps' effects ({}) load with the map {} (allocated {:#x})", EFFECTS_ZONE,
+                         level->name, level->allocFlags);
+                // (the names are copied as it's handed them)
+                DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
+                return;
+            }
             std::string pack;
             {
                 std::lock_guard lock(filmPackMutex);
@@ -1717,6 +1838,14 @@ namespace IWXMVM::T6::Props
             packError = std::format("{} didn't load with the film", pack);
             LOG_WARN("T6: the pack {} didn't load with the film", pack);
         }
+        // (the other maps' effects: here now, or not)
+        const bool handed = effectsZoneHanded.exchange(false);
+        effectsZoneLoaded = IsZoneLoaded(EFFECTS_ZONE);
+        if (effectsZoneLoaded)
+            LOG_INFO("T6: the other maps' effects loaded with the film");
+        else if (handed)
+            LOG_WARN("T6: the other maps' effects were handed to the game with the film's map and didn't load (what "
+                     "the game said of it, if anything, is above)");
         BuildCatalog();
     }
 
@@ -2014,7 +2143,6 @@ namespace IWXMVM::T6::Props
         std::optional<Types::WeaponRig> RigFor(const std::string& weapon);  // (see Reloads below)
         void ForgetRigs();
         // the effects by name, from the game's FX assets (33), for actors' events
-        constexpr std::int32_t ASSET_TYPE_FX = 33;
         std::map<std::string, const void*, std::less<>> effectDefs;
 
         // What an effect looks like, for the effect browser's icons. FxEffectDef's elements (FxElemDef, 0x124 bytes:
@@ -2818,12 +2946,23 @@ namespace IWXMVM::T6::Props
         effectDefs.clear();
         impactEffects.clear();
         footstepEffects.clear();
+        // (those of the other maps' zone are marked: the zones' names by index, 0x4C bytes each, see dbZoneNames)
+        std::set<std::string, std::less<>> otherMaps;
+        const auto zoneNames = reinterpret_cast<const char*>(GetGameAddresses().dbZoneNames());
         ForEachAsset([&](const XAssetEntry& entry) {
             if (entry.type != ASSET_TYPE_FX)
                 return;
-            if (const auto name = GetAssetName(entry); name && *name && *name != ',')
-                effectDefs.emplace(name, entry.header);
+            const auto name = GetAssetName(entry);
+            if (!name || !*name || *name == ',')
+                return;
+            effectDefs.emplace(name, entry.header);
+            const auto zone = zoneNames + entry.zoneIndex * 0x4C;
+            if (effectsZoneLoaded && !IsBadReadPtr(zone, EFFECTS_ZONE.size() + 1) &&
+                std::string_view(zone, strnlen(zone, EFFECTS_ZONE.size() + 1)) == EFFECTS_ZONE)
+                otherMaps.emplace(name);
         });
+        if (effectsZoneLoaded)
+            LOG_INFO("T6: {} of the {} effects are the other maps'", otherMaps.size(), effectDefs.size());
         for (const auto& [name, def] : effectDefs)
         {
             catalog->effects.push_back(name);
@@ -2831,6 +2970,8 @@ namespace IWXMVM::T6::Props
             // stopped) at +0x14, and how many of its elements loop and play once, the u16s at +0x8 and +0xA
             const auto bytes = static_cast<const std::uint8_t*>(def);
             catalog->effectLooks[name] = ReadEffectLook(bytes);
+            if (otherMaps.contains(name))
+                catalog->otherMapEffects.insert(name);
             catalog->effectInfo[name] = {
                 static_cast<std::uint32_t>(std::max(*reinterpret_cast<const std::int32_t*>(bytes + 0x14), 0)),
                 static_cast<std::uint32_t>(std::max<std::int16_t>(*reinterpret_cast<const std::int16_t*>(bytes + 0x8), 0)),

@@ -1499,7 +1499,8 @@ namespace IWXMVM::UI
         {
             if (!std::ranges::all_of(words, [&](const std::string& word) { return MatchesFilter(name, word); }))
                 continue;
-            const auto in = ActorLogic::GetEffectCategory(name);
+            const auto in = catalog.otherMapEffects.contains(name) ? std::string_view("Other maps")
+                                                                   : ActorLogic::GetEffectCategory(name);
             const bool favorite = Components::Actors::IsFavoriteEffect(name);
             const bool isRecent = std::ranges::find(recent, name) != recent.end();
             ++all;
