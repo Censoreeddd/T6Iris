@@ -1,5 +1,7 @@
 #include "StdInclude.hpp"
 #include "Theater.hpp"
+
+#include <tlhelp32.h>
 #include "Lights.hpp"
 #include "Props.hpp"
 #include "Components/CaptureManager.hpp"
@@ -508,6 +510,121 @@ namespace IWXMVM::T6::Theater
                       freeBytes >> 20, largest >> 20, static_cast<std::uint64_t>(counters.PrivateUsage) >> 20);
             inCrashLog = false;
             return EXCEPTION_CONTINUE_SEARCH;
+        }
+
+        // ---- Freezes: when the game's frames stop for FREEZE_MS, what each of its threads is doing (where it is and
+        // the game's code addresses on its stack), once per freeze and again if it's still frozen after another
+        // FREEZE_AGAIN_MS: a film the game hangs on says where in the log
+        constexpr std::uint64_t FREEZE_MS = 8000, FREEZE_AGAIN_MS = 20000;
+        std::atomic<std::uint64_t> lastFrameAt = 0;
+        std::atomic<DWORD> mainThreadId = 0;
+
+        void LogThread(DWORD id, bool main)
+        {
+            const auto thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE,
+                                           id);
+            if (!thread)
+                return;
+            // (nothing allocated, logged or asked of the loader while it's suspended: it may hold the heap's, the
+            // log's or the loader's lock; the game folder's modules found before)
+            IsGameCode(0);
+            std::vector<std::pair<std::uintptr_t, std::uintptr_t>> modules;
+            {
+                std::array<HMODULE, 512> handles{};
+                DWORD needed = 0;
+                if (EnumProcessModules(GetCurrentProcess(), handles.data(), sizeof(handles), &needed))
+                    for (std::size_t i = 0; i < std::min<std::size_t>(needed / sizeof(HMODULE), handles.size()); ++i)
+                    {
+                        MODULEINFO info{};
+                        const auto base = reinterpret_cast<std::uintptr_t>(handles[i]);
+                        if (GetModuleInformation(GetCurrentProcess(), handles[i], &info, sizeof(info)) &&
+                            IsGameFolderModule(base) && !IsGameCode(base))
+                            modules.emplace_back(base, base + info.SizeOfImage);
+                    }
+            }
+            const auto inModule = [&](std::uintptr_t value) {
+                for (const auto& [from, to] : modules)
+                    if (value >= from && value < to)
+                        return true;
+                return false;
+            };
+            std::array<std::uintptr_t, 32> values{};
+            std::size_t count = 0;
+            std::uintptr_t eip = 0;
+            bool read = false;
+            const std::size_t most = main ? values.size() : 12;
+            if (SuspendThread(thread) != static_cast<DWORD>(-1))
+            {
+                CONTEXT context{};
+                context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+                if (GetThreadContext(thread, &context))
+                {
+                    read = true;
+                    eip = context.Eip;
+                    // (as far as its stack's committed memory goes: no reads that fault)
+                    MEMORY_BASIC_INFORMATION region{};
+                    std::uintptr_t end = context.Esp;
+                    if (VirtualQuery(reinterpret_cast<const void*>(context.Esp), &region, sizeof(region)) ==
+                            sizeof(region) &&
+                        region.State == MEM_COMMIT && (region.Protect & (PAGE_READWRITE | PAGE_READONLY)))
+                        end = std::min<std::uintptr_t>(context.Esp + 0x2000,
+                                                       reinterpret_cast<std::uintptr_t>(region.BaseAddress) +
+                                                           region.RegionSize);
+                    for (std::uintptr_t p = context.Esp; p + 4 <= end && count < most; p += 4)
+                    {
+                        const auto value = *reinterpret_cast<const std::uintptr_t*>(p);
+                        if (IsGameCode(value) || inModule(value))
+                            values[count++] = value;
+                    }
+                }
+                ResumeThread(thread);
+            }
+            CloseHandle(thread);
+            if (!read || (!main && count == 0 && !IsGameCode(eip)))
+                return;
+            std::string stack;
+            for (std::size_t i = 0; i < count; ++i)
+                stack += " " + (IsGameCode(values[i]) ? std::format("{:#x}", values[i]) : DescribeAddress(values[i]));
+            LOG_WARN("T6: {}thread {} at {}; on its stack:{}", main ? "the game's main " : "", id, DescribeAddress(eip),
+                     stack.empty() ? " nothing of the game's" : stack);
+        }
+
+        void WatchForFreezes()
+        {
+            static std::once_flag started;
+            std::call_once(started, []() {
+                std::thread([]() {
+                    std::uint64_t reportedAt = 0;
+                    for (;;)
+                    {
+                        Sleep(1000);
+                        const auto last = lastFrameAt.load();
+                        const auto now = GetTickCount64();
+                        if (last == 0 || now - last < FREEZE_MS)
+                        {
+                            reportedAt = 0;
+                            continue;
+                        }
+                        if (reportedAt != 0 && now - reportedAt < FREEZE_AGAIN_MS)
+                            continue;
+                        reportedAt = now;
+                        LOG_WARN("T6: the game hasn't drawn a frame for {} s; what its threads are doing:",
+                                 (now - last) / 1000);
+                        const auto mainId = mainThreadId.load();
+                        if (mainId)
+                            LogThread(mainId, true);
+                        const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+                        if (snapshot == INVALID_HANDLE_VALUE)
+                            continue;
+                        THREADENTRY32 entry{.dwSize = sizeof(THREADENTRY32)};
+                        for (auto more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry))
+                            if (entry.th32OwnerProcessID == GetCurrentProcessId() &&
+                                entry.th32ThreadID != GetCurrentThreadId() && entry.th32ThreadID != mainId)
+                                LogThread(entry.th32ThreadID, false);
+                        CloseHandle(snapshot);
+                    }
+                }).detach();
+            });
         }
 
         void WatchForCrash(std::uint32_t milliseconds = 60000)
@@ -1272,6 +1389,11 @@ namespace IWXMVM::T6::Theater
 
     void OnFrame()
     {
+        // (the frames go on: see WatchForFreezes)
+        lastFrameAt = GetTickCount64();
+        if (!mainThreadId.load())
+            mainThreadId = GetCurrentThreadId();
+        WatchForFreezes();
         // (a diagnostic: the game's error each time it shows one, as Com_Error puts it in these dvars for its popup,
         // so a film the game drops, or anything else, says why in the log)
         {
