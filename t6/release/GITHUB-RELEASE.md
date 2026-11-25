@@ -1,4 +1,4 @@
-# T6Iris 1.3.4
+# T6Iris 1.3.6
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,7 +6,7 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.3.4.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.3.6.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
@@ -49,6 +49,16 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ![The Normals pass: surfaces coloured by which way they face, with the list of streams](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/normals.webp)
 
 **Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **No gun**, **Depth** and **Normals**.
+
+## New in 1.3.6
+
+- **Call of Duty 4 and Modern Warfare 2 animations on actors**, if you own the game. In Preferences, under *Animations from other games*, pick the folder the game is installed in (Call of Duty 4: Modern Warfare from 2007, Modern Warfare 2 from 2009; not the 2019 game or the remasters). T6Iris reads its campaign for a minute or two; open a demo again and search `cod4` or `mw2` in the animation browser. Nothing of those games comes with T6Iris: the animations are built from your own copy.
+- **An effect browser with pictures:** each effect is a tile of what it draws, and it plays in the game as you hover it.
+- **A demo carries its scene and campath inside its own file:** share the `.demo` and anyone with T6Iris sees your actors, animations, campath, keys and effects. The demo still plays as before for everyone, and its original is kept in `iris\film-backups`.
+- **Rendering bigger than your screen waits for ReShade** to load its effects at the new size before it starts, so the first frames have them. The first render at a size can take minutes with many effect files (ReShade's *Load only enabled effects* makes it much shorter); later ones a few seconds.
+- **With any ReShade**, also one that can't take T6Iris as an add-on, the editor is drawn over its effects, not under them.
+- **Reloads for every gun:** the hand takes the old magazine out and throws it, and a launcher's rocket leaves its tube as it's fired.
+- From 1.3.5: other people's films load (no more *Weapon index mismatch*, no freeze on busy matches), rendering at any size and shape, tracers and hit effects from actors' shots, footstep dust, lights that follow a bone, and editable paths.
 
 ## New in 1.3.4
 
