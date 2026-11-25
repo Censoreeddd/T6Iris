@@ -1255,14 +1255,23 @@ namespace IWXMVM::T6::Props
             const char* name;
             const char* group;
         };
-        constexpr std::array<PackInfo, 7> PACKS = {{
+        constexpr std::array<PackInfo, 16> PACKS = {{
             {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
+            {"faction_seals_snow_mp", "Navy SEALs (snow)", "Multiplayer"},
+            {"faction_seals_wet_mp", "Navy SEALs (wet)", "Multiplayer"},
             {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
+            {"faction_pmc_snow_mp", "Mercenaries (snow)", "Multiplayer"},
             {"faction_pla_mp", "PLA", "Multiplayer"},
+            {"faction_pla_wet_mp", "PLA (wet)", "Multiplayer"},
             {"faction_isa_mp", "ISA", "Multiplayer"},
+            {"faction_isa_sand_mp", "ISA (sand)", "Multiplayer"},
             {"faction_cd_mp", "Cordis Die", "Multiplayer"},
+            {"faction_cd_sand_mp", "Cordis Die (sand)", "Multiplayer"},
             {"faction_fbi_mp", "FBI", "Multiplayer"},
             {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
+            {"faction_multiteam_sand_mp", "Multi-team (sand)", "Multiplayer"},
+            {"faction_multiteam_snow_mp", "Multi-team (snow)", "Multiplayer"},
+            {"faction_multiteam_wet_mp", "Multi-team (wet)", "Multiplayer"},
         }};
         std::mutex packMutex;
         bool packedNamed = false;  // the campaign animations' bones' script strings made for this film
@@ -1398,6 +1407,33 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
+        // Whether an asset of two zones, of a type without a default one, ends the level (see dbOverrideError): not
+        // while a pack loads with a film's map, a faction's zone having the sound bank the film's own factions' have.
+        // The two bytes there (push 0x43) are a jump over the error then; the game's own again once the film starts.
+        std::atomic<bool> twoZonesAllowed = false;
+        void AllowAssetsOfTwoZones(bool allow)
+        {
+            const auto site = reinterpret_cast<std::uint8_t*>(GetGameAddresses().dbOverrideError());
+            constexpr std::array<std::uint8_t, 2> GAMES{0x6A, 0x43}, OURS{0xEB, 0x34};
+            const auto& from = allow ? GAMES : OURS;
+            const auto& to = allow ? OURS : GAMES;
+            if (twoZonesAllowed.exchange(allow) == allow || IsBadReadPtr(site, 2))
+                return;
+            if (std::memcmp(site, from.data(), 2) != 0)
+            {
+                LOG_WARN("T6: the game's check of an asset of two zones isn't as expected ({:02x} {:02x}): left as it is",
+                         site[0], site[1]);
+                return;
+            }
+            DWORD old = 0;
+            if (!VirtualProtect(site, 2, PAGE_EXECUTE_READWRITE, &old))
+                return;
+            std::memcpy(site, to.data(), 2);
+            VirtualProtect(site, 2, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), site, 2);
+            LOG_INFO("T6: an asset of two zones {} the level", allow ? "doesn't end" : "ends");
+        }
+
         // The zones the database is handed (DB_QueueZones, hooked): with the film's map (the zone of an mp_ map, not
         // its loading screen's or patch's) comes the film's pack, allocated as the map is so the game frees it with
         // the map
@@ -1419,9 +1455,14 @@ namespace IWXMVM::T6::Props
                 std::lock_guard lock(filmPackMutex);
                 pack = filmPack;
             }
-            if (level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
+            // (not one the film's map comes with itself: its own factions')
+            const bool withMap = std::any_of(zoneInfo, zoneInfo + std::min<std::uint32_t>(count, 32), [&](const auto& z) {
+                return z.name && pack == z.name;
+            });
+            if (level && !pack.empty() && !withMap && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
                 !IsZoneLoaded(pack) && count < 16)
             {
+                AllowAssetsOfTwoZones(true);
                 std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
                 zones.push_back({pack.c_str(), level->allocFlags, 0});
                 LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x})", pack, level->name,
@@ -1606,8 +1647,6 @@ namespace IWXMVM::T6::Props
             // (one left out since, as the campaign's zone: its animations come from the animation pack now)
             if (std::ranges::none_of(PACKS, [&](const auto& pack) { return pack.zone == filmPack; }))
                 filmPack.clear();
-            // (no pack loads with films for now: More characters... is left out)
-            filmPack.clear();
         }
         LOG_INFO("T6: the pack loaded with films: {}", filmPack.empty() ? "none" : filmPack);
         HookManager::CreateHook(GetGameAddresses().DB_LoadXAssets(), reinterpret_cast<std::uintptr_t>(DB_LoadXAssets_Hook),
@@ -1618,7 +1657,14 @@ namespace IWXMVM::T6::Props
 
     void LoadPack(const std::string& zone)
     {
-        LOG_INFO("T6: the pack {} is asked for, but packs are left out for now", zone);
+        LOG_INFO("T6: the pack {} is asked for", zone);
+        if (!zone.empty() && std::ranges::none_of(PACKS, [&](const auto& pack) { return pack.zone == zone; }))
+        {
+            LOG_WARN("T6: the pack {} isn't one that loads, so it's not loaded", zone);
+            return;
+        }
+        std::lock_guard lock(packMutex);
+        requestedPack = zone;
     }
 
     void Update()
@@ -1707,6 +1753,8 @@ namespace IWXMVM::T6::Props
         }
         loadedPack.clear();
         packError.clear();
+        // (the map's zones are loaded: the game's check as it was)
+        AllowAssetsOfTwoZones(false);
         if (!pack.empty() && IsZoneLoaded(pack))
         {
             loadedPack = pack;
@@ -2878,7 +2926,16 @@ namespace IWXMVM::T6::Props
         std::unique_lock lock(catalogMutex);
         auto catalog = std::make_shared<Types::ActorCatalog>();
         catalog->listsOnlyLoaded = true;
-        // (no packs offered in BO2 for now: More characters... and its messages left out, as no pack loads in a film)
+        // (the packs: the other factions' zones the game's folder has)
+        for (const auto& pack : PACKS)
+        {
+            std::error_code error;
+            if (std::filesystem::exists(GameFolder() / "zone" / "all" / (std::string(pack.zone) + ".ff"), error))
+                catalog->packs.push_back({pack.zone, pack.name, pack.group});
+        }
+        catalog->loadedPack = loadedPack;
+        catalog->loadingPack = loadingPack;
+        catalog->packError = packError;
         // (nothing of the zones while one loads)
         if (!loadingPack.empty())
         {
