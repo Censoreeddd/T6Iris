@@ -314,6 +314,11 @@ namespace IWXMVM::T6
             return Props::GetAnimationPose(animation, model, time);
         }
 
+        std::optional<Types::WeaponRig> GetWeaponRig(std::string_view weapon) override
+        {
+            return Props::GetWeaponRig(weapon);
+        }
+
         void LoadContentPack(const std::string& name) override
         {
             Props::LoadPack(name);

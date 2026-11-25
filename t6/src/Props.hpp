@@ -1,4 +1,5 @@
 #pragma once
+#include "Types/WeaponRig.hpp"
 #include "StdInclude.hpp"
 #include "Types/AnimationPose.hpp"
 #include "Types/BoneCamera.hpp"
@@ -29,6 +30,9 @@ namespace IWXMVM::T6::Props
     // A loaded model in a loaded animation at a time from 0 to 1, decoded from the animation's data, for the animation
     // browser's preview (GameInterface::GetAnimationPoseByName); none while a pack loads. Any thread.
     std::optional<Types::AnimationPose> GetAnimationPose(std::string_view animation, std::string_view model, float time);
+    // Where a gun's (by its world model) magazine bone is on it at rest (GameInterface::GetWeaponRig, for the reload
+    // profiles): worked out on the game's thread as an actor with the gun is drawn, none before. Any thread.
+    std::optional<Types::WeaponRig> GetWeaponRig(std::string_view weapon);
     // A bone of an actor as it's drawn this frame (its gun's too: tag_flash, tag_weapon_right...), for what follows
     // or aims at it (lights, the bone camera); none while it isn't drawn or hasn't the bone. On the game's thread it's
     // looked up then (after AddToScene); elsewhere it's the one found last, and looked up each frame from then on.

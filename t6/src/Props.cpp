@@ -267,6 +267,11 @@ namespace IWXMVM::T6::Props
             return view;
         }
 
+        // The bones the reload profiles look for in a pose (GameInterface::GetAnimationPoseByName): their script strings,
+        // + 1 (0 not yet), found on the game's thread (EnsurePoseBoneIds) as the poses are read on others
+        constexpr std::array<const char*, 4> POSE_BONES = {"j_wrist_le", "j_wrist_ri", "tag_weapon_right", "tag_inhand"};
+        std::array<std::atomic<std::uint32_t>, 4> poseBoneIds{};
+
         // (identity: those of its bones the animation turns not at all, as the game has them, given no turn rather than
         // left at rest)
         std::optional<DecodedPose> Decode(const std::uint8_t* parts, const ModelView& body, bool identity = false)
@@ -2006,6 +2011,8 @@ namespace IWXMVM::T6::Props
             int rank = INT_MAX;                  // of the variant it's read from (see VariantRank)
         };
         std::map<std::string, WeaponInfo, std::less<>> weaponInfo;  // by world model, on the game's thread
+        std::optional<Types::WeaponRig> RigFor(const std::string& weapon);  // (see Reloads below)
+        void ForgetRigs();
         // the effects by name, from the game's FX assets (33), for actors' events
         constexpr std::int32_t ASSET_TYPE_FX = 33;
         std::map<std::string, const void*, std::less<>> effectDefs;
@@ -2184,6 +2191,10 @@ namespace IWXMVM::T6::Props
             });
             std::erase_if(weaponInfo, [](const auto& entry) { return entry.second.attachments.empty(); });
             LOG_INFO("T6: {} guns' attachments read", weaponInfo.size());
+            // (and where each has its magazine, for the reload profiles, before any is asked for)
+            ForgetRigs();
+            for (const auto& [gun, info] : weaponInfo)
+                RigFor(gun);
         }
 
         constexpr std::array<std::pair<std::string_view, std::string_view>, 30> ATTACHMENT_NAMES{{
@@ -3109,6 +3120,87 @@ namespace IWXMVM::T6::Props
             reinterpret_cast<CG_SpawnTracer_t>(GetGameAddresses().CG_SpawnTracer())(0, &muzzle.x, &end.x, entity, 0, 0);
         }
 
+        // ---- Reloads as the reload profiles measure them -------------------------------------------------------------
+        //
+        // The reload profiles (Components::ReloadProfiles, ReloadLogic) work out from a reload animation when the old
+        // magazine leaves the gun, when the hand swaps it and when the new one goes in, how the hand holds each, and
+        // how the old one falls: from where the hand goes (the wrists and tag_weapon_right in the animation's poses,
+        // named in GetAnimationPose) and where the gun has its magazine bone (its rig). Each gun's rig is worked out on
+        // the game's thread as an actor with it is drawn, and kept for the profiles on their own thread.
+        std::mutex rigMutex;
+        std::map<std::string, std::optional<Types::WeaponRig>, std::less<>> rigs;
+
+        void ForgetRigs()
+        {
+            std::lock_guard lock(rigMutex);
+            rigs.clear();
+        }
+
+        void EnsurePoseBoneIds()
+        {
+            for (std::size_t k = 0; k < POSE_BONES.size(); ++k)
+                if (!poseBoneIds[k].load())
+                    poseBoneIds[k] = ScriptString(POSE_BONES[k]) + 1;
+        }
+
+        const WeaponPart* FindMagazinePart(const std::string& weapon)
+        {
+            const auto info = weaponInfo.find(weapon);
+            if (info == weaponInfo.end())
+                return nullptr;
+            for (const auto& part : info->second.parts)
+                if (part.clip)
+                    return &part;
+            return nullptr;
+        }
+
+        // the part's model on its tag: moved by its offsets and turned by its rotations
+        glm::mat4 PartLocal(const WeaponPart& part)
+        {
+            return glm::translate(glm::mat4(1.0f), glm::vec3(part.offsets[0], part.offsets[1], part.offsets[2])) *
+                   glm::mat4(MathUtils::AnglesToAxis(
+                       glm::vec3(part.rotations[0], part.rotations[1], part.rotations[2])));
+        }
+
+        // (on the game's thread)
+        std::optional<Types::WeaponRig> RigFor(const std::string& weapon)
+        {
+            {
+                std::lock_guard lock(rigMutex);
+                if (const auto found = rigs.find(weapon); found != rigs.end())
+                    return found->second;
+            }
+            std::optional<Types::WeaponRig> rig;
+            const auto part = FindMagazinePart(weapon);
+            const auto pointer = modelPointers.find(weapon);
+            if (part && pointer == modelPointers.end())
+                return std::nullopt;  // (its model not loaded yet: tried again)
+            const auto view = part ? ViewModel(pointer->second) : std::nullopt;
+            if (view)
+            {
+                Types::AnimationPose pose{.names = std::vector<std::string>(view->numBones)};
+                PoseLogic::Compose(GetRestBones(*view), pose);
+                const auto tag = static_cast<std::uint16_t>(ScriptString(part->tag.c_str()));
+                for (std::uint32_t b = 0; b < view->numBones; ++b)
+                    if (view->boneNames[b] == tag)
+                    {
+                        rig = Types::WeaponRig{.model = weapon,
+                                               .magazineBone = part->tag,
+                                               .magazine = glm::translate(glm::mat4(1.0f), pose.positions[b]) *
+                                                           glm::mat4_cast(pose.rotations[b])};
+                        break;
+                    }
+            }
+            if (rig)
+                LOG_DEBUG("T6: {}'s magazine ({}) on {} at {:.1f} {:.1f} {:.1f}", weapon, part->model, rig->magazineBone,
+                          rig->magazine[3].x, rig->magazine[3].y, rig->magazine[3].z);
+            else
+                LOG_DEBUG("T6: {} has no magazine bone the reloads can use", weapon);
+            std::lock_guard lock(rigMutex);
+            rigs[weapon] = rig;
+            return rig;
+        }
+
         // ---- Drops: a reload's magazine falling from the gun -----------------------------------------------------
         //
         // Each is worked out from the timeline: a clip of a reload (its animation's name says so) takes the magazine
@@ -3122,11 +3214,19 @@ namespace IWXMVM::T6::Props
             const WeaponPart* part = nullptr;
             float blend = 0.0f;
         };
+        // a measured reload's magazine in the hand: the hand's bone, and the magazine's model relative to it
+        struct HeldMagazineDraw
+        {
+            std::string bone;
+            glm::mat4 model{1.0f};
+            std::string modelName;
+        };
         struct DropState
         {
             bool magazineOut = false;
             bool gunHeld = false;  // a death's gun in the dead hand, drawn on its own (see HeldPlace)
-            std::optional<HandMagazine> handMagazine;
+            std::optional<HandMagazine> handMagazine;     // (a reload without a profile: by its fixed moments)
+            std::optional<HeldMagazineDraw> heldMagazine;  // (a measured one)
         };
         struct Drop
         {
@@ -3411,6 +3511,82 @@ namespace IWXMVM::T6::Props
                 drop.settled = tick > at + 250;
                 drops[key] = std::move(drop);
             };
+            // (reloads as their profiles measure them: the magazine off the gun, in the hand and falling; those
+            // without a profile go by fixed moments below)
+            EnsurePoseBoneIds();
+            const auto rig = magazine ? RigFor(actor.weapon) : std::nullopt;
+            std::vector<ActorLogic::Reload> reloads;
+            if (rig)
+                reloads = Components::ReloadProfiles::GetReloads(actor, tick);
+            const bool measured = !reloads.empty();
+            if (measured)
+            {
+                const auto magazines = ReloadLogic::GetMagazines(reloads, Components::ReloadProfiles::GetLookup(actor),
+                                                                 *rig, tick, MAX_DROPPED_MAGAZINES);
+                const auto part = PartLocal(*magazine);
+                state.magazineOut = magazines.state.offGun;
+                if (magazines.state.held != ActorLogic::HeldMagazine::None)
+                    state.heldMagazine = HeldMagazineDraw{std::string(ReloadLogic::GetHandBone(magazines.hand)),
+                                                          magazines.held * rig->magazine * part, magazine->model};
+                const auto toMatrix = [](const float (&axis)[3][3], const float (&origin)[3]) {
+                    return glm::mat4(glm::vec4(axis[0][0], axis[0][1], axis[0][2], 0.0f),
+                                     glm::vec4(axis[1][0], axis[1][1], axis[1][2], 0.0f),
+                                     glm::vec4(axis[2][0], axis[2][1], axis[2][2], 0.0f),
+                                     glm::vec4(origin[0], origin[1], origin[2], 1.0f));
+                };
+                const auto groundBelow = [](glm::vec3 point) {
+                    const auto hit = Functions::TraceMapSurface(point + glm::vec3(0.0f, 0.0f, 8.0f),
+                                                                point - glm::vec3(0.0f, 0.0f, 512.0f));
+                    return hit ? hit->point.z : point.z - 40.0f;
+                };
+                for (const auto& fallen : magazines.fallen)
+                {
+                    const std::tuple<std::uint32_t, std::uint32_t, int> key{actor.id, fallen.reload->clip->id, 0};
+                    live.insert(key);
+                    if (drops.contains(key) || !fallen.profile)
+                        continue;
+                    const auto& profile = *fallen.profile;
+                    // (from where the game draws the gun or the hand as it lets go, when that's now; else as the
+                    // animation alone has it, for where the actor stood then)
+                    std::optional<glm::mat4> drawnMagazine;
+                    if (profile.fall && tick >= fallen.start && tick - fallen.start <= 60 && drawn != drawnModels.end() &&
+                        drawn->second.obj)
+                    {
+                        const auto relative = profile.fall->fromGun ? std::optional(rig->magazine)
+                                              : profile.oldGrip     ? std::optional(profile.oldGrip->magazine)
+                                                                    : std::nullopt;
+                        const std::string bone = profile.fall->fromGun
+                                                     ? std::string("tag_weapon_right")
+                                                     : std::string(ReloadLogic::GetHandBone(profile.hand));
+                        float axis[3][3]{}, origin[3]{};
+                        if (relative && GetTag(drawn->second, bone.c_str(), axis, origin))
+                            drawnMagazine = toMatrix(axis, origin) * *relative;
+                    }
+                    const auto at = Components::Actors::EvaluatePlacement(actor, fallen.start);
+                    const auto placement = glm::translate(glm::mat4(1.0f), at.position) *
+                                           glm::mat4(MathUtils::AnglesToAxis(glm::vec3(0.0f, at.yaw, 0.0f)));
+                    const auto fall = ReloadLogic::PlaceFall(profile, *rig, placement, fallen.reload->clip->speed,
+                                                             groundBelow, drawnMagazine);
+                    if (!fall)
+                        continue;
+                    // (the magazine's model as it starts: on the gun model's magazine bone, with the part's place
+                    // there; it turns about its thin side as the profile measures, and tumbles a little)
+                    const auto start = fall->start * rig->magazine * part;
+                    Drop drop;
+                    drop.models = {magazine->model};
+                    drop.origin = glm::vec3(start[3]);
+                    drop.axes = glm::mat3(start);
+                    drop.velocity = fall->velocity;
+                    const auto seed = actor.id * 131u + fallen.reload->clip->id;
+                    drop.spin = glm::normalize(glm::vec3(fall->start[1])) * glm::radians(fall->spin) +
+                                glm::normalize(glm::vec3(fall->start[0])) *
+                                    glm::radians((Hash01(seed, 7) - 0.5f) * 240.0f);
+                    drop.ground = fall->ground;
+                    drop.rest = RestHeight(magazine->model, MAGAZINE_REST);
+                    drop.tick = fallen.start;
+                    drops[key] = std::move(drop);
+                }
+            }
             for (const auto& clip : actor.clips)
             {
                 if (clip.start > tick)
@@ -3418,6 +3594,8 @@ namespace IWXMVM::T6::Props
                 const auto* animation = catalog->FindAnimation(clip.animation);
                 const float duration = animation ? animation->duration : 0.0f;
                 if (duration <= 0.0f)
+                    continue;
+                if (measured && clip.animation.find("reload") != std::string::npos)
                     continue;
                 // a reload's magazine (a knife's and a crossbow's have none)
                 if (magazine && clip.animation.find("reload") != std::string::npos &&
@@ -4397,6 +4575,7 @@ namespace IWXMVM::T6::Props
     void AddToScene()
     {
         sceneThread = GetCurrentThreadId();
+        EnsurePoseBoneIds();
         // (a frame much slower than the ones before, for the log: how long since the last, and how long the actors
         // took of the one before)
         const auto startedAt = std::chrono::steady_clock::now();
@@ -4603,6 +4782,29 @@ namespace IWXMVM::T6::Props
                         drawing = Drawing::Game;
                     }
                 }
+            // (a measured reload's magazine in the hand: on the hand's bone as it's drawn now, held as the profile
+            // measured the hand holding it)
+            if (drops.heldMagazine && !gunless)
+                if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
+                {
+                    float axis[3][3]{}, origin[3]{};
+                    if (GetTag(drawn->second, drops.heldMagazine->bone.c_str(), axis, origin))
+                    {
+                        const glm::mat4 hand(glm::vec4(axis[0][0], axis[0][1], axis[0][2], 0.0f),
+                                             glm::vec4(axis[1][0], axis[1][1], axis[1][2], 0.0f),
+                                             glm::vec4(axis[2][0], axis[2][1], axis[2][2], 0.0f),
+                                             glm::vec4(origin[0], origin[1], origin[2], 1.0f));
+                        const auto model = hand * drops.heldMagazine->model;
+                        float held[3][3]{};
+                        for (int i = 0; i < 3; ++i)
+                            for (int j = 0; j < 3; ++j)
+                                held[i][j] = model[i][j];
+                        drawing = Drawing::Prop;
+                        Draw(HAND_MAGAZINE_KEY | actor.id, {drops.heldMagazine->modelName}, glm::vec3(model[3]),
+                             AxisToAngles(held), 1.0f);
+                        drawing = Drawing::Game;
+                    }
+                }
             // (a reload's new magazine in its left hand, then going into the gun: held as the gun has it, at the
             // palm, and moved to the gun's own place for it as it goes in)
             if (drops.handMagazine && !gunless)
@@ -4718,7 +4920,7 @@ namespace IWXMVM::T6::Props
         {
             if (decodedPoses.size() > 64)
                 decodedPoses.clear();
-            it = decodedPoses.emplace(key, Decode(parts->second, *body)).first;
+            it = decodedPoses.emplace(key, Decode(parts->second, *body, true)).first;
         }
         if (!it->second)
             return std::nullopt;
@@ -4729,13 +4931,19 @@ namespace IWXMVM::T6::Props
             const auto underKey = std::pair(stance, std::string(model));
             auto below = decodedPoses.find(underKey);
             if (below == decodedPoses.end())
-                below = decodedPoses.emplace(underKey, Decode(underParts->second, *body)).first;
+                below = decodedPoses.emplace(underKey, Decode(underParts->second, *body, true)).first;
             if (below->second)
                 under = &*below->second;
         }
 
         const float frame = std::clamp(time, 0.0f, 1.0f) * decoded.numFrames;
         auto pose = PoseAt(decoded, *body, frame, under);
+        // (the names of the bones the reload profiles look for, by their script strings: see poseBoneIds)
+        for (std::size_t k = 0; k < POSE_BONES.size(); ++k)
+            if (const auto id = poseBoneIds[k].load())
+                for (std::uint32_t b = 0; b < body->numBones; ++b)
+                    if (body->boneNames[b] == id - 1)
+                        pose.names[b] = POSE_BONES[k];
         // (tags far off a bone with nothing below them would draw as long lines out of the body: left out)
         constexpr float HELPER_TAG_DISTANCE = 25.0f;
         std::vector<bool> hasChildren(body->numBones);
@@ -4749,5 +4957,12 @@ namespace IWXMVM::T6::Props
                 pose.parents[b] = -1;
         }
         return pose;
+    }
+
+    std::optional<Types::WeaponRig> GetWeaponRig(std::string_view weapon)
+    {
+        std::lock_guard lock(rigMutex);
+        const auto found = rigs.find(weapon);
+        return found != rigs.end() ? found->second : std::nullopt;
     }
 }  // namespace IWXMVM::T6::Props
