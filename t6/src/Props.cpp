@@ -1361,6 +1361,59 @@ namespace IWXMVM::T6::Props
         typedef void(__cdecl * DB_QueueZones_t)(XZoneInfo * zoneInfo, std::uint32_t count);
         DB_QueueZones_t DB_QueueZones_Trampoline = nullptr;
 
+        // (the database thread) Each zone's load, and what it left: logged for the zones a film's map is handed
+        // with, while a test zone is among them (see TEST_ZONE)
+        std::atomic<bool> watchLoads = false;
+        typedef std::int32_t(__cdecl * DB_LoadZone_t)(const char* zone, std::int32_t allocFlags, std::int32_t a,
+                                                      std::int32_t b);
+        DB_LoadZone_t DB_LoadZone_Trampoline = nullptr;
+        std::int32_t __cdecl DB_LoadZone_Hook(const char* zone, std::int32_t allocFlags, std::int32_t a, std::int32_t b)
+        {
+            const bool watch = watchLoads.load();
+            const std::string name = zone && !IsBadReadPtr(zone, 1) ? std::string(zone, strnlen(zone, 64)) : "?";
+            const auto loaded = DB_LoadZone_Trampoline(zone, allocFlags, a, b);
+            if (watch)
+                LOG_INFO("T6: the database's load of {} (allocated {:#x}) returned {}", name, allocFlags, loaded);
+            return loaded;
+        }
+
+        // The list of entries the database thread goes through once its zones are loaded (see DB_PostLoadImages): a
+        // null one in it is what killed the thread with a built zone, so those are taken out before the game reads
+        // it, and what it had is logged
+        typedef void(__cdecl * DB_PostLoadImages_t)();
+        DB_PostLoadImages_t DB_PostLoadImages_Trampoline = nullptr;
+        void __cdecl DB_PostLoadImages_Hook()
+        {
+            const auto function = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().DB_PostLoadImages());
+            const auto count = *reinterpret_cast<std::uint32_t* const*>(function + 0x45);
+            const auto entries = *reinterpret_cast<const XAssetEntry** const*>(function + 0x53);
+            if (!IsBadReadPtr(count, 4) && *count <= 0xC00 && !IsBadReadPtr(entries, *count * 4))
+            {
+                std::uint32_t kept = 0, nulls = 0, bad = 0;
+                std::int64_t firstNull = -1;
+                for (std::uint32_t i = 0; i < *count; ++i)
+                {
+                    const auto entry = entries[i];
+                    if (!entry || IsBadReadPtr(entry, sizeof(XAssetEntry)))
+                    {
+                        firstNull = firstNull < 0 ? i : firstNull;
+                        ++(entry ? bad : nulls);
+                        continue;
+                    }
+                    entries[kept++] = entry;
+                }
+                if (watchLoads || nulls || bad)
+                    LOG_INFO("T6: the database's zones are loaded: {} entries take another's place, {} of them null and "
+                             "{} unreadable (the first at {}){}",
+                             *count, nulls, bad, firstNull, nulls || bad ? ": taken out" : "");
+                if (nulls || bad)
+                    *count = kept;
+            }
+            DB_PostLoadImages_Trampoline();
+            if (watchLoads.exchange(false))
+                LOG_INFO("T6: the database is done with the map's zones");
+        }
+
         // The pack loaded with each film: the game loads it with the film's map, as it loads the map's zones (a
         // zone loaded as a film plays hung the game, or stopped the film), and frees it with the map. Kept in a
         // file in the game's folder, for the films after a restart too.
@@ -1582,10 +1635,11 @@ namespace IWXMVM::T6::Props
             {
                 std::error_code error;
                 const auto file = GameFolder() / "zone" / "all" / (std::string(TEST_ZONE) + ".ff");
-                const auto tried = GameFolder() / "T6iris-test-zone-tried.txt";
+                const auto tried = GameFolder() / "T6iris-test-zone-tried-2.txt";
                 if (std::filesystem::exists(file, error) && !std::filesystem::exists(tried, error))
                 {
                     std::ofstream(tried) << "handed with " << level->name << "\n";
+                    watchLoads = true;
                     std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
                     zones.push_back({TEST_ZONE.data(), level->allocFlags, 0});
                     testZoneHanded = true;
@@ -1828,6 +1882,11 @@ namespace IWXMVM::T6::Props
                                 reinterpret_cast<std::uintptr_t*>(&DB_LoadXAssets_Trampoline));
         HookManager::CreateHook(GetGameAddresses().DB_QueueZones(), reinterpret_cast<std::uintptr_t>(DB_QueueZones_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&DB_QueueZones_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().DB_LoadZone(), reinterpret_cast<std::uintptr_t>(DB_LoadZone_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&DB_LoadZone_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().DB_PostLoadImages(),
+                                reinterpret_cast<std::uintptr_t>(DB_PostLoadImages_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&DB_PostLoadImages_Trampoline));
     }
 
     void LoadPack(const std::string& zone)
