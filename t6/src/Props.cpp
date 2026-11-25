@@ -3444,6 +3444,33 @@ namespace IWXMVM::T6::Props
             reinterpret_cast<CG_SpawnTracer_t>(GetGameAddresses().CG_SpawnTracer())(0, &muzzle.x, &end.x, entity, 0, 0);
         }
 
+        // A Laser Sight's beam: from the gun's tag_laser (its laser unit's) along it to the map, drawn for the frame as
+        // the game draws its own laser beams. (The game shows other players' laser sights as a small glow only.)
+        void DrawLaser(const Drawn& drawn)
+        {
+            constexpr float RANGE = 4000.0f, RADIUS = 0.5f;
+            float axis[3][3]{}, origin[3]{};
+            const auto cg = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+            if (!cg || !GetTag(drawn, "tag_laser", axis, origin))
+                return;
+            const glm::vec3 begin(origin[0], origin[1], origin[2]);
+            glm::vec3 forward(axis[0][0], axis[0][1], axis[0][2]);
+            if (glm::length(forward) < 0.001f)
+                return;
+            forward = glm::normalize(forward);
+            glm::vec3 end = begin + forward * RANGE;
+            if (const auto hit = Functions::TraceMapSurface(begin + forward * 2.0f, end))
+                end = hit->point;
+            if (glm::distance(begin, end) < 1.0f)
+                return;
+            typedef void(__cdecl * CG_DrawLaser_t)(const float* viewOrigin, float beginX, float beginY, float beginZ,
+                                                   float endX, float endY, float endZ, float one, float alpha,
+                                                   float radius);
+            reinterpret_cast<CG_DrawLaser_t>(GetGameAddresses().CG_DrawLaser())(
+                reinterpret_cast<const float*>(cg + 0x4D8C4), begin.x, begin.y, begin.z, end.x, end.y, end.z, 1.0f, 1.0f,
+                RADIUS);
+        }
+
         // ---- Drops: a reload's magazine falling from the gun -----------------------------------------------------
         //
         // Each is worked out from the timeline: a clip of a reload (its animation's name says so) takes the magazine
@@ -5650,6 +5677,11 @@ namespace IWXMVM::T6::Props
                     if (playEvents)
                         PlayTreads(actor, info, drawn->second, eventsFrom, tick);
                 }
+            // (a Laser Sight's beam from the gun)
+            if (!gunless && std::ranges::any_of(actor.attachments,
+                                                [](const std::string& name) { return name.starts_with("steadyaim"); }))
+                if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
+                    DrawLaser(drawn->second);
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
                 {

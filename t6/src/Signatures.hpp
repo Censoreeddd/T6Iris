@@ -86,6 +86,12 @@ namespace IWXMVM::T6::Signatures
             "E0 F3 0F 58 DC F3 0F 5C D5 0F 28 E2 F3 0F 59 E2 F3 0F 58 DC F3 0F 51 E3 55 8B 2D",
             GAType::Code, 0)
             > CG_SpawnTracer;
+        // The game's laser beam for this frame (0x69F9D0, cdecl): (viewOrigin[3]*, begin x y z, end x y z, 1.0f,
+        // alpha, radius): a beam of cg's gfx_laser material from begin to end (FX_Beam_Add, 0x40C650), as wide as the
+        // radius at its start and wider with the distance from the view at its end; the game calls it with cg's view
+        // origin (cg + 0x4D8C4), 1.0f, 1.0f and 1.4f (0x5ADEAA)
+        Sig("?? ?? ?? ?? ?? 10 44 24 64 F3 0F 10 0D ?? ?? ?? ?? F3 0F 11 44 24 10 F3 0F 10 44 24 68", GAType::Code, 0)
+            > CG_DrawLaser;
         // R_GetWindowSettings(wndParms) (0x736BB0): the size the renderer starts at, as it starts (and vid_restart):
         // fullscreen (a byte at +8) by r_fullscreen 1, the desktop's with 2, r_customMode's windowed if it has one,
         // else r_mode's; the size at +0x1C/+0x20, copied to +0x14/+0x18
