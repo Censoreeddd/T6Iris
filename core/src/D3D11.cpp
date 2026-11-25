@@ -815,10 +815,16 @@ float lensTileDilate(VS_OUTPUT input) : SV_Target
     return most;
 }
 
-// The gather: rings of taps shaped as the aperture, out to the most blur that can reach this pixel; a tap counts as
-// much as its blur covers this pixel (softly, at its edge), a farther one's no more than twice this pixel's own (what's
-// behind doesn't spread over a sharper thing in front) or, under a nearer blur, as far as that blur (the near thing's
-// edge shows what's behind it); one that doesn't count adds the colour so far. (Highlights: brightened spots, above.) Its alpha: how much a nearer blur is over this pixel.
+// The gather: rings of taps shaped as the aperture, out to the most blur that can reach this pixel, in three lots.
+// Those of this pixel's own layer or behind a far pixel count as much as their blur covers it (softly, at its edge; a
+// farther one's no more than twice this pixel's own: what's behind doesn't spread over a sharper thing in front).
+// Those nearer than it (a near blur over this pixel) are a layer in front: its colour, and how much of this pixel it
+// covers, by the part of its own disc the taps of it are. Those behind a near pixel show through its blurred edge:
+// the nearest of them most (what's behind this very pixel, as the pixel just outside the edge sees it), as much as
+// the near layer's taps leave of the disc. Each lot is its own average, laid over the one behind by its cover: a tap
+// that doesn't count adds nothing (adding the colour so far instead let the few taps of a near blur take the whole
+// pixel as soon as any reached it, a dark hard rim round every near thing, cut off by the tiles).
+// (Highlights: brightened spots, above.) Its alpha: how much a nearer blur is over this pixel.
 float4 lensGather(VS_OUTPUT input) : SV_Target
 {
     float4 centre = halfSize.Load(int3(input.pos.xy, 0));
@@ -831,10 +837,16 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
     int rings = (int)clamp(ceil(search / 5.0f), 2.0f, 8.0f);
     float jitter = noise(input.pos.xy) * 6.28318531f;
     float shift = noise(input.pos.yx + 17.0f) - 0.5f;
-    float3 color = centre.rgb;
-    float total = 1.0f;
-    float nearer = 0.0f;
-    float taps = 0.0f;
+    bool nearCentre = centre.w < -1.0f;
+    float3 back = centre.rgb;
+    float backTotal = 1.0f;
+    float3 front = 0.0f;
+    float frontTotal = 0.0f;
+    float3 behind = 0.0f;
+    float behindTotal = 0.0f;
+    float behindCover = 0.0f;
+    float taps = 1.0f;
+    float behindReach = own * 0.15f + 3.0f;
     [loop] for (int ring = 1; ring <= rings; ++ring)
     {
         int count = ring * 8;
@@ -848,19 +860,41 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
             // the one pixel's: a blend of two blurs is neither)
             float4 tap = float4(halfSize.SampleLevel(clampSampler, uv, 0).rgb, halfSize.SampleLevel(pointSampler, uv, 0).w);
             float size = abs(tap.w);
-            // (a farther thing shows through a nearer blur as far as that blur's own, and spreads over a sharper
-            // thing no more than twice its blur)
-            if (tap.w > centre.w)
-                size = centre.w < -1.0f ? own : min(size, own * 2.0f);
-            // (against the ring's radius, not the tap's distance: the aperture's corners are its own)
-            float covers = saturate((size - ringRadius) * 0.5f + 0.5f);
-            color += tap.rgb * covers + (color / total) * (1.0f - covers);
-            total += 1.0f;
-            nearer += (tap.w < centre.w - 1.0f && tap.w < -1.0f) ? covers : 0.0f;
             taps += 1.0f;
+            // (against the ring's radius, not the tap's distance: the aperture's corners are its own)
+            if (tap.w < centre.w - 1.0f && tap.w < -1.0f)
+            {
+                // (the taps are spread over the search's disc, its blur over its own: so many times a tap each)
+                float covers = saturate((size - ringRadius) * 0.5f + 0.5f);
+                float w = covers * min(search * search / max(size * size, 1.0f), 16.0f);
+                front += tap.rgb * w;
+                frontTotal += w;
+            }
+            else if (nearCentre && tap.w > centre.w + 1.0f)
+            {
+                float covers = saturate((own - ringRadius) * 0.5f + 0.5f);
+                float w = covers / (1.0f + ringRadius * ringRadius / (behindReach * behindReach));
+                behind += tap.rgb * w;
+                behindTotal += w;
+                behindCover += covers;
+            }
+            else
+            {
+                if (tap.w > centre.w)
+                    size = min(size, own * 2.0f);
+                float covers = saturate((size - ringRadius) * 0.5f + 0.5f);
+                back += tap.rgb * covers;
+                backTotal += covers;
+            }
         }
     }
-    return float4(color / total, saturate(nearer / max(taps, 1.0f) * 2.0f));
+    float3 color = back / backTotal;
+    if (behindTotal > 0.0f)
+        color = lerp(behind / behindTotal, color, backTotal / (backTotal + behindCover));
+    float alpha = saturate(frontTotal / taps);
+    if (frontTotal > 0.0f)
+        color = lerp(color, front / frontTotal, alpha);
+    return float4(color, alpha);
 }
 
 float4 lensComposite(VS_OUTPUT input) : SV_Target
@@ -878,7 +912,8 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
         float grey = dot(sharp, float3(0.2126f, 0.7152f, 0.0722f));
         return float4(lerp(grey.xxx, tint * (0.35f + grey), 0.65f), 1.0f);
     }
-    // the four half size pixels about this one, each as much as its blur is this pixel's (bilinear otherwise)
+    // the four half size pixels about this one, each as much as its blur is this pixel's (bilinear otherwise): the
+    // gathered colour, the colour it was gathered from, and how much of a nearer blur is over it
     float signedRadius = signedCoc(centreDepth, s, lensScale(s));
     float width_, height_;
     halfSize.GetDimensions(width_, height_);
@@ -886,20 +921,27 @@ float4 lensComposite(VS_OUTPUT input) : SV_Target
     int2 base = int2(floor(at));
     float2 f = at - base;
     float3 color = 0.0f;
+    float3 prepared = 0.0f;
+    float nearer = 0.0f;
     float total = 0.0f;
     [unroll] for (int i = 0; i < 4; ++i)
     {
         int2 o = int2(i & 1, i >> 1);
         int2 texel = clamp(base + o, int2(0, 0), int2(width_, height_) - 1);
         float bilinear = (o.x ? f.x : 1.0f - f.x) * (o.y ? f.y : 1.0f - f.y);
-        float blur = preparedHalf.Load(int3(texel, 0)).w;
-        float w = bilinear / (1.0f + abs(blur - signedRadius) * 0.5f) + 0.0001f;
-        color += halfSize.Load(int3(texel, 0)).rgb * w;
+        float4 before = preparedHalf.Load(int3(texel, 0));
+        float4 gathered = halfSize.Load(int3(texel, 0));
+        float w = bilinear / (1.0f + abs(before.w - signedRadius) * 0.5f) + 0.0001f;
+        color += gathered.rgb * w;
+        prepared += before.rgb * w;
+        nearer += gathered.a * w;
         total += w;
     }
-    float nearer = halfSize.SampleLevel(clampSampler, input.uv, 0).a;
-    float amount = max(saturate((radius - 0.5f) / 1.5f), nearer);
-    return float4(lerp(sharp, color / total, amount), 1.0f);
+    color /= total;
+    // (a sharp pixel under a nearer blur: the gathered is its half size colour under that blur, so what the full
+    // size has over the half size is put back under it; none of it as this pixel's own blur grows)
+    float keep = (1.0f - saturate((radius - 0.5f) / 1.5f)) * (1.0f - nearer / total);
+    return float4(color + (sharp - prepared / total) * keep, 1.0f);
 }
 // A multi-pass capture's Depth pass: white near, black at focus (the pass's distance) and beyond, black where nothing is
 float4 depthPass(VS_OUTPUT input) : SV_Target
