@@ -21,6 +21,9 @@ namespace IWXMVM::Components::ReloadProfiles
     // worked out last.
     std::shared_ptr<const Types::ReloadProfile> Get(const std::string& animation, const std::string& body,
                                                     const std::string& weapon);
+    // The profiles of a gun worked out again (as they're next asked for), as the game now tells more of where it has
+    // its magazine (GameInterface::GetWeaponRig); those worked out before are used meanwhile
+    void ForgetWeapon(const std::string& weapon);
     // whether Get gives the profile as the animation's override is now
     bool IsUpToDate(const std::string& animation, const std::string& body, const std::string& weapon);
     // changes whenever profiles worked out before no longer hold (another catalog, an override)

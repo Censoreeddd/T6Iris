@@ -154,6 +154,25 @@ namespace IWXMVM::Components::ReloadProfiles
         };
     }
 
+    void ForgetWeapon(const std::string& weapon)
+    {
+        std::lock_guard lock(mutex);
+        bool any = false;
+        for (auto it = profiles.begin(); it != profiles.end();)
+        {
+            if (it->first.weapon != weapon)
+            {
+                ++it;
+                continue;
+            }
+            outdated[it->first] = std::move(it->second);
+            it = profiles.erase(it);
+            any = true;
+        }
+        if (any)
+            ++generation;
+    }
+
     void Initialize()
     {
         try
