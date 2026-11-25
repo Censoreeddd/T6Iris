@@ -749,6 +749,12 @@ namespace IWXMVM::T6::Theater
                         reportedAt = now;
                         LOG_WARN("T6: the game hasn't drawn a frame for {} s; what its threads are doing:",
                                  (now - last) / 1000);
+                        // (an error of the game's on a thread that isn't its main one leaves it waiting, with
+                        // nothing shown: Sys_Error, 0x5AA7E0, keeps its text at 0x2B6C900)
+                        if (const auto text = reinterpret_cast<const char*>(0x2B6C900);
+                            !IsBadReadPtr(text, 0x400) && text[0])
+                            LOG_ERROR("T6: the game stopped with an error of its own: {}",
+                                      std::string(text, strnlen(text, 0x400)));
                         // (all read first, then logged: those running the game's code first, as a busy one is
                         // likely what it's stuck in, then the drawing thread, then the rest)
                         const auto mainId = mainThreadId.load();

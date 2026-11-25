@@ -1288,10 +1288,15 @@ namespace IWXMVM::UI
         const auto pack = Components::Actors::GetPack();
         // (BO2's packs are the other factions' zones, loaded with a demo's map)
         const bool factions = Mod::GetGameInterface()->GetGame() == Types::Game::T6;
-        ImGui::TextDisabled(factions ? "More factions' characters, with the map's own.\nPicked ones load in a few seconds, and with every demo"
+        ImGui::TextDisabled(factions ? "More factions' characters, with the map's own.\nPicked ones load with every demo you open,\nas many as the map leaves room for"
                                      : "The characters of a campaign level or Zombies map,\nand the campaign's animations");
-        if (ImGui::MenuItem("Multiplayer only", nullptr, pack.empty()))
+        if (ImGui::MenuItem("Multiplayer only", nullptr, factions ? catalog.wantedPacks.empty() : pack.empty()))
+        {
             Components::Actors::SetPack({});
+            // (BO2 is told of none too: its factions picked before load with every demo until then)
+            if (factions)
+                Mod::GetGameInterface()->LoadContentPack({});
+        }
         ImGuiEx::Keyframeable::Record("actors.pack.none");
         ImGui::SetItemTooltip(factions ? "No more factions' characters from the next demo on"
                                        : "The map's own characters alone");
@@ -1304,12 +1309,15 @@ namespace IWXMVM::UI
                 ImGui::SeparatorText(group.c_str());
             }
             const bool loading = catalog.loadingPack == entry.name;
+            const bool picked = std::ranges::find(catalog.wantedPacks, entry.name) != catalog.wantedPacks.end();
+            const bool loaded = std::ranges::find(catalog.loadedPacks, entry.name) != catalog.loadedPacks.end();
             if (ImGui::MenuItem(std::format("{}##{}", entry.displayName, entry.name).c_str(),
-                                loading ? "loading" : nullptr, pack == entry.name))
+                                loading ? "loading" : loaded ? "loaded" : picked ? "next demo" : nullptr,
+                                factions ? picked : pack == entry.name))
                 Components::Actors::SetPack(entry.name);
             ImGuiEx::Keyframeable::Record("actors.pack." + entry.name);
-            ImGui::SetItemTooltip(factions ? "Loads its characters now, beside those loaded already, and with every "
-                                             "demo from now on"
+            ImGui::SetItemTooltip(factions ? "Its characters load with every demo you open from now on, where the "
+                                             "map leaves room for them"
                                            : "Loads its characters in place of the pack loaded before; it takes a few "
                                              "seconds");
         }

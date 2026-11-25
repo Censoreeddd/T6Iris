@@ -2577,8 +2577,7 @@ namespace IWXMVM::Components::Actors
                 Changed();
             pack = newPack;
         }
-        // (BO2 is told of none too: its factions picked before load with every demo until then)
-        if (!newPack.empty() || Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+        if (!newPack.empty())
             Mod::GetGameInterface()->LoadContentPack(newPack);
     }
 
