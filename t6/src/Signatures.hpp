@@ -107,6 +107,15 @@ namespace IWXMVM::T6::Signatures
         // done (the client copies the vidConfig then)
         Sig("?? ?? ?? ?? ?? ?? 8B 15 ?? ?? ?? ?? A1 ?? ?? ?? ?? 89 0D ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 89 15", GAType::Code, 0)
             > R_AfterResize;
+        // the two loops (0x813541, after its push ebp) of the client's freeing of an entity's node (0x813510: esi the
+        // local client's 0x26630 bytes at [0x21B29E8], edi the node, its two lists' first elements at +0x34 and +0x38),
+        // which put the node's elements back on their pools' free lists (+0x26610: elements at +0x6000, the next's
+        // offset at +0x14; +0x26614: at +0xC000, the next at +0x40) until the next is 0xFFFF. A pool run dry takes its
+        // oldest node (0x813610), which can be the one being filled, and leaves a list that comes back on itself: the
+        // loop never ended (films of busy matches froze as they loaded). Back at +0x60 (0x8135A0)
+        Sig("?? ?? ?? ?? ?? 24 00 00 00 00 8D 9B 00 00 00 00 8B AE 10 66 02 00 8D 84 0E 00 60 00 00 8B 48 14 89 28",
+            GAType::Code, 0)
+            > freeNodeLists;
         // DObjGetBoneIndex(obj, tagName, &index, modelIndex) (0x46B2E0): a bone's index in the DObj, by its script
         // string, in that model of the DObj or the first that has it (modelIndex -1); index in is a guess (0xFE none),
         // 0xFF out when there's none

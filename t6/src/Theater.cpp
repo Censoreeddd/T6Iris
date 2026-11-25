@@ -1,6 +1,8 @@
 #include "StdInclude.hpp"
 #include "Theater.hpp"
 
+#include <bitset>
+#include <intrin.h>
 #include <tlhelp32.h>
 #include "Lights.hpp"
 #include "Props.hpp"
@@ -39,6 +41,68 @@ static __declspec(naked) void PartyAutoStart_Hook()
 #else
 // (only for syntax checks with other compilers; the plugin is built with MSVC)
 static void PartyAutoStart_Hook()
+{
+}
+#endif
+
+// The client's freeing of an entity's node's two lists (Signatures' freeNodeLists), done here as the game does it but
+// stopping at an element it has already put back (a list that comes back on itself) or one outside its pool, where
+// the game's loop never ended. The jump at freeNodeLists + 1 comes here with ebp pushed; back at + 0x60 with ecx
+// 0xFFFF, as the game's loop leaves it.
+extern "C"
+{
+    std::uintptr_t t6irisFreeNodeListsReturn = 0;
+    volatile long t6irisFreeNodeListsBroken = 0;
+
+    void __cdecl T6irisFreeNodeLists(std::uint8_t* client, const std::uint8_t* node)
+    {
+        // (pool at, its bytes, the free list's head at, the next's offset at, the node's first at)
+        struct Pool
+        {
+            std::uintptr_t at, size, head, next, first;
+        };
+        constexpr Pool POOLS[] = {{0x6000, 0x6000, 0x26610, 0x14, 0x34}, {0xC000, 0x19800, 0x26614, 0x40, 0x38}};
+        static std::bitset<0x19800 / 4> seen;  // (under the game's lock, 0x57A430, as it frees)
+        for (const auto& pool : POOLS)
+        {
+            seen.reset();
+            auto offset = *reinterpret_cast<const std::uint32_t*>(node + pool.first);
+            for (;;)
+            {
+                if (offset >= pool.size || seen[offset / 4])
+                {
+                    _InterlockedIncrement(&t6irisFreeNodeListsBroken);
+                    break;
+                }
+                seen.set(offset / 4);
+                const auto element = client + pool.at + offset;
+                const auto next = *reinterpret_cast<const std::uint32_t*>(element + pool.next);
+                auto& head = *reinterpret_cast<std::uint8_t**>(client + pool.head);
+                *reinterpret_cast<std::uint8_t**>(element) = head;
+                head = element;
+                if (next == 0xFFFF)
+                    break;
+                offset = next;
+            }
+        }
+    }
+}
+#if defined(_MSC_VER)
+static __declspec(naked) void FreeNodeLists_Hook()
+{
+    __asm {
+        pushad
+        push edi
+        push esi
+        call T6irisFreeNodeLists
+        add esp, 8
+        popad
+        mov ecx, 0xFFFF
+        jmp dword ptr [t6irisFreeNodeListsReturn]
+    }
+}
+#else
+static void FreeNodeLists_Hook()
 {
 }
 #endif
@@ -822,6 +886,12 @@ namespace IWXMVM::T6::Theater
 
     void InstallHooks()
     {
+        // (the game's freeing of a node's lists, which froze on a list that came back on itself: see above)
+        {
+            const auto loops = GetGameAddresses().freeNodeLists();
+            t6irisFreeNodeListsReturn = loops + 0x60;
+            HookManager::WriteJump(loops + 1, reinterpret_cast<std::uintptr_t>(&FreeNodeLists_Hook));
+        }
         HookManager::CreateHook(GetGameAddresses().xpartyGo(), reinterpret_cast<std::uintptr_t>(XPartyGo_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&XPartyGo_Trampoline));
         HookManager::CreateHook(GetGameAddresses().partyAutoStart(),
@@ -1389,6 +1459,17 @@ namespace IWXMVM::T6::Theater
 
     void OnFrame()
     {
+        // (lists the game would have frozen on, see T6irisFreeNodeLists)
+        {
+            static long logged = 0;
+            if (const auto broken = t6irisFreeNodeListsBroken; broken != logged)
+            {
+                LOG_WARN("T6: the game's freeing of a node's lists stopped at a list that came back on itself or left "
+                         "its pool ({} so far): the game would have frozen there",
+                         broken);
+                logged = broken;
+            }
+        }
         // (the frames go on: see WatchForFreezes)
         lastFrameAt = GetTickCount64();
         if (!mainThreadId.load())
