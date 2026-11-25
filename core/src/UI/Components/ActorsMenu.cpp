@@ -1288,12 +1288,13 @@ namespace IWXMVM::UI
         const auto pack = Components::Actors::GetPack();
         // (BO2's packs are the other factions' zones, loaded with a demo's map)
         const bool factions = Mod::GetGameInterface()->GetGame() == Types::Game::T6;
-        ImGui::TextDisabled(factions ? "Another faction's characters, with the map's own.\nThey load when you open a demo"
+        ImGui::TextDisabled(factions ? "More factions' characters, with the map's own.\nPicked ones load in a few seconds, and with every demo"
                                      : "The characters of a campaign level or Zombies map,\nand the campaign's animations");
         if (ImGui::MenuItem("Multiplayer only", nullptr, pack.empty()))
             Components::Actors::SetPack({});
         ImGuiEx::Keyframeable::Record("actors.pack.none");
-        ImGui::SetItemTooltip("The map's own characters alone");
+        ImGui::SetItemTooltip(factions ? "No more factions' characters from the next demo on"
+                                       : "The map's own characters alone");
         std::string group;
         for (const auto& entry : catalog.packs)
         {
@@ -1307,8 +1308,8 @@ namespace IWXMVM::UI
                                 loading ? "loading" : nullptr, pack == entry.name))
                 Components::Actors::SetPack(entry.name);
             ImGuiEx::Keyframeable::Record("actors.pack." + entry.name);
-            ImGui::SetItemTooltip(factions ? "Its characters load the next time you open a demo, in place of the "
-                                             "faction picked before"
+            ImGui::SetItemTooltip(factions ? "Loads its characters now, beside those loaded already, and with every "
+                                             "demo from now on"
                                            : "Loads its characters in place of the pack loaded before; it takes a few "
                                              "seconds");
         }

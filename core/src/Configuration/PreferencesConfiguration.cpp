@@ -53,7 +53,6 @@ namespace IWXMVM
         Configuration::ReadValueInto<bool>(j, NODE_SHOW_SAFE_FRAMES, showSafeFrames);
         Configuration::ReadValueInto<bool>(j, NODE_DEVELOPER_TOOLS, developerTools);
         Configuration::ReadValueInto<bool>(j, NODE_SCENE_IN_FILM, sceneInFilm);
-        Configuration::ReadValueInto<bool>(j, NODE_ALL_FACTIONS, allFactions);
         if (j.contains(NODE_GETTING_STARTED) && j[NODE_GETTING_STARTED].is_object())
         {
             Configuration::ReadValueInto<std::vector<std::string>>(j[NODE_GETTING_STARTED], "done", gettingStartedDone);
@@ -134,7 +133,6 @@ namespace IWXMVM
         j[NODE_VIEW_LINES] = {{"width", viewLineWidth}, {"strength", viewLineStrength}};
         j[NODE_DEVELOPER_TOOLS] = developerTools;
         j[NODE_SCENE_IN_FILM] = sceneInFilm;
-        j[NODE_ALL_FACTIONS] = allFactions;
         j[NODE_GETTING_STARTED] = {{"done", gettingStartedDone}, {"hidden", gettingStartedHidden}};
         j[NODE_FREECAM_SPEED] = freecamSpeed;
         j[NODE_FREECAM_MOUSE_SPEED] = freecamMouseSpeed;

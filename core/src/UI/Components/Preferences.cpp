@@ -215,12 +215,6 @@ namespace IWXMVM::UI
         ImGui::SetItemTooltip("Anyone with T6Iris who plays a demo you share sees its actors, animations, campath, keys "
                               "and effects. The demo still plays as before for everyone; its original is kept in "
                               "iris\\film-backups");
-        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
-        {
-            changed |= ImGui::Checkbox("Load every faction's characters with each demo", &preferences.allFactions);
-            ImGui::SetItemTooltip("All of multiplayer's characters for actors, not only the two factions that played "
-                                  "the demo. From the next demo opened");
-        }
         // (BO2: Call of Duty 4's and Modern Warfare 2's animations, built from the folder of whoever has the game)
         if (Components::ForeignAnimations::IsAvailable())
         {

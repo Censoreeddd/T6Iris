@@ -237,6 +237,11 @@ namespace IWXMVM::T6::Signatures
         // database thread; the film's map comes through it even when another plugin (Redacted's ZonePlugin) calls
         // DB_LoadXAssets past a hook at its start
         Sig("?? ?? ?? ?? ?? ?? 40 53 55 8B 6C 24 10 75 0F 68", GAType::Code, 0) > DB_QueueZones;
+        // The asset pools by type (DB_XAssetPool, 0xD4B390), from DB_AllocXAssetHeader (0x7FD360): each a list of its
+        // free entries (the pool's first word the next free one, each free one's first word the one after), counted
+        // before a faction's zone is loaded as a film plays (Props.cpp)
+        Sig("51 8B 44 24 08 8B 0C 85 ?? ?? ?? ?? 8B 14 85 ?? ?? ?? ?? 56 51 FF D2", GAType::Data, 8,
+            Lambda::DereferenceAddress) > dbAssetPools;
         // the zones' names by an asset entry's zone (0x1804908, 0x4C bytes each), as DB_LinkXAssetEntry names them in
         // that error: which zone an asset is of, and so whether a pack's zone has loaded (Props.cpp)
         Sig("6B D2 4C 8B 4C 24 14 6B C0 4C 81 C2 ?? ?? ?? ?? 52 05", GAType::Data, 12, Lambda::DereferenceAddress)
