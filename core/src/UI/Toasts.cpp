@@ -25,12 +25,20 @@ namespace IWXMVM::UI::Toasts
 
         // (shown and drawn on the render thread)
         std::vector<Toast> toasts;
+
+        // when one is shown: the editor's time, or NOT_TIMED before the editor is up (as the renderer's first frame
+        // finds a ReShade without add-on support, before the UI's context is made), timed when it's first drawn
+        constexpr double NOT_TIMED = -1.0;
+        double ShownNow()
+        {
+            return ImGui::GetCurrentContext() ? ImGui::GetTime() : NOT_TIMED;
+        }
     }  // namespace
 
     void Show(std::string text, bool undo)
     {
         LOG_INFO("{}", text);
-        toasts.push_back({std::move(text), ImGui::GetTime(), undo ? Components::UndoHistory::Get().GetLatest() : 0});
+        toasts.push_back({std::move(text), ShownNow(), undo ? Components::UndoHistory::Get().GetLatest() : 0});
         if (toasts.size() > MAX_SHOWN)
             toasts.erase(toasts.begin());
     }
@@ -38,7 +46,7 @@ namespace IWXMVM::UI::Toasts
     void Show(std::string text, std::string action, std::function<void()> run)
     {
         LOG_INFO("{} \xC2\xB7 {}", text, action);
-        toasts.push_back({std::move(text), ImGui::GetTime(), 0, std::move(action), std::move(run)});
+        toasts.push_back({std::move(text), ShownNow(), 0, std::move(action), std::move(run)});
         if (toasts.size() > MAX_SHOWN)
             toasts.erase(toasts.begin());
     }
@@ -65,6 +73,9 @@ namespace IWXMVM::UI::Toasts
     {
         std::vector<std::pair<ImVec2, ImVec2>> drawn;
         const auto now = ImGui::GetTime();
+        for (auto& toast : toasts)
+            if (toast.shownAt == NOT_TIMED)
+                toast.shownAt = now;
         std::erase_if(toasts, [&](const Toast& toast) { return now - toast.shownAt > SHOWN_FOR; });
         if (toasts.empty())
             return drawn;
