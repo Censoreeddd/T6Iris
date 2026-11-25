@@ -189,6 +189,7 @@
     <ClCompile Include="src\Components\AnimationCatalogLogic.cpp" />
     <ClCompile Include="src\Components\AnimationPackLogic.cpp" />
     <ClCompile Include="src\Components\ReloadLogic.cpp" />
+    <ClCompile Include="src\Components\DemoFile.cpp" />
     <ClCompile Include="src\Components\DemoSceneLogic.cpp" />
     <ClCompile Include="src\Components\ReloadProfiles.cpp" />
     <ClCompile Include="src\Components\TransitionLogic.cpp" />
@@ -345,6 +346,7 @@
     <ClInclude Include="src\Components\AnimationPackLogic.hpp" />
     <ClInclude Include="src\Types\AnimationCatalog.hpp" />
     <ClInclude Include="src\Components\ReloadLogic.hpp" />
+    <ClInclude Include="src\Components\DemoFile.hpp" />
     <ClInclude Include="src\Components\DemoSceneLogic.hpp" />
     <ClInclude Include="src\Components\ReloadProfiles.hpp" />
     <ClInclude Include="src\Components\TransitionLogic.hpp" />

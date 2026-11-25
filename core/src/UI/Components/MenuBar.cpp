@@ -12,6 +12,7 @@
 #include "UI/Toasts.hpp"
 #include "Components/Actors.hpp"
 #include "Components/CaptureManager.hpp"
+#include "Components/DemoFile.hpp"
 #include "Components/KeyframeSerializer.hpp"
 #include "Components/UndoHistory.hpp"
 #include "Configuration/Configuration.hpp"
@@ -121,6 +122,7 @@ namespace IWXMVM::UI
             // (what changed in the last moment first, as keys wait half a second to be written)
             Components::KeyframeSerializer::WriteRecentIfChanged(true);
             Components::Actors::SaveIfChanged();
+            Components::DemoFile::Finish();
             Mod::GetGameInterface()->Quit();
         }
         ImGui::SetItemTooltip("Closes the game");

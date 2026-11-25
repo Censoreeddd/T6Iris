@@ -13,6 +13,10 @@
 #include "Markers.hpp"
 #include "CameraManager.hpp"
 #include "RuntimeProperties.hpp"
+#include "DemoFile.hpp"
+#include "DemoSceneLogic.hpp"
+#include "UI/Commands.hpp"
+#include "UI/Toasts.hpp"
 
 namespace IWXMVM::Components
 {
@@ -56,6 +60,10 @@ namespace IWXMVM::Components
     // it needs to be made again while ReShade doesn't have it (RuntimeProperties::Write), so its keys stay in the file
     // (older builds skip it)
     constexpr std::string_view NODE_RUNTIME_PROPERTY = "ReShade";
+    // whose keys they are, and the last of another PC's this one read for the demo (see DemoSceneLogic::ReadsCarried;
+    // older builds skip them)
+    constexpr std::string_view NODE_BY = "by";
+    constexpr std::string_view NODE_CARRIED_READ = "carriedRead";
 
     BoneCamera& GetBoneCamera()
     {
@@ -98,14 +106,10 @@ namespace IWXMVM::Components
         return settings;
     }
 
-    void KeyframeSerializer::Write(std::filesystem::path path)
+    // the keys as a file has them
+    static nlohmann::json ToJson()
     {
         using json = nlohmann::json;
-
-        if (!std::filesystem::exists(path.parent_path()))
-        {
-            std::filesystem::create_directories(path.parent_path());
-        }
 
         json rootNode;
         rootNode[NODE_GAME_NAME] = magic_enum::enum_name(Mod::GetGameInterface()->GetGame());
@@ -211,6 +215,15 @@ namespace IWXMVM::Components
             spans.push_back({{NODE_TICK, span.worldTick}, {"length", span.length}, {"actorsMove", span.actorsMove}});
         if (!spans.empty())
             rootNode[NODE_FROZEN_SPANS] = spans;
+        return rootNode;
+    }
+
+    static void WriteTo(const std::filesystem::path& path, const nlohmann::json& rootNode)
+    {
+        if (!std::filesystem::exists(path.parent_path()))
+        {
+            std::filesystem::create_directories(path.parent_path());
+        }
 
         // written next to it first, so a crash while writing doesn't leave half a file
         auto temporary = path;
@@ -228,6 +241,11 @@ namespace IWXMVM::Components
         std::filesystem::rename(temporary, path, error);
         if (error)
             LOG_ERROR("Failed to write keyframes to {}: {}", path.string(), error.message());
+    }
+
+    void KeyframeSerializer::Write(std::filesystem::path path)
+    {
+        WriteTo(path, ToJson());
     }
 
     Types::KeyframeValue ReadValueOfType(const Types::KeyframeValueType valueType, const nlohmann::json& values)
@@ -268,21 +286,13 @@ namespace IWXMVM::Components
         return type;
     }
 
-    void KeyframeSerializer::Read(std::filesystem::path path, bool requireDemoMatch)
+    // keys as a file has them, read into the demo's (with requireDemoMatch, only a file of this demo's name)
+    static void ReadRoot(nlohmann::json rootNode, bool requireDemoMatch)
     {
         using json = nlohmann::json;
 
-        std::ifstream file(path);
-        if (!file.is_open())
-        {
-            LOG_ERROR("Failed to read keyframe file at {}", path.string());
-            return;
-        }
-
         try
         {
-            json rootNode = json::parse(file);
-
             auto gameName = rootNode[NODE_GAME_NAME].get<std::string>();
             auto currentGameName = magic_enum::enum_name(Mod::GetGameInterface()->GetGame());
             if (gameName.compare(currentGameName) != 0)
@@ -434,6 +444,37 @@ namespace IWXMVM::Components
         }
     }
 
+    // a keys file, as it reads; none without one, or for one that doesn't read
+    static std::optional<nlohmann::json> ParseFile(const std::filesystem::path& path)
+    {
+        std::ifstream file(path);
+        if (!file.is_open())
+            return std::nullopt;
+        try
+        {
+            auto rootNode = nlohmann::json::parse(file);
+            if (rootNode.is_object())
+                return rootNode;
+            LOG_ERROR("Failed to parse keyframe file ({} isn't one)", path.string());
+        }
+        catch (const std::exception& e)
+        {
+            LOG_ERROR("Failed to parse keyframe file ({})", e.what());
+        }
+        return std::nullopt;
+    }
+
+    void KeyframeSerializer::Read(std::filesystem::path path, bool requireDemoMatch)
+    {
+        if (!std::filesystem::exists(path))
+        {
+            LOG_ERROR("Failed to read keyframe file at {}", path.string());
+            return;
+        }
+        if (auto rootNode = ParseFile(path))
+            ReadRoot(std::move(*rootNode), requireDemoMatch);
+    }
+
     std::filesystem::path GetRecentKeyframesPath()
     {
         return PathUtils::GetModPath() / "keyframes";
@@ -445,9 +486,140 @@ namespace IWXMVM::Components
         return std::hash<std::string>{}(demoName);
     }
 
+    static std::filesystem::path GetRecentKeyframesFile()
+    {
+        return GetRecentKeyframesPath() / std::format("{:X}.json", GetDemoNameHash());
+    }
+
+    namespace
+    {
+        // The keys inside the demo's file too (DemoFile): what it carries looked at once the file is known, and this
+        // PC's put in it only then (so that what it carries is never replaced before it's read). With this PC's own,
+        // the hash of the last keys of another PC's it read for the demo (see DemoSceneLogic::ReadsCarried)
+        std::filesystem::path filmLookedAt;
+        std::string carriedRead;
+
+        // whether keys as a file has them are any: a key, a marker or a span of bullet time (without, they don't go in
+        // a demo's file, and don't keep out those it carries)
+        bool HasKeys(const nlohmann::json& rootNode)
+        {
+            const auto nonEmpty = [](const nlohmann::json& node, std::string_view name) {
+                const auto found = node.find(name);
+                return found != node.end() && found->is_array() && !found->empty();
+            };
+            if (const auto properties = rootNode.find(NODE_PROPERTIES);
+                properties != rootNode.end() && properties->is_array())
+                for (const auto& property : *properties)
+                    if (property.is_object() && nonEmpty(property, NODE_KEYFRAMES))
+                        return true;
+            return nonEmpty(rootNode, NODE_MARKERS) || nonEmpty(rootNode, NODE_FROZEN_SPANS);
+        }
+
+        // the same of the demo's keys as they are
+        bool HasKeys()
+        {
+            for (const auto& [property, keys] : KeyframeManager::Get().GetKeyframes())
+                if (!keys.empty())
+                    return true;
+            return !Markers::GetAll().empty() || !Components::Playback::GetFrozenSpans()->empty();
+        }
+
+        void PutInFilm(const std::filesystem::path& film, nlohmann::json rootNode)
+        {
+            rootNode[NODE_BY] = DemoFile::GetSelf();
+            DemoFile::Write(film, DemoSceneLogic::KEYFRAMES,
+                            HasKeys(rootNode)
+                                ? rootNode.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
+                                : std::string());
+        }
+
+        // The demo's keys once its file is known: those it carries where this PC has no keys file of its own for the
+        // demo, or one without any (unless this PC put them there itself), or where another PC put them there and this
+        // one hasn't read them before (a later campath of theirs, as a demo shared again is: this PC's kept aside);
+        // else this PC's, put in the file then, as keys from before they went in demos' files only go in as they
+        // change
+        void ReadWithFilm(const std::filesystem::path& path, const std::filesystem::path& film)
+        {
+            filmLookedAt = film;
+            auto local = ParseFile(path);
+            std::optional<nlohmann::json> carried;
+            DemoSceneLogic::Carried whose;
+            if (const auto json = DemoFile::Read(film, DemoSceneLogic::KEYFRAMES))
+            {
+                try
+                {
+                    carried = nlohmann::json::parse(*json);
+                    if (!carried->is_object())
+                        throw std::runtime_error("they aren't keys");
+                    whose = {.content = HasKeys(*carried),
+                             .by = carried->value(NODE_BY, std::string()),
+                             .hash = DemoSceneLogic::Hash(*json)};
+                }
+                catch (const std::exception& e)
+                {
+                    LOG_ERROR("The keys {} carries don't read: {}", film.filename().string(), e.what());
+                    carried.reset();
+                }
+            }
+            const DemoSceneLogic::Own own{
+                .exists = local.has_value(),
+                .content = local && HasKeys(*local),
+                .carriedRead = local ? local->value(NODE_CARRIED_READ, std::string()) : std::string()};
+
+            if (carried && DemoSceneLogic::ReadsCarried(own, whose, DemoFile::GetSelf()))
+            {
+                if (own.content)
+                {
+                    // (as the next change writes the file's over them)
+                    auto kept = path;
+                    kept += ".replaced";
+                    std::error_code error;
+                    std::filesystem::copy_file(path, kept, std::filesystem::copy_options::overwrite_existing, error);
+                    LOG_INFO("{} carries keys another PC put in it since this one read them, so those are read in "
+                             "place of this PC's (kept as {})",
+                             film.filename().string(), kept.string());
+                }
+                else
+                    LOG_INFO("The keys {} carries (its camera path among them): read, as whoever shared it made them",
+                             film.filename().string());
+                ReadRoot(std::move(*carried), false);
+                carriedRead = whose.hash;
+
+                // (said, with what plays its campath)
+                auto& manager = KeyframeManager::Get();
+                const auto nodes =
+                    manager.GetKeyframes(manager.GetProperty(Types::KeyframeablePropertyType::CampathCamera)).size();
+                if (nodes > 0)
+                    UI::Toasts::Show(std::format("This demo carries a campath of {} nodes", nodes), "Play",
+                                     [] { UI::Commands::Run("campath.play"); });
+                else
+                    UI::Toasts::Show("This demo carries the keys of whoever shared it");
+                return;
+            }
+
+            if (local)
+            {
+                LOG_INFO("Reading last sessions keyframes for this demo...");
+                carriedRead = own.carriedRead;
+                // (this PC's as its file has them; and with none, any it put in the demo's file before taken out)
+                if (DemoFile::IsKeeping() && (own.content || whose.content))
+                    PutInFilm(film, *local);
+                ReadRoot(std::move(*local), true);
+            }
+        }
+    }  // namespace
+
     void KeyframeSerializer::WriteRecent()
     {
-        Write(GetRecentKeyframesPath() / std::format("{:X}.json", GetDemoNameHash()));
+        auto rootNode = ToJson();
+        // whose they are, and the last keys of another PC's read for the demo
+        rootNode[NODE_BY] = DemoFile::GetSelf();
+        if (!carriedRead.empty())
+            rootNode[NODE_CARRIED_READ] = carriedRead;
+        WriteTo(GetRecentKeyframesFile(), rootNode);
+        // and inside the demo's file, once what it carries was looked at (without keys, none there)
+        if (const auto film = DemoFile::GetFilm(); !film.empty() && film == filmLookedAt && DemoFile::IsKeeping())
+            PutInFilm(film, std::move(rootNode));
     }
 
     // when the keyframes last changed without being saved since
@@ -500,11 +672,39 @@ namespace IWXMVM::Components
             std::lock_guard lock(effectsMutex);
             lastEffects.clear();
         }
-        auto path = GetRecentKeyframesPath() / std::format("{:X}.json", GetDemoNameHash());
-        if (std::filesystem::exists(path))
+        filmLookedAt.clear();
+        carriedRead.clear();
+        const auto path = GetRecentKeyframesFile();
+        // (with those the demo's file carries, once it's known: see LookAtFilm)
+        if (const auto film = DemoFile::GetFilm(); !film.empty())
+        {
+            ReadWithFilm(path, film);
+            return;
+        }
+        if (auto rootNode = ParseFile(path))
         {
             LOG_INFO("Reading last sessions keyframes for this demo...");
-            Read(path, true);
+            carriedRead = rootNode->value(NODE_CARRIED_READ, std::string());
+            ReadRoot(std::move(*rootNode), true);
         }
+    }
+
+    bool KeyframeSerializer::LookAtFilm()
+    {
+        if (!filmLookedAt.empty() || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+            return false;
+        const auto film = DemoFile::GetFilm();
+        if (film.empty())
+            return false;
+        // keys made meanwhile go in it
+        if (HasKeys())
+        {
+            filmLookedAt = film;
+            WriteRecent();
+            return false;
+        }
+        // (else its own file too, as the demo's name is its file's now)
+        ReadWithFilm(GetRecentKeyframesFile(), film);
+        return true;
     }
 }

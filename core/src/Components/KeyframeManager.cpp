@@ -361,6 +361,9 @@ namespace IWXMVM::Components
                 justLoadedDemo = false;
                 UI::TimelineGraph::Refit();
             }
+            // (those the demo's file carries, for a file found after the demo started)
+            else if (!justLoadedDemo && Components::KeyframeSerializer::LookAtFilm())
+                UI::TimelineGraph::Refit();
         });
     }
 

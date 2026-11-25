@@ -209,9 +209,10 @@ namespace IWXMVM::UI
         }
 
         ImGui::Dummy(ImVec2(0, 4));
-        changed |= ImGui::Checkbox("Keep each demo's scene inside its file", &preferences.sceneInFilm);
-        ImGui::SetItemTooltip("Anyone with T6Iris who plays a demo you share sees its actors, animations and effects. "
-                              "The demo still plays as before for everyone; its original is kept in iris\\film-backups");
+        changed |= ImGui::Checkbox("Keep each demo's scene and campath inside its file", &preferences.sceneInFilm);
+        ImGui::SetItemTooltip("Anyone with T6Iris who plays a demo you share sees its actors, animations, campath, keys "
+                              "and effects. The demo still plays as before for everyone; its original is kept in "
+                              "iris\\film-backups");
         changed |= ImGui::Checkbox("Developer tools", &preferences.developerTools);
         ImGui::SetItemTooltip("The ImGui demo and the debug panel, in the Help menu");
     }

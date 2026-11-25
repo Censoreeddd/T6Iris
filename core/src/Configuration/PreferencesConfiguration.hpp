@@ -64,7 +64,7 @@ namespace IWXMVM
         float viewLineStrength = 1.0f;
         // the ImGui demo and the debug panel in the Help menu
         bool developerTools = false;
-        // each demo's scene kept inside its file too, for anyone with the mod who plays it (see DemoSceneLogic)
+        // each demo's scene and keys kept inside its file too, for anyone with the mod who plays it (see DemoFile)
         bool sceneInFilm = true;
         // the first-run card's steps done by name, and whether it was closed (see UI::GettingStarted)
         std::vector<std::string> gettingStartedDone;

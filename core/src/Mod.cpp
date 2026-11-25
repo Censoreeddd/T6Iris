@@ -22,6 +22,7 @@
 #include "Components/ReloadProfiles.hpp"
 #include "Components/PoseSignatures.hpp"
 #include "Components/KeyframeSerializer.hpp"
+#include "Components/DemoFile.hpp"
 #include "Components/ReShadeKeys.hpp"
 
 namespace IWXMVM
@@ -112,6 +113,8 @@ namespace IWXMVM
             // the keyframes and actors changed in the last moment
             Components::KeyframeSerializer::WriteRecentIfChanged(true);
             Components::Actors::SaveIfChanged();
+            // (and what goes in a demo's file, before the code that writes it goes)
+            Components::DemoFile::Finish();
 
             WindowsConsole::Close();
             ::FreeLibraryAndExitThread(GetCurrentModule(), 0);
