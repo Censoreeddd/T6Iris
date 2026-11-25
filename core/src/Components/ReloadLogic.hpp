@@ -137,7 +137,10 @@ namespace IWXMVM::ReloadLogic
     inline constexpr float NEAR_SLACK = 5.0f;
     inline constexpr float NEAR_MAGAZINE = 10.0f;  // units from the wrist to the magazine bone
     inline constexpr float MIN_TRIP = 15.0f;
-    std::optional<Trip> FindTrip(const Curve& curve);
+    // an animation named as a reload is one, so a shorter trip is its: BO2's AI corner reloads take the new magazine
+    // from the chest, the hand going only 10 farther than it comes to the magazine (corner_standl_reload_v1)
+    inline constexpr float MIN_NAMED_TRIP = 7.0f;
+    std::optional<Trip> FindTrip(const Curve& curve, float minTrip = MIN_TRIP);
 
     // a hand bone of the bones, none for a tag_inhand the body hasn't
     std::optional<glm::mat4> GetHand(const ReloadBones& bones, Types::ReloadHand hand);

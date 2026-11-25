@@ -283,7 +283,7 @@ namespace IWXMVM::ReloadLogic
         return farthest ? std::optional(curve.times[*farthest]) : std::nullopt;
     }
 
-    std::optional<Trip> FindTrip(const Curve& curve)
+    std::optional<Trip> FindTrip(const Curve& curve, float minTrip)
     {
         const auto& d = curve.distances;
         const auto& t = curve.times;
@@ -292,7 +292,7 @@ namespace IWXMVM::ReloadLogic
             return std::nullopt;
         const auto peak = static_cast<std::size_t>(std::ranges::max_element(d) - d.begin());
         const auto lowest = std::ranges::min(d);
-        if (d[peak] - lowest < MIN_TRIP)
+        if (d[peak] - lowest < minTrip)
             return std::nullopt;
         const auto reach = std::max(NEAR_MAGAZINE, lowest + NEAR_SLACK);
 
@@ -562,7 +562,8 @@ namespace IWXMVM::ReloadLogic
         {
             if (!profile.out || !profile.in)
             {
-                if (const auto trip = FindTrip(*curve))
+                if (const auto trip =
+                        FindTrip(*curve, IsReloadName(input.animation) ? MIN_NAMED_TRIP : MIN_TRIP))
                 {
                     reach = trip->reach;
                     moments.Fill(&profile.out, trip->out, ReloadSource::Geometry);
@@ -584,6 +585,11 @@ namespace IWXMVM::ReloadLogic
                 AddNote(profile, std::format("(The hand comes {:.1f} from the magazine at nearest and goes {:.1f} "
                                              "away at {:.2f}.)",
                                              low, high, curve->times[peak]));
+                std::string path = "(Its path:";
+                const auto& d = curve->distances;
+                for (std::size_t i = 0; i < 25; ++i)
+                    path += std::format(" {:.1f}", d[i * (d.size() - 1) / 24]);
+                AddNote(profile, path + ".)");
             }
             profile.kind = ReloadKind::None;
             profile.kindSource = ReloadSource::None;

@@ -682,6 +682,9 @@ TEST("a trip of the hand is found on a curve, and none where the hand doesn't go
     CHECK_NEAR(farTrip->out, 1.0 / 12.0, 1e-6);
     CHECK_NEAR(farTrip->in, 9.0 / 12.0, 1e-6);
     CHECK_NEAR(farTrip->reach, 17.0, 1e-6);
+
+    // a short trip (10 past the nearest) is a named reload's, not any animation's
+    CHECK(ReloadLogic::FindTrip(low, ReloadLogic::MIN_NAMED_TRIP).has_value());
 }
 
 TEST("a clip maps a profile's moments to its ticks")
