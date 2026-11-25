@@ -498,6 +498,9 @@ namespace IWXMVM::Components
         // the hash of the last keys of another PC's it read for the demo (see DemoSceneLogic::ReadsCarried)
         std::filesystem::path filmLookedAt;
         std::string carriedRead;
+        // the demo's keys were read before its file was known (in BO2, found after the film started): it's looked at
+        // once it is (LookAtFilm), while the demo plays
+        bool readWithoutFilm = false;
 
         // whether keys as a file has them are any: a key, a marker or a span of bullet time (without, they don't go in
         // a demo's file, and don't keep out those it carries)
@@ -602,7 +605,7 @@ namespace IWXMVM::Components
                 LOG_INFO("Reading last sessions keyframes for this demo...");
                 carriedRead = own.carriedRead;
                 // (this PC's as its file has them; and with none, any it put in the demo's file before taken out)
-                if (DemoFile::IsKeeping() && (own.content || whose.content))
+                if (DemoFile::IsKeeping() && (own.content || (whose.content && whose.by == DemoFile::GetSelf())))
                     PutInFilm(film, *local);
                 ReadRoot(std::move(*local), true);
             }
@@ -678,9 +681,11 @@ namespace IWXMVM::Components
         // (with those the demo's file carries, once it's known: see LookAtFilm)
         if (const auto film = DemoFile::GetFilm(); !film.empty())
         {
+            readWithoutFilm = false;
             ReadWithFilm(path, film);
             return;
         }
+        readWithoutFilm = true;
         if (auto rootNode = ParseFile(path))
         {
             LOG_INFO("Reading last sessions keyframes for this demo...");
@@ -691,11 +696,15 @@ namespace IWXMVM::Components
 
     bool KeyframeSerializer::LookAtFilm()
     {
-        if (!filmLookedAt.empty() || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+        // (a demo stopped: the next is read as it's told of, as a film plays some frames before)
+        if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+            readWithoutFilm = false;
+        if (!readWithoutFilm)
             return false;
         const auto film = DemoFile::GetFilm();
         if (film.empty())
             return false;
+        readWithoutFilm = false;
         // keys made meanwhile go in it
         if (HasKeys())
         {

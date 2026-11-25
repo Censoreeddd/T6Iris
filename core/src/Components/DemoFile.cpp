@@ -88,6 +88,14 @@ namespace IWXMVM::Components::DemoFile
                     return;
                 }
             }
+            // (and what it carried before this, the last time only: the film as it is now)
+            if (!had.empty())
+            {
+                auto previous = backups / film.filename();
+                previous += ".previous";
+                if (!WriteBytes(previous, bytes))
+                    LOG_WARN("Couldn't keep what {} carried before in {}", film.filename().string(), previous.string());
+            }
             // (written whole beside the backups first, then put in place of the demo)
             auto writing = backups / film.filename();
             writing += ".writing";

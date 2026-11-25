@@ -67,6 +67,33 @@ namespace IWXMVM::Components::Actors
     // of the last scene of another PC's it read for the demo (see DemoSceneLogic::ReadsCarried)
     std::filesystem::path filmLookedAt;
     std::string carriedRead;
+    // The demo the scene in memory is of: read for it by Load once core is told of it (PostDemoLoad), by its name and
+    // file then. In BO2 a film plays some frames before core is told of it, the last demo's scene (or none, as the game
+    // starts) still in memory: nothing's saved or looked at for it then. A film's file found after it was told of (the
+    // file names it then) is the same demo's.
+    bool loaded = false;
+    std::string loadedName;
+    std::filesystem::path loadedFilm;
+
+    bool IsCurrent()
+    {
+        if (!loaded)
+            return false;
+        const auto& game = Mod::GetGameInterface();
+        if (game->GetGame() != Types::Game::T6)
+            return true;
+        const auto name = game->GetDemoInfo().name;
+        if (name == loadedName)
+            return true;
+        if (loadedFilm.empty())
+            if (auto film = DemoFile::GetFilm(); !film.empty())
+            {
+                loadedName = name;
+                loadedFilm = std::move(film);
+                return true;
+            }
+        return false;
+    }
 
     std::optional<std::uint32_t> selectedClip;
     std::optional<std::uint32_t> selectedFaceClip;
@@ -170,6 +197,38 @@ namespace IWXMVM::Components::Actors
         return static_cast<std::uint64_t>(Loadouts::GetChoicesGeneration()) + PlayerAnimation::GetChoicesGeneration();
     }
 
+    // this PC's own scene file for a demo, as it reads: whether it's there, with actors, and the last of another PC's
+    // read for the demo (a file that doesn't read is there, without any)
+    struct OwnScene
+    {
+        DemoSceneLogic::Own own;
+        std::optional<nlohmann::json> root;
+    };
+
+    OwnScene ReadOwnScene(const std::filesystem::path& path)
+    {
+        OwnScene read;
+        std::error_code error;
+        read.own.exists = std::filesystem::exists(path, error);
+        if (!read.own.exists)
+            return read;
+        try
+        {
+            std::ifstream file(path);
+            auto root = nlohmann::json::parse(file);
+            if (!root.is_object())
+                return read;
+            const auto actors = root.find("actors");
+            read.own.content = actors != root.end() && actors->is_array() && !actors->empty();
+            read.own.carriedRead = root.value("carriedRead", std::string());
+            read.root = std::move(root);
+        }
+        catch (const std::exception&)
+        {
+        }
+        return read;
+    }
+
     // the scene the demo's file carries, and whose it is; none without one
     struct CarriedScene
     {
@@ -200,6 +259,8 @@ namespace IWXMVM::Components::Actors
 
     void Save()
     {
+        if (!IsCurrent())
+            return;
         ActorLogic::Scene scene;
         {
             std::lock_guard lock(mutex);
@@ -218,6 +279,15 @@ namespace IWXMVM::Components::Actors
         // written next to it first, so a crash while writing doesn't leave half a scene
         const auto path = GetScenePath();
         std::filesystem::create_directories(path.parent_path());
+        // (a scene without actors in place of one with them: that one kept beside it)
+        if (scene.actors.empty())
+            if (const auto before = ReadOwnScene(path); before.own.content)
+            {
+                auto kept = path;
+                kept += ".before-empty";
+                std::error_code error;
+                std::filesystem::copy_file(path, kept, std::filesystem::copy_options::overwrite_existing, error);
+            }
         auto temporary = path;
         temporary += ".tmp";
         {
@@ -348,28 +418,25 @@ namespace IWXMVM::Components::Actors
 
     // What the demo's file carries, once it's known: read where this PC has no actors of its own for the demo, or
     // where another PC put them there and this one hasn't read them before (a later scene of theirs, as a demo shared
-    // again is: this PC's kept aside); else this PC's put in it, as a scene from before they went in demos' files only
-    // goes in as it changes
+    // again is: this PC's kept aside); else this PC's put in it as its file has them, as a scene from before they went
+    // in demos' files only goes in as it changes. This PC's are judged by its file, not by what's in memory, and the
+    // file isn't written here.
     void LookAtFilm(const std::filesystem::path& film)
     {
         filmLookedAt = film;
-        const bool empty = [] {
-            std::lock_guard lock(mutex);
-            return actors.empty();
-        }();
-        auto read = ReadSceneInFilm(film);
         const auto path = GetScenePath();
-        std::error_code error;
-        const DemoSceneLogic::Own own{
-            .exists = std::filesystem::exists(path, error), .content = !empty, .carriedRead = carriedRead};
-        if (read && generation == savedGeneration &&
-            DemoSceneLogic::ReadsCarried(own, read->carried, DemoFile::GetSelf()))
+        auto mine = ReadOwnScene(path);
+        auto read = ReadSceneInFilm(film);
+        // (right after the demo's own was read: what it changed of it, as a scene from before is made today's, is of
+        // the scene this replaces)
+        if (read && DemoSceneLogic::ReadsCarried(mine.own, read->carried, DemoFile::GetSelf()))
         {
-            if (!empty)
+            if (mine.own.content)
             {
                 // (as the next change saves the file's over them)
                 auto kept = path;
                 kept += ".replaced";
+                std::error_code error;
                 std::filesystem::copy_file(path, kept, std::filesystem::copy_options::overwrite_existing, error);
                 LOG_INFO("{} carries actors another PC put in it since this one read them, so those are read in place "
                          "of this PC's (kept as {})",
@@ -381,10 +448,19 @@ namespace IWXMVM::Components::Actors
             const auto hash = read->carried.hash;
             Load(std::move(read->scene));
             carriedRead = hash;
+            return;
         }
-        // (and actors this PC put in it before and took out since, with this PC's file without any, taken out of it)
-        else if (!empty || (read && read->carried.content))
-            Save();
+        if (!DemoFile::IsKeeping() || !mine.root)
+            return;
+        if (mine.own.content)
+        {
+            (*mine.root)["by"] = DemoFile::GetSelf();
+            DemoFile::Write(film, DemoSceneLogic::SCENE,
+                            mine.root->dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+        }
+        // (actors this PC put in it before and took out since, its file without any: taken out of it)
+        else if (read && read->carried.content && read->carried.by == DemoFile::GetSelf())
+            DemoFile::Write(film, DemoSceneLogic::SCENE, std::string());
     }
 
     void FitMeasuredWalks();
@@ -430,6 +506,7 @@ namespace IWXMVM::Components::Actors
             loadPending = false;
             filmLookedAt.clear();
             carriedRead.clear();
+            loaded = false;
         });
         Events::RegisterListener(EventType::PostDemoLoad, [] { loadPending = true; });
 
@@ -441,8 +518,14 @@ namespace IWXMVM::Components::Actors
                 loadPending = false;
                 filmLookedAt.clear();
                 Load();
+                loaded = true;
+                loadedName = Mod::GetGameInterface()->GetDemoInfo().name;
+                loadedFilm = DemoFile::GetFilm();
                 return;
             }
+            // (nothing for a film core isn't told of yet: see IsCurrent)
+            if (!IsCurrent())
+                return;
             // (once the demo's file is known)
             if (filmLookedAt.empty())
                 if (const auto film = DemoFile::GetFilm(); !film.empty())

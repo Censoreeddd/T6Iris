@@ -16,8 +16,8 @@ namespace IWXMVM::Components::DemoFile
     std::optional<std::string> Read(const std::filesystem::path& film, std::string_view name);
 
     // Puts a part in the film's file in place of the one it carries (an empty one: taken out), on a thread of its own,
-    // unless it's the same: only the latest asked of each part, the parts asked together put in at once, and the film
-    // as the game wrote it kept once in iris\film-backups first
+    // unless it's the same: only the latest asked of each part, the parts asked together put in at once, the film as
+    // the game wrote it kept once in iris\film-backups first, and as it was before each change (.previous)
     void Write(const std::filesystem::path& film, std::string_view name, std::string json);
 
     // waits (a few seconds at most) for what's being put in films to be written, before the mod unloads
