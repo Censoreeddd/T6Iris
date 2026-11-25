@@ -18,9 +18,10 @@ namespace IWXMVM::Components::RestartLogic
     // has it.
 
     // the game has this long to make the change, as before; ReShade longer, for its compiles at a new size (over two
-    // minutes on the test PC); a restart is held back as long again
+    // minutes on the test PC, and the larger the size and the more effect files it has, the longer: hundreds of them
+    // at 5120x2160 take many minutes); a restart is held back as long as it was before
     inline constexpr std::uint64_t GAME_TIMEOUT_MS = 30000;
-    inline constexpr std::uint64_t RESHADE_TIMEOUT_MS = 300000;
+    inline constexpr std::uint64_t RESHADE_TIMEOUT_MS = 1200000;
     inline constexpr std::uint64_t HOLD_TIMEOUT_MS = 300000;
     // ReShade is back once it drew its effects in this many frames after the reset (a technique it hasn't made yet is
     // left out of a frame and made for the next), or has loaded them when its toggle has them off

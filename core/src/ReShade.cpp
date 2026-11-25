@@ -852,6 +852,38 @@ namespace IWXMVM::ReShade
             if (const auto handler = presentHandler.load())
                 handler(PresentStage::AfterOverlay, nullptr);
         }
+
+        // ReShade's loads of its effects where only its present is registered for (D3D11's games), for the wait after
+        // a capture's render size (see GetReload): the frames it drew them in, and a load's start and end
+        // (reshade_reloaded_effects fires as one starts, the old ones gone, and again once they're all made). When the
+        // buffers were resized last, and whether a load has started since: one that doesn't start isn't waited for.
+        std::atomic<std::uint64_t> presentResetAt = 0;
+        std::atomic<bool> presentLoadStarted = false;
+        constexpr std::uint64_t PRESENT_LOAD_START_MS = 10000;
+
+        void OnPresentBeginEffects(effect_runtime*, reshade::api::command_list*, reshade::api::resource_view,
+                                   reshade::api::resource_view)
+        {
+            ++effectFrames;
+            drewEffects = true;
+        }
+
+        void OnPresentReloadedEffects(effect_runtime* reloaded)
+        {
+            bool anyTechnique = false;
+            reloaded->enumerate_techniques(nullptr, [&](effect_runtime*, effect_technique) { anyTechnique = true; });
+            const bool ended = anyTechnique || ++loadEvents >= 2;
+            presentLoadStarted = true;
+            loading = !ended;
+            if (!ended)
+            {
+                LOG_INFO("ReShade: loading its effects");
+                return;
+            }
+            loadEvents = 0;
+            effectsOn = reloaded->get_effects_state();
+            LOG_INFO("ReShade: its effects are loaded");
+        }
     }  // namespace
 
     bool InitializeForPresent(PresentHandler handler)
@@ -869,6 +901,9 @@ namespace IWXMVM::ReShade
         reshade::register_event<reshade::addon_event::present>(&OnPresent);
         reshade::register_event<reshade::addon_event::reshade_finish_effects>(&OnFinishEffects);
         reshade::register_event<reshade::addon_event::reshade_present>(&OnReShadePresent);
+        reshade::register_event<reshade::addon_event::reshade_begin_effects>(&OnPresentBeginEffects);
+        reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(&OnPresentReloadedEffects);
+        reshade::get_config_value(nullptr, "GENERAL", "NoReloadOnInit", noReloadOnInit);
         LOG_INFO("ReShade: registered for its present; recordings have its effects, the editor is drawn after them");
         return true;
     }
@@ -880,6 +915,8 @@ namespace IWXMVM::ReShade
         reshade::unregister_event<reshade::addon_event::present>(&OnPresent);
         reshade::unregister_event<reshade::addon_event::reshade_finish_effects>(&OnFinishEffects);
         reshade::unregister_event<reshade::addon_event::reshade_present>(&OnReShadePresent);
+        reshade::unregister_event<reshade::addon_event::reshade_begin_effects>(&OnPresentBeginEffects);
+        reshade::unregister_event<reshade::addon_event::reshade_reloaded_effects>(&OnPresentReloadedEffects);
         reshade::unregister_addon(presentModule);
         LOG_INFO("ReShade: unregistered from its present");
     }
@@ -947,7 +984,9 @@ namespace IWXMVM::ReShade
     {
         effectFramesAtReset = effectFrames.load();
         loadEvents = 0;
-        loading = status != Status::NotFound && !noReloadOnInit;
+        presentLoadStarted = false;
+        presentResetAt = GetTickCount64();
+        loading = (status != Status::NotFound || presentHandler.load()) && !noReloadOnInit;
     }
 
     void OnDeviceCreated()
@@ -960,14 +999,19 @@ namespace IWXMVM::ReShade
 
     bool IsDrawingEffects()
     {
-        return status != Status::NotFound && effectFrames > 0 && effectsOn;
+        return (status != Status::NotFound || presentHandler.load()) && effectFrames > 0 && effectsOn;
     }
 
     Reload GetReload()
     {
-        return {.present = status != Status::NotFound,
+        const auto now = GetTickCount64();
+        // (registered for its present only: a load that hasn't started this long after the buffers were resized
+        // isn't coming)
+        const bool presentOnly = status == Status::NotFound && presentHandler.load();
+        const bool notComing = presentOnly && !presentLoadStarted && now - presentResetAt >= PRESENT_LOAD_START_MS;
+        return {.present = status != Status::NotFound || presentHandler.load() != nullptr,
                 .effectsOn = effectsOn,
-                .loading = loading || GetTickCount64() < loadingUntil,
+                .loading = (loading && !notComing) || now < loadingUntil,
                 .framesSince = effectFrames - effectFramesAtReset};
     }
 

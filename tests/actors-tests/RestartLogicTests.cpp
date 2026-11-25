@@ -109,7 +109,7 @@ TEST("restart wait: ReShade loaded with nothing to draw ends after a moment")
     CHECK(RestartLogic::Advance(wait, 3600, ReShadeFrame(1, loaded)) == Step::Done);
 }
 
-TEST("restart wait: the game gets 30 s and ReShade 5 minutes after it, for its compiles at a new size")
+TEST("restart wait: the game gets 30 s and ReShade 20 minutes after it, for its compiles at a new size")
 {
     auto game = Asked(Kind::Capture, 1000, 0);
     CHECK(RestartLogic::Advance(game, 30999, {.resets = 0}) == Step::Game);
@@ -121,8 +121,9 @@ TEST("restart wait: the game gets 30 s and ReShade 5 minutes after it, for its c
     CHECK(RestartLogic::Advance(reshade, 94000, ReShadeFrame(1, LOADING)) == Step::ReShade);
     auto drawing = LOADING;
     drawing.framesSince = 2;
-    CHECK(RestartLogic::Advance(reshade, 303999, ReShadeFrame(1, drawing)) == Step::ReShade);
-    CHECK(RestartLogic::Advance(reshade, 304000, ReShadeFrame(1, drawing)) == Step::Done);
+    // (hundreds of effect files at 5,120 x 2,160: many minutes)
+    CHECK(RestartLogic::Advance(reshade, 1203999, ReShadeFrame(1, drawing)) == Step::ReShade);
+    CHECK(RestartLogic::Advance(reshade, 1204000, ReShadeFrame(1, drawing)) == Step::Done);
     CHECK(reshade.reshadeTimedOut);
 }
 

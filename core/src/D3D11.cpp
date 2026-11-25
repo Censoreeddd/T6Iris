@@ -4177,6 +4177,9 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             // (whichever it's called on: with ReShade the game's is ReShade's, and this may be either)
             ReleaseBackBufferView();
             ++resetCount;
+            // (ReShade makes its runtime again with the buffers and loads its effects again, at a new size compiled
+            // anew: a capture waits for them, see RestartLogic)
+            ReShade::OnDeviceReset();
             // (a capture's render size: the window can't be that large, so the buffers are, whatever it asks)
             if (const auto w = overrideWidth.load(), h = overrideHeight.load(); w > 0 && h > 0)
             {
