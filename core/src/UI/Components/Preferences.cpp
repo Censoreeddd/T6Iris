@@ -96,6 +96,15 @@ namespace IWXMVM::UI
             }
         }
 
+        // the timeline's playhead: a colour of its own, or the palette's accent
+        changed |= ImGui::Checkbox("Timeline marker in its own color", &preferences.playheadOwnColor);
+        ImGui::SetItemTooltip("The line that shows where you are on the timeline; off, it takes the accent color");
+        if (preferences.playheadOwnColor)
+        {
+            ImGui::SameLine();
+            changed |= EditColor("##playheadColor", preferences.playheadColor);
+        }
+
         // the shape: corners, spacing and borders
         ImGui::Dummy(ImVec2(0, 4));
         ImGui::TextDisabled("Style");

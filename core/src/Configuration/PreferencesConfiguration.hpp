@@ -28,6 +28,9 @@ namespace IWXMVM
         std::uint32_t customBackground = 0x000000;
         std::uint32_t customText = 0xFFFFFF;
         std::uint32_t customAccent = 0x000000;
+        // the timeline's playhead in a colour of its own (0xRRGGBB), not the palette's accent, to stand out
+        bool playheadOwnColor = true;
+        std::uint32_t playheadColor = 0xFF3B30;
         // the editor's shape: corners' rounding (0 square to 1 round), spacing (0 compact, 1 as it was, 2 roomy), and
         // frames' borders
         float uiRounding = 1.0f;

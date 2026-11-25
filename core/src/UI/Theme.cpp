@@ -166,6 +166,10 @@ namespace IWXMVM::UI::Theme
 
     ImU32 Playhead()
     {
+        // (a colour of its own from the preferences, where the accent's doesn't stand out)
+        const auto& preferences = PreferencesConfiguration::Get();
+        if (preferences.playheadOwnColor)
+            return U32(Color{preferences.playheadColor & 0xFFFFFF});
         return U32(Current().accent);
     }
 

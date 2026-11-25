@@ -22,6 +22,8 @@ namespace IWXMVM
             Configuration::ReadValueInto<std::uint32_t>(a, "customBackground", customBackground);
             Configuration::ReadValueInto<std::uint32_t>(a, "customText", customText);
             Configuration::ReadValueInto<std::uint32_t>(a, "customAccent", customAccent);
+            Configuration::ReadValueInto<bool>(a, "playheadOwnColor", playheadOwnColor);
+            Configuration::ReadValueInto<std::uint32_t>(a, "playheadColor", playheadColor);
             Configuration::ReadValueInto<float>(a, "rounding", uiRounding);
             Configuration::ReadValueInto<int>(a, "spacing", uiSpacing);
             Configuration::ReadValueInto<bool>(a, "borders", uiBorders);
@@ -113,6 +115,8 @@ namespace IWXMVM
         j[NODE_APPEARANCE] = {{"customBackground", customBackground},
                               {"customText", customText},
                               {"customAccent", customAccent},
+                              {"playheadOwnColor", playheadOwnColor},
+                              {"playheadColor", playheadColor},
                               {"rounding", uiRounding},
                               {"spacing", uiSpacing},
                               {"borders", uiBorders},
