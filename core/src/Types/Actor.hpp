@@ -714,6 +714,8 @@ namespace IWXMVM::Types
         std::uint32_t shootAt = 0;
         std::vector<std::string> attachments;  // sorted
         std::int32_t camo = 0;
+        // its Laser Sight's beam's colour, 0xRRGGBB (red as the game's)
+        std::uint32_t laserColor = 0xFF0000;
         // the gun on its back, as players carry their other one: a base weapon of the loadouts, empty for none
         std::string stowedWeapon;
         std::vector<std::string> stowedAttachments;  // sorted

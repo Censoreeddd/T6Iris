@@ -1697,6 +1697,7 @@ namespace IWXMVM::T6::Props
     {
         void ForgetSceneEffects();
         void ForgetKillstreakEffects();
+        void ForgetLaserMaterial();
     }
 
     void OnFilmStarted()
@@ -1716,6 +1717,7 @@ namespace IWXMVM::T6::Props
         // (a pack that was loading as the game last closed: found now; this film's loaded, if it did)
         FrozenPacks();
         MarkLoading({});
+        ForgetLaserMaterial();
         packedNamed = false;
         {
             const auto load = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().DB_LoadXAssets());
@@ -3446,7 +3448,32 @@ namespace IWXMVM::T6::Props
 
         // A Laser Sight's beam: from the gun's tag_laser (its laser unit's) along it to the map, drawn for the frame as
         // the game draws its own laser beams. (The game shows other players' laser sights as a small glow only.)
-        void DrawLaser(const Drawn& drawn)
+        // (a beam of another colour than the game's red: of a white ray's material, the one the game's laser glow
+        // on other players' guns has, in that colour; looked for once a film)
+        const void* laserRayMaterial = nullptr;
+        bool laserRayLooked = false;
+        void ForgetLaserMaterial()
+        {
+            laserRayMaterial = nullptr;
+            laserRayLooked = false;
+        }
+        const void* FindLaserRayMaterial()
+        {
+            if (std::exchange(laserRayLooked, true))
+                return laserRayMaterial;
+            constexpr std::int32_t ASSET_TYPE_MATERIAL = 6;
+            ForEachAsset([&](const XAssetEntry& entry) {
+                if (entry.type != ASSET_TYPE_MATERIAL || laserRayMaterial)
+                    return;
+                const auto name = GetAssetName(entry);
+                if (name && std::string_view(name) == "gfx_fxt_light_ray_search_z1")
+                    laserRayMaterial = entry.header;
+            });
+            LOG_DEBUG("T6: a coloured laser's material {}", laserRayMaterial ? "found" : "not found: the game's red beam");
+            return laserRayMaterial;
+        }
+
+        void DrawLaser(const Drawn& drawn, std::uint32_t color)
         {
             constexpr float RANGE = 4000.0f, RADIUS = 0.5f;
             float axis[3][3]{}, origin[3]{};
@@ -3463,11 +3490,45 @@ namespace IWXMVM::T6::Props
                 end = hit->point;
             if (glm::distance(begin, end) < 1.0f)
                 return;
+            const auto view = reinterpret_cast<const float*>(cg + 0x4D8C4);
+            if (const auto material = (color & 0xFFFFFF) != 0xFF0000 ? FindLaserRayMaterial() : nullptr)
+            {
+                struct FxBeam
+                {
+                    std::uint16_t flags;
+                    std::uint8_t zero[2];
+                    float begin[3];
+                    float end[3];
+                    std::uint32_t beginColor;
+                    std::uint32_t endColor;
+                    std::uint32_t unused[3];
+                    float beginRadius;
+                    const void* material;
+                    std::int32_t segments;
+                    float endRadius;
+                    std::uint32_t rest[4];
+                };
+                static_assert(sizeof(FxBeam) == 0x50);
+                FxBeam beam{};
+                beam.flags = 2;
+                std::memcpy(beam.begin, &begin.x, sizeof(beam.begin));
+                std::memcpy(beam.end, &end.x, sizeof(beam.end));
+                // (as the game's: whole at the gun, its alpha none at the far end)
+                beam.endColor = color & 0xFFFFFF;
+                beam.beginColor = 0xFF000000u | beam.endColor;
+                beam.beginRadius = RADIUS;
+                beam.material = material;
+                beam.segments = 1;
+                beam.endRadius = RADIUS * (1.0f + glm::distance(glm::vec3(view[0], view[1], view[2]), end) * 0.001f);
+                typedef void(__cdecl * FX_Beam_Add_t)(const FxBeam* beam);
+                reinterpret_cast<FX_Beam_Add_t>(GetGameAddresses().FX_Beam_Add())(&beam);
+                return;
+            }
             typedef void(__cdecl * CG_DrawLaser_t)(const float* viewOrigin, float beginX, float beginY, float beginZ,
                                                    float endX, float endY, float endZ, float one, float alpha,
                                                    float radius);
             reinterpret_cast<CG_DrawLaser_t>(GetGameAddresses().CG_DrawLaser())(
-                reinterpret_cast<const float*>(cg + 0x4D8C4), begin.x, begin.y, begin.z, end.x, end.y, end.z, 1.0f, 1.0f,
+                view, begin.x, begin.y, begin.z, end.x, end.y, end.z, 1.0f, 1.0f,
                 RADIUS);
         }
 
@@ -5681,7 +5742,7 @@ namespace IWXMVM::T6::Props
             if (!gunless && std::ranges::any_of(actor.attachments,
                                                 [](const std::string& name) { return name.starts_with("steadyaim"); }))
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
-                    DrawLaser(drawn->second);
+                    DrawLaser(drawn->second, actor.laserColor);
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
                 {

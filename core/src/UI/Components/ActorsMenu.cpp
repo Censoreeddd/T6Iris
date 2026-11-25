@@ -4747,6 +4747,25 @@ namespace IWXMVM::UI
             RenderAttachments(*loadouts, "actors.attachment", actor.weapon, actor.attachments);
         if (!loadouts->camos.empty())
             RenderCamos(*loadouts, "Camo", "actors.camo", actor.camo);
+        // (its Laser Sight's beam's colour)
+        if (std::ranges::any_of(actor.attachments, [](const std::string& name) { return name.starts_with("steadyaim"); }))
+        {
+            Label("Laser");
+            float color[3] = {static_cast<float>((actor.laserColor >> 16) & 0xFF) / 255.0f,
+                              static_cast<float>((actor.laserColor >> 8) & 0xFF) / 255.0f,
+                              static_cast<float>(actor.laserColor & 0xFF) / 255.0f};
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::ColorEdit3("##actorLaserColor", color, ImGuiColorEditFlags_NoInputs))
+            {
+                const auto byte = [](float value) {
+                    return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+                };
+                actor.laserColor = (byte(color[0]) << 16) | (byte(color[1]) << 8) | byte(color[2]);
+            }
+            ImGui::SetItemTooltip("The color of the Laser Sight's beam. Right-click for the game's red");
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+                actor.laserColor = 0xFF0000;
+        }
     }
 
     void ActorsMenu::RenderStowed(Types::Actor& actor)

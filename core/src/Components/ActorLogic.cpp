@@ -6332,6 +6332,7 @@ namespace IWXMVM::ActorLogic
         return {{"models", actor.models}, {"character", actor.character},
                 {"weapon", actor.weapon}, {"attachments", actor.attachments},
                 {"camo", actor.camo},     {"facePaint", actor.facePaint},
+                {"laserColor", actor.laserColor},
                 {"stowedWeapon", actor.stowedWeapon}, {"stowedAttachments", actor.stowedAttachments},
                 {"stowedCamo", actor.stowedCamo},
                 {"props", PropsToJson(actor.props)}};
@@ -6348,6 +6349,7 @@ namespace IWXMVM::ActorLogic
         actor.attachments = look.value("attachments", std::vector<std::string>{});
         std::ranges::sort(actor.attachments);
         actor.camo = look.value("camo", 0);
+        actor.laserColor = look.value("laserColor", 0xFF0000u);
         actor.facePaint = look.value("facePaint", 0);
         actor.stowedWeapon = look.value("stowedWeapon", "");
         actor.stowedAttachments = look.value("stowedAttachments", std::vector<std::string>{});
@@ -6533,6 +6535,7 @@ namespace IWXMVM::ActorLogic
                                 : -1},
                 {"attachments", actor.attachments},
                 {"camo", actor.camo},
+                {"laserColor", actor.laserColor},
                 {"stowedWeapon", actor.stowedWeapon},
                 {"stowedAttachments", actor.stowedAttachments},
                 {"stowedCamo", actor.stowedCamo},
@@ -6772,6 +6775,7 @@ namespace IWXMVM::ActorLogic
             actor.attachments = node.value("attachments", std::vector<std::string>{});
             std::ranges::sort(actor.attachments);
             actor.camo = node.value("camo", 0);
+            actor.laserColor = node.value("laserColor", 0xFF0000u);
             actor.stowedWeapon = node.value("stowedWeapon", "");
             actor.stowedAttachments = node.value("stowedAttachments", std::vector<std::string>{});
             actor.stowedCamo = node.value("stowedCamo", 0);
