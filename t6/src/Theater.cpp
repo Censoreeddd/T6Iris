@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "Theater.hpp"
+#include "Components/DemoSceneLogic.hpp"
 
 #include <bitset>
 #include <set>
@@ -1098,9 +1099,17 @@ namespace IWXMVM::T6::Theater
             return std::nullopt;
         const std::vector<std::uint8_t> data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 
-        // chunks of u32 compressed size, u32 size, then a bare deflate stream; the last whole one is the metadata
+        // chunks of u32 compressed size, u32 size, then a bare deflate stream; the last whole one is the metadata,
+        // which the trailer finds as the game does (past a scene the film carries, see DemoSceneLogic)
         std::size_t offset = 0;
         std::optional<std::pair<std::size_t, std::uint32_t>> last;
+        if (const auto layout = DemoSceneLogic::ReadLayout(data))
+        {
+            std::uint32_t compressed = 0;
+            std::memcpy(&compressed, data.data() + layout->summaryStart, 4);
+            last = {layout->summaryStart + 8, compressed};
+            offset = data.size();
+        }
         while (offset + 8 <= data.size())
         {
             std::uint32_t compressed = 0, size = 0;

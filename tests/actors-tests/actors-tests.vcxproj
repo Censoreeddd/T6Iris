@@ -94,6 +94,7 @@
     <ClCompile Include="..\..\core\src\Components\ThreadStopLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\PoseLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\ReloadLogic.cpp" />
+    <ClCompile Include="..\..\core\src\Components\DemoSceneLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\TransitionLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\KillstreakLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\DropLogic.cpp" />
@@ -180,6 +181,7 @@
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="PoseLogicTests.cpp" />
     <ClCompile Include="ReloadLogicTests.cpp" />
+    <ClCompile Include="DemoSceneLogicTests.cpp" />
     <ClCompile Include="TransitionTests.cpp" />
     <ClCompile Include="TimelineGroupsTests.cpp" />
     <ClCompile Include="TimelineMathTests.cpp" />

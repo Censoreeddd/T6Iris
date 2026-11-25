@@ -16,6 +16,7 @@
 #include "Utilities/PathUtils.hpp"
 
 #include <set>
+#include <thread>
 #include <unordered_map>
 #include "Configuration/Configuration.hpp"
 #include "Components/Playback.hpp"
@@ -25,6 +26,7 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Components/UndoHistory.hpp"
 #include "Components/PoseSignatures.hpp"
+#include "Components/DemoSceneLogic.hpp"
 
 namespace IWXMVM::Resources
 {
@@ -60,6 +62,8 @@ namespace IWXMVM::Components::Actors
     std::atomic<bool> loadPending = false;
     std::uint32_t savedGeneration = 0;
     std::chrono::steady_clock::time_point changedAt;
+    // the scene inside the demo's file (see PutSceneInFilm): looked at once the demo's file is known
+    bool filmLooked = false;
 
     std::optional<std::uint32_t> selectedClip;
     std::optional<std::uint32_t> selectedFaceClip;
@@ -163,6 +167,110 @@ namespace IWXMVM::Components::Actors
         return static_cast<std::uint64_t>(Loadouts::GetChoicesGeneration()) + PlayerAnimation::GetChoicesGeneration();
     }
 
+    // Each demo's scene inside its file too (DemoSceneLogic), for anyone with the mod who plays the demo: put there on
+    // a thread of its own in place of the one it carries, unless that's the same; only the latest of those asked for
+    // (one asked for before a later one is dropped), and the demo as the game wrote it kept once in film-backups first
+    std::mutex filmSceneMutex;
+    std::atomic<std::uint64_t> filmSceneLatest = 0;
+
+    std::vector<std::uint8_t> ReadBytes(const std::filesystem::path& path)
+    {
+        std::ifstream in(path, std::ios::binary);
+        return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    }
+
+    bool WriteBytes(const std::filesystem::path& path, std::span<const std::uint8_t> bytes)
+    {
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return static_cast<bool>(out);
+    }
+
+    void PutSceneInFilm(std::filesystem::path film, std::string json)
+    {
+        const auto ticket = ++filmSceneLatest;
+        std::thread([film = std::move(film), json = std::move(json), ticket] {
+            std::lock_guard lock(filmSceneMutex);
+            if (ticket != filmSceneLatest.load())
+                return;
+            const auto bytes = ReadBytes(film);
+            if (bytes.empty() || DemoSceneLogic::ReadScene(bytes).value_or(std::string()) == json)
+                return;
+            const auto with = DemoSceneLogic::WithScene(bytes, json);
+            if (!with)
+            {
+                LOG_WARN("{} isn't a demo its scene can go in (or has something else after its summary), so it's left "
+                         "as it is",
+                         film.filename().string());
+                return;
+            }
+            std::error_code error;
+            const auto backups = PathUtils::GetModPath() / "film-backups";
+            std::filesystem::create_directories(backups, error);
+            if (const auto backup = backups / film.filename(); !std::filesystem::exists(backup, error))
+            {
+                const auto original = DemoSceneLogic::WithScene(bytes, {});
+                if (!original || !WriteBytes(backup, *original))
+                {
+                    LOG_ERROR("Couldn't keep {} in {}, so its scene isn't put in it", film.filename().string(),
+                              backups.string());
+                    return;
+                }
+            }
+            // (written whole beside the backups first, then put in place of the demo)
+            auto writing = backups / film.filename();
+            writing += ".writing";
+            if (!WriteBytes(writing, *with))
+            {
+                LOG_ERROR("Couldn't write {}", writing.string());
+                std::filesystem::remove(writing, error);
+                return;
+            }
+            std::filesystem::rename(writing, film, error);
+            if (error)
+            {
+                error.clear();
+                std::filesystem::copy_file(writing, film, std::filesystem::copy_options::overwrite_existing, error);
+                std::error_code ignored;
+                std::filesystem::remove(writing, ignored);
+            }
+            if (error)
+                LOG_WARN("Couldn't put the scene in {}: {}", film.filename().string(), error.message());
+            else if (json.empty())
+                LOG_INFO("{} carries no scene now", film.filename().string());
+            else
+                LOG_INFO("{} carries its scene now ({} bytes of it), for anyone with T6Iris who plays it",
+                         film.filename().string(), json.size());
+        }).detach();
+    }
+
+    // the scene the demo's file carries (another's, put there by PutSceneInFilm); none without one
+    std::optional<ActorLogic::Scene> ReadSceneInFilm(const std::filesystem::path& film)
+    {
+        const auto json = DemoSceneLogic::ReadScene(ReadBytes(film));
+        if (!json)
+            return std::nullopt;
+        try
+        {
+            return ActorLogic::SceneFromJson(nlohmann::json::parse(*json),
+                                             Mod::GetGameInterface()->GetDemoInfo().endTick);
+        }
+        catch (const std::exception& e)
+        {
+            LOG_ERROR("The scene {} carries doesn't read: {}", film.filename().string(), e.what());
+            return std::nullopt;
+        }
+    }
+
+    // where the demo's scene goes inside its file, if it goes there: none without its file, or with that turned off
+    std::filesystem::path FilmForScene()
+    {
+        const auto& game = Mod::GetGameInterface();
+        if (!PreferencesConfiguration::Get().sceneInFilm || game->GetGame() != Types::Game::T6)
+            return {};
+        return std::filesystem::path(game->GetDemoInfo().path);
+    }
+
     void Save()
     {
         ActorLogic::Scene scene;
@@ -194,17 +302,24 @@ namespace IWXMVM::Components::Actors
         std::filesystem::rename(temporary, path, error);
         if (error)
             LOG_ERROR("Failed to save the actors of this demo to {}: {}", path.string(), error.message());
+
+        // and inside the demo's file (one without actors taken out of it)
+        if (const auto film = FilmForScene(); !film.empty())
+            PutSceneInFilm(film, scene.actors.empty() ? std::string() : root.dump());
     }
 
     // (a scene from before looks, its picked walks made looks: see ActorLogic::ConvertPickedWalks; returns whether it
     // was)
     bool ConvertOldWalks(Types::Actor& actor);
 
-    void Load()
+    // the demo's scene: this PC's, else one its file carries (see LookAtFilm)
+    void Load(std::optional<ActorLogic::Scene> carried = std::nullopt)
     {
         const auto path = GetScenePath();
         ActorLogic::Scene scene;
-        if (std::filesystem::exists(path))
+        if (carried)
+            scene = std::move(*carried);
+        else if (std::filesystem::exists(path))
         {
             try
             {
@@ -296,6 +411,25 @@ namespace IWXMVM::Components::Actors
             SetPack(scene.pack);
     }
 
+    void LookAtFilm(const std::filesystem::path& film)
+    {
+        const bool empty = [] {
+            std::lock_guard lock(mutex);
+            return actors.empty();
+        }();
+        if (empty && generation == savedGeneration)
+        {
+            if (auto carried = ReadSceneInFilm(film); carried && !carried->actors.empty())
+            {
+                LOG_INFO("The actors {} carries: {} of them, as whoever shared it made them", film.filename().string(),
+                         carried->actors.size());
+                Load(std::move(carried));
+            }
+        }
+        else if (!empty)
+            Save();
+    }
+
     void FitMeasuredWalks();
     void ReplanMeasuredPaths();
 
@@ -337,6 +471,7 @@ namespace IWXMVM::Components::Actors
             Changed();
             savedGeneration = generation;
             loadPending = false;
+            filmLooked = false;
         });
         Events::RegisterListener(EventType::PostDemoLoad, [] { loadPending = true; });
 
@@ -346,9 +481,18 @@ namespace IWXMVM::Components::Actors
             if (loadPending)
             {
                 loadPending = false;
+                filmLooked = false;
                 Load();
                 return;
             }
+            // (once the demo's file is known: the scene it carries where this PC has no actors of its own for it,
+            // else this PC's put in it, as a scene from before it went in demos' files only goes in as it changes)
+            if (!filmLooked)
+                if (const auto film = std::filesystem::path(Mod::GetGameInterface()->GetDemoInfo().path); !film.empty())
+                {
+                    filmLooked = true;
+                    LookAtFilm(film);
+                }
             FitMeasuredWalks();
             ReplanMeasuredPaths();
             if ((generation != savedGeneration &&
