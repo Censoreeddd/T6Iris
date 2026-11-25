@@ -271,6 +271,27 @@ namespace IWXMVM::Components::Props
 
     namespace
     {
+        std::optional<EffectPreview> effectPreview;
+        std::uint64_t effectPreviewFrame = 0;
+    }  // namespace
+
+    void SetEffectPreview(const EffectPreview& shown)
+    {
+        std::lock_guard lock(previewMutex);
+        effectPreview = shown;
+        effectPreviewFrame = frame;
+    }
+
+    std::optional<EffectPreview> GetEffectPreview()
+    {
+        std::lock_guard lock(previewMutex);
+        if (!effectPreview || frame > effectPreviewFrame + 1)
+            return std::nullopt;
+        return effectPreview;
+    }
+
+    namespace
+    {
         std::mutex animationPreviewMutex;
         std::string animationPreview;
         std::uint64_t animationPreviewFrame = 0;

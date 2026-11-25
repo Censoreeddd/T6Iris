@@ -39,6 +39,7 @@
 #include "UI/Components/Timeline.hpp"
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "UI/ImGuiEx/KeyframeableControls.hpp"
+#include "Utilities/MathUtils.hpp"
 
 namespace IWXMVM::UI
 {
@@ -1332,22 +1333,147 @@ namespace IWXMVM::UI
             ImGui::TextDisabled(ICON_FA_BOX "  %s not loaded yet", DescribePack(catalog, pack).c_str());
     }
 
-    // on the ground where the camera looks, facing the camera: where it stands, its key at the timeline's tick, or
-    // a point of its path
+    namespace
+    {
+        // A texture of the game's to draw in the UI, once the game has loaded its image (where the game keeps it:
+        // a GfxImage's texture): held with a reference of our own (the game's streaming lets a texture go when it
+        // pleases, and what's drawn is drawn after this frame's UI is built), let go when what it's of changes (a
+        // new map's catalog, kept alive meanwhile so another can't take its place). What the game keeps there is
+        // taken only when it's the graphics API's own object (its table of functions in d3d11.dll or d3d9.dll):
+        // until the image loads, the game keeps something else in its place
+        struct HeldTextures
+        {
+            std::shared_ptr<const void> of;
+            std::map<void* const*, IUnknown*> held;
+        };
+
+        ImTextureID GameTexture(HeldTextures& textures, const std::shared_ptr<const void>& of, void* const* where)
+        {
+            if (textures.of != of)
+            {
+                for (const auto& [slot, texture] : textures.held)
+                    texture->Release();
+                textures.held.clear();
+                textures.of = of;
+            }
+            if (!where)
+                return nullptr;
+            if (const auto found = textures.held.find(where); found != textures.held.end())
+                return reinterpret_cast<ImTextureID>(found->second);
+            const auto readable = [](const void* address, std::size_t size) {
+                MEMORY_BASIC_INFORMATION info{};
+                if (!address || !VirtualQuery(address, &info, sizeof(info)) || info.State != MEM_COMMIT ||
+                    (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+                    return false;
+                return static_cast<const std::uint8_t*>(address) + size <=
+                       static_cast<const std::uint8_t*>(info.BaseAddress) + info.RegionSize;
+            };
+            if (!readable(where, sizeof(void*)))
+                return nullptr;
+            const auto object = *where;
+            if (!readable(object, sizeof(void*)))
+                return nullptr;
+            const bool d3d11 = Renderer::GetApi() == Types::GraphicsApi::D3D11;
+            const auto api = GetModuleHandleA(d3d11 ? "d3d11.dll" : "d3d9.dll");
+            HMODULE owner = nullptr;
+            const auto table = *static_cast<void* const*>(object);
+            if (!api || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                            static_cast<const char*>(table), &owner) ||
+                owner != api)
+                return nullptr;
+            const auto unknown = static_cast<IUnknown*>(object);
+            IUnknown* texture = nullptr;
+            if (d3d11)
+            {
+                // (a view of a 2D texture: what ImGui's DirectX 11 drawing takes)
+                ID3D11ShaderResourceView* view = nullptr;
+                if (FAILED(unknown->QueryInterface(__uuidof(ID3D11ShaderResourceView),
+                                                   reinterpret_cast<void**>(&view))) ||
+                    !view)
+                    return nullptr;
+                D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+                view->GetDesc(&desc);
+                if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
+                {
+                    view->Release();
+                    return nullptr;
+                }
+                texture = view;
+            }
+            else
+            {
+                IDirect3DTexture9* flat = nullptr;
+                if (FAILED(unknown->QueryInterface(__uuidof(IDirect3DTexture9), reinterpret_cast<void**>(&flat))) ||
+                    !flat)
+                    return nullptr;
+                texture = flat;
+            }
+            textures.held.emplace(where, texture);
+            return reinterpret_cast<ImTextureID>(texture);
+        }
+
+        // an effect's colour as it starts, as bright as it goes (an additive one's is often dark, made bright by many
+        // drawn over each other)
+        ImU32 IconTint(std::uint32_t argb)
+        {
+            const float r = static_cast<float>((argb >> 16) & 0xFF) / 255.0f;
+            const float g = static_cast<float>((argb >> 8) & 0xFF) / 255.0f;
+            const float b = static_cast<float>(argb & 0xFF) / 255.0f;
+            const auto top = std::max({r, g, b});
+            if (top < 0.02f)
+                return IM_COL32_WHITE;
+            return ImGui::ColorConvertFloat4ToU32(ImVec4(r / top, g / top, b / top, 1.0f));
+        }
+
+        const char* LookIcon(Catalog::EffectLook::Kind kind)
+        {
+            using Kind = Catalog::EffectLook::Kind;
+            switch (kind)
+            {
+                case Kind::Model:
+                    return ICON_FA_CUBE;
+                case Kind::Light:
+                    return ICON_FA_LIGHTBULB;
+                case Kind::Sound:
+                    return ICON_FA_VOLUME_HIGH;
+                case Kind::Decal:
+                    return ICON_FA_STAMP;
+                default:
+                    return ICON_FA_WAND_MAGIC_SPARKLES;
+            }
+        }
+    }  // namespace
+
     bool EffectBrowser(const char* popupId, const Catalog& catalog, std::string& choice, std::string& filter,
-                       std::string& category, const char* use)
+                       std::string& category, const char* use, const EffectPreviewRay* preview, ImVec2 keepClear)
     {
         bool chosen = false;
         const auto fontSize = ImGui::GetFontSize();
-        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        const auto& style = ImGui::GetStyle();
+        // (beside where the preview plays, not over it; in the middle without one)
+        const auto viewport = ImGui::GetMainViewport();
+        if (preview)
+        {
+            const bool right = keepClear.x < viewport->GetCenter().x;
+            ImGui::SetNextWindowPos(
+                ImVec2(right ? viewport->Pos.x + viewport->Size.x - fontSize : viewport->Pos.x + fontSize,
+                       viewport->GetCenter().y),
+                ImGuiCond_Appearing, ImVec2(right ? 1.0f : 0.0f, 0.5f));
+        }
+        else
+            ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         if (!ImGui::BeginPopup(popupId))
             return false;
         static std::string highlighted;
+        // (tiles of their pictures, or the list: as last shown)
+        static bool tiles = true;
+        static HeldTextures textures;
         if (ImGui::IsWindowAppearing())
             highlighted = choice;
-        const auto height = fontSize * 22;
+        const auto height = fontSize * 24;
         const auto categoryWidth = fontSize * 11;
-        const auto listWidth = fontSize * 30;
+        const auto listWidth = fontSize * 32;
         const auto& categories = ActorLogic::GetEffectCategories();
         const auto recent = Components::Actors::GetRecentEffects();
         if (category != "All" && category != "Favorites" && category != "Recent" &&
@@ -1408,7 +1534,8 @@ namespace IWXMVM::UI
 
         ImGui::SameLine();
         ImGui::BeginGroup();
-        ImGui::SetNextItemWidth(listWidth);
+        const auto toggleWidth = ImGui::GetFrameHeight();
+        ImGui::SetNextItemWidth(listWidth - 2 * (toggleWidth + style.ItemSpacing.x));
         {
             char buffer[128];
             strncpy_s(buffer, filter.c_str(), _TRUNCATE);
@@ -1419,61 +1546,203 @@ namespace IWXMVM::UI
                 filter = buffer;
             ImGuiEx::Keyframeable::Record("effects.search");
         }
-        if (ImGui::BeginChild("##effectList", ImVec2(listWidth, height - 2 * ImGui::GetFrameHeightWithSpacing()),
-                              true) &&
-            ImGui::BeginTable("##effectTable", 4, ImGuiTableFlags_SizingFixedFit))
+        // tiles or a list
+        for (const bool asTiles : {true, false})
         {
-            ImGui::TableSetupColumn("##favorite", ImGuiTableColumnFlags_WidthFixed);
-            ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("##folder", ImGuiTableColumnFlags_WidthFixed, fontSize * 8.0f);
-            ImGui::TableSetupColumn("##plays", ImGuiTableColumnFlags_WidthFixed, fontSize * 3.2f);
-            ImGuiListClipper clipper;
-            clipper.Begin(static_cast<int>(shown.size()));
-            while (clipper.Step())
+            ImGui::SameLine();
+            const bool on = tiles == asTiles;
+            if (on)
+                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            if (ImGui::Button(asTiles ? ICON_FA_TABLE_CELLS_LARGE "##effectTiles" : ICON_FA_LIST "##effectRows",
+                              ImVec2(toggleWidth, 0)))
+                tiles = asTiles;
+            if (on)
+                ImGui::PopStyleColor();
+            ImGuiEx::Keyframeable::Record(asTiles ? "effects.view.tiles" : "effects.view.list");
+            ImGui::SetItemTooltip(asTiles ? "Tiles: the picture each effect draws, from the game" : "A list");
+        }
+
+        std::optional<std::string> hovered;
+        const auto catalogHeld = std::static_pointer_cast<const void>(Components::Actors::GetCatalog());
+        if (ImGui::BeginChild("##effectList", ImVec2(listWidth, height - 2 * ImGui::GetFrameHeightWithSpacing()), true))
+        {
+            if (tiles)
             {
-                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                // Each a tile: the picture it draws (its main element's, its first frame, in its colour as it starts),
+                // else what its main element is; marked when it loops, starred as a favourite, its name under it
+                const float tile = fontSize * 5.0f;
+                const float labelHeight = ImGui::GetTextLineHeight();
+                const ImVec2 tileSize(tile, tile + style.ItemInnerSpacing.y + labelHeight);
+                const float gap = style.ItemSpacing.x;
+                const int columns =
+                    std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + gap) / (tile + gap)));
+                const int rows = (static_cast<int>(shown.size()) + columns - 1) / columns;
+                auto* draw = ImGui::GetWindowDrawList();
+                ImGuiListClipper clipper;
+                clipper.Begin(rows, tileSize.y + style.ItemSpacing.y);
+                while (clipper.Step())
                 {
-                    const auto& name = *shown[i];
-                    const auto info = catalog.effectInfo.find(name);
-                    const auto plays = info != catalog.effectInfo.end() ? info->second : Catalog::EffectInfo{};
-                    const auto slash = name.find_last_of('/');
-                    ImGui::TableNextRow();
-                    ImGui::PushID(name.c_str());
-                    ImGui::TableSetColumnIndex(0);
-                    const bool favorite = Components::Actors::IsFavoriteEffect(name);
-                    ImGui::PushStyleColor(ImGuiCol_Text, favorite ? Theme::Favorite()
-                                                                  : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                    if (ImGui::SmallButton(ICON_FA_STAR))
-                        Components::Actors::SetFavoriteEffect(name, !favorite);
-                    ImGui::PopStyleColor();
-                    ImGui::TableSetColumnIndex(1);
-                    if (ImGui::Selectable(std::format("{}##row", name.substr(slash + 1)).c_str(), highlighted == name,
-                                          ImGuiSelectableFlags_AllowDoubleClick))
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
                     {
-                        highlighted = name;
-                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                        for (int column = 0; column < columns; ++column)
                         {
-                            choice = name;
-                            chosen = true;
+                            const auto index = static_cast<std::size_t>(row * columns + column);
+                            if (index >= shown.size())
+                                break;
+                            if (column > 0)
+                                ImGui::SameLine();
+                            const auto& name = *shown[index];
+                            const auto info = catalog.effectInfo.find(name);
+                            const auto plays = info != catalog.effectInfo.end() ? info->second : Catalog::EffectInfo{};
+                            const auto look = catalog.effectLooks.find(name);
+                            ImGui::PushID(name.c_str());
+                            const auto min = ImGui::GetCursorScreenPos();
+                            const ImVec2 iconMax(min.x + tile, min.y + tile);
+                            const ImVec2 starMin(iconMax.x - fontSize * 1.25f, min.y);
+                            const ImVec2 starMax(iconMax.x, min.y + fontSize * 1.25f);
+                            ImGui::InvisibleButton("##tile", tileSize);
+                            const bool over = ImGui::IsItemHovered();
+                            const bool favorite = Components::Actors::IsFavoriteEffect(name);
+                            if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+                            {
+                                if (ImGui::IsMouseHoveringRect(starMin, starMax))
+                                    Components::Actors::SetFavoriteEffect(name, !favorite);
+                                else
+                                {
+                                    highlighted = name;
+                                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                                    {
+                                        choice = name;
+                                        chosen = true;
+                                    }
+                                }
+                            }
+                            ImGuiEx::Keyframeable::Record("effects." + name);
+                            if (over)
+                            {
+                                hovered = name;
+                                ImGui::SetTooltip("%s\n%s", name.c_str(), ActorLogic::DescribeEffect(plays).c_str());
+                            }
+
+                            const auto rounding = style.FrameRounding;
+                            draw->AddRectFilled(min, iconMax, IM_COL32(6, 6, 8, 255), rounding);
+                            const auto texture = look != catalog.effectLooks.end()
+                                                     ? GameTexture(textures, catalogHeld, look->second.texture)
+                                                     : nullptr;
+                            if (texture)
+                            {
+                                const auto inset = tile * 0.06f;
+                                draw->AddImage(texture, ImVec2(min.x + inset, min.y + inset),
+                                               ImVec2(iconMax.x - inset, iconMax.y - inset),
+                                               ImVec2(look->second.u0, look->second.v0),
+                                               ImVec2(look->second.u1, look->second.v1), IconTint(look->second.color));
+                            }
+                            else
+                            {
+                                const auto glyph = LookIcon(look != catalog.effectLooks.end()
+                                                                ? look->second.kind
+                                                                : Catalog::EffectLook::Kind::Other);
+                                const auto glyphSize = fontSize * 1.8f;
+                                const auto measured = ImGui::GetFont()->CalcTextSizeA(glyphSize, FLT_MAX, 0.0f, glyph);
+                                const ImVec2 at(min.x + (tile - measured.x) * 0.5f, min.y + (tile - measured.y) * 0.5f);
+                                draw->AddText(ImGui::GetFont(), glyphSize, at,
+                                              ImGui::GetColorU32(ImGuiCol_TextDisabled), glyph);
+                            }
+                            if (ActorLogic::EffectLoops(plays))
+                                draw->AddText(ImVec2(min.x + fontSize * 0.25f, iconMax.y - fontSize * 1.15f),
+                                              ImGui::ColorConvertFloat4ToU32(Theme::Note()), ICON_FA_REPEAT);
+                            if (favorite || over)
+                                draw->AddText(ImVec2(starMin.x + fontSize * 0.2f, starMin.y + fontSize * 0.15f),
+                                              favorite ? ImGui::ColorConvertFloat4ToU32(Theme::Favorite())
+                                                       : ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                                              ICON_FA_STAR);
+                            if (highlighted == name || over)
+                                draw->AddRect(min, iconMax,
+                                              ImGui::GetColorU32(highlighted == name ? ImGuiCol_ButtonActive
+                                                                                     : ImGuiCol_ButtonHovered),
+                                              rounding, 0, highlighted == name ? 2.0f : 1.0f);
+                            const auto slash = name.find_last_of('/');
+                            const auto label = name.substr(slash == std::string::npos ? 0 : slash + 1);
+                            const ImVec2 labelMin(min.x, iconMax.y + style.ItemInnerSpacing.y);
+                            const ImVec2 labelMax(iconMax.x, labelMin.y + labelHeight);
+                            ImGui::RenderTextEllipsis(draw, labelMin, labelMax, labelMax.x, labelMax.x, label.c_str(),
+                                                      nullptr, nullptr);
+                            ImGui::PopID();
                         }
                     }
-                    ImGuiEx::Keyframeable::Record("effects." + name);
-                    ImGui::SetItemTooltip("%s\n%s", name.c_str(), ActorLogic::DescribeEffect(plays).c_str());
-                    ImGui::TableSetColumnIndex(2);
-                    ImGui::TextDisabled("%s", slash == std::string::npos ? "" : name.substr(0, slash).c_str());
-                    ImGui::TableSetColumnIndex(3);
-                    if (ActorLogic::EffectLoops(plays))
-                        ImGui::TextColored(Theme::Note(), "Loops");
-                    else
-                        ImGui::TextDisabled("Once");
-                    ImGui::PopID();
                 }
+                if (shown.empty())
+                    ImGui::TextDisabled("None here: try another word, or All");
             }
-            ImGui::EndTable();
-            if (shown.empty())
-                ImGui::TextDisabled("None here: try another word, or All");
+            else if (ImGui::BeginTable("##effectTable", 4, ImGuiTableFlags_SizingFixedFit))
+            {
+                ImGui::TableSetupColumn("##favorite", ImGuiTableColumnFlags_WidthFixed);
+                ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("##folder", ImGuiTableColumnFlags_WidthFixed, fontSize * 8.0f);
+                ImGui::TableSetupColumn("##plays", ImGuiTableColumnFlags_WidthFixed, fontSize * 3.2f);
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(shown.size()));
+                while (clipper.Step())
+                {
+                    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                    {
+                        const auto& name = *shown[i];
+                        const auto info = catalog.effectInfo.find(name);
+                        const auto plays = info != catalog.effectInfo.end() ? info->second : Catalog::EffectInfo{};
+                        const auto slash = name.find_last_of('/');
+                        ImGui::TableNextRow();
+                        ImGui::PushID(name.c_str());
+                        ImGui::TableSetColumnIndex(0);
+                        const bool favorite = Components::Actors::IsFavoriteEffect(name);
+                        ImGui::PushStyleColor(ImGuiCol_Text,
+                                              favorite ? Theme::Favorite()
+                                                       : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                        if (ImGui::SmallButton(ICON_FA_STAR))
+                            Components::Actors::SetFavoriteEffect(name, !favorite);
+                        ImGui::PopStyleColor();
+                        ImGui::TableSetColumnIndex(1);
+                        if (ImGui::Selectable(std::format("{}##row", name.substr(slash + 1)).c_str(),
+                                              highlighted == name, ImGuiSelectableFlags_AllowDoubleClick))
+                        {
+                            highlighted = name;
+                            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                            {
+                                choice = name;
+                                chosen = true;
+                            }
+                        }
+                        ImGuiEx::Keyframeable::Record("effects." + name);
+                        if (ImGui::IsItemHovered())
+                            hovered = name;
+                        ImGui::SetItemTooltip("%s\n%s", name.c_str(), ActorLogic::DescribeEffect(plays).c_str());
+                        ImGui::TableSetColumnIndex(2);
+                        ImGui::TextDisabled("%s", slash == std::string::npos ? "" : name.substr(0, slash).c_str());
+                        ImGui::TableSetColumnIndex(3);
+                        if (ActorLogic::EffectLoops(plays))
+                            ImGui::TextColored(Theme::Note(), "Loops");
+                        else
+                            ImGui::TextDisabled("Once");
+                        ImGui::PopID();
+                    }
+                }
+                ImGui::EndTable();
+                if (shown.empty())
+                    ImGui::TextDisabled("None here: try another word, or All");
+            }
         }
         ImGui::EndChild();
+        // the one under the mouse plays where it would go till the mouse leaves it
+        if (hovered && preview)
+            Components::Props::SetEffectPreview({*hovered, preview->origin, preview->direction, preview->exact});
+        if (!chosen && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)))
+        {
+            const auto kept = hovered.value_or(highlighted);
+            if (!kept.empty())
+            {
+                choice = kept;
+                chosen = true;
+            }
+        }
 
         ImGui::BeginDisabled(highlighted.empty());
         if (ImGui::Button(use))
@@ -1484,7 +1753,8 @@ namespace IWXMVM::UI
         ImGui::EndDisabled();
         ImGuiEx::Keyframeable::Record("effects.use");
         ImGui::SameLine();
-        ImGui::TextDisabled("Double-click places it; " ICON_FA_STAR " keeps one in Favorites");
+        ImGui::TextDisabled(preview ? "Hover to see it play; double-click places it; " ICON_FA_STAR " keeps a favourite"
+                                    : "Double-click places it; " ICON_FA_STAR " keeps one in Favorites");
         ImGui::EndGroup();
         if (chosen)
             ImGui::CloseCurrentPopup();
@@ -4360,76 +4630,14 @@ namespace IWXMVM::UI
                 ImGui::TextDisabled("None for this gun");
         }
 
-        // A camo's texture to draw, once the game has loaded its image: held with a reference of our own (the game's
-        // streaming lets a texture go when it pleases, and the swatch is drawn after this frame's UI is built), let
-        // go when the catalog changes (a new map). What the game keeps there is taken only when it's the graphics
-        // API's own object (its table of functions in d3d11.dll or d3d9.dll): until the image loads, the game keeps
-        // something else in its place
+        // A camo's texture to draw, once the game has loaded its image (see GameTexture), let go when the catalog
+        // changes
         ImTextureID CamoTexture(const Types::LoadoutCatalog& loadouts, const Types::LoadoutCatalog::Camo& camo)
         {
-            static const Types::LoadoutCatalog* heldFor = nullptr;
-            static std::map<void* const*, IUnknown*> held;
-            if (heldFor != &loadouts)
-            {
-                for (const auto& [where, texture] : held)
-                    texture->Release();
-                held.clear();
-                heldFor = &loadouts;
-            }
-            if (!camo.texture)
-                return nullptr;
-            if (const auto found = held.find(camo.texture); found != held.end())
-                return reinterpret_cast<ImTextureID>(found->second);
-            const auto readable = [](const void* address, std::size_t size) {
-                MEMORY_BASIC_INFORMATION info{};
-                if (!address || !VirtualQuery(address, &info, sizeof(info)) || info.State != MEM_COMMIT ||
-                    (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
-                    return false;
-                return static_cast<const std::uint8_t*>(address) + size <=
-                       static_cast<const std::uint8_t*>(info.BaseAddress) + info.RegionSize;
-            };
-            if (!readable(camo.texture, sizeof(void*)))
-                return nullptr;
-            const auto object = *camo.texture;
-            if (!readable(object, sizeof(void*)))
-                return nullptr;
-            const bool d3d11 = Renderer::GetApi() == Types::GraphicsApi::D3D11;
-            const auto api = GetModuleHandleA(d3d11 ? "d3d11.dll" : "d3d9.dll");
-            HMODULE owner = nullptr;
-            const auto table = *static_cast<void* const*>(object);
-            if (!api || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                            static_cast<const char*>(table), &owner) ||
-                owner != api)
-                return nullptr;
-            const auto unknown = static_cast<IUnknown*>(object);
-            IUnknown* texture = nullptr;
-            if (d3d11)
-            {
-                // (a view of a 2D texture: what ImGui's DirectX 11 drawing takes)
-                ID3D11ShaderResourceView* view = nullptr;
-                if (FAILED(unknown->QueryInterface(__uuidof(ID3D11ShaderResourceView), reinterpret_cast<void**>(&view))) ||
-                    !view)
-                    return nullptr;
-                D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
-                view->GetDesc(&desc);
-                if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
-                {
-                    view->Release();
-                    return nullptr;
-                }
-                texture = view;
-            }
-            else
-            {
-                IDirect3DTexture9* flat = nullptr;
-                if (FAILED(unknown->QueryInterface(__uuidof(IDirect3DTexture9), reinterpret_cast<void**>(&flat))) ||
-                    !flat)
-                    return nullptr;
-                texture = flat;
-            }
-            held.emplace(camo.texture, texture);
-            return reinterpret_cast<ImTextureID>(texture);
+            static HeldTextures textures;
+            // (the catalog isn't held: as before, its address tells it from the next)
+            return GameTexture(textures, std::shared_ptr<const void>(std::shared_ptr<const void>(), &loadouts),
+                               camo.texture);
         }
 
         // the camos as swatches
@@ -7604,19 +7812,26 @@ namespace IWXMVM::UI
             openEffectBrowser = false;
         }
         const auto catalog = Components::Actors::GetCatalog();
+        const auto selected = Components::Actors::GetSelected();
+        auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
+        // (a new one where the camera looks; another effect for one in the scene where it plays, as it fires)
+        const auto& camera = Components::CameraManager::Get().GetActiveCamera();
+        EffectPreviewRay preview{camera->GetPosition(), camera->GetForwardVector()};
+        if (!effectBrowserAdds && actor && actor->effect)
+            preview = {actor->position,
+                       MathUtils::AnglesToAxis(glm::vec3(actor->effect->pitch, actor->yaw, actor->effect->roll))[0],
+                       true};
         if (!catalog || !EffectBrowser(EFFECT_BROWSER_POPUP, *catalog, effectBrowsed, effectBrowserFilter,
                                        effectBrowserCategory,
                                        effectBrowserAdds ? ICON_FA_LOCATION_CROSSHAIRS " Place at the crosshair"
-                                                         : ICON_FA_CHECK " Use this effect"))
+                                                         : ICON_FA_CHECK " Use this effect",
+                                       &preview, ImVec2(ImGui::GetMainViewport()->GetCenter().x - 1.0f, 0.0f)))
             return;
         if (effectBrowserAdds)
         {
-            const auto& camera = Components::CameraManager::Get().GetActiveCamera();
             ActorActions::AddEffect(effectBrowsed, camera->GetPosition(), camera->GetForwardVector());
             return;
         }
-        const auto selected = Components::Actors::GetSelected();
-        auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
         if (!actor || !actor->effect || actor->effect->name == effectBrowsed)
             return;
         actor->effect->name = effectBrowsed;

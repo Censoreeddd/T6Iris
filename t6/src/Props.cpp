@@ -2016,6 +2016,169 @@ namespace IWXMVM::T6::Props
         // the effects by name, from the game's FX assets (33), for actors' events
         constexpr std::int32_t ASSET_TYPE_FX = 33;
         std::map<std::string, const void*, std::less<>> effectDefs;
+
+        // What an effect looks like, for the effect browser's icons. FxEffectDef's elements (FxElemDef, 0x124 bytes:
+        // the looping ones, those that play once and those emitted, as many as its u16s at +0x8, +0xA and +0xC say,
+        // in the array at +0x1C). An element's type is at +0xB8 (FxElemType), its visuals' count at +0xB9 and its
+        // visuals at +0xC4: one inline, else an array of them (a decal's always an array of FxElemMarkVisuals, two
+        // materials each; a runner's are the effects it runs); the frame of its material's grid of pictures it starts
+        // at +0xAD, and its visual states' samples at +0xC0 (48 bytes each, the first's colour its first four bytes,
+        // RGBA, its size at +0xC), as many as +0xBB says. A Material's grid of pictures has the rows and columns at
+        // +0xA and +0xB (MaterialInfo's), its textures' count at +0x54 and their table at +0x60 (MaterialTextureDef,
+        // 16 bytes: the semantic at +7, 2 the colour map, the GfxImage at +0xC, whose texture is at +0)
+        constexpr std::size_t FX_COUNT_LOOPING = 0x8, FX_COUNT_ONE_SHOT = 0xA, FX_COUNT_EMISSION = 0xC, FX_ELEMS = 0x1C;
+        constexpr std::size_t FX_ELEM_SIZE = 0x124, FX_ELEM_ATLAS_INDEX = 0xAD, FX_ELEM_TYPE = 0xB8,
+                              FX_ELEM_VISUAL_COUNT = 0xB9, FX_ELEM_VIS_STATE_COUNT = 0xBB, FX_ELEM_VIS_SAMPLES = 0xC0,
+                              FX_ELEM_VISUALS = 0xC4, FX_VIS_SAMPLE_SIZE = 0x30, FX_VIS_SAMPLE_SIZE_X = 0xC;
+        constexpr std::size_t MATERIAL_ATLAS_ROWS = 0xA, MATERIAL_ATLAS_COLUMNS = 0xB, MATERIAL_TEXTURE_COUNT = 0x54,
+                              MATERIAL_TEXTURES = 0x60, TEXTURE_DEF_SIZE = 16, TEXTURE_DEF_SEMANTIC = 7,
+                              TEXTURE_DEF_IMAGE = 0xC;
+        constexpr std::uint8_t TEXTURE_SEMANTIC_COLOR_MAP = 2;
+        enum FxElemType : std::uint8_t
+        {
+            FX_ELEM_SPRITE_BILLBOARD,
+            FX_ELEM_SPRITE_ORIENTED,
+            FX_ELEM_SPRITE_ROTATED,
+            FX_ELEM_TAIL,
+            FX_ELEM_LINE,
+            FX_ELEM_TRAIL,
+            FX_ELEM_CLOUD,
+            FX_ELEM_MODEL,
+            FX_ELEM_OMNI_LIGHT,
+            FX_ELEM_SPOT_LIGHT,
+            FX_ELEM_SOUND,
+            FX_ELEM_DECAL,
+            FX_ELEM_RUNNER,
+        };
+
+        bool Readable(const void* address, std::size_t size)
+        {
+            return address && !IsBadReadPtr(address, size);
+        }
+
+        // a material's colour map (else its first image), where the game keeps the image's texture
+        void* const* ColorMapOf(const std::uint8_t* material)
+        {
+            if (!Readable(material, MATERIAL_TEXTURES + sizeof(void*)))
+                return nullptr;
+            const auto count = material[MATERIAL_TEXTURE_COUNT];
+            const auto table = *reinterpret_cast<const std::uint8_t* const*>(material + MATERIAL_TEXTURES);
+            if (count == 0 || !Readable(table, count * TEXTURE_DEF_SIZE))
+                return nullptr;
+            const std::uint8_t* image = nullptr;
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                const auto def = table + i * TEXTURE_DEF_SIZE;
+                const auto each = *reinterpret_cast<const std::uint8_t* const*>(def + TEXTURE_DEF_IMAGE);
+                if (!each)
+                    continue;
+                if (def[TEXTURE_DEF_SEMANTIC] == TEXTURE_SEMANTIC_COLOR_MAP)
+                {
+                    image = each;
+                    break;
+                }
+                if (!image)
+                    image = each;
+            }
+            return Readable(image, sizeof(void*)) ? reinterpret_cast<void* const*>(image) : nullptr;
+        }
+
+        // Its sprite or decal that shows most as it starts (the biggest, the brighter the more: a fire's flames over
+        // its smoke), of those with a colour map; a runner's as the effect it runs (two deep at most); else what its
+        // first element is
+        Types::ActorCatalog::EffectLook ReadEffectLook(const std::uint8_t* def, int depth = 0)
+        {
+            using Look = Types::ActorCatalog::EffectLook;
+            Look look;
+            if (depth > 2 || !Readable(def, FX_ELEMS + sizeof(void*)))
+                return look;
+            const auto count = [&](std::size_t at) {
+                const auto value = *reinterpret_cast<const std::int16_t*>(def + at);
+                return static_cast<std::uint32_t>(std::max<std::int16_t>(value, 0));
+            };
+            const auto elements = std::min<std::uint32_t>(
+                count(FX_COUNT_LOOPING) + count(FX_COUNT_ONE_SHOT) + count(FX_COUNT_EMISSION), 256);
+            look.elements = elements;
+            const auto elems = *reinterpret_cast<const std::uint8_t* const*>(def + FX_ELEMS);
+            if (elements == 0 || !Readable(elems, elements * FX_ELEM_SIZE))
+                return look;
+
+            std::optional<Look::Kind> first;
+            float biggest = -1.0f;
+            const auto take = [&](const Look& candidate, float size) {
+                if (!candidate.texture || size <= biggest)
+                    return;
+                biggest = size;
+                const auto elementsOf = look.elements;
+                look = candidate;
+                look.elements = elementsOf;
+            };
+            for (std::uint32_t i = 0; i < elements; ++i)
+            {
+                const auto elem = elems + i * FX_ELEM_SIZE;
+                const auto type = elem[FX_ELEM_TYPE];
+                const auto visualCount = elem[FX_ELEM_VISUAL_COUNT];
+                if (visualCount == 0)
+                    continue;
+                const auto kind = type <= FX_ELEM_CLOUD                                ? Look::Kind::Sprite
+                                  : type == FX_ELEM_DECAL                              ? Look::Kind::Decal
+                                  : type == FX_ELEM_MODEL                              ? Look::Kind::Model
+                                  : type == FX_ELEM_OMNI_LIGHT || type == FX_ELEM_SPOT_LIGHT ? Look::Kind::Light
+                                  : type == FX_ELEM_SOUND                              ? Look::Kind::Sound
+                                                                                       : Look::Kind::Other;
+                // (its first visual)
+                const void* visual = nullptr;
+                const auto visuals = elem + FX_ELEM_VISUALS;
+                if (type == FX_ELEM_DECAL)
+                {
+                    const auto marks = *reinterpret_cast<const std::uint8_t* const*>(visuals);
+                    visual = Readable(marks, sizeof(void*)) ? *reinterpret_cast<const void* const*>(marks) : nullptr;
+                }
+                else if (visualCount == 1)
+                    visual = *reinterpret_cast<const void* const*>(visuals);
+                else
+                {
+                    const auto array = *reinterpret_cast<const void* const* const*>(visuals);
+                    visual = Readable(array, sizeof(void*)) ? array[0] : nullptr;
+                }
+                if (type == FX_ELEM_RUNNER)
+                {
+                    const auto run = ReadEffectLook(static_cast<const std::uint8_t*>(visual), depth + 1);
+                    take(run, 0.0f);
+                    continue;
+                }
+                if (!first)
+                    first = kind;
+                if ((kind != Look::Kind::Sprite && kind != Look::Kind::Decal) || !visual)
+                    continue;
+                const auto material = static_cast<const std::uint8_t*>(visual);
+                Look candidate{.kind = kind, .texture = ColorMapOf(material)};
+                if (!candidate.texture)
+                    continue;
+                // the first frame of its grid of pictures, as it starts
+                const auto rows = std::clamp<std::uint32_t>(material[MATERIAL_ATLAS_ROWS], 1, 64);
+                const auto columns = std::clamp<std::uint32_t>(material[MATERIAL_ATLAS_COLUMNS], 1, 64);
+                const auto frame = std::min<std::uint32_t>(elem[FX_ELEM_ATLAS_INDEX], rows * columns - 1);
+                candidate.u0 = static_cast<float>(frame % columns) / static_cast<float>(columns);
+                candidate.v0 = static_cast<float>(frame / columns) / static_cast<float>(rows);
+                candidate.u1 = candidate.u0 + 1.0f / static_cast<float>(columns);
+                candidate.v1 = candidate.v0 + 1.0f / static_cast<float>(rows);
+                float size = 0.0f, brightness = 1.0f;
+                const auto samples = *reinterpret_cast<const std::uint8_t* const*>(elem + FX_ELEM_VIS_SAMPLES);
+                if (elem[FX_ELEM_VIS_STATE_COUNT] > 0 && Readable(samples, FX_VIS_SAMPLE_SIZE))
+                {
+                    candidate.color = 0xFF000000u | (static_cast<std::uint32_t>(samples[0]) << 16) |
+                                      (static_cast<std::uint32_t>(samples[1]) << 8) | samples[2];
+                    size = std::abs(*reinterpret_cast<const float*>(samples + FX_VIS_SAMPLE_SIZE_X));
+                    brightness = static_cast<float>(std::max({samples[0], samples[1], samples[2]})) / 255.0f;
+                }
+                // (a decal is as big as its mark, which its sample doesn't say: taken as a small sprite)
+                take(candidate, (kind == Look::Kind::Decal ? 1.0f : size + 1.0f) * (0.25f + brightness));
+            }
+            if (!look.texture && first)
+                look.kind = *first;
+            return look;
+        }
         // a bullet's impact on each of the game's surface types (see FindImpactEffect), once the effects are known
         std::vector<const void*> impactEffects;
         // The game's surface types (by the surface flags' bits 20-24), as its table at 0xD64550 names them
@@ -2667,6 +2830,7 @@ namespace IWXMVM::T6::Props
             // how it plays by itself, for the scene's effects: FxEffectDef's looping life (ms, 0x7FFFFFFF till it is
             // stopped) at +0x14, and how many of its elements loop and play once, the u16s at +0x8 and +0xA
             const auto bytes = static_cast<const std::uint8_t*>(def);
+            catalog->effectLooks[name] = ReadEffectLook(bytes);
             catalog->effectInfo[name] = {
                 static_cast<std::uint32_t>(std::max(*reinterpret_cast<const std::int32_t*>(bytes + 0x14), 0)),
                 static_cast<std::uint32_t>(std::max<std::int16_t>(*reinterpret_cast<const std::int16_t*>(bytes + 0x8), 0)),
@@ -4496,11 +4660,128 @@ namespace IWXMVM::T6::Props
             }
         }
 
+        // The effect browser's preview (Components::Props::GetEffectPreview): the effect of the tile hovered where the
+        // camera looks, out of what's there (facing up ahead where there's nothing), as an added one is put; gone at
+        // once as the browser stops asking, asks for another, or the camera looks elsewhere. One that loops is kept;
+        // one that plays once is played again as it ends (FxEffectDef's life at +0x18, between 1 and 4 s, then a
+        // moment). In a paused demo the game's time stands, and its world with it: one that loops shows as it is
+        // once going, one that plays once is spawned again each frame older by the time since it began, so it plays
+        // all the same
+        constexpr std::size_t FX_NON_LOOPING_LIFE = 0x18;
+        constexpr std::int32_t PREVIEW_LOOP_AGE = 1500;  // ms, under ActorLogic::MAX_EFFECT_CATCH_UP
+        constexpr std::uint64_t PREVIEW_GAP = 300;       // ms between one's plays
+        struct PlayingPreview
+        {
+            std::string effect;
+            glm::vec3 origin{0.0f};
+            glm::vec3 direction{0.0f};
+            std::int32_t handle = 0;      // kept, to kill
+            std::uint64_t startedAt = 0;  // when it was first asked for
+            std::uint64_t playedAt = 0;   // when it was spawned last
+        };
+        std::optional<PlayingPreview> playingPreview;
+        std::int32_t previewTime = 0;  // the game's time at the frame before
+
+        void StopEffectPreview()
+        {
+            if (playingPreview)
+                KillEffect(playingPreview->handle, true);
+            playingPreview.reset();
+        }
+
+        void PlayEffectPreview()
+        {
+            const auto asked = Components::Props::GetEffectPreview();
+            const auto catalog = Components::Actors::GetCatalog();
+            const auto def = asked ? effectDefs.find(asked->effect) : effectDefs.end();
+            const auto cg = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+            if (!asked || !catalog || !cg || def == effectDefs.end())
+            {
+                StopEffectPreview();
+                return;
+            }
+            const auto time = *reinterpret_cast<const std::int32_t*>(cg + 0x4808C);
+            const bool paused = time == std::exchange(previewTime, time);
+            if (playingPreview && (playingPreview->effect != asked->effect ||
+                                   glm::distance(playingPreview->origin, asked->origin) > 1.0f ||
+                                   glm::dot(playingPreview->direction, asked->direction) < 0.9999f))
+                StopEffectPreview();
+            const auto info = catalog->effectInfo.find(asked->effect);
+            const bool loops = info != catalog->effectInfo.end() && ActorLogic::EffectLoops(info->second);
+            const auto bytes = static_cast<const std::uint8_t*>(def->second);
+            const auto life =
+                std::clamp(*reinterpret_cast<const std::int32_t*>(bytes + FX_NON_LOOPING_LIFE), 1000, 4000);
+            const auto cycle = static_cast<std::uint64_t>(life) + PREVIEW_GAP;
+            const auto now = GetTickCount64();
+
+            // how old it's spawned, ms
+            std::int32_t age = 0;
+            if (playingPreview)
+            {
+                if (loops)
+                {
+                    if (playingPreview->handle)
+                        return;
+                }
+                else if (paused)
+                {
+                    age = static_cast<std::int32_t>((now - playingPreview->startedAt) % cycle);
+                    // (between its plays: none)
+                    if (age > life)
+                    {
+                        KillEffect(playingPreview->handle, true);
+                        playingPreview->handle = 0;
+                        return;
+                    }
+                }
+                else if (now - playingPreview->playedAt < cycle)
+                    return;
+                KillEffect(playingPreview->handle, true);
+                playingPreview->handle = 0;
+            }
+            else if (loops && paused)
+                age = PREVIEW_LOOP_AGE;
+
+            // out of what the camera looks at, its x axis the surface's normal (as an added one faces); or where it's
+            // asked, as it's asked
+            glm::vec3 at = asked->origin;
+            glm::vec3 forward(0.0f, 0.0f, 1.0f);
+            if (asked->exact)
+            {
+                if (glm::length(asked->direction) > 0.5f)
+                    forward = glm::normalize(asked->direction);
+            }
+            else if (const auto hit =
+                         Functions::TraceMapSurface(asked->origin, asked->origin + asked->direction * 8192.0f))
+            {
+                at = hit->point;
+                if (glm::length(hit->normal) > 0.5f)
+                    forward = glm::normalize(hit->normal);
+            }
+            else
+                at = Functions::FindPlace(asked->origin, asked->direction, PLACE_AHEAD);
+            const glm::vec3 reference =
+                std::abs(forward.z) < 0.99f ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+            const auto left = glm::normalize(glm::cross(reference, forward));
+            const auto up = glm::cross(forward, left);
+            const float axis[3][3] = {{forward.x, forward.y, forward.z}, {left.x, left.y, left.z}, {up.x, up.y, up.z}};
+            const float origin[3] = {at.x, at.y, at.z};
+
+            if (!playingPreview)
+                playingPreview = PlayingPreview{.effect = asked->effect,
+                                                .origin = asked->origin,
+                                                .direction = asked->direction,
+                                                .startedAt = now};
+            playingPreview->handle = SpawnWorldEffect(def->second, origin, axis, time - age, true);
+            playingPreview->playedAt = now;
+        }
+
         // (with a map: the game's effects went with it)
         void ForgetSceneEffects()
         {
             sceneEffects.clear();
             sceneEffectsTick.reset();
+            playingPreview.reset();
         }
 
         void StopSceneEffects()
@@ -4509,6 +4790,7 @@ namespace IWXMVM::T6::Props
                 EndSceneEffect(effect, true);
             sceneEffects.clear();
             sceneEffectsTick.reset();
+            StopEffectPreview();
         }
     }  // namespace
 
@@ -5270,8 +5552,9 @@ namespace IWXMVM::T6::Props
             DrawDrops(tick, shown);
         }
 
-        // the scene's effects, on their own
+        // the scene's effects, on their own, and the effect browser's preview
         PlaySceneEffects(tick);
+        PlayEffectPreview();
 
         // the browser's preview, in front of the camera as a prop put in the scene goes
         if (const auto preview = Components::Props::GetPreview())

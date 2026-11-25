@@ -156,8 +156,31 @@ namespace IWXMVM::Types
 
         std::vector<Model> models;
         std::vector<Animation> animations;  // sorted by name
+        // What an effect looks like, for the effect browser's icons: what its main element is, and for a sprite or a
+        // decal the picture it draws, its material's colour map (where the game keeps the image's texture, as a
+        // camo's: null until it loads, and something else in its place till then), the part of it the first frame
+        // of the material's grid of pictures is, and its colour as it starts (0xAARRGGBB)
+        struct EffectLook
+        {
+            enum class Kind
+            {
+                Sprite,
+                Decal,
+                Model,
+                Light,
+                Sound,
+                Other,
+            };
+            Kind kind = Kind::Other;
+            void* const* texture = nullptr;
+            float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
+            std::uint32_t color = 0xFFFFFFFF;
+            std::uint32_t elements = 0;  // all it has
+        };
+
         std::vector<std::string> effects;   // the effects the game has loaded, sorted
         std::map<std::string, EffectInfo, std::less<>> effectInfo;  // of those, as far as the game tells
+        std::map<std::string, EffectLook, std::less<>> effectLooks;  // of those, for a game that tells
         std::vector<std::string> props;     // every model the game has loaded, to put on actors, sorted
         std::vector<std::string> mapProps;  // of those, the map's own (its world's zone), sorted
         std::vector<Pack> packs;

@@ -75,6 +75,20 @@ namespace IWXMVM::Components::Props
     // (any thread: what was asked for in the last two frames of the render thread's)
     std::optional<Preview> GetPreview();
 
+    // The effect browser's preview: the effect of the tile hovered, playing where the ray from origin hits as an added
+    // one would (looping, or played again as it ends), while the browser asks for it each frame; none once it stops
+    // asking (the tile left, the browser shut)
+    struct EffectPreview
+    {
+        std::string effect;
+        glm::vec3 origin{0.0f};
+        glm::vec3 direction{1.0f, 0.0f, 0.0f};
+        bool exact = false;  // at origin, firing along direction (in place of an effect in the scene)
+    };
+    void SetEffectPreview(const EffectPreview& preview);
+    // (any thread: what was asked for in the last two frames of the render thread's)
+    std::optional<EffectPreview> GetEffectPreview();
+
     // The animation browser's preview: the animation of the row hovered (or picked), which a game that can't pose a
     // model for the browser plays on the selected actor in the view instead, while the browser asks for it each frame
     void SetAnimationPreview(const std::string& animation);

@@ -40,12 +40,23 @@ namespace IWXMVM::UI
     std::optional<std::int32_t> FacePaintRows(std::int32_t current, const char* keep,
                                               std::optional<std::int32_t>& hovered, const std::string& record);
 
-    // A window of the effects the game has loaded, by the categories of their folders,
-    // with favourites, the recent ones and a search, each marked Loops or Once as it plays by itself; opened with
-    // ImGui::OpenPopup(popupId). Returns whether one was chosen into choice (a double-click, or the button labelled
-    // use).
+    // Where the effect browser's preview plays: on what the ray from origin hits, out of it (as an added effect goes),
+    // or exactly at origin firing along direction (in place of one in the scene)
+    struct EffectPreviewRay
+    {
+        glm::vec3 origin{0.0f};
+        glm::vec3 direction{1.0f, 0.0f, 0.0f};
+        bool exact = false;
+    };
+    // A window of the effects the game has loaded, by the categories of their folders, with favourites, the recent
+    // ones and a search, each marked Loops or Once as it plays by itself: as tiles of the picture each draws (the
+    // game's own, where it tells: Types::ActorCatalog::EffectLook), or as a list; opened with
+    // ImGui::OpenPopup(popupId), on the side of the screen away from keepClear with a preview. Hovering one plays it
+    // where preview says till the mouse leaves it. Returns whether one was chosen into choice (a double-click, Enter,
+    // or the button labelled use).
     bool EffectBrowser(const char* popupId, const Types::ActorCatalog& catalog, std::string& choice,
-                       std::string& filter, std::string& category, const char* use);
+                       std::string& filter, std::string& category, const char* use,
+                       const EffectPreviewRay* preview = nullptr, ImVec2 keepClear = ImVec2(0.0f, 0.0f));
 
     // A window of the models the game has loaded: by group, the map's own
     // first, with a search, opened with ImGui::OpenPopup(popupId) on the side of the screen away from keepClear (where

@@ -43,6 +43,7 @@ namespace IWXMVM::UI::ViewMenu
         bool effectBrowserRequested = false;
         bool browsingEffect = false;
         glm::vec3 effectOrigin{}, effectDirection{};
+        ImVec2 effectClickedAt;
         std::string effectChoice, effectFilter, effectCategory = "All";
         // the prop browser, for a prop on the ground clicked (Add Prop here > Browse...), and where that was on screen
         bool propBrowserRequested = false;
@@ -430,6 +431,7 @@ namespace IWXMVM::UI::ViewMenu
                 {
                     effectOrigin = rayOrigin;
                     effectDirection = rayDirection;
+                    effectClickedAt = clickedAt;
                     effectBrowserRequested = true;
                     browsingEffect = true;
                     effectChoice.clear();
@@ -713,7 +715,7 @@ namespace IWXMVM::UI::ViewMenu
             ImGui::EndPopup();
         }
 
-        // Add Effect here > Browse...: the effect browser over the view
+        // Add Effect here > Browse...: the effect browser beside where it will play, which plays the one hovered there
         if (effectBrowserRequested)
         {
             ImGui::OpenPopup(EFFECT_BROWSER_POPUP);
@@ -722,8 +724,9 @@ namespace IWXMVM::UI::ViewMenu
         if (browsingEffect)
         {
             const auto catalog = Components::Actors::GetCatalog();
+            const EffectPreviewRay preview{effectOrigin, effectDirection};
             if (catalog && EffectBrowser(EFFECT_BROWSER_POPUP, *catalog, effectChoice, effectFilter, effectCategory,
-                                         ICON_FA_LOCATION_DOT " Place it here"))
+                                         ICON_FA_LOCATION_DOT " Place it here", &preview, effectClickedAt))
                 ActorActions::AddEffect(effectChoice, effectOrigin, effectDirection);
             if (!ImGui::IsPopupOpen(EFFECT_BROWSER_POPUP))
                 browsingEffect = false;
