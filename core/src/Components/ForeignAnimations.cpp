@@ -2,10 +2,16 @@
 #include "ForeignAnimations.hpp"
 
 #include "Mod.hpp"
+#include "Resources.hpp"
 #include "Utilities/PathUtils.hpp"
 
 #include <mutex>
 #include <thread>
+
+namespace IWXMVM::Resources
+{
+    INCBIN_EXTERN(IW_ANIMATION_TOOL);
+}
 
 namespace IWXMVM::Components::ForeignAnimations
 {
@@ -33,22 +39,26 @@ namespace IWXMVM::Components::ForeignAnimations
             return std::filesystem::path(PathUtils::GetCurrentGameDirectory());
         }
 
-        // The tool: in the game's iris\tools or beside the plugin, as a release has it, else where a build of the
-        // source left it (this file's folder when it was built)
+        // The tool, which the plugin carries: written to iris\tools when it isn't there as carried; none where it
+        // couldn't be
         std::filesystem::path FindTool()
         {
+            const auto tool = PathUtils::GetModPath() / "tools" / TOOL;
+            const std::size_t size = Resources::IW_ANIMATION_TOOL_size;
             std::error_code error;
-            const std::array candidates{
-                PathUtils::GetModPath() / "tools" / TOOL,
-                GameFolder() / "Plugins" / TOOL,
-                GameFolder() / TOOL,
-                std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "t6" /
-                    "tools" / "animations" / "bin" / TOOL,
-            };
-            for (const auto& candidate : candidates)
-                if (std::filesystem::is_regular_file(candidate, error))
-                    return candidate;
-            return {};
+            if (std::filesystem::is_regular_file(tool, error) && std::filesystem::file_size(tool, error) == size)
+                return tool;
+            std::filesystem::create_directories(tool.parent_path(), error);
+            std::ofstream out(tool, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(Resources::IW_ANIMATION_TOOL_data),
+                      static_cast<std::streamsize>(size));
+            out.close();
+            if (!out)
+            {
+                LOG_WARN("Couldn't write {}", tool.string());
+                return {};
+            }
+            return tool;
         }
 
         // the campaign's zones of a zones' folder, common.ff first: not multiplayer's maps, the menus', the code's or
@@ -227,9 +237,7 @@ namespace IWXMVM::Components::ForeignAnimations
 
     bool IsAvailable()
     {
-        static const bool available =
-            Mod::GetGameInterface()->GetGame() == Types::Game::T6 && !FindTool().empty();
-        return available;
+        return Mod::GetGameInterface()->GetGame() == Types::Game::T6;
     }
 
     std::optional<std::filesystem::path> FindZones(const std::filesystem::path& folder)
@@ -266,7 +274,7 @@ namespace IWXMVM::Components::ForeignAnimations
             if (tool.empty() || !zones)
             {
                 state.failed = true;
-                state.result = tool.empty() ? std::format("{} isn't installed with T6iris", TOOL)
+                state.result = tool.empty() ? std::format("couldn't write {} to the iris folder", TOOL)
                                             : std::format("{} has no zone\\english\\common.ff: pick the folder {} is "
                                                           "installed in",
                                                           folder.string(), GetName(game));

@@ -2,7 +2,8 @@
 
 // Call of Duty 4's and Modern Warfare 2's people's animations for BO2's actors: their skeleton is BO2's, so whoever
 // has one of those games picks its folder and its campaign's animations are written from its zones to an animation
-// pack in BO2's folder (by iwxanimpack, t6/tools/animations), which T6iris reads with the next demo opened (their
+// pack in BO2's folder (by iwxanimpack, t6/tools/animations, which the plugin carries and writes to iris\tools),
+// which T6iris reads with the next demo opened (their
 // names after "cod4_" or "mw2_"). The games' files aren't shared: each builds the pack from their own.
 namespace IWXMVM::Components::ForeignAnimations
 {
@@ -28,7 +29,7 @@ namespace IWXMVM::Components::ForeignAnimations
     };
     Status GetStatus(Game game);
 
-    // whether packs can be built here: in BO2, with the tool that writes them found
+    // whether packs can be built here: in BO2
     bool IsAvailable();
     // The game's zones' folder under a folder picked (the game's own, its zone folder or the language's): none where
     // there's no common.ff

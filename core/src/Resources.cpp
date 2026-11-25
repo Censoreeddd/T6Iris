@@ -22,4 +22,8 @@ namespace IWXMVM::Resources
     INCBIN(ANIMATIONS, "resources/animations.json");
     INCBIN(CAMPAIGN_MAPS, "resources/campaign-maps.json");
     INCBIN(CAMPAIGN_WEAPONS, "resources/campaign-weapons.json");
+
+    // the tool that writes Call of Duty 4's and Modern Warfare 2's animations for BO2 (Components::
+    // ForeignAnimations runs it): t6/tools/animations
+    INCBIN(IW_ANIMATION_TOOL, "../t6/tools/animations/bin/iwxanimpack.exe");
 };  // namespace IWXMVM::Resources
