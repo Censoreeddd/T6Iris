@@ -291,12 +291,14 @@ namespace IWXMVM::ReloadLogic
         if (n < 3 || t.size() != n)
             return std::nullopt;
         const auto peak = static_cast<std::size_t>(std::ranges::max_element(d) - d.begin());
-        if (d[peak] < MIN_TRIP)
+        const auto lowest = std::ranges::min(d);
+        if (d[peak] - lowest < MIN_TRIP)
             return std::nullopt;
+        const auto reach = std::max(NEAR_MAGAZINE, lowest + NEAR_SLACK);
 
         // the nearest points around the trip
         const auto isNearest = [&](std::size_t i) {
-            return (i == 0 || d[i] <= d[i - 1]) && (i + 1 == n || d[i] <= d[i + 1]) && d[i] <= NEAR_MAGAZINE;
+            return (i == 0 || d[i] <= d[i - 1]) && (i + 1 == n || d[i] <= d[i + 1]) && d[i] <= reach;
         };
         std::optional<std::size_t> before, after;
         for (auto i = peak; i-- > 0 && !before;)
@@ -307,7 +309,7 @@ namespace IWXMVM::ReloadLogic
                 after = i;
         if (!before || !after)
             return std::nullopt;
-        return Trip{.out = t[*before], .swap = t[peak], .in = t[*after]};
+        return Trip{.out = t[*before], .swap = t[peak], .in = t[*after], .reach = reach};
     }
 
     std::optional<glm::mat4> GetHand(const ReloadBones& bones, ReloadHand hand)
@@ -542,6 +544,7 @@ namespace IWXMVM::ReloadLogic
             return high - low;
         };
         std::optional<Curve> curve;
+        float reach = NEAR_MAGAZINE;
         ReloadHand wrist = ReloadHand::LeftWrist;
         if (!samples.empty())
         {
@@ -561,6 +564,7 @@ namespace IWXMVM::ReloadLogic
             {
                 if (const auto trip = FindTrip(*curve))
                 {
+                    reach = trip->reach;
                     moments.Fill(&profile.out, trip->out, ReloadSource::Geometry);
                     moments.Fill(&profile.in, trip->in, ReloadSource::Geometry);
                     moments.Fill(&profile.swap, trip->swap, ReloadSource::Geometry);
@@ -573,6 +577,14 @@ namespace IWXMVM::ReloadLogic
         if (!profile.out || !profile.in)
         {
             AddNote(profile, "Nothing tells when the magazine would leave the gun and go back in.");
+            if (curve && !curve->distances.empty())
+            {
+                const auto [low, high] = std::ranges::minmax(curve->distances);
+                const auto peak = std::ranges::max_element(curve->distances) - curve->distances.begin();
+                AddNote(profile, std::format("(The hand comes {:.1f} from the magazine at nearest and goes {:.1f} "
+                                             "away at {:.2f}.)",
+                                             low, high, curve->times[peak]));
+            }
             profile.kind = ReloadKind::None;
             profile.kindSource = ReloadSource::None;
             return profile;
@@ -619,7 +631,7 @@ namespace IWXMVM::ReloadLogic
         {
             const auto hand = handAt(profile.out->time);
             const auto magazine = magazineAt(profile.out->time);
-            if (hand && magazine && glm::distance(glm::vec3((*hand)[3]), glm::vec3((*magazine)[3])) > NEAR_MAGAZINE)
+            if (hand && magazine && glm::distance(glm::vec3((*hand)[3]), glm::vec3((*magazine)[3])) > reach)
             {
                 profile.kind = ReloadKind::DroppedMagazine;
                 profile.kindSource = ReloadSource::Geometry;

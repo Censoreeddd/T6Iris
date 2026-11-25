@@ -671,6 +671,17 @@ TEST("a trip of the hand is found on a curve, and none where the hand doesn't go
     for (std::size_t i = 6; i < gone.distances.size(); ++i)
         gone.distances[i] = 20.0f;
     CHECK(!ReloadLogic::FindTrip(gone));
+
+    // a wrist holding a long magazine by its bottom (BO2's AN94 in corner_standl_reload_v1) never comes within
+    // NEAR_MAGAZINE of the magazine's top: its trip is found from the nearest it comes
+    auto distant = curve;
+    for (auto& distance : distant.distances)
+        distance += 8.0f;
+    const auto farTrip = ReloadLogic::FindTrip(distant);
+    CHECK(farTrip.has_value());
+    CHECK_NEAR(farTrip->out, 1.0 / 12.0, 1e-6);
+    CHECK_NEAR(farTrip->in, 9.0 / 12.0, 1e-6);
+    CHECK_NEAR(farTrip->reach, 17.0, 1e-6);
 }
 
 TEST("a clip maps a profile's moments to its ticks")

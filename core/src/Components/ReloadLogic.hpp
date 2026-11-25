@@ -122,8 +122,9 @@ namespace IWXMVM::ReloadLogic
     // the farthest point of the curve strictly between two times, none when no sample is between them
     std::optional<float> FindFarthest(const Curve& curve, float from, float to);
     // A trip of the hand to fetch a magazine: it leaves the magazine, goes away (to a pouch) and comes back. The hand
-    // goes farthest at the swap, which is at least MIN_TRIP away; out is the last point it is nearest the magazine
-    // before (within NEAR_MAGAZINE), in the first one after. There it barely moves relative to the magazine, so the
+    // goes farthest at the swap, at least MIN_TRIP farther than it comes nearest; out is the last point it is nearest
+    // the magazine before (within reach: NEAR_MAGAZINE, or NEAR_SLACK past the nearest it comes, as a wrist that holds
+    // a long magazine by its bottom stays farther from the magazine's top), in the first one after. There it barely moves relative to the magazine, so the
     // magazine doesn't jump as it changes from the gun to the hand however a clip's ticks fall. None when the hand
     // makes no such trip.
     struct Trip
@@ -131,7 +132,9 @@ namespace IWXMVM::ReloadLogic
         float out = 0.0f;
         float swap = 0.0f;
         float in = 0.0f;
+        float reach = 0.0f;
     };
+    inline constexpr float NEAR_SLACK = 5.0f;
     inline constexpr float NEAR_MAGAZINE = 10.0f;  // units from the wrist to the magazine bone
     inline constexpr float MIN_TRIP = 15.0f;
     std::optional<Trip> FindTrip(const Curve& curve);
