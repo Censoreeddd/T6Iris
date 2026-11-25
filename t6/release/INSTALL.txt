@@ -9,7 +9,30 @@ Built on IWXMVM (https://github.com/reallyluckyy/IWXMVM) by reallyluckyy and its
 contributors, through Iris Studio; Black Ops II runs with Plutonium's files
 (https://plutonium.pw).
 
-New in 1.3.4 (a test release):
+New in 1.3.5 (a test release):
+- Other people's films load: films recorded without AdvancedMods' extra weapons no
+  longer stop with "Weapon index mismatch" (the game's weapons are numbered as the
+  film has them), and films of busy matches no longer freeze the game as they load
+  (a bug in the game's bullet holes and blood marks).
+- Render at any size and shape, bigger than your screen (2K, 4K, wide, tall or your
+  own size in the Capture menu's Render at), without stretching. Needs the game
+  windowed or borderless.
+- Actors: a death's Gun can be Holdgun (the gun stays in the dead hand all through
+  it), and reloads drop their magazine to the ground.
+- Actors' shots fire tracers with hit effects on what they hit.
+- Footstep dust as actors walk and run (Footstep dust on the actor, Dust to set how
+  much).
+- Lights can follow an actor's or player's bone (or the gun's), set back by a
+  Distance so they light the body, with Steady to smooth them; a light's dot shows
+  where it is.
+- Paths: click a point of an actor's path to move it, add or remove points; making a
+  path no longer adds one to animations you didn't want walking.
+- Easier rotation rings on actors (turn with the mouse around them, Shift for 15
+  degree steps).
+- Faster: smoother frames with many actors.
+- If the game freezes or shows an error, IWXMVM.log now says where and why.
+
+New in 1.3.4:
 - Recording works when the Black Ops II folder has spaces in its name (as
   "E:\games\bo2 t6"): before, ffmpeg couldn't start there and nothing was saved.
 - With a ReShade that can't take T6iris as an add-on: the lens flare on the picture,
