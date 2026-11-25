@@ -3146,6 +3146,12 @@ namespace IWXMVM::T6::Props
             std::optional<HandMagazine> handMagazine;     // (a reload without a profile: by its fixed moments)
             std::optional<HeldMagazineDraw> heldMagazine;  // (a measured one)
         };
+        // a part of a body a drop falls off rather than through: a segment and how far round it the body is
+        struct Capsule
+        {
+            glm::vec3 from{0.0f}, to{0.0f};
+            float radius = 0.0f;
+        };
         struct Drop
         {
             std::vector<std::string> models;
@@ -3158,6 +3164,7 @@ namespace IWXMVM::T6::Props
             float rest = 0.0f;    // how high it lies off the ground, for a model without bounds
             std::uint32_t tick = 0;  // when it left
             bool settled = false;    // seen only once it had landed (the playhead went past it): lying there already
+            std::vector<Capsule> legs;  // its actor's, as they were when it left
         };
         // by actor, clip and kind (0, a magazine)
         std::map<std::tuple<std::uint32_t, std::uint32_t, int>, Drop> drops;
@@ -3227,6 +3234,31 @@ namespace IWXMVM::T6::Props
                 lowest = std::min(lowest, origin.z + (axes * c).z);
             }
             return std::max(ground - lowest, 0.0f);
+        }
+
+        // An actor's legs as they're drawn now, for what it drops to fall off and lie beside rather than go into: its
+        // thighs, shins and boots (to a little past the ball of the foot), as thick as the body's
+        std::vector<Capsule> LegCapsules(const Drawn& drawn)
+        {
+            std::vector<Capsule> legs;
+            const auto at = [&](const std::string& tag) -> std::optional<glm::vec3> {
+                float axis[3][3]{}, origin[3]{};
+                if (!GetTag(drawn, tag.c_str(), axis, origin))
+                    return std::nullopt;
+                return glm::vec3(origin[0], origin[1], origin[2]);
+            };
+            for (const std::string side : {"le", "ri"})
+            {
+                const auto hip = at("j_hip_" + side), knee = at("j_knee_" + side), ankle = at("j_ankle_" + side),
+                           ball = at("j_ball_" + side);
+                if (hip && knee)
+                    legs.push_back({*hip, *knee, 4.5f});
+                if (knee && ankle)
+                    legs.push_back({*knee, *ankle, 3.5f});
+                if (ankle && ball)
+                    legs.push_back({*ankle, *ball + (*ball - *ankle) * 0.4f, 3.0f});
+            }
+            return legs;
         }
 
         // ---- Reloads as the reload profiles measure them -------------------------------------------------------------
@@ -3559,6 +3591,7 @@ namespace IWXMVM::T6::Props
                 drop.rest = rest;
                 drop.tick = at;
                 drop.settled = tick > at + 250;
+                drop.legs = LegCapsules(drawn->second);
                 drops[key] = std::move(drop);
             };
             // (reloads as their profiles measure them: the magazine off the gun, in the hand and falling; those
@@ -3688,6 +3721,8 @@ namespace IWXMVM::T6::Props
                     drop.ground = fall->ground;
                     drop.rest = RestHeight(magazine->model, MAGAZINE_REST);
                     drop.tick = fallen.start;
+                    if (drawn != drawnModels.end() && drawn->second.obj)
+                        drop.legs = LegCapsules(drawn->second);
                     drops[key] = std::move(drop);
                 }
             }
@@ -3762,6 +3797,7 @@ namespace IWXMVM::T6::Props
         constexpr float DROP_STEP = 1.0f / 120.0f, SETTLE_SECONDS = 2.5f;
         constexpr float BOUNCE = 0.3f, BOUNCE_MIN = 30.0f, IMPACT_FRICTION = 0.55f, GROUND_FRICTION = 5.0f;
         constexpr float IMPACT_FLIP = 0.12f;  // radians a second it turns for each unit a second it was going along
+        constexpr float LEG_BOUNCE = 0.25f, LEG_FRICTION = 0.8f;
         std::pair<glm::vec3, glm::mat3> SimulateDrop(const Drop& drop, float seconds)
         {
             const auto bounds = ModelBounds(drop.models.front());
@@ -3769,6 +3805,13 @@ namespace IWXMVM::T6::Props
                 return bounds ? LiftAbove(*bounds, axes, at, drop.ground)
                               : std::max(drop.ground + drop.rest - at.z, 0.0f);
             };
+            // (points over its bounds, what goes into a leg: its corners, and between them along and up it)
+            std::vector<glm::vec3> points;
+            if (bounds && !drop.legs.empty())
+                for (const auto x : {bounds->mins.x, (bounds->mins.x + bounds->maxs.x) * 0.5f, bounds->maxs.x})
+                    for (const auto y : {bounds->mins.y, bounds->maxs.y})
+                        for (const auto z : {bounds->mins.z, (bounds->mins.z + bounds->maxs.z) * 0.5f, bounds->maxs.z})
+                            points.emplace_back(x, y, z);
             auto position = drop.origin;
             auto velocity = drop.velocity;
             auto spin = drop.spin;
@@ -3787,16 +3830,62 @@ namespace IWXMVM::T6::Props
                     position.z += under;
                     if (velocity.z < 0.0f)
                     {
+                        // (catching on the ground as it hits it, it flips over the way it was going; only as it hits:
+                        // lying there it's still)
+                        const bool hit = -velocity.z >= BOUNCE_MIN;
                         velocity.z = -velocity.z * BOUNCE;
                         if (velocity.z < BOUNCE_MIN)
                             velocity.z = 0.0f;
-                        // (catching on the ground as it hits, it flips over the way it was going)
                         const glm::vec3 along(velocity.x, velocity.y, 0.0f);
-                        spin = spin * 0.5f + glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), along) * IMPACT_FLIP;
+                        spin = spin * 0.5f +
+                               (hit ? glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), along) * IMPACT_FLIP : glm::vec3(0.0f));
                         velocity.x *= IMPACT_FRICTION;
                         velocity.y *= IMPACT_FRICTION;
                     }
                     landed = true;
+                }
+                // (off the legs: out of any it's gone into, bouncing off them a little; lying on the ground, only
+                // sideways, so the ground and a boot don't push it back and forth)
+                for (const auto& leg : drop.legs)
+                {
+                    float deepest = 0.0f;
+                    glm::vec3 away{0.0f};
+                    const auto segment = leg.to - leg.from;
+                    const auto length2 = glm::dot(segment, segment);
+                    for (const auto& point : points)
+                    {
+                        const auto p = position + axes * point;
+                        const auto along =
+                            length2 > 1e-6f ? std::clamp(glm::dot(p - leg.from, segment) / length2, 0.0f, 1.0f) : 0.0f;
+                        const auto out = p - (leg.from + segment * along);
+                        const auto distance = glm::length(out);
+                        if (distance < leg.radius && leg.radius - distance > deepest)
+                        {
+                            deepest = leg.radius - distance;
+                            away = distance > 1e-4f ? out / distance : glm::vec3(0.0f, 0.0f, 1.0f);
+                        }
+                    }
+                    if (deepest <= 0.0f)
+                        continue;
+                    if (landed)
+                    {
+                        away.z = 0.0f;
+                        if (glm::length(away) < 0.2f)
+                        {
+                            const auto middle = (leg.from + leg.to) * 0.5f;
+                            away = glm::vec3(position.x - middle.x, position.y - middle.y, 0.0f);
+                        }
+                        if (glm::length(away) < 1e-4f)
+                            continue;
+                        away = glm::normalize(away);
+                    }
+                    position += away * deepest;
+                    if (const auto into = glm::dot(velocity, away); into < 0.0f)
+                    {
+                        velocity -= away * (into * (1.0f + LEG_BOUNCE));
+                        velocity *= LEG_FRICTION;
+                        spin *= 0.7f;
+                    }
                 }
                 if (landed)
                 {
@@ -3807,7 +3896,7 @@ namespace IWXMVM::T6::Props
                     spin *= slow;
                     const glm::vec3 forward = axes[0];
                     const auto yaw = std::atan2(forward.y, forward.x);
-                    const auto side = axes[1].z >= 0.0f ? -1.0f : 1.0f;  // (its left up or down, the nearer roll)
+                    const auto side = axes[1].z >= 0.0f ? 1.0f : -1.0f;  // (its left up or down, the nearer roll)
                     const auto lying = glm::angleAxis(yaw, glm::vec3(0.0f, 0.0f, 1.0f)) *
                                        glm::angleAxis(side * glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
                     turn = glm::normalize(glm::slerp(turn, lying, std::min(1.0f, 6.0f * DROP_STEP)));

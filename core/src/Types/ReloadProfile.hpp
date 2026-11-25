@@ -83,6 +83,10 @@ namespace IWXMVM::Types
         // they can't be worked out (the game can't decode the animation's poses, or the gun has no magazine)
         std::optional<ReloadGrip> oldGrip;
         std::optional<ReloadGrip> newGrip;
+        // how the hand has a pulled magazine as it takes it off the gun, when it then settles into oldGrip over
+        // ReloadLogic::PULL_SECONDS (BO2's hands, which carry the old one as they hold the new one: as the hand is to
+        // the magazine on the gun at out, its fingers aren't round it)
+        std::optional<ReloadGrip> pullGrip;
         std::optional<ReloadFall> fall;
         std::string magazineBone;  // the gun's (see WeaponRig)
         std::string note;          // what couldn't be worked out, and why, for the UI

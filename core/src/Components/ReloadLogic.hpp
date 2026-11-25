@@ -164,6 +164,7 @@ namespace IWXMVM::ReloadLogic
     glm::mat4 GetMagazineModel(const glm::mat4& magazineBone, const Types::WeaponRig& rig);
     // The magazine's middle in the gun model: a little below its magazine bone
     inline constexpr glm::vec3 MAGAZINE_MIDDLE{0.0f, 0.0f, -3.5f};
+    inline constexpr float PULL_SECONDS = 0.2f;  // of the animation, a pulled magazine settling into the hand's grip
     inline constexpr float MAX_MAGAZINE_SPEED = 150.0f;  // units a second, of the hand's motion it falls with
     inline constexpr float MAGAZINE_PUSH = 40.0f;        // how fast a gun lets a magazine go, downwards out of it
 

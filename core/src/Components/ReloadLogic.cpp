@@ -422,6 +422,16 @@ namespace IWXMVM::ReloadLogic
             }
         };
 
+        // from one rigid transform to another: turning the shortest way, moving straight
+        glm::mat4 BlendTransforms(const glm::mat4& from, const glm::mat4& to, float amount)
+        {
+            const auto turn = glm::slerp(glm::normalize(glm::quat_cast(glm::mat3(from))),
+                                         glm::normalize(glm::quat_cast(glm::mat3(to))), amount);
+            auto blended = glm::mat4_cast(turn);
+            blended[3] = glm::vec4(glm::mix(glm::vec3(from[3]), glm::vec3(to[3]), amount), 1.0f);
+            return blended;
+        }
+
         void AddNote(Types::ReloadProfile& profile, std::string_view note)
         {
             if (!profile.note.empty())
@@ -690,6 +700,12 @@ namespace IWXMVM::ReloadLogic
             AddNote(profile, "The hand couldn't be found at the magazine.");
             return profile;
         }
+        // a hand that pulls it carries it as it holds the new one, settling into that from where it took it
+        if (pulled && profile.kind == ReloadKind::Magazine)
+        {
+            profile.pullGrip = profile.oldGrip;
+            profile.oldGrip = profile.newGrip;
+        }
 
         // the old one falls from the gun as it leaves it, or from the hand as it swaps it, as fast as that moves
         const auto oldAt = [&](float time) -> std::optional<glm::mat4> {
@@ -797,7 +813,19 @@ namespace IWXMVM::ReloadLogic
                                : magazines.state.held == ActorLogic::HeldMagazine::New ? profile->newGrip
                                                                                        : std::nullopt;
             if (grip)
-                magazines.held = GetMagazineModel(grip->magazine, rig);
+            {
+                auto held = grip->magazine;
+                // (a pulled one settling into the hand from where it took it)
+                if (magazines.state.held == ActorLogic::HeldMagazine::Old && profile->pullGrip && tick >= last.out)
+                {
+                    const auto speed = last.clip ? std::max(last.clip->speed, 0.0f) : 1.0f;
+                    const auto settled = std::clamp(
+                        static_cast<float>(tick - last.out) / 1000.0f * speed / PULL_SECONDS, 0.0f, 1.0f);
+                    held = BlendTransforms(profile->pullGrip->magazine, held,
+                                           settled * settled * (3.0f - 2.0f * settled));
+                }
+                magazines.held = GetMagazineModel(held, rig);
+            }
             else
                 magazines.state.held = ActorLogic::HeldMagazine::None;
         }

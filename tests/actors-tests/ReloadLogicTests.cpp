@@ -312,8 +312,12 @@ TEST("a reload without notetracks takes its moments from where the hand goes")
     const auto pulled = ReloadLogic::MakeProfile(bo2);
     CHECK(pulled.kind == ReloadKind::Magazine && pulled.oldGrip && pulled.newGrip);
     CHECK(pulled.out && pulled.out->time <= profile.out->time + 1e-6f);
-    CHECK(GripError(recorded, pulled, *pulled.oldGrip, pulled.out->time) < 1e-3f);
+    // taking it off the gun as it is there, then carrying it as it holds the new one
+    CHECK(pulled.pullGrip && GripError(recorded, pulled, *pulled.pullGrip, pulled.out->time) < 1e-3f);
+    CHECK(Distance(pulled.oldGrip->magazine, pulled.newGrip->magazine) < 1e-6f);
     CHECK(pulled.fall && !pulled.fall->fromGun);
+    // (and none for the hands that keep it as it was on the gun)
+    CHECK(!profile.pullGrip);
 
     // the G11's reload says nothing either, and its world model has no magazine bone to move
     const auto g11 = ReloadLogic::MakeProfile(ReadRecorded("pt_g11_stand_reload").Input());
@@ -736,9 +740,12 @@ namespace
         Types::Actor actor;
         std::vector<ActorLogic::Reload> reloads;
 
-        explicit Reloading(const std::string& name)
-            : recorded(ReadRecorded(name)),
-              profile(std::make_shared<const Types::ReloadProfile>(ReloadLogic::MakeProfile(recorded.Input())))
+        explicit Reloading(const std::string& name, bool steadyHand = false)
+            : recorded(ReadRecorded(name)), profile(std::make_shared<const Types::ReloadProfile>([&] {
+                  auto input = recorded.Input();
+                  input.steadyHand = steadyHand;
+                  return ReloadLogic::MakeProfile(input);
+              }()))
         {
             const auto play = static_cast<std::uint32_t>(std::round(recorded.duration * 1000.0f));
             actor.clips.push_back({.id = 1, .animation = name, .start = 1000, .length = 4 * play, .loop = true});
@@ -805,6 +812,22 @@ TEST("a pulled magazine is drawn in the hand with the profile's grips, and the l
     // until the profile is there, the magazine stays on the gun
     magazines = rifle.At(first.out, false);
     CHECK(!magazines.state.offGun && magazines.state.held == Held::None && magazines.fallen.empty());
+
+    // BO2's hands take it off the gun where it is there, and settle it into their grip over PULL_SECONDS
+    Reloading bo2("pt_reload_prone_auto", true);
+    bo2.At(UINT32_MAX);
+    const auto pulled = bo2.reloads.at(0);
+    CHECK(bo2.profile->pullGrip && bo2.profile->kind == ReloadKind::Magazine);
+    magazines = bo2.At(pulled.out);
+    CHECK(magazines.state.held == Held::Old && bo2.HeldError(magazines, bo2.profile->out->time) < 1e-3f);
+    const auto settled = pulled.out + static_cast<std::uint32_t>(ReloadLogic::PULL_SECONDS * 1000.0f) + 1;
+    CHECK(settled < *pulled.swap);
+    magazines = bo2.At(settled);
+    CHECK(magazines.state.held == Held::Old);
+    CHECK(Distance(magazines.held, ReloadLogic::GetMagazineModel(bo2.profile->oldGrip->magazine, *bo2.recorded.rig)) <
+          1e-4f);
+    const auto between = bo2.At(pulled.out + 100);
+    CHECK(Distance(between.held, magazines.held) > 1e-3f);
 }
 
 TEST("a dropped magazine falls from the gun at out, and the hand has the new one from the swap")
