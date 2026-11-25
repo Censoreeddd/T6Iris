@@ -1286,7 +1286,10 @@ namespace IWXMVM::UI
             return;
         }
         const auto pack = Components::Actors::GetPack();
-        ImGui::TextDisabled("The characters of a campaign level or Zombies map,\nand the campaign's animations");
+        // (BO2's packs are the other factions' zones, loaded with a demo's map)
+        const bool factions = Mod::GetGameInterface()->GetGame() == Types::Game::T6;
+        ImGui::TextDisabled(factions ? "Another faction's characters, with the map's own.\nThey load when you open a demo"
+                                     : "The characters of a campaign level or Zombies map,\nand the campaign's animations");
         if (ImGui::MenuItem("Multiplayer only", nullptr, pack.empty()))
             Components::Actors::SetPack({});
         ImGuiEx::Keyframeable::Record("actors.pack.none");
@@ -1304,7 +1307,10 @@ namespace IWXMVM::UI
                                 loading ? "loading" : nullptr, pack == entry.name))
                 Components::Actors::SetPack(entry.name);
             ImGuiEx::Keyframeable::Record("actors.pack." + entry.name);
-            ImGui::SetItemTooltip("Loads its characters in place of the pack loaded before; it takes a few seconds");
+            ImGui::SetItemTooltip(factions ? "Its characters load the next time you open a demo, in place of the "
+                                             "faction picked before"
+                                           : "Loads its characters in place of the pack loaded before; it takes a few "
+                                             "seconds");
         }
         ImGui::EndMenu();
         ImGui::Separator();
@@ -2435,7 +2441,9 @@ namespace IWXMVM::UI
         else
         {
             RenderPackState(catalog);
-            RenderZoneSetup();
+            // (the character zones are Black Ops': BO2's packs are the game's own zones)
+            if (Mod::GetGameInterface()->GetGame() != Types::Game::T6)
+                RenderZoneSetup();
         }
 
         // a dog has no face of a person's and holds nothing (what its clips do is the dogs' own), nor a killstreak

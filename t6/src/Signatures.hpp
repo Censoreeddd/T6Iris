@@ -237,6 +237,10 @@ namespace IWXMVM::T6::Signatures
         // database thread; the film's map comes through it even when another plugin (Redacted's ZonePlugin) calls
         // DB_LoadXAssets past a hook at its start
         Sig("?? ?? ?? ?? ?? ?? 40 53 55 8B 6C 24 10 75 0F 68", GAType::Code, 0) > DB_QueueZones;
+        // the zones' names by an asset entry's zone (0x1804908, 0x4C bytes each), as DB_LinkXAssetEntry names them in
+        // that error: which zone an asset is of, and so whether a pack's zone has loaded (Props.cpp)
+        Sig("6B D2 4C 8B 4C 24 14 6B C0 4C 81 C2 ?? ?? ?? ?? 52 05", GAType::Data, 12, Lambda::DereferenceAddress)
+            > dbZoneNames;
         // Where DB_LinkXAssetEntry (0x7FD8C0) ends the level for an asset two zones have, of a type without a default
         // one (0x7FDA27: "Attempting to override asset '%s' from zone '%s' with zone '%s'"; a faction's zone has its
         // sound bank, as every other faction's does, which is what ended the films another faction's zone was loaded

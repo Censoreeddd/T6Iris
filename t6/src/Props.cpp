@@ -1305,6 +1305,30 @@ namespace IWXMVM::T6::Props
             return false;
         }
 
+        // Whether a pack's zone has loaded: by the assets, one of them of a zone of its name (the zones' names by an
+        // asset entry's zone, see dbZoneNames; the game's list of zones above didn't have a film's own factions')
+        bool IsPackLoaded(std::string_view zone)
+        {
+            if (zone.empty())
+                return false;
+            const auto names = reinterpret_cast<const char*>(GetGameAddresses().dbZoneNames());
+            std::array<bool, 256> named{};
+            bool any = false;
+            for (std::size_t i = 0; i < 64; ++i)
+            {
+                const auto name = names + i * 0x4C;
+                if (IsBadReadPtr(name, 0x40))
+                    break;
+                named[i] = std::string_view(name, strnlen(name, 0x40)) == zone;
+                any |= named[i];
+            }
+            if (!any)
+                return false;
+            bool loaded = false;
+            ForEachAsset([&](const XAssetEntry& entry) { loaded |= named[entry.zoneIndex]; });
+            return loaded;
+        }
+
         struct XZoneInfo
         {
             const char* name;
@@ -1701,7 +1725,7 @@ namespace IWXMVM::T6::Props
             LOG_WARN("T6: the pack {} broke a film before, so it's not loaded", wanted);
             packError = std::format("{} broke a film before, so it's left out", wanted);
         }
-        else if (IsZoneLoaded(wanted))
+        else if (IsPackLoaded(wanted))
         {
             LOG_INFO("T6: the pack {} is loaded already", wanted);
             loadedPack = wanted;
@@ -1710,7 +1734,7 @@ namespace IWXMVM::T6::Props
         else
         {
             LOG_INFO("T6: the pack {} loads with the next film", wanted);
-            packError = "Load the film again to load these animations";
+            packError = "Open the demo again to load these characters";
         }
         BuildCatalog();
     }
@@ -1755,7 +1779,7 @@ namespace IWXMVM::T6::Props
         packError.clear();
         // (the map's zones are loaded: the game's check as it was)
         AllowAssetsOfTwoZones(false);
-        if (!pack.empty() && IsZoneLoaded(pack))
+        if (!pack.empty() && IsPackLoaded(pack))
         {
             loadedPack = pack;
             LOG_INFO("T6: the pack {} loaded with the film", pack);
