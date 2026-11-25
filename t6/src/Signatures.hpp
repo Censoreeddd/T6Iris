@@ -143,6 +143,10 @@ namespace IWXMVM::T6::Signatures
         Sig("?? ?? ?? ?? ?? C2 56 8D 70 01 8D 9B 00 00 00 00 8A 08 40 84 C9 75 F9 2B C6 6A 06 40 50 6A 01 52 E8",
             GAType::Code, 0)
             > SL_GetString;
+        // SL_ConvertToString(number) (0x422D10): a script string's text, 0 for 0 (the strings 24 bytes apart from the
+        // pointer at 0x2C22AA4, each one's text 4 bytes in)
+        Sig("?? ?? ?? ?? ?? C0 74 0E 8B 0D ?? ?? ?? ?? 8D 04 40 8D 44 C1 04 C3 33 C0 C3", GAType::Code, 0)
+            > SL_ConvertToString;
         // the name a player has in the snapshot (0x5B0F50; localClientNum, clientNum, out, size, bool withClan): looks
         // the client up in the snapshot's client states (0x120 bytes each) and copies its name; 0 if it isn't there.
         // LUI's GetFullPlayerName calls it. Its twin 0x451130 differs after the loop.

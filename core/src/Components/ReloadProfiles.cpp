@@ -117,13 +117,23 @@ namespace IWXMVM::Components::ReloadProfiles
             if (!animation)
                 return Types::ReloadProfile{.note = "The animation isn't loaded."};
             const auto& game = Mod::GetGameInterface();
+            // the notetracks: the actors' catalog's, else the game's own (BO2's catalog leaves them out), else those
+            // of the catalog of every animation for one of the same name and length (BO2's campaign animations, which
+            // the animation pack has without them, are BO1's: corner_standl_reload_v1 drops its clip at 0.1)
+            std::vector<Types::ActorNotetrack> notetracks(animation->notetracks.begin(), animation->notetracks.end());
+            if (notetracks.empty())
+                notetracks = game->GetAnimationNotetracks(key.animation);
+            if (notetracks.empty())
+                if (const auto entry = Actors::GetAnimationCatalog().Find(key.animation);
+                    entry && entry->rate > 0.0f && std::abs(entry->Duration() - animation->duration) < 0.5f / entry->rate)
+                    notetracks = entry->notetracks;
             return ReloadLogic::MakeProfile({
                 .animation = key.animation,
                 .death = animation->entry ? animation->entry->death
                                           : ActorLogic::IsDeathAnimation(key.animation, animation->loop,
                                                                          animation->notetracks),
                 .duration = animation->duration,
-                .notetracks = animation->notetracks,
+                .notetracks = notetracks,
                 .override = override ? &*override : nullptr,
                 .curated = curatedEntry ? &*curatedEntry : nullptr,
                 .rig = key.weapon.empty() ? std::nullopt : game->GetWeaponRig(key.weapon),

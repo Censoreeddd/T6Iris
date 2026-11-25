@@ -2577,6 +2577,39 @@ namespace IWXMVM::T6::Props
                          sound && *sound ? sound : "none");
             }
         }
+
+        // The notetracks of the game's own animations, which the actors' catalog leaves out (only the reload profiles
+        // read them, through GetAnimationNotetracks), by name; under notetrackMutex
+        std::mutex notetrackMutex;
+        std::map<std::string, std::vector<Types::ActorNotetrack>, std::less<>> animationNotetracks;
+
+        // a script string's text (SL_ConvertToString); none for 0
+        const char* ScriptStringText(std::uint16_t value)
+        {
+            typedef const char*(__cdecl * SL_ConvertToString_t)(unsigned int value);
+            return value ? reinterpret_cast<SL_ConvertToString_t>(GetGameAddresses().SL_ConvertToString())(value)
+                         : nullptr;
+        }
+
+        // an animation's notetracks as the game has them: XAnimParts' notifyCount at +0x22 and notify at +0x60, 8
+        // bytes each (the name's script string, then the time from 0 to 1 at +4), sorted by time
+        std::vector<Types::ActorNotetrack> ReadNotetracks(const std::uint8_t* parts)
+        {
+            std::vector<Types::ActorNotetrack> notetracks;
+            const auto count = *(parts + 0x22);
+            const auto notify = *reinterpret_cast<const std::uint8_t* const*>(parts + 0x60);
+            if (!count || !notify)
+                return notetracks;
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                const auto name = ScriptStringText(*reinterpret_cast<const std::uint16_t*>(notify + i * 8));
+                const auto time = *reinterpret_cast<const float*>(notify + i * 8 + 4);
+                if (name && *name && std::isfinite(time))
+                    notetracks.push_back({name, std::clamp(time, 0.0f, 1.0f)});
+            }
+            std::ranges::stable_sort(notetracks, {}, &Types::ActorNotetrack::time);
+            return notetracks;
+        }
     }  // namespace
 
     void BuildCatalog()
@@ -2719,6 +2752,7 @@ namespace IWXMVM::T6::Props
         // whole body, pt_ of the torso; faces; dogs')
         animationParts.clear();
         std::size_t streamedLeftOut = 0;
+        std::map<std::string, std::vector<Types::ActorNotetrack>, std::less<>> notetracks;
         ForEachAsset([&](const XAssetEntry& entry) {
             if (entry.type != ASSET_TYPE_XANIMPARTS)
                 return;
@@ -2778,6 +2812,8 @@ namespace IWXMVM::T6::Props
                 return;
             if (kind == Types::AnimationKind::Face)
                 return;
+            if (auto read = ReadNotetracks(parts); !read.empty())
+                notetracks.emplace(name, std::move(read));
             catalog->animations.push_back({.name = name,
                                            .duration = GetDuration(parts),
                                            .loop = *(parts + PARTS_LOOP) != 0,
@@ -2798,6 +2834,10 @@ namespace IWXMVM::T6::Props
                                            .family = Types::AnimationFamily::SpHuman});
         }
         std::ranges::sort(catalog->animations, {}, &Types::ActorCatalog::Animation::name);
+        {
+            std::lock_guard notetrackLock(notetrackMutex);
+            animationNotetracks = std::move(notetracks);
+        }
         LOG_INFO("T6: {} animations left out as streamed and not in memory", streamedLeftOut);
         // (those a person can't play, tried on a character's body: left out of the browser)
         {
@@ -3879,7 +3919,23 @@ namespace IWXMVM::T6::Props
                             continue;
                         away = glm::normalize(away);
                     }
-                    position += away * deepest;
+                    // (on top of a leg, as a crouching one's thigh, it slides off it as off a rounded thing rather than
+                    // lie there: the legs are where they were as it left, so they may not stay under it)
+                    auto push = away;
+                    if (!landed && away.z > 0.5f)
+                    {
+                        glm::vec3 side(away.x, away.y, 0.0f);
+                        if (glm::length(side) < 0.2f)
+                        {
+                            const auto across = glm::cross(segment, glm::vec3(0.0f, 0.0f, 1.0f));
+                            const auto middle = (leg.from + leg.to) * 0.5f;
+                            side = glm::length(across) > 1e-4f
+                                       ? glm::normalize(across) * (glm::dot(across, position - middle) >= 0.0f ? 1.0f : -1.0f)
+                                       : glm::vec3(1.0f, 0.0f, 0.0f);
+                        }
+                        push = glm::normalize(glm::normalize(side) + glm::vec3(0.0f, 0.0f, 0.3f));
+                    }
+                    position += push * deepest;
                     if (const auto into = glm::dot(velocity, away); into < 0.0f)
                     {
                         velocity -= away * (into * (1.0f + LEG_BOUNCE));
@@ -5160,5 +5216,12 @@ namespace IWXMVM::T6::Props
         std::lock_guard lock(rigMutex);
         const auto found = rigs.find(weapon);
         return found != rigs.end() ? found->second : std::nullopt;
+    }
+
+    std::vector<Types::ActorNotetrack> GetAnimationNotetracks(std::string_view animation)
+    {
+        std::lock_guard lock(notetrackMutex);
+        const auto found = animationNotetracks.find(animation);
+        return found != animationNotetracks.end() ? found->second : std::vector<Types::ActorNotetrack>{};
     }
 }  // namespace IWXMVM::T6::Props

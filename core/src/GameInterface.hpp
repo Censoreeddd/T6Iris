@@ -24,6 +24,7 @@
 #include "Types/DemoEvents.hpp"
 #include "Types/DrawnView.hpp"
 #include "Types/WeaponRig.hpp"
+#include "Types/Actor.hpp"
 #include "Types/LevelAreas.hpp"
 #include "Types/MapEffects.hpp"
 #include "Types/NormalMap.hpp"
@@ -363,6 +364,13 @@ namespace IWXMVM
         virtual std::optional<Types::WeaponRig> GetWeaponRig(std::string_view weapon)
         {
             return std::nullopt;
+        }
+
+        // The notetracks the game has for an animation that its actors' catalog leaves out (sorted by time, from 0 to
+        // 1); none where it has none or can't tell. Any thread, while a demo plays.
+        virtual std::vector<Types::ActorNotetrack> GetAnimationNotetracks(std::string_view animation)
+        {
+            return {};
         }
         // The names of a loaded model's bones (by name), for the animations that fit it (Components::Actors::GetFits);
         // empty for one that isn't loaded, or where the game can't tell (as while it loads a content pack). Any thread,

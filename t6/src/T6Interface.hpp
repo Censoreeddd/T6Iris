@@ -319,6 +319,11 @@ namespace IWXMVM::T6
             return Props::GetWeaponRig(weapon);
         }
 
+        std::vector<Types::ActorNotetrack> GetAnimationNotetracks(std::string_view animation) override
+        {
+            return Props::GetAnimationNotetracks(animation);
+        }
+
         void LoadContentPack(const std::string& name) override
         {
             Props::LoadPack(name);
