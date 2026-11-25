@@ -28,5 +28,11 @@ g++ -std=c++23 -O2 -DARCH_x64 -I"$O/src/Common" -I"$O/src/ZoneCommon" -I"$O/src/
     -I"$O/src/Cryptography" -I"$O/build/src/ZoneCode" -I"$O/thirdparty/zlib" "$here/t6xanimpack.cpp" -o "$work/t6xanimpack" \
     -L"$L" -lZoneLoading -lZoneCommon -lCryptography -lCommon -lUtils -lXMemCompress -llzx -lminilzo -lsalsa20 \
     -llibtomcrypt -llibtommath -lzlib -lpthread
+# (and iwxanimpack, Call of Duty 4's and Modern Warfare 2's: on Linux here to try it,
+#   build/iwxanimpack out.bin cod4|mw2 zone.ff...; build-windows.sh builds the one T6iris runs)
+g++ -std=c++23 -O2 -w -DARCH_x64 -I"$O/src/Common" -I"$O/src/ZoneCommon" -I"$O/src/ZoneLoading" -I"$O/src/Utils" \
+    -I"$O/src/Cryptography" -I"$O/build/src/ZoneCode" -I"$O/thirdparty/zlib" "$here/iwxanimpack.cpp" -o "$work/iwxanimpack" \
+    -L"$L" -lZoneLoading -lZoneCommon -lCryptography -lCommon -lUtils -lXMemCompress -llzx -lminilzo -lsalsa20 \
+    -llibtomcrypt -llibtommath -lzlib -lpthread
 cd "$here"
 "$work/t6xanimpack" "$here/T6iris-campaign-animations.bin" "$@"

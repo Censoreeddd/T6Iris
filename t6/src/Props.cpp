@@ -1732,14 +1732,69 @@ namespace IWXMVM::T6::Props
             std::uint8_t* parts = nullptr;
             std::vector<std::string> bones;  // the names' script strings, made again for each film
             std::vector<std::unique_ptr<std::uint8_t[]>> memory;
+            std::size_t pack = 0;  // which of ANIMATION_PACKS it's of
         };
         std::vector<PackedAnimation> packedAnimations;
-        bool packedRead = false;
+        // those of a pack read again since (built anew while the game ran): kept, as something may still play one
+        std::vector<PackedAnimation> retiredAnimations;
 
-        std::filesystem::path PackedAnimationsFile()
+        // The animation packs, in the game's folder: the campaign's (t6xanimpack), and Call of Duty 4's and Modern
+        // Warfare 2's people's (iwxanimpack: their skeleton is BO2's, each animation's name after "cod4_" or "mw2_"),
+        // which whoever has those games builds from their zones
+        struct AnimationPack
         {
-            return GameFolder() / "T6iris-campaign-animations.bin";
-        }
+            const char* file;
+            const char* of;
+        };
+        constexpr std::array ANIMATION_PACKS{
+            AnimationPack{"T6iris-campaign-animations.bin", "campaign"},
+            AnimationPack{"T6iris-cod4-animations.bin", "Call of Duty 4"},
+            AnimationPack{"T6iris-mw2-animations.bin", "Modern Warfare 2"},
+        };
+        // each pack's file as it was read: its size and when it was written (none: not there), so one built or
+        // taken away since is read again with the next film
+        struct PackFileState
+        {
+            bool known = false;
+            std::uintmax_t size = 0;
+            std::filesystem::file_time_type written{};
+        };
+        std::array<PackFileState, ANIMATION_PACKS.size()> packFiles;
+
+        // a file's bytes without a copy of them (the packs are tens of megabytes): mapped while it's read
+        struct MappedFile
+        {
+            HANDLE file = INVALID_HANDLE_VALUE, mapping = nullptr;
+            const std::uint8_t* bytes = nullptr;
+            std::size_t size = 0;
+
+            explicit MappedFile(const std::filesystem::path& path)
+            {
+                file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                   FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (file == INVALID_HANDLE_VALUE)
+                    return;
+                LARGE_INTEGER length{};
+                if (!GetFileSizeEx(file, &length) || length.QuadPart <= 0 || length.QuadPart > 0x7FFFFFFF)
+                    return;
+                mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+                if (!mapping)
+                    return;
+                bytes = static_cast<const std::uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
+                size = bytes ? static_cast<std::size_t>(length.QuadPart) : 0;
+            }
+            ~MappedFile()
+            {
+                if (bytes)
+                    UnmapViewOfFile(bytes);
+                if (mapping)
+                    CloseHandle(mapping);
+                if (file != INVALID_HANDLE_VALUE)
+                    CloseHandle(file);
+            }
+            MappedFile(const MappedFile&) = delete;
+            MappedFile& operator=(const MappedFile&) = delete;
+        };
 
         struct PackReader
         {
@@ -1857,18 +1912,50 @@ namespace IWXMVM::T6::Props
             return delta;
         }
 
-        void ReadPackedAnimations()
+        void ReadPackedAnimations(std::size_t packIndex)
         {
-            if (std::exchange(packedRead, true))
-                return;
-            std::ifstream file(PackedAnimationsFile(), std::ios::binary);
-            if (!file)
+            const auto& pack = ANIMATION_PACKS[packIndex];
+            const auto path = GameFolder() / pack.file;
+            const auto PackedAnimationsFile = [&] { return path; };
+            // (as its file is now: read once, and again only when it's another)
+            std::error_code error;
+            PackFileState now{.known = true};
+            if (std::filesystem::is_regular_file(path, error))
             {
-                LOG_INFO("T6: no campaign animations ({} isn't there)", PackedAnimationsFile().string());
+                now.size = std::filesystem::file_size(path, error);
+                now.written = std::filesystem::last_write_time(path, error);
+            }
+            auto& read = packFiles[packIndex];
+            if (read.known && read.size == now.size && read.written == now.written)
+                return;
+            const bool again = read.known;
+            read = now;
+            // (those read from it before: out of the way, not freed)
+            for (auto it = packedAnimations.begin(); it != packedAnimations.end();)
+            {
+                if (it->pack != packIndex)
+                {
+                    ++it;
+                    continue;
+                }
+                retiredAnimations.push_back(std::move(*it));
+                it = packedAnimations.erase(it);
+            }
+            if (now.size == 0)
+            {
+                LOG_INFO("T6: no {} animations ({} isn't there)", pack.of, path.string());
                 return;
             }
-            const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-            PackReader reader{bytes.data(), bytes.data() + bytes.size()};
+            if (again)
+                LOG_INFO("T6: {} is another than was read: read again", path.string());
+            const auto before = packedAnimations.size();
+            const MappedFile file(path);
+            if (!file.bytes)
+            {
+                LOG_WARN("T6: {} couldn't be read", path.string());
+                return;
+            }
+            PackReader reader{file.bytes, file.bytes + file.size};
             const auto magic = reader.Take(8);
             if (!magic || std::memcmp(magic, "IRISXA01", 8) != 0)
             {
@@ -1879,6 +1966,7 @@ namespace IWXMVM::T6::Props
             for (std::uint32_t i = 0; i < count && reader.ok; ++i)
             {
                 PackedAnimation animation;
+                animation.pack = packIndex;
                 animation.name = reader.String();
                 const auto parts = Allocate(animation, PARTS_SIZE);
                 const auto name = Allocate(animation, animation.name.size() + 1,
@@ -1935,9 +2023,15 @@ namespace IWXMVM::T6::Props
             }
             if (!reader.ok)
                 LOG_WARN("T6: {} ends early: {} of its {} animations read", PackedAnimationsFile().string(),
-                         packedAnimations.size(), count);
-            LOG_INFO("T6: {} campaign animations read from {}", packedAnimations.size(),
+                         packedAnimations.size() - before, count);
+            LOG_INFO("T6: {} {} animations read from {}", packedAnimations.size() - before, pack.of,
                      PackedAnimationsFile().string());
+        }
+
+        void ReadPackedAnimations()
+        {
+            for (std::size_t pack = 0; pack < ANIMATION_PACKS.size(); ++pack)
+                ReadPackedAnimations(pack);
         }
 
         // the bones' script strings, made once a film (the game's are made again with each map)
