@@ -7,7 +7,7 @@
 // Built against OpenAssetTools (https://github.com/Laupetin/OpenAssetTools, GPL-3.0), whose zone loading reads the
 // zones: see build.sh.
 //
-// Usage: iwxanimpack out.bin cod4|mw2 zone.ff [zone.ff...]   (each animation's name after "cod4_" or "mw2_"; an
+// Usage: iwxanimpack out.bin cod4|mw2 zone.ff|@list.txt...   (a list's lines are zones; each animation's name after "cod4_" or "mw2_"; an
 //        animation in more than one zone is written once; a zone of another game, or one that doesn't read, is
 //        left out). A line for each zone, "<file>: <n> animations", then "<n> animations written to ...": T6iris
 //        shows how far it is by them (Components::ForeignAnimations). Fails without any animation.
@@ -392,29 +392,47 @@ int main(int argc, char** argv)
         return 1;
     }
     const std::string prefix = game + "_";
+    // (the zones, those of a list file among them: a line each)
+    std::vector<std::string> zoneFiles;
+    for (int arg = 3; arg < argc; ++arg)
+    {
+        if (argv[arg][0] != '@')
+        {
+            zoneFiles.emplace_back(argv[arg]);
+            continue;
+        }
+        std::ifstream list(argv[arg] + 1);
+        for (std::string line; std::getline(list, line);)
+        {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+                line.pop_back();
+            if (!line.empty())
+                zoneFiles.push_back(line);
+        }
+    }
     const auto wanted = game == "cod4" ? GameId::IW3 : GameId::IW4;
     out.insert(out.end(), {'I', 'R', 'I', 'S', 'X', 'A', '0', '1'});
     Put(count);
     std::uint32_t unread = 0;
-    for (int arg = 3; arg < argc; ++arg)
+    for (const auto& zoneFile : zoneFiles)
     {
-        auto zone = ZoneLoading::LoadZone(argv[arg], std::nullopt);
+        auto zone = ZoneLoading::LoadZone(zoneFile, std::nullopt);
         if (!zone)
         {
             // (one that doesn't read is left out: a mod's, a later patch's)
-            std::cerr << argv[arg] << ": " << zone.error() << "\n";
-            std::cerr << argv[arg] << ": 0 animations" << std::endl;
+            std::cerr << zoneFile << ": " << zone.error() << "\n";
+            std::cerr << zoneFile << ": 0 animations" << std::endl;
             ++unread;
             continue;
         }
         std::uint32_t fromZone = 0;
         if ((*zone)->m_game_id != wanted)
-            std::cerr << argv[arg] << ": a zone of another game\n";
+            std::cerr << zoneFile << ": a zone of another game\n";
         else if (wanted == GameId::IW3)
             fromZone = PutZone<IW3::AssetXAnim>(**zone, prefix);
         else
             fromZone = PutZone<IW4::AssetXAnim>(**zone, prefix);
-        std::cerr << argv[arg] << ": " << fromZone << " animations" << std::endl;
+        std::cerr << zoneFile << ": " << fromZone << " animations" << std::endl;
     }
     std::memcpy(out.data() + 8, &count, sizeof(count));
     std::ofstream(argv[1], std::ios::binary)

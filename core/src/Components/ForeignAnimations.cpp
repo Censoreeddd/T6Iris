@@ -119,9 +119,19 @@ namespace IWXMVM::Components::ForeignAnimations
             const auto pack = GetPackFile(game);
             auto building = pack;
             building += ".building";
-            std::wstring command = Quoted(tool) + L" " + Quoted(building) + (game == Game::CoD4 ? L" cod4" : L" mw2");
-            for (const auto& file : files)
-                command += L" " + Quoted(file);
+            // (the zones in a list file: a command line of them all can be longer than Windows starts one with)
+            auto list = pack;
+            list += ".zones.txt";
+            {
+                std::ofstream out(list, std::ios::trunc);
+                for (const auto& file : files)
+                    out << file.string() << "\n";
+                if (!out)
+                    return Finish(game, std::format("couldn't write {}", list.string()), true);
+            }
+            const std::wstring command = Quoted(tool) + L" " + Quoted(building) +
+                                         (game == Game::CoD4 ? L" cod4 " : L" mw2 ") + L"\"@" + list.wstring() + L"\"";
+            std::wstring commandLine = command;
 
             // (what it says read through a pipe: a line a zone, "<file>: <n> animations")
             SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -136,14 +146,18 @@ namespace IWXMVM::Components::ForeignAnimations
             startup.hStdError = write;
             startup.wShowWindow = SW_HIDE;
             PROCESS_INFORMATION process{};
-            const auto started = CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE,
+            LOG_INFO("{}'s animations: {} zones of {}", GetName(game), files.size(), zones.string());
+            const auto started = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE,
                                                 CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr,
                                                 &startup, &process);
             CloseHandle(write);
             if (!started)
             {
+                const auto code = GetLastError();
                 CloseHandle(read);
-                return Finish(game, std::format("couldn't start {} (error {})", tool.string(), GetLastError()), true);
+                std::error_code ignored;
+                std::filesystem::remove(list, ignored);
+                return Finish(game, std::format("couldn't start {} (error {})", tool.string(), code), true);
             }
             LOG_INFO("{}'s animations: building {} from {} zones of {}", GetName(game), pack.string(), files.size(),
                      zones.string());
@@ -182,6 +196,7 @@ namespace IWXMVM::Components::ForeignAnimations
             CloseHandle(process.hProcess);
             CloseHandle(process.hThread);
             std::error_code error;
+            std::filesystem::remove(list, error);
             if (code != 0 || !std::filesystem::is_regular_file(building, error))
             {
                 std::filesystem::remove(building, error);
