@@ -2435,7 +2435,9 @@ namespace IWXMVM::UI
         else
         {
             RenderPackState(catalog);
-            RenderZoneSetup();
+            // (the character zones are Black Ops': there are none built for BO2)
+            if (Mod::GetGameInterface()->GetGame() != Types::Game::T6)
+                RenderZoneSetup();
         }
 
         // a dog has no face of a person's and holds nothing (what its clips do is the dogs' own), nor a killstreak
@@ -2860,7 +2862,8 @@ namespace IWXMVM::UI
                            CountBones(catalog, {body.kind == ModelKind::FullBody ? "" : parts.head}) + body.bones;
                 },
                 [&] {
-                    if (!Components::Actors::HasCharacterZones())
+                    // (nothing to pick where the game has no packs, as BO2 has none)
+                    if (!Components::Actors::HasCharacterZones() && !catalog.packs.empty())
                         RenderPackMenu(catalog);
                 }))
         {
