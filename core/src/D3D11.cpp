@@ -8,6 +8,7 @@
 
 #include "Mod.hpp"
 #include "ReShade.hpp"
+#include "Configuration/PreferencesConfiguration.hpp"
 #include "Components/CaptureManager.hpp"
 #include "Components/Playback.hpp"
 #include "Components/LensFlare.hpp"
@@ -866,9 +867,9 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
     // share, the second moved along the line from the picture's middle (a cat's eye lying across that line, which
     // is the swirl); as far as the blur's radius times this, and that much less of a whole disc (as much brighter)
     float2 fromMiddle = (input.uv - 0.5f) / pixel;
-    float eyeShift = swirl * 1.2f * saturate(length(fromMiddle) / (0.5f * length(1.0f / pixel)));
+    float eyeShift = swirl * 1.7f * saturate(length(fromMiddle) / (0.4f * length(1.0f / pixel)));
     float2 eyeAxis = fromMiddle / max(length(fromMiddle), 0.001f) * eyeShift;
-    float eyeArea = 0.63661977f * (acos(eyeShift * 0.5f) - eyeShift * 0.5f * sqrt(1.0f - eyeShift * eyeShift * 0.25f));
+    float eyeArea = max(0.63661977f * (acos(eyeShift * 0.5f) - eyeShift * 0.5f * sqrt(1.0f - eyeShift * eyeShift * 0.25f)), 0.1f);
     [loop] for (int ring = 1; ring <= rings; ++ring)
     {
         int count = ring * 8;
@@ -4033,17 +4034,15 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         // The frame's work, in turn: the UI made the first time, the game told of the frame, the frame captured (before
         // the UI is drawn over it, as D3D9's EndScene does: the frame prepared last time is the one in the back buffer
         // now), and the UI drawn
-        void BeginFrame(IDXGISwapChain* swapChain)
+        // The mod's own effects over the frame: the blurs, the flare, the dirt, the lens, the shutter and a stream's
+        // pass. Before ReShade's effects, or after them (Preferences: an effect of ReShade's that reads the depth, as
+        // its ambient occlusion does, draws sharp shadows over a picture the lens has blurred otherwise).
+        bool effectsPending = false;  // put off till ReShade's effects have drawn this frame
+        void DrawEffects(IDXGISwapChain* swapChain)
         {
-            frameSwapChain = swapChain;
-            if (!UI::UIManager::Get().IsInitialized())
-                UI::UIManager::Get().Initialize(nullptr, gameWindow.load());
-            capturedThisFrame = false;
+            effectsPending = false;
             try
             {
-                if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
-                    ProbeRequestedDepth();
-                DrawSky(swapChain);
                 // (the flare first when the depth of field blurs it too)
                 const bool flareBlurred = Components::LensFlare::GetSettings().blurredByDepthOfField;
                 if (flareBlurred)
@@ -4061,6 +4060,29 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             {
                 LOG_ERROR("Drawing the screen blur or the shutter failed: {}", e.what());
             }
+        }
+
+        void BeginFrame(IDXGISwapChain* swapChain, bool beforeReShade = false)
+        {
+            frameSwapChain = swapChain;
+            if (!UI::UIManager::Get().IsInitialized())
+                UI::UIManager::Get().Initialize(nullptr, gameWindow.load());
+            capturedThisFrame = false;
+            try
+            {
+                if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
+                    ProbeRequestedDepth();
+                DrawSky(swapChain);
+            }
+            catch (const std::exception& e)
+            {
+                LOG_ERROR("Drawing the sky failed: {}", e.what());
+            }
+            // (after ReShade's effects only while it draws them: its stage after them doesn't come otherwise)
+            effectsPending = beforeReShade && PreferencesConfiguration::Get().effectsAfterReShade &&
+                             ReShade::IsDrawingEffects();
+            if (!effectsPending)
+                DrawEffects(swapChain);
         }
 
         void CaptureThisFrame()
@@ -4114,16 +4136,23 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                             return;
                         }
                         reshadeFrameAt = GetTickCount64();
-                        BeginFrame(chain);
+                        BeginFrame(chain, true);
                         break;
                     }
                     case ReShade::PresentStage::AfterEffects:
                         if (frameSwapChain)
+                        {
+                            if (effectsPending)
+                                DrawEffects(frameSwapChain);
                             CaptureThisFrame();
+                        }
                         break;
                     case ReShade::PresentStage::AfterOverlay:
                         if (!frameSwapChain)
                             return;
+                        // (its effects didn't draw after all: the mod's now, late for a frame)
+                        if (effectsPending)
+                            DrawEffects(frameSwapChain);
                         CaptureThisFrame();
                         DrawUI(frameSwapChain);
                         frameSwapChain = nullptr;

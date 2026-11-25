@@ -69,6 +69,8 @@ namespace IWXMVM
         bool developerTools = false;
         // each demo's scene and keys kept inside its file too, for anyone with the mod who plays it (see DemoFile)
         bool sceneInFilm = true;
+        // the mod's blurs and lens effects drawn after ReShade's effects, not before them
+        bool effectsAfterReShade = false;
         // the first-run card's steps done by name, and whether it was closed (see UI::GettingStarted)
         std::vector<std::string> gettingStartedDone;
         bool gettingStartedHidden = false;

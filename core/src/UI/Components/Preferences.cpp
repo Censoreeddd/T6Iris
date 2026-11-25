@@ -219,6 +219,11 @@ namespace IWXMVM::UI
         }
 
         ImGui::Dummy(ImVec2(0, 4));
+        changed |= ImGui::Checkbox("Blur and lens effects after ReShade's effects", &preferences.effectsAfterReShade);
+        ImGui::SetItemTooltip("Depth of field, blur, flares, lens dirt and the shutter are drawn over ReShade's effects, "
+                              "not under them. For ReShade effects that read the depth, like MXAO, which shade a "
+                              "blurred picture with sharp shadows otherwise. ReShade's grain or sharpening gets blurred "
+                              "with it then");
         changed |= ImGui::Checkbox("Keep each demo's scene and campath inside its file", &preferences.sceneInFilm);
         ImGui::SetItemTooltip("Anyone with T6Iris who plays a demo you share sees its actors, animations, campath, keys "
                               "and effects. The demo still plays as before for everyone; its original is kept in "
