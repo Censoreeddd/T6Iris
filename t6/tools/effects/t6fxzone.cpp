@@ -5,7 +5,7 @@
 //
 // Built against OpenAssetTools (https://github.com/Laupetin/OpenAssetTools, GPL-3.0): see build.sh.
 //
-// Usage: t6fxzone out.ff [--list] [--only <substr>]... --base zone.ff... --from zone.ff...
+// Usage: t6fxzone out.ff [--list] [--bare] [--only <substr>]... --base zone.ff... --from zone.ff...
 #include "Game/T6/T6.h"
 #include "Game/IGame.h"
 #include "Zone/Zone.h"
@@ -129,19 +129,21 @@ int main(int argc, char** argv)
 {
     if (argc < 4)
     {
-        std::cerr << "usage: t6fxzone out.ff [--list] [--only <substr>]... --base zone.ff... --from zone.ff...\n";
+        std::cerr << "usage: t6fxzone out.ff [--list] [--bare] [--only <substr>]... --base zone.ff... --from zone.ff...\n";
         return 2;
     }
     game = IGame::GetGameById(GameId::T6);
     const std::filesystem::path out = argv[1];
     const auto zoneName = out.stem().string();
-    bool list = false;
+    bool list = false, bare = false;
     std::vector<std::string> only, bases, sources;
     std::vector<std::string>* into = nullptr;
     for (int arg = 2; arg < argc; ++arg)
     {
         const std::string text = argv[arg];
-        if (text == "--list")
+        if (text == "--bare")
+            bare = true;
+        else if (text == "--list")
             list = true;
         else if (text == "--only" && arg + 1 < argc)
             only.push_back(argv[++arg]);
@@ -225,6 +227,22 @@ int main(int argc, char** argv)
         return 1;
     }
     file.close();
+    // The game's reader passes over a signed zone's header after the magic and version even in an unsigned one
+    // (0x608bc2 in t6mpv43: the chunks start 0x12C further on either way; a zone as OpenAssetTools writes it, its
+    // chunks straight after the version, crashed it there): "PHEEBs71", a u32, the zone's name in 32 bytes and the
+    // signature's 256, which nothing checks in an unsigned one. OpenAssetTools reads the zone back without it
+    // (--bare).
+    if (!bare)
+    {
+        std::ifstream in(out, std::ios::binary);
+        std::vector<char> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        in.close();
+        std::vector<char> auth(0x12C, 0);
+        std::memcpy(auth.data(), "PHEEBs71", 8);
+        std::memcpy(auth.data() + 12, zoneName.data(), std::min<std::size_t>(zoneName.size(), 31));
+        bytes.insert(bytes.begin() + 12, auth.begin(), auth.end());
+        std::ofstream(out, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
     std::fprintf(stderr, "wrote %s (%ju bytes)\n", out.string().c_str(),
                  static_cast<std::uintmax_t>(std::filesystem::file_size(out)));
     return 0;

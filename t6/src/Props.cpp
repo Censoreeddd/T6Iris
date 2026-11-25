@@ -1456,6 +1456,15 @@ namespace IWXMVM::T6::Props
             return GameFolder() / "zone" / "all" / (std::string(EFFECTS_ZONE) + ".ff");
         }
 
+        // what the zone goes by where a pack that broke a film is kept: with its file's size, so another file of it
+        // is tried again
+        std::string EffectsZoneTag()
+        {
+            std::error_code error;
+            const auto size = std::filesystem::file_size(EffectsZoneFile(), error);
+            return std::format("{}@{}", EFFECTS_ZONE, error ? 0 : size);
+        }
+
         // Whether the other maps' effects go with the map the database is handed now
         constexpr std::size_t EFFECTS_ZONE_ENTRIES = 4000;  // the asset entries it takes at most, with room to spare
         bool WantsEffectsZone()
@@ -1465,7 +1474,7 @@ namespace IWXMVM::T6::Props
             std::error_code error;
             if (!std::filesystem::exists(EffectsZoneFile(), error))
                 return false;
-            const std::string zone(EFFECTS_ZONE);
+            const std::string zone = EffectsZoneTag();
             if (std::ranges::find(FrozenPacks(), zone) != FrozenPacks().end())
                 return false;
             // (handed with the map before, whose film never started with it: it broke that film; handed again at
@@ -1528,7 +1537,7 @@ namespace IWXMVM::T6::Props
                 zones.insert(at, {EFFECTS_ZONE.data(), level->allocFlags, 0});
                 effectsZoneHanded = true;
                 effectsZoneHandedAt = std::chrono::steady_clock::now();
-                MarkLoading(std::string(EFFECTS_ZONE));
+                MarkLoading(EffectsZoneTag());
                 LOG_INFO("T6: the other maps' effects ({}) load with the map {} (allocated {:#x})", EFFECTS_ZONE,
                          level->name, level->allocFlags);
                 // (the names are copied as it's handed them)
