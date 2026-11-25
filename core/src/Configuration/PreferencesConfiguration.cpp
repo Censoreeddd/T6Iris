@@ -56,6 +56,7 @@ namespace IWXMVM
         Configuration::ReadValueInto<bool>(j, NODE_DEVELOPER_TOOLS, developerTools);
         Configuration::ReadValueInto<bool>(j, NODE_SCENE_IN_FILM, sceneInFilm);
         Configuration::ReadValueInto<bool>(j, "effectsAfterReShade", effectsAfterReShade);
+        Configuration::ReadValueInto<bool>(j, "bestModelDetail", bestModelDetail);
         if (j.contains(NODE_GETTING_STARTED) && j[NODE_GETTING_STARTED].is_object())
         {
             Configuration::ReadValueInto<std::vector<std::string>>(j[NODE_GETTING_STARTED], "done", gettingStartedDone);
@@ -139,6 +140,7 @@ namespace IWXMVM
         j[NODE_DEVELOPER_TOOLS] = developerTools;
         j[NODE_SCENE_IN_FILM] = sceneInFilm;
         j["effectsAfterReShade"] = effectsAfterReShade;
+        j["bestModelDetail"] = bestModelDetail;
         j[NODE_GETTING_STARTED] = {{"done", gettingStartedDone}, {"hidden", gettingStartedHidden}};
         j[NODE_FREECAM_SPEED] = freecamSpeed;
         j[NODE_FREECAM_MOUSE_SPEED] = freecamMouseSpeed;

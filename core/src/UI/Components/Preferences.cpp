@@ -9,6 +9,7 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Layout.hpp"
+#include "Mod.hpp"
 
 namespace IWXMVM::UI
 {
@@ -224,6 +225,12 @@ namespace IWXMVM::UI
                               "not under them. For ReShade effects that read the depth, like MXAO, which shade a "
                               "blurred picture with sharp shadows otherwise. ReShade's grain or sharpening gets blurred "
                               "with it then");
+        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+        {
+            changed |= ImGui::Checkbox("Best model detail in demos", &preferences.bestModelDetail);
+            ImGui::SetItemTooltip("Guns, characters and the map's models are drawn at their most detailed however far they "
+                              "are. Off, the game simplifies them with distance, and some guns turn to boxes");
+        }
         changed |= ImGui::Checkbox("Keep each demo's scene and campath inside its file", &preferences.sceneInFilm);
         ImGui::SetItemTooltip("Anyone with T6Iris who plays a demo you share sees its actors, animations, campath, keys "
                               "and effects. The demo still plays as before for everyone; its original is kept in "

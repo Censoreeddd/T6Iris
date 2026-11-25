@@ -71,6 +71,8 @@ namespace IWXMVM
         bool sceneInFilm = true;
         // the mod's blurs and lens effects drawn after ReShade's effects, not before them
         bool effectsAfterReShade = false;
+        // models drawn at their best detail while a film plays, however far they are
+        bool bestModelDetail = true;
         // the first-run card's steps done by name, and whether it was closed (see UI::GettingStarted)
         std::vector<std::string> gettingStartedDone;
         bool gettingStartedHidden = false;

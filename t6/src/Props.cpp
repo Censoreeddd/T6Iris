@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "Configuration/PreferencesConfiguration.hpp"
 #include "Props.hpp"
 
 #include <shared_mutex>
@@ -1623,6 +1624,29 @@ namespace IWXMVM::T6::Props
 
     void Update()
     {
+        // Models at their best detail while a film plays (Preferences): the game's r_forceLod at "high", put back as
+        // it was after. The game draws a model simpler the farther it is, and some simpler ones are a few boxes: the
+        // SCAR-H in an actor's hands was (its third, 72 triangles), with its camo smeared over them.
+        {
+            static std::optional<float> detailWas;
+            const bool best = Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo &&
+                              PreferencesConfiguration::Get().bestModelDetail;
+            if (best)
+            {
+                if (!detailWas)
+                {
+                    detailWas = Functions::GetDvarNumber("r_forceLod");
+                    LOG_INFO("T6: models at their best detail (r_forceLod was {})", detailWas ? *detailWas : -1.0f);
+                }
+                if (detailWas)
+                    Functions::SetDvarNumber("r_forceLod", 0.0f);
+            }
+            else if (detailWas)
+            {
+                Functions::SetDvarNumber("r_forceLod", *detailWas);
+                detailWas.reset();
+            }
+        }
         if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
             return;
         // a pack asked for: the one the next film loads with its map (this film's, if it's loaded already)
