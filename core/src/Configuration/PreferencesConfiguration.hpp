@@ -66,8 +66,6 @@ namespace IWXMVM
         bool developerTools = false;
         // each demo's scene and keys kept inside its file too, for anyone with the mod who plays it (see DemoFile)
         bool sceneInFilm = true;
-        // BO2: the other maps' effects load with each demo, where the game's zone\all has t6iris_fx.ff
-        bool otherMapEffects = true;
         // the first-run card's steps done by name, and whether it was closed (see UI::GettingStarted)
         std::vector<std::string> gettingStartedDone;
         bool gettingStartedHidden = false;
@@ -135,7 +133,6 @@ namespace IWXMVM
         const std::string_view NODE_VIEW_LINES = "viewLines";
         const std::string_view NODE_DEVELOPER_TOOLS = "developerTools";
         const std::string_view NODE_SCENE_IN_FILM = "sceneInFilm";
-        const std::string_view NODE_OTHER_MAP_EFFECTS = "otherMapEffects";
         const std::string_view NODE_GETTING_STARTED = "gettingStarted";
         const std::string_view NODE_FREECAM_SPEED = "freecamSpeed";
         const std::string_view NODE_FREECAM_MOUSE_SPEED = "freecamMouseSpeed";

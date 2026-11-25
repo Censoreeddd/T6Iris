@@ -2,8 +2,6 @@
 #include "Types/BoneCamera.hpp"
 #include "Types/Character.hpp"
 
-#include <set>
-
 namespace IWXMVM::Types
 {
     // A named point in an animation, e.g. where a reload drops the magazine ("drop clip") or a shot goes off ("fire")
@@ -158,9 +156,6 @@ namespace IWXMVM::Types
 
         std::vector<Model> models;
         std::vector<Animation> animations;  // sorted by name
-        // the effects that are other maps' (BO2: loaded from the zone of them, where the game has it), their own
-        // category in the effect browser
-        std::set<std::string, std::less<>> otherMapEffects;
         // What an effect looks like, for the effect browser's icons: what its main element is, and for a sprite or a
         // decal the picture it draws, its material's colour map (where the game keeps the image's texture, as a
         // camo's: null until it loads, and something else in its place till then), the part of it the first frame

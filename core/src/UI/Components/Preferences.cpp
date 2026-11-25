@@ -213,9 +213,6 @@ namespace IWXMVM::UI
         ImGui::SetItemTooltip("Anyone with T6Iris who plays a demo you share sees its actors, animations, campath, keys "
                               "and effects. The demo still plays as before for everyone; its original is kept in "
                               "iris\\film-backups");
-        changed |= ImGui::Checkbox("Load the other maps' effects with each demo", &preferences.otherMapEffects);
-        ImGui::SetItemTooltip("BO2: every multiplayer map's effects in the effect browser (Other maps), where the "
-                              "game's zone\\all folder has t6iris_fx.ff. From the next demo opened");
         changed |= ImGui::Checkbox("Developer tools", &preferences.developerTools);
         ImGui::SetItemTooltip("The ImGui demo and the debug panel, in the Help menu");
     }
