@@ -1321,6 +1321,15 @@ namespace IWXMVM::UI
                                            : "Loads its characters in place of the pack loaded before; it takes a few "
                                              "seconds");
         }
+        // (BO2, Developer tools: the test of a load as the demo plays, for what the game says of it)
+        if (factions && PreferencesConfiguration::Get().developerTools)
+        {
+            ImGui::Separator();
+            if (ImGui::MenuItem("Test: load a faction now (may freeze the game)"))
+                Mod::GetGameInterface()->LoadContentPack("test:live");
+            ImGui::SetItemTooltip("Loads a faction while the demo plays, which has frozen the game: the log then has "
+                                  "the game's own error. Wait ten seconds before closing the game");
+        }
         ImGui::EndMenu();
         ImGui::Separator();
     }

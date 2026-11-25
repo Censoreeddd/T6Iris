@@ -1284,6 +1284,14 @@ namespace IWXMVM::T6::Props
         // and what the film's map is allocated as
         std::vector<std::string> wantedPacks;  // (changed under filmPackMutex: the database's hook reads it)
         std::vector<std::string> handedPacks;  // those handed with this film's map
+        // (tests, for what the game says of them) a faction's zone loaded as a film plays, and a zone built by
+        // t6/tools/effects handed with a film's map once
+        constexpr std::string_view LIVE_TEST = "test:live", TEST_ZONE = "t6iris_test";
+        std::atomic<bool> liveTestAsked = false;
+        std::atomic<std::int32_t> testAllocFlags = 0x8000;
+        std::string liveTestZone;
+        int liveTestFrames = 0;
+        bool testZoneHanded = false;
         std::string filmMap;                   // the film's map, as its zone is named
         std::mutex packMutex;
         bool packedNamed = false;  // the campaign animations' bones' script strings made for this film
@@ -1566,6 +1574,27 @@ namespace IWXMVM::T6::Props
             // The factions picked, with the film's map: after its zones, allocated as the map is so the game frees
             // them with it, as many (in the order picked) as the map leaves room for in the game's pools. What a map
             // leaves is known once a film of it has played (see OnFilmStarted): none are handed before.
+            if (level)
+                testAllocFlags = level->allocFlags;
+            // (the test of a zone built by t6/tools/effects: zone\all\t6iris_test.ff, where it's there, handed with
+            // the map once, a file beside it saying it was; the film's start says whether it loaded)
+            if (level && count < 16)
+            {
+                std::error_code error;
+                const auto file = GameFolder() / "zone" / "all" / (std::string(TEST_ZONE) + ".ff");
+                const auto tried = GameFolder() / "T6iris-test-zone-tried.txt";
+                if (std::filesystem::exists(file, error) && !std::filesystem::exists(tried, error))
+                {
+                    std::ofstream(tried) << "handed with " << level->name << "\n";
+                    std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
+                    zones.push_back({TEST_ZONE.data(), level->allocFlags, 0});
+                    testZoneHanded = true;
+                    LOG_INFO("T6: TEST: the built zone {} is handed with the map {} ({} bytes)", TEST_ZONE, level->name,
+                             std::filesystem::file_size(file, error));
+                    DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
+                    return;
+                }
+            }
             if (level && count < 16)
             {
                 std::vector<std::string> wanted;
@@ -1804,6 +1833,12 @@ namespace IWXMVM::T6::Props
     void LoadPack(const std::string& zone)
     {
         LOG_INFO("T6: the pack {} is asked for", zone);
+        // (the test of a load as a film plays: see Update)
+        if (zone == LIVE_TEST)
+        {
+            liveTestAsked = true;
+            return;
+        }
         if (!zone.empty() && std::ranges::none_of(PACKS, [&](const auto& pack) { return pack.zone == zone; }))
         {
             LOG_WARN("T6: the pack {} isn't one that loads, so it's not loaded", zone);
@@ -1817,6 +1852,58 @@ namespace IWXMVM::T6::Props
     {
         if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
             return;
+        // The test of a load as a film plays (Developer tools, More characters...): a faction's zone the pools have
+        // room for is handed to the database now, not synced, allocated as the map is. The game's renderer has stopped
+        // with an error of its own at that; the freeze's log has its text (Theater.cpp), which is what this is for.
+        if (liveTestAsked.exchange(false))
+        {
+            const PackInfo* test = nullptr;
+            for (const auto& pack : PACKS)
+            {
+                std::error_code error;
+                if (!test && !IsPackLoaded(pack.zone) && ShortPool(pack.zone).empty() &&
+                    std::filesystem::exists(GameFolder() / "zone" / "all" / (std::string(pack.zone) + ".ff"), error))
+                    test = &pack;
+            }
+            if (!test)
+            {
+                packError = "Test: no room for a faction now. Pick Multiplayer only, open the demo again, then test";
+                LOG_WARN("T6: the test of a load as the film plays has no faction the pools have room for");
+                BuildCatalog();
+            }
+            else
+            {
+                static std::array<char, 64> name{};
+                std::ranges::fill(name, '\0');
+                std::copy_n(test->zone, std::min(std::strlen(test->zone), name.size() - 1), name.data());
+                XZoneInfo info{name.data(), testAllocFlags.load(), 0};
+                AllowAssetsOfTwoZones(true);
+                LOG_INFO("T6: TEST: the zone {} is handed to the database as the film plays (allocated {:#x}, {} images "
+                         "and {} materials free, {} assets)",
+                         test->zone, info.allocFlags, CountFree(ASSET_TYPE_IMAGE, 100000),
+                         CountFree(ASSET_TYPE_MATERIAL, 100000), CountAssets());
+                const auto load = reinterpret_cast<DB_LoadXAssets_t>(GetGameAddresses().DB_LoadXAssets());
+                load(&info, 1, 0, 0);
+                LOG_INFO("T6: TEST: DB_LoadXAssets returned");
+                liveTestZone = test->zone;
+                liveTestFrames = 0;
+            }
+        }
+        if (!liveTestZone.empty() && ++liveTestFrames % 30 == 0)
+        {
+            const bool loaded = IsPackLoaded(liveTestZone);
+            LOG_INFO("T6: TEST: {} frames on, {} assets, the zone {}", liveTestFrames, CountAssets(),
+                     loaded ? "has loaded" : "hasn't loaded yet");
+            if (loaded || liveTestFrames >= 1800)
+            {
+                packError = loaded ? "Test: the faction loaded as the demo played" : "Test: the faction didn't load";
+                liveTestZone.clear();
+                AllowAssetsOfTwoZones(false);
+                failedModels.clear();
+                BuildCatalog();
+            }
+        }
+
         // A faction picked in More characters...: one more for every demo, loaded with its map from the next time one
         // is opened (loaded as a film plays, the game's renderer stopped with an error of its own); none: no more of
         // them from the next demo on
@@ -1902,6 +1989,18 @@ namespace IWXMVM::T6::Props
         packError.clear();
         // (the map's zones are loaded: the game's check as it was)
         AllowAssetsOfTwoZones(false);
+        if (std::exchange(testZoneHanded, false))
+        {
+            std::size_t effects = 0;
+            const bool loaded = IsPackLoaded(TEST_ZONE);
+            if (loaded)
+                LOG_INFO("T6: TEST: the built zone {} LOADED with the film: the game takes zones built by the tool",
+                         TEST_ZONE);
+            else
+                LOG_WARN("T6: TEST: the built zone {} did not load with the film", TEST_ZONE);
+            packError = loaded ? "Test: the built file loaded" : "Test: the built file didn't load";
+        }
+        liveTestZone.clear();
         // The factions loaded with the film, and what its map leaves of the game's pools without any (what's free
         // now and what they took): kept by the map's name for the next film of it. Those picked and not loaded say
         // why.
