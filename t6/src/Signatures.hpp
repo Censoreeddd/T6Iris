@@ -116,6 +116,18 @@ namespace IWXMVM::T6::Signatures
         Sig("?? ?? ?? ?? ?? 24 00 00 00 00 8D 9B 00 00 00 00 8B AE 10 66 02 00 8D 84 0E 00 60 00 00 8B 48 14 89 28",
             GAType::Code, 0)
             > freeNodeLists;
+        // CG_SetupWeaponConfigString (0x5CFE00): the client's weapons, defaultweapon_mp and then BG_LoadWeaponTable
+        // ("_mp", 0x51EB90: the item table's rows in order, each row's weapon by its name, column 4, 0x4524A0, with its
+        // variants), checked against the film's (or server's) weapon config strings (0x92A + 0..255, "index name
+        // variants", through CG_GetConfigString, 0x454410): "Weapon index mismatch for '%s'" (Com_Error) where an
+        // index isn't the client's
+        Sig("?? ?? ?? ?? ?? ?? ?? ?? E8 ?? ?? ?? ?? 83 C4 04 E8 ?? ?? ?? ?? 84 C0 0F 85 ?? ?? ?? ?? 6A 00 68",
+            GAType::Code, 0)
+            > CG_SetupWeaponConfigString;
+        Sig("05 2A 09 00 00 50 ?? ?? ?? ?? ?? 83 C4 04 89 44 24 10", GAType::Code, 6, Lambda::FollowCall)
+            > CG_GetConfigString;
+        Sig("55 ?? ?? ?? ?? ?? 8B F8 83 C4 04 80 3F 00 0F 84", GAType::Code, 1, Lambda::FollowCall)
+            > ItemTableWeaponName;
         // DObjGetBoneIndex(obj, tagName, &index, modelIndex) (0x46B2E0): a bone's index in the DObj, by its script
         // string, in that model of the DObj or the first that has it (modelIndex -1); index in is a guess (0xFE none),
         // 0xFF out when there's none

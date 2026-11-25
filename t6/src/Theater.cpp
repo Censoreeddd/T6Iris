@@ -2,6 +2,8 @@
 #include "Theater.hpp"
 
 #include <bitset>
+#include <set>
+#include <sstream>
 #include <intrin.h>
 #include <tlhelp32.h>
 #include "Lights.hpp"
@@ -119,6 +121,68 @@ namespace IWXMVM::T6::Theater
 {
     namespace
     {
+        // ---- Weapons as the film numbers them ----------------------------------------------------------------------
+        //
+        // The client numbers its weapons as it loads them, defaultweapon_mp and then the item table's rows in order
+        // (CG_SetupWeaponConfigString), and a film (or server) has its numbers in config strings the client checks
+        // them against. A game with more weapons in its table than the film's (Redacted's AdvancedMods adds the
+        // patch_redacted ones, the ppsh, ak47 and others) numbered the same weapons higher: "Weapon index mismatch",
+        // and before that check, a film's players holding the wrong guns. So while the client loads its weapons, the
+        // table's rows whose weapon the film's config strings don't have are passed over: the rest load in the same
+        // order, numbered as the film has them. A film that has them all (recorded with the same table) is as before.
+        constexpr std::int32_t WEAPON_CONFIG_STRINGS = 0x92A;
+        constexpr std::int32_t WEAPON_CONFIG_STRING_COUNT = 256;
+        std::set<std::string, std::less<>> filmWeapons;  // while the client loads its weapons, those of the film
+        std::atomic<DWORD> loadingWeaponsThread = 0;
+        std::vector<std::string> passedOver;
+
+        typedef void(__cdecl * CG_SetupWeaponConfigString_t)();
+        CG_SetupWeaponConfigString_t CG_SetupWeaponConfigString_Trampoline = nullptr;
+        typedef const char*(__cdecl * ItemTableWeaponName_t)(std::int32_t row);
+        ItemTableWeaponName_t ItemTableWeaponName_Trampoline = nullptr;
+
+        const char* __cdecl ItemTableWeaponName_Hook(std::int32_t row)
+        {
+            const auto name = ItemTableWeaponName_Trampoline(row);
+            if (loadingWeaponsThread.load() != GetCurrentThreadId() || !name || !*name || filmWeapons.empty())
+                return name;
+            if (filmWeapons.contains(std::string(name) + "_mp"))
+                return name;
+            passedOver.emplace_back(name);
+            return "";
+        }
+
+        void __cdecl CG_SetupWeaponConfigString_Hook()
+        {
+            typedef const char*(__cdecl * CG_GetConfigString_t)(std::int32_t index);
+            const auto getConfigString =
+                reinterpret_cast<CG_GetConfigString_t>(GetGameAddresses().CG_GetConfigString());
+            filmWeapons.clear();
+            passedOver.clear();
+            for (std::int32_t i = 0; i < WEAPON_CONFIG_STRING_COUNT; ++i)
+            {
+                const auto text = getConfigString(WEAPON_CONFIG_STRINGS + i);
+                if (!text || !*text)
+                    continue;
+                // ("index name variants")
+                std::istringstream fields(text);
+                std::string index, name;
+                if (fields >> index >> name)
+                    filmWeapons.insert(name);
+            }
+            loadingWeaponsThread = GetCurrentThreadId();
+            CG_SetupWeaponConfigString_Trampoline();
+            loadingWeaponsThread = 0;
+            if (!passedOver.empty())
+            {
+                std::string names;
+                for (const auto& name : passedOver)
+                    names += " " + name;
+                LOG_INFO("T6: weapons numbered as the film has them ({} of its): the item table's{} passed over",
+                         filmWeapons.size(), names);
+            }
+        }
+
         constexpr std::int32_t DEMO_STATE_PLAYING = 2;
         // the snapshot's time, in the structure at 0x11C7D74: it moves in steps of 100 ms (10 snapshots a second)
         constexpr std::uintptr_t CG_TIME = 0x58;
@@ -905,6 +969,13 @@ namespace IWXMVM::T6::Theater
 
     void InstallHooks()
     {
+        // (the client's weapons numbered as the film has them: see CG_SetupWeaponConfigString_Hook)
+        HookManager::CreateHook(GetGameAddresses().CG_SetupWeaponConfigString(),
+                                reinterpret_cast<std::uintptr_t>(CG_SetupWeaponConfigString_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CG_SetupWeaponConfigString_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().ItemTableWeaponName(),
+                                reinterpret_cast<std::uintptr_t>(ItemTableWeaponName_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&ItemTableWeaponName_Trampoline));
         // (the game's freeing of a node's lists, which froze on a list that came back on itself: see above)
         {
             const auto loops = GetGameAddresses().freeNodeLists();
