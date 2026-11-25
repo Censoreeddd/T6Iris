@@ -52,7 +52,8 @@ static void PartyAutoStart_Hook()
 extern "C"
 {
     std::uintptr_t t6irisFreeNodeListsReturn = 0;
-    volatile long t6irisFreeNodeListsBroken = 0;
+    volatile long t6irisFreeNodeListsBroken = 0;  // lists that came back on themselves or left their pool
+    volatile long t6irisFreeNodeListsEmpty = 0;   // empty lists (0xFFFF first), which the game's loop freed anyway
 
     void __cdecl T6irisFreeNodeLists(std::uint8_t* client, const std::uint8_t* node)
     {
@@ -67,6 +68,13 @@ extern "C"
         {
             seen.reset();
             auto offset = *reinterpret_cast<const std::uint32_t*>(node + pool.first);
+            // (an empty one: the game's loop put an element 0xFFFF past its pool's start on the free list, a bad
+            // pointer the pool handed out again later, over others)
+            if (offset == 0xFFFF)
+            {
+                _InterlockedIncrement(&t6irisFreeNodeListsEmpty);
+                continue;
+            }
             for (;;)
             {
                 if (offset >= pool.size || seen[offset / 4])
@@ -583,12 +591,13 @@ namespace IWXMVM::T6::Theater
         std::atomic<std::uint64_t> lastFrameAt = 0;
         std::atomic<DWORD> mainThreadId = 0;
 
-        void LogThread(DWORD id, bool main)
+        // a thread's line for the log (empty for one with nothing of the game's), and whether it runs the game's code
+        std::pair<std::string, bool> DescribeThread(DWORD id, bool main)
         {
             const auto thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE,
                                            id);
             if (!thread)
-                return;
+                return {};
             // (nothing allocated, logged or asked of the loader while it's suspended: it may hold the heap's, the
             // log's or the loader's lock; the game folder's modules found before)
             IsGameCode(0);
@@ -645,12 +654,13 @@ namespace IWXMVM::T6::Theater
             }
             CloseHandle(thread);
             if (!read || (!main && count == 0 && !IsGameCode(eip)))
-                return;
+                return {};
             std::string stack;
             for (std::size_t i = 0; i < count; ++i)
                 stack += " " + (IsGameCode(values[i]) ? std::format("{:#x}", values[i]) : DescribeAddress(values[i]));
-            LOG_WARN("T6: {}thread {} at {}; on its stack:{}", main ? "the game's main " : "", id, DescribeAddress(eip),
-                     stack.empty() ? " nothing of the game's" : stack);
+            return {std::format("T6: {}thread {} at {}; on its stack:{}", main ? "the game's main " : "", id,
+                                DescribeAddress(eip), stack.empty() ? " nothing of the game's" : stack),
+                    IsGameCode(eip)};
         }
 
         void WatchForFreezes()
@@ -674,18 +684,27 @@ namespace IWXMVM::T6::Theater
                         reportedAt = now;
                         LOG_WARN("T6: the game hasn't drawn a frame for {} s; what its threads are doing:",
                                  (now - last) / 1000);
+                        // (all read first, then logged: those running the game's code first, as a busy one is
+                        // likely what it's stuck in, then the drawing thread, then the rest)
                         const auto mainId = mainThreadId.load();
+                        std::vector<std::pair<std::string, bool>> lines;
                         if (mainId)
-                            LogThread(mainId, true);
+                            lines.push_back(DescribeThread(mainId, true));
                         const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-                        if (snapshot == INVALID_HANDLE_VALUE)
-                            continue;
-                        THREADENTRY32 entry{.dwSize = sizeof(THREADENTRY32)};
-                        for (auto more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry))
-                            if (entry.th32OwnerProcessID == GetCurrentProcessId() &&
-                                entry.th32ThreadID != GetCurrentThreadId() && entry.th32ThreadID != mainId)
-                                LogThread(entry.th32ThreadID, false);
-                        CloseHandle(snapshot);
+                        if (snapshot != INVALID_HANDLE_VALUE)
+                        {
+                            THREADENTRY32 entry{.dwSize = sizeof(THREADENTRY32)};
+                            for (auto more = Thread32First(snapshot, &entry); more;
+                                 more = Thread32Next(snapshot, &entry))
+                                if (entry.th32OwnerProcessID == GetCurrentProcessId() &&
+                                    entry.th32ThreadID != GetCurrentThreadId() && entry.th32ThreadID != mainId)
+                                    lines.push_back(DescribeThread(entry.th32ThreadID, false));
+                            CloseHandle(snapshot);
+                        }
+                        std::ranges::stable_partition(lines, [](const auto& line) { return line.second; });
+                        for (const auto& [line, busy] : lines)
+                            if (!line.empty())
+                                LOG_WARN("{}{}", line, busy ? " (running the game's code)" : "");
                     }
                 }).detach();
             });
@@ -1459,15 +1478,22 @@ namespace IWXMVM::T6::Theater
 
     void OnFrame()
     {
-        // (lists the game would have frozen on, see T6irisFreeNodeLists)
+        // (lists the game would have frozen on, or freed wrongly, see T6irisFreeNodeLists)
         {
-            static long logged = 0;
+            static long logged = 0, loggedEmpty = 0;
             if (const auto broken = t6irisFreeNodeListsBroken; broken != logged)
             {
-                LOG_WARN("T6: the game's freeing of a node's lists stopped at a list that came back on itself or left "
+                LOG_WARN("T6: the game's freeing of a mark's lists stopped at a list that came back on itself or left "
                          "its pool ({} so far): the game would have frozen there",
                          broken);
                 logged = broken;
+            }
+            if (const auto empty = t6irisFreeNodeListsEmpty; empty != loggedEmpty)
+            {
+                LOG_DEBUG("T6: {} empty lists of marks kept from the game's freeing so far (it freed a bad element for "
+                          "each)",
+                          empty);
+                loggedEmpty = empty;
             }
         }
         // (the frames go on: see WatchForFreezes)
