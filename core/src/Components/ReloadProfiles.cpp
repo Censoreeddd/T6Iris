@@ -128,6 +128,7 @@ namespace IWXMVM::Components::ReloadProfiles
                 .curated = curatedEntry ? &*curatedEntry : nullptr,
                 .rig = key.weapon.empty() ? std::nullopt : game->GetWeaponRig(key.weapon),
                 .bones = key.body.empty() ? ReloadLogic::BonesAt{} : GetBones(key.animation, key.body),
+                .steadyHand = game->GetGame() == Types::Game::T6,
             });
         }
     }  // namespace

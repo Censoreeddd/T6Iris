@@ -309,7 +309,11 @@ namespace IWXMVM::ReloadLogic
                 after = i;
         if (!before || !after)
             return std::nullopt;
-        return Trip{.out = t[*before], .swap = t[peak], .in = t[*after], .reach = reach};
+        auto nearest = *before;
+        for (auto i = *before; i-- > 0;)
+            if (isNearest(i) && d[i] < d[nearest])
+                nearest = i;
+        return Trip{.out = t[*before], .swap = t[peak], .in = t[*after], .reach = reach, .nearest = t[nearest]};
     }
 
     std::optional<glm::mat4> GetHand(const ReloadBones& bones, ReloadHand hand)
@@ -545,6 +549,7 @@ namespace IWXMVM::ReloadLogic
         };
         std::optional<Curve> curve;
         float reach = NEAR_MAGAZINE;
+        std::optional<float> nearestOut;
         ReloadHand wrist = ReloadHand::LeftWrist;
         if (!samples.empty())
         {
@@ -566,6 +571,7 @@ namespace IWXMVM::ReloadLogic
                         FindTrip(*curve, IsReloadName(input.animation) ? MIN_NAMED_TRIP : MIN_TRIP))
                 {
                     reach = trip->reach;
+                    nearestOut = trip->nearest;
                     moments.Fill(&profile.out, trip->out, ReloadSource::Geometry);
                     moments.Fill(&profile.in, trip->in, ReloadSource::Geometry);
                     moments.Fill(&profile.swap, trip->swap, ReloadSource::Geometry);
@@ -641,6 +647,9 @@ namespace IWXMVM::ReloadLogic
             {
                 profile.kind = ReloadKind::DroppedMagazine;
                 profile.kindSource = ReloadSource::Geometry;
+                // (it falls as the hand knocks it out, where the hand comes nearest)
+                if (nearestOut && profile.out->source == ReloadSource::Geometry && *nearestOut < profile.out->time)
+                    profile.out->time = *nearestOut;
             }
         }
 
@@ -660,6 +669,16 @@ namespace IWXMVM::ReloadLogic
         if (profile.kind == ReloadKind::Magazine)
             profile.oldGrip = gripAt(profile.out->time);
         profile.newGrip = gripAt(profile.in->time);
+        // tag_inhand that doesn't hold the magazine as the animation has it moves about the hand a little: the wrist
+        // holds it steady in the fingers instead
+        if (input.steadyHand && profile.hand == ReloadHand::HandTag && profile.handSource == ReloadSource::Geometry &&
+            profile.newGrip &&
+            profile.newGrip->kind != Types::ReloadGrip::Kind::Authored)
+        {
+            profile.hand = wrist;
+            profile.oldGrip = profile.kind == ReloadKind::Magazine ? gripAt(profile.out->time) : std::nullopt;
+            profile.newGrip = gripAt(profile.in->time);
+        }
         if (!profile.newGrip || (profile.kind == ReloadKind::Magazine && !profile.oldGrip))
         {
             AddNote(profile, "The hand couldn't be found at the magazine.");

@@ -411,6 +411,12 @@ TEST("tag_inhand holds the magazine where it moves with the hand, and a magazine
     CHECK(profile.newGrip && GripError(recorded, profile, *profile.newGrip, profile.in->time) < 1e-3f);
     // not the SP clip model's own grip: the MP gun's magazine is elsewhere
     CHECK(profile.newGrip->kind == Types::ReloadGrip::Kind::Measured);
+    // where the hand is held steady (BO2), the wrist that fetches it holds it, as tag_inhand is where it was
+    auto steady = recorded.Input();
+    steady.steadyHand = true;
+    const auto steadied = ReloadLogic::MakeProfile(steady);
+    CHECK(steadied.hand == ReloadHand::LeftWrist && steadied.newGrip);
+    CHECK(GripError(recorded, steadied, *steadied.newGrip, steadied.in->time) < 1e-3f);
 
     std::vector<ReloadLogic::ReloadBones> carried;
     for (auto time = 0.45f; time < 0.7f; time += 0.02f)

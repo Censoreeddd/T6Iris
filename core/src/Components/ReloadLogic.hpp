@@ -92,6 +92,9 @@ namespace IWXMVM::ReloadLogic
         const ProfileEntry* curated = nullptr;
         std::optional<Types::WeaponRig> rig;  // of the gun in the hand; none for none
         BonesAt bones;                        // empty when the game can't tell
+        // the wrist holds the magazine where tag_inhand doesn't hold it as the animation has it (BO2, where
+        // tag_inhand moves about the fingers)
+        bool steadyHand = false;
     };
     Types::ReloadProfile MakeProfile(const ProfileInput& input);
     // whether an animation's name says it is a reload ("reload" in it)
@@ -133,6 +136,9 @@ namespace IWXMVM::ReloadLogic
         float swap = 0.0f;
         float in = 0.0f;
         float reach = 0.0f;
+        // where, of those nearest points before the swap, it comes nearest: where a hand that knocks the magazine
+        // out is at it
+        float nearest = 0.0f;
     };
     inline constexpr float NEAR_SLACK = 5.0f;
     inline constexpr float NEAR_MAGAZINE = 10.0f;  // units from the wrist to the magazine bone
