@@ -3188,6 +3188,14 @@ namespace IWXMVM::T6::Props
             return bounds;
         }
 
+        // how high a model lying on its side has its origin off the ground: half its width by its bounds, else the
+        // fallback
+        float RestHeight(const std::string& name, float fallback)
+        {
+            const auto bounds = ModelBounds(name);
+            return bounds ? std::clamp(std::max(-bounds->mins.y, bounds->maxs.y), 0.25f, 8.0f) : fallback;
+        }
+
         // how far a model turned so (its axes the columns) is to be lifted for none of it to be under a height
         float LiftAbove(const Bounds& bounds, const glm::mat3& axes, const glm::vec3& origin, float ground)
         {
