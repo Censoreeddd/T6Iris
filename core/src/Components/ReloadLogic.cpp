@@ -619,6 +619,12 @@ namespace IWXMVM::ReloadLogic
                     inside.push_back(samples[i]);
             return inside;
         };
+        // BO2's hands pull the magazine out where they come nearest it and carry it until they fetch the new one
+        // (corner_standl_reload_v1 holds it low in the cupped hand)
+        const bool pulled = input.steadyHand && profile.out->source == ReloadSource::Geometry && nearestOut &&
+                            profile.kindSource != ReloadSource::Override && profile.kindSource != ReloadSource::Curated;
+        if (pulled)
+            profile.out->time = std::min(profile.out->time, *nearestOut);
         if (profile.handSource == ReloadSource::None)
         {
             const auto carried = stretch(profile.out->time, profile.in->time);
@@ -638,7 +644,7 @@ namespace IWXMVM::ReloadLogic
         };
 
         // a magazine the hand isn't at as it leaves the gun falls from it instead
-        if (profile.kind == ReloadKind::Magazine && profile.kindSource != ReloadSource::Override &&
+        if (!pulled && profile.kind == ReloadKind::Magazine && profile.kindSource != ReloadSource::Override &&
             profile.kindSource != ReloadSource::Curated)
         {
             const auto hand = handAt(profile.out->time);

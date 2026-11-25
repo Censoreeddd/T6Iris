@@ -306,6 +306,15 @@ TEST("a reload without notetracks takes its moments from where the hand goes")
     CHECK(GripError(recorded, profile, *profile.newGrip, profile.in->time) < 1e-3f);
     CHECK(ReloadLogic::GetMoments(profile));
 
+    // BO2's hands pull it where they come nearest it, and carry it to the swap
+    auto bo2 = recorded.Input();
+    bo2.steadyHand = true;
+    const auto pulled = ReloadLogic::MakeProfile(bo2);
+    CHECK(pulled.kind == ReloadKind::Magazine && pulled.oldGrip && pulled.newGrip);
+    CHECK(pulled.out && pulled.out->time <= profile.out->time + 1e-6f);
+    CHECK(GripError(recorded, pulled, *pulled.oldGrip, pulled.out->time) < 1e-3f);
+    CHECK(pulled.fall && !pulled.fall->fromGun);
+
     // the G11's reload says nothing either, and its world model has no magazine bone to move
     const auto g11 = ReloadLogic::MakeProfile(ReadRecorded("pt_g11_stand_reload").Input());
     CHECK(g11.kind == ReloadKind::None && g11.magazineBone.empty() && !g11.note.empty());
@@ -416,6 +425,8 @@ TEST("tag_inhand holds the magazine where it moves with the hand, and a magazine
     steady.steadyHand = true;
     const auto steadied = ReloadLogic::MakeProfile(steady);
     CHECK(steadied.hand == ReloadHand::LeftWrist && steadied.newGrip);
+    // (its moments come from notetracks, so it still falls from the gun)
+    CHECK(steadied.kind == ReloadKind::DroppedMagazine);
     CHECK(GripError(recorded, steadied, *steadied.newGrip, steadied.in->time) < 1e-3f);
 
     std::vector<ReloadLogic::ReloadBones> carried;

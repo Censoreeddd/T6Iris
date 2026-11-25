@@ -92,8 +92,9 @@ namespace IWXMVM::ReloadLogic
         const ProfileEntry* curated = nullptr;
         std::optional<Types::WeaponRig> rig;  // of the gun in the hand; none for none
         BonesAt bones;                        // empty when the game can't tell
-        // the wrist holds the magazine where tag_inhand doesn't hold it as the animation has it (BO2, where
-        // tag_inhand moves about the fingers)
+        // BO2's hands: the wrist holds the magazine where tag_inhand doesn't hold it as the animation has it
+        // (tag_inhand moves about the fingers), and a hand pulls the old magazine out where it comes nearest it and
+        // carries it to the swap
         bool steadyHand = false;
     };
     Types::ReloadProfile MakeProfile(const ProfileInput& input);

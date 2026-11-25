@@ -3137,6 +3137,7 @@ namespace IWXMVM::T6::Props
             std::string bone;
             glm::mat4 model{1.0f};
             std::string modelName;
+            float scale = 1.0f;  // (a new one grows into the hand as the hand takes it)
         };
         struct DropState
         {
@@ -3161,6 +3162,7 @@ namespace IWXMVM::T6::Props
         // by actor, clip and kind (0, a magazine)
         std::map<std::tuple<std::uint32_t, std::uint32_t, int>, Drop> drops;
         constexpr std::size_t MAX_DROPPED_MAGAZINES = 3;
+        constexpr float NEW_MAGAZINE_GROW_MS = 120.0f;  // (of the animation)
         constexpr float DROP_GRAVITY = 800.0f;
         constexpr float MAGAZINE_REST = 1.0f;
 
@@ -3616,8 +3618,20 @@ namespace IWXMVM::T6::Props
                 }
                 state.magazineOut = magazines.state.offGun;
                 if (magazines.state.held != ActorLogic::HeldMagazine::None)
+                {
                     state.heldMagazine = HeldMagazineDraw{std::string(ReloadLogic::GetHandBone(magazines.hand)),
                                                           magazines.held * part, magazine->model};
+                    // (the new one comes out of the pouch rather than out of nowhere: it grows into the fingers
+                    // over a moment of the clip, the hand's own speed)
+                    if (const auto& swap = reloads.back().swap;
+                        magazines.state.held == ActorLogic::HeldMagazine::New && swap && tick >= *swap)
+                    {
+                        const auto speed = std::max(reloads.back().clip->speed, 0.05f);
+                        const auto grown = std::clamp(static_cast<float>(tick - *swap) * speed / NEW_MAGAZINE_GROW_MS,
+                                                      0.0f, 1.0f);
+                        state.heldMagazine->scale = 0.3f + 0.7f * grown * grown * (3.0f - 2.0f * grown);
+                    }
+                }
                 const auto toMatrix = [](const float (&axis)[3][3], const float (&origin)[3]) {
                     return glm::mat4(glm::vec4(axis[0][0], axis[0][1], axis[0][2], 0.0f),
                                      glm::vec4(axis[1][0], axis[1][1], axis[1][2], 0.0f),
@@ -3747,6 +3761,7 @@ namespace IWXMVM::T6::Props
         // the same time, so scrubbing shows the same fall), up to SETTLE_SECONDS, when it's lying still.
         constexpr float DROP_STEP = 1.0f / 120.0f, SETTLE_SECONDS = 2.5f;
         constexpr float BOUNCE = 0.3f, BOUNCE_MIN = 30.0f, IMPACT_FRICTION = 0.55f, GROUND_FRICTION = 5.0f;
+        constexpr float IMPACT_FLIP = 0.12f;  // radians a second it turns for each unit a second it was going along
         std::pair<glm::vec3, glm::mat3> SimulateDrop(const Drop& drop, float seconds)
         {
             const auto bounds = ModelBounds(drop.models.front());
@@ -3775,9 +3790,11 @@ namespace IWXMVM::T6::Props
                         velocity.z = -velocity.z * BOUNCE;
                         if (velocity.z < BOUNCE_MIN)
                             velocity.z = 0.0f;
+                        // (catching on the ground as it hits, it flips over the way it was going)
+                        const glm::vec3 along(velocity.x, velocity.y, 0.0f);
+                        spin = spin * 0.5f + glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), along) * IMPACT_FLIP;
                         velocity.x *= IMPACT_FRICTION;
                         velocity.y *= IMPACT_FRICTION;
-                        spin *= 0.5f;
                     }
                     landed = true;
                 }
@@ -4891,7 +4908,7 @@ namespace IWXMVM::T6::Props
                                 held[i][j] = model[i][j];
                         drawing = Drawing::Prop;
                         Draw(HAND_MAGAZINE_KEY | actor.id, {drops.heldMagazine->modelName}, glm::vec3(model[3]),
-                             AxisToAngles(held), 1.0f);
+                             AxisToAngles(held), drops.heldMagazine->scale);
                         drawing = Drawing::Game;
                     }
                 }
