@@ -31,6 +31,16 @@ namespace IWXMVM::D3D11
 
         typedef HRESULT(__stdcall* Present_t)(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags);
         Present_t Present = nullptr;
+        // DXGI's own Present under a wrapper of the game's swap chain in front of it (ReShade's, whose Present draws
+        // its effects and its menu and then calls this one): found as the mod starts (FindInnerPresent), hooked only
+        // when the frame's work can't go in ReShade's events (InnerPresent_Hook); null without a wrapper
+        void* innerPresentAddress = nullptr;
+        Present_t InnerPresent = nullptr;
+        bool innerPresentHooked = false;
+        // a frame begun in Present_Hook before the wrapper's effects, for InnerPresent_Hook to capture and draw the UI
+        // over after them; and whether DXGI's own Present ever failed to come after one (it's drawn in Present then)
+        bool frameAwaitsInner = false;
+        bool innerPresentMissed = false;
         typedef HRESULT(__stdcall* ResizeBuffers_t)(IDXGISwapChain* swapChain, UINT bufferCount, UINT width,
                                                      UINT height, DXGI_FORMAT format, UINT flags);
         ResizeBuffers_t ResizeBuffers = nullptr;
@@ -546,9 +556,15 @@ namespace IWXMVM::D3D11
             if (!ReShade::InitializeForPresent(&OnReShadeStage))
             {
                 reshadePresent = false;
-                // (an older ReShade, or one without add-on support: its effects are drawn over the editor too)
-                UI::Toasts::Show("Your ReShade doesn't take T6Iris as an add-on, so its effects cover the editor too. "
-                                 "Install the latest ReShade with full add-on support (reshade.me) to fix that");
+                // (an older ReShade, or one without add-on support: the editor is drawn in DXGI's own Present under
+                // its, after its effects, see InnerPresent_Hook; without that, its effects are drawn over the editor)
+                if (innerPresentAddress)
+                    LOG_INFO("ReShade doesn't take T6Iris as an add-on: the editor is drawn after its effects, in "
+                             "DXGI's own Present");
+                else
+                    UI::Toasts::Show("Your ReShade doesn't take T6Iris as an add-on, so its effects cover the editor "
+                                     "too. Install the latest ReShade with full add-on support (reshade.me) to fix "
+                                     "that");
             }
         }
 
@@ -4050,6 +4066,8 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             }
         }
 
+        bool HookInnerPresent();
+
         HRESULT __stdcall Present_Hook(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags)
         {
             if (ReleaseIfUnloading() || (flags & DXGI_PRESENT_TEST))
@@ -4069,9 +4087,22 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             if (!Adopt(swapChain))
                 return Present(swapChain, syncInterval, flags);
 
+            // (the last frame's left for DXGI's own Present, which didn't come: drawn here from now on)
+            if (std::exchange(frameAwaitsInner, false) && !std::exchange(innerPresentMissed, true))
+                LOG_WARN("DXGI's own Present didn't come under the wrapper's: the UI is drawn in Present, under the "
+                         "wrapper's effects");
+
             try
             {
                 BeginFrame(swapChain);
+                // With a wrapper of the swap chain in front of DXGI's own Present (ReShade without its events), what it
+                // draws comes between: the frame's begun here, before its effects, and captured with the UI drawn over
+                // it in DXGI's own Present, after them and its menu
+                if (!innerPresentMissed && HookInnerPresent())
+                {
+                    frameAwaitsInner = true;
+                    return Present(swapChain, syncInterval, flags);
+                }
                 CaptureThisFrame();
                 DrawUI(swapChain);
             }
@@ -4080,8 +4111,63 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 LOG_ERROR("Drawing the UI over the D3D11 frame failed: {}", e.what());
             }
             frameSwapChain = nullptr;
+            frameAwaitsInner = false;
 
             return Present(swapChain, syncInterval, flags);
+        }
+
+        // (the game's own, under the wrapper's: of the game's window)
+        bool IsOfGameWindow(IDXGISwapChain* swapChain)
+        {
+            DXGI_SWAP_CHAIN_DESC desc{};
+            return SUCCEEDED(swapChain->GetDesc(&desc)) && desc.OutputWindow == gameWindow.load();
+        }
+
+        HRESULT __stdcall InnerPresent_Hook(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags)
+        {
+            if (frameAwaitsInner && !(flags & DXGI_PRESENT_TEST) && !unloadRequested && frameSwapChain &&
+                IsOfGameWindow(swapChain))
+            {
+                frameAwaitsInner = false;
+                try
+                {
+                    CaptureThisFrame();
+                    DrawUI(frameSwapChain);
+                }
+                catch (const std::exception& e)
+                {
+                    LOG_ERROR("Drawing the UI over the D3D11 frame after the wrapper's effects failed: {}", e.what());
+                }
+                frameSwapChain = nullptr;
+            }
+            return InnerPresent(swapChain, syncInterval, flags);
+        }
+
+        // (render thread, in Present_Hook: before the wrapper's Present calls it this frame) hooks DXGI's own Present
+        // once; false without one, or when it can't be hooked
+        bool HookInnerPresent()
+        {
+            if (innerPresentHooked)
+                return true;
+            if (!innerPresentAddress)
+                return false;
+            try
+            {
+                HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(innerPresentAddress),
+                                        reinterpret_cast<std::uintptr_t>(InnerPresent_Hook),
+                                        reinterpret_cast<std::uintptr_t*>(&InnerPresent));
+            }
+            catch (const std::exception& e)
+            {
+                LOG_ERROR("Couldn't hook DXGI's own Present ({}): the UI is drawn under the wrapper's effects",
+                          e.what());
+                innerPresentAddress = nullptr;
+                return false;
+            }
+            innerPresentHooked = true;
+            LOG_INFO("The UI is drawn in DXGI's own Present (at {}), after the effects of the wrapper in front of it",
+                     innerPresentAddress);
+            return true;
         }
 
         // The back buffers can't be resized while anything holds them
@@ -4226,6 +4312,99 @@ float4 main(PS_INPUT input) : SV_Target
                 LOG_ERROR("Couldn't make a D3D11 swap chain to find Present ({:#x})", static_cast<std::uint32_t>(result));
             return SUCCEEDED(result);
         }
+
+        // (as UTF-8, which any path is: a narrow string of the code page's can't have every name)
+        std::string Utf8(const std::wstring& text)
+        {
+            if (text.empty())
+                return {};
+            const auto size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0,
+                                                  nullptr, nullptr);
+            std::string out(static_cast<std::size_t>(std::max(size, 0)), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size, nullptr,
+                                nullptr);
+            return out;
+        }
+
+        std::wstring ModuleOf(const void* address)
+        {
+            HMODULE module = nullptr;
+            wchar_t path[MAX_PATH]{};
+            constexpr DWORD FLAGS =
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+            if (!GetModuleHandleExW(FLAGS, static_cast<LPCWSTR>(address), &module) ||
+                !GetModuleFileNameW(module, path, MAX_PATH))
+                return {};
+            return path;
+        }
+
+        // whether code is Windows' own (a DLL in its folder): DXGI's Present is, a wrapper's in the game's folder isn't
+        bool IsWindowsCode(const void* address)
+        {
+            wchar_t windows[MAX_PATH]{};
+            const auto length = GetWindowsDirectoryW(windows, MAX_PATH);
+            const auto module = ModuleOf(address);
+            if (length == 0 || length >= MAX_PATH || module.size() <= length)
+                return false;
+            return _wcsnicmp(module.c_str(), windows, length) == 0 && module[length] == L'\\';
+        }
+
+        // DXGI's own Present, where the one found above is a wrapper's: a swap chain of a WARP device's for a moment,
+        // which ReShade leaves as it is (it wraps neither software devices nor the swap chains of devices it didn't
+        // wrap), so its Present is dxgi.dll's. None when it's the same (nothing in front of DXGI's), or isn't
+        // dxgi.dll's
+        void* FindInnerPresent(void* present)
+        {
+            WNDCLASSEXA windowClass{sizeof(windowClass)};
+            windowClass.lpfnWndProc = DefWindowProcA;
+            windowClass.hInstance = GetModuleHandleA(nullptr);
+            windowClass.lpszClassName = "IrisD3D11InnerProbe";
+            RegisterClassExA(&windowClass);
+            const HWND window = CreateWindowExA(0, windowClass.lpszClassName, "", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64,
+                                                nullptr, nullptr, windowClass.hInstance, nullptr);
+            if (!window)
+                return nullptr;
+
+            DXGI_SWAP_CHAIN_DESC desc{};
+            desc.BufferCount = 1;
+            desc.BufferDesc.Width = 64;
+            desc.BufferDesc.Height = 64;
+            desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            desc.OutputWindow = window;
+            desc.SampleDesc.Count = 1;
+            desc.Windowed = TRUE;
+            desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+
+            IDXGISwapChain* swapChain = nullptr;
+            ID3D11Device* probeDevice = nullptr;
+            ID3D11DeviceContext* probeContext = nullptr;
+            void* inner = nullptr;
+            if (SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+                                                        D3D11_SDK_VERSION, &desc, &swapChain, &probeDevice, nullptr,
+                                                        &probeContext)))
+                inner = (*reinterpret_cast<void***>(swapChain))[PRESENT_INDEX];
+            SafeRelease(swapChain);
+            SafeRelease(probeContext);
+            SafeRelease(probeDevice);
+            DestroyWindow(window);
+            UnregisterClassA(windowClass.lpszClassName, windowClass.hInstance);
+
+            if (!inner || inner == present)
+                return nullptr;
+            const auto outer = ModuleOf(present);
+            const auto own = ModuleOf(inner);
+            const auto name = std::filesystem::path(own).filename().wstring();
+            if (_wcsicmp(name.c_str(), L"dxgi.dll") != 0 || _wcsicmp(own.c_str(), outer.c_str()) == 0)
+            {
+                LOG_WARN("The swap chain's Present is {}'s, and a software device's isn't dxgi.dll's either ({}): "
+                         "nothing's drawn under it",
+                         Utf8(outer), Utf8(own));
+                return nullptr;
+            }
+            LOG_INFO("The swap chain's Present is {}'s, in front of DXGI's own ({})", Utf8(outer), Utf8(own));
+            return inner;
+        }
     }  // namespace
 
     void Initialize()
@@ -4245,6 +4424,19 @@ float4 main(PS_INPUT input) : SV_Target
                                 reinterpret_cast<std::uintptr_t>(ResizeBuffers_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&ResizeBuffers));
         LOG_DEBUG("Hooked D3D11 (Present at {}, ResizeBuffers at {})", present, resizeBuffers);
+        // (a wrapper's in front of DXGI's, as ReShade's is: DXGI's own, for when its events can't take the frame's
+        // work)
+        if (!IsWindowsCode(present))
+        {
+            try
+            {
+                innerPresentAddress = FindInnerPresent(present);
+            }
+            catch (const std::exception& e)
+            {
+                LOG_WARN("Couldn't look for DXGI's own Present: {}", e.what());
+            }
+        }
     }
 
     HWND FindWindowHandle()
