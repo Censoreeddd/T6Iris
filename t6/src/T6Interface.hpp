@@ -772,6 +772,8 @@ namespace IWXMVM::T6
                 blur.highlights = dof.bokehHighlights;
                 blur.amount = dof.blurAmount;
                 blur.maxSize = dof.bokehSize;
+                blur.swirl = dof.bokehSwirl;
+                blur.ring = dof.bokehRing;
                 blur.pointX = dof.focusPointX;
                 blur.pointY = dof.focusPointY;
                 blur.followPoint = std::round(dof.focusMode) == static_cast<float>(Types::DoF::FOCUS_FOLLOW_POINT);

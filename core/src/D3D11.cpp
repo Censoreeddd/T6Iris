@@ -594,6 +594,8 @@ cbuffer Blur : register(b0)
     float follow;      // the smoothed focus's step towards what's under the pin, 0 to 1 (1 at once)
     float depthMode;   // 0 the game's linear depth, 1 its depth buffer (1 far), 2 its depth buffer reversed (0 far)
     float zNear;       // the near plane, for the depth buffer's
+    float swirl;       // lens: 0 to 1, the discs squeezed to cat's eyes towards the picture's edges
+    float ring;        // lens: 0 to 1, the discs brighter at their rims
 };
 Texture2D frame : register(t0);
 Texture2D<float> depth : register(t1);          // linear: each pixel's distance from the camera
@@ -826,6 +828,18 @@ float lensTileDilate(VS_OUTPUT input) : SV_Target
 // that doesn't count adds nothing (adding the colour so far instead let the few taps of a near blur take the whole
 // pixel as soon as any reached it, a dark hard rim round every near thing, cut off by the tiles).
 // (Highlights: brightened spots, above.) Its alpha: how much a nearer blur is over this pixel.
+// how much a tap counts by where this pixel is in its disc (offset: from this pixel to it, in pixels; its radius):
+// inside the second disc of its cat's eye (Swirl), and more towards the rim of the two (Ring: as much in all)
+float bokehShape(float2 offset, float2 eyeAxis, float size)
+{
+    if (swirl <= 0.0f && ring <= 0.0f)
+        return 1.0f;
+    float second = length(offset + eyeAxis * size);
+    float inside = saturate((size - second) * 0.5f + 0.5f);
+    float rim = saturate(max(length(offset), second) / max(size, 1.0f));
+    rim *= rim;
+    return inside * lerp(1.0f, 0.3f + 2.1f * rim * rim, ring);
+}
 float4 lensGather(VS_OUTPUT input) : SV_Target
 {
     float4 centre = halfSize.Load(int3(input.pos.xy, 0));
@@ -848,6 +862,13 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
     float behindCover = 0.0f;
     float taps = 1.0f;
     float behindReach = own * 0.15f + 3.0f;
+    // Swirl: towards the picture's edges a lens's barrel cuts into its aperture, so a blur's disc is what two discs
+    // share, the second moved along the line from the picture's middle (a cat's eye lying across that line, which
+    // is the swirl); as far as the blur's radius times this, and that much less of a whole disc (as much brighter)
+    float2 fromMiddle = (input.uv - 0.5f) / pixel;
+    float eyeShift = swirl * 1.2f * saturate(length(fromMiddle) / (0.5f * length(1.0f / pixel)));
+    float2 eyeAxis = fromMiddle / max(length(fromMiddle), 0.001f) * eyeShift;
+    float eyeArea = 0.63661977f * (acos(eyeShift * 0.5f) - eyeShift * 0.5f * sqrt(1.0f - eyeShift * eyeShift * 0.25f));
     [loop] for (int ring = 1; ring <= rings; ++ring)
     {
         int count = ring * 8;
@@ -862,11 +883,12 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
             float4 tap = float4(halfSize.SampleLevel(clampSampler, uv, 0).rgb, halfSize.SampleLevel(pointSampler, uv, 0).w);
             float size = abs(tap.w);
             taps += 1.0f;
+            float2 offset = float2(cos(angle), sin(angle)) * distance;
             // (against the ring's radius, not the tap's distance: the aperture's corners are its own)
             if (tap.w < centre.w - 1.0f && tap.w < -1.0f)
             {
                 // (the taps are spread over the search's disc, its blur over its own: so many times a tap each)
-                float covers = saturate((size - ringRadius) * 0.5f + 0.5f);
+                float covers = saturate((size - ringRadius) * 0.5f + 0.5f) * bokehShape(offset, eyeAxis, size) / eyeArea;
                 float w = covers * min(search * search / max(size * size, 1.0f), 16.0f);
                 front += tap.rgb * w;
                 frontTotal += w;
@@ -883,7 +905,7 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
             {
                 if (tap.w > centre.w)
                     size = min(size, own * 2.0f);
-                float covers = saturate((size - ringRadius) * 0.5f + 0.5f);
+                float covers = saturate((size - ringRadius) * 0.5f + 0.5f) * bokehShape(offset, eyeAxis, size);
                 back += tap.rgb * covers;
                 backTotal += covers;
             }
@@ -1010,6 +1032,9 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             float follow;
             float depthMode;
             float zNear;
+            float swirl;
+            float ring;
+            float padding[2];
         };
 
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
@@ -1790,6 +1815,8 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                                        : 1.0f - std::exp(-std::max(seconds, 0.0f) / blur.smoothing);
                 constants.maxRadius = height * std::clamp(blur.maxSize, 0.001f, 0.2f);
                 constants.blades = std::round(blur.blades);
+                constants.swirl = std::clamp(blur.swirl, 0.0f, 1.0f);
+                constants.ring = std::clamp(blur.ring, 0.0f, 1.0f);
                 constants.highlights = std::max(blur.highlights, 0.0f);
                 constants.showFocus = blur.showFocus ? 1.0f : 0.0f;
                 constants.pixel[0] = 1.0f / width;

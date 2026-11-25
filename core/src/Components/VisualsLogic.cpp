@@ -118,6 +118,10 @@ namespace IWXMVM::Components::VisualsLogic
                         [](Settings& s) -> float& { return s.dof.blurAmount; }),
             MakeSetting("r_dof_iris_bokehsize", "Bokeh Size", Kind::Number, Property::DepthOfFieldBokehSize,
                         [](Settings& s) -> float& { return s.dof.bokehSize; }),
+            MakeSetting("r_dof_iris_bokehswirl", "Bokeh Swirl", Kind::Number, Property::DepthOfFieldBokehSwirl,
+                        [](Settings& s) -> float& { return s.dof.bokehSwirl; }),
+            MakeSetting("r_dof_iris_bokehring", "Bokeh Ring", Kind::Number, Property::DepthOfFieldBokehRing,
+                        [](Settings& s) -> float& { return s.dof.bokehRing; }),
             MakeSetting("r_dof_iris_focusmode", "Focus Mode", Kind::Number, Property::DepthOfFieldFocusMode,
                         [](Settings& s) -> float& { return s.dof.focusMode; }),
             MakeSetting("r_dof_iris_focuspointx", "Focus Point X", Kind::Number, Property::DepthOfFieldFocusPointX,
@@ -468,6 +472,8 @@ namespace IWXMVM::Components::VisualsLogic
             case Property::DepthOfFieldBokehHighlights:
             case Property::DepthOfFieldBlurAmount:
             case Property::DepthOfFieldBokehSize:
+            case Property::DepthOfFieldBokehSwirl:
+            case Property::DepthOfFieldBokehRing:
             case Property::DepthOfFieldFocusMode:
             case Property::DepthOfFieldFocusPointX:
             case Property::DepthOfFieldFocusPointY:

@@ -1519,6 +1519,15 @@ namespace IWXMVM::UI
                                                       {.resetValue = defaults.bokehHighlights}) ||
                    modified;
         ImGui::SetItemTooltip("How much bright spots stand out as discs");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Swirl", &dof.bokehSwirl, 0, 1, Property::DepthOfFieldBokehSwirl,
+                                                      "%.2f", {.resetValue = defaults.bokehSwirl}) ||
+                   modified;
+        ImGui::SetItemTooltip("Squeezes the discs to cat's eyes towards the picture's edges, so the blur swirls round "
+                              "its middle, as an old portrait lens's does");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Ring", &dof.bokehRing, 0, 1, Property::DepthOfFieldBokehRing,
+                                                      "%.2f", {.resetValue = defaults.bokehRing}) ||
+                   modified;
+        ImGui::SetItemTooltip("Brighter rims on the discs, like soap bubbles");
 
         ImGui::Dummy(ImVec2(0.0f, 5.0f));
         if (ImGui::Checkbox("Show Focus", &dof.showFocus))

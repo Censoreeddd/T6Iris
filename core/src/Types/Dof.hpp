@@ -70,6 +70,10 @@ namespace IWXMVM::Types
         // picture's height
         float blurAmount = 1.0f;
         float bokehSize = 0.04f;
+        // the bokeh's look, 0 to 1: its discs squeezed to cat's eyes towards the picture's edges, which swirls the
+        // blur round its middle (an old portrait lens's), and brighter at their rims (soap bubbles)
+        float bokehSwirl = 0.0f;
+        float bokehRing = 0.0f;
         // the pin on the picture (0 to 1 across and down): with Follow Point the focus is whatever is under it each
         // frame, else a pick there sets the Focus Distance once
         enum FocusMode

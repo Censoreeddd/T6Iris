@@ -86,6 +86,8 @@ namespace IWXMVM::D3D11
         float highlights = 1.0f;
         float amount = 1.0f;     // times the lens's blur
         float maxSize = 0.04f;   // the largest blur radius, as a part of the frame's height
+        float swirl = 0.0f;      // 0 to 1: the discs squeezed to cat's eyes towards the edges
+        float ring = 0.0f;       // 0 to 1: the discs brighter at their rims
         // the pin (0 to 1 across and down), where the depth is read back (GetPointDepth); with followPoint the focus
         // is the depth there each frame instead of focusDistance
         float pointX = 0.5f;

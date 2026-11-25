@@ -217,6 +217,12 @@ namespace IWXMVM::Components
     Types::KeyframeableProperty dofBokehSize(Types::KeyframeablePropertyType::DepthOfFieldBokehSize,
                                              ICON_FA_CAMERA " DOF Bokeh Size", Types::KeyframeValueType::FloatingPoint,
                                              0.01f, 0.1f);
+    Types::KeyframeableProperty dofBokehSwirl(Types::KeyframeablePropertyType::DepthOfFieldBokehSwirl,
+                                              ICON_FA_CAMERA " DOF Bokeh Swirl", Types::KeyframeValueType::FloatingPoint,
+                                              0, 1);
+    Types::KeyframeableProperty dofBokehRing(Types::KeyframeablePropertyType::DepthOfFieldBokehRing,
+                                             ICON_FA_CAMERA " DOF Bokeh Ring", Types::KeyframeValueType::FloatingPoint,
+                                             0, 1);
     Types::KeyframeableProperty dofFocusMode(Types::KeyframeablePropertyType::DepthOfFieldFocusMode,
                                              ICON_FA_CAMERA " DOF Focus Mode", Types::KeyframeValueType::FloatingPoint,
                                              0, 2);
@@ -317,6 +323,8 @@ namespace IWXMVM::Components
         InitializeProperty(dofBokehHighlights);
         InitializeProperty(dofBlurAmount);
         InitializeProperty(dofBokehSize);
+        InitializeProperty(dofBokehSwirl);
+        InitializeProperty(dofBokehRing);
         InitializeProperty(dofFocusMode);
         InitializeProperty(dofFocusPointX);
         InitializeProperty(dofFocusPointY);
