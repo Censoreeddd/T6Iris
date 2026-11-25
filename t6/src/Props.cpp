@@ -19,6 +19,7 @@
 #include "Components/VehicleLogic.hpp"
 #include "Components/CharacterLogic.hpp"
 #include "Components/CameraManager.hpp"
+#include "Configuration/PreferencesConfiguration.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Mod.hpp"
 #include "Utilities/HookManager.hpp"
@@ -1273,6 +1274,8 @@ namespace IWXMVM::T6::Props
             {"faction_multiteam_snow_mp", "Multi-team (snow)", "Multiplayer"},
             {"faction_multiteam_wet_mp", "Multi-team (wet)", "Multiplayer"},
         }};
+        // what the factions' zones loaded with a film's map go by where a pack that broke a film is kept
+        constexpr std::string_view ALL_FACTIONS = "*factions";
         std::mutex packMutex;
         bool packedNamed = false;  // the campaign animations' bones' script strings made for this film
         std::string requestedPack = "\x01";  // under packMutex; \x01 for none asked for
@@ -1474,27 +1477,36 @@ namespace IWXMVM::T6::Props
                     level = &zoneInfo[i];
             }
             LOG_DEBUG("T6: the database is handed zones{}", names);
-            std::string pack;
+            // Every faction's characters with the film's map: the factions' zones the game's folder has and the map
+            // doesn't come with itself, after its own, allocated as the map is so the game frees them with it. (All
+            // of them, so that none has to be picked and the film opened again for it; they're a few megabytes each.)
+            if (level && count < 16 && PreferencesConfiguration::Get().allFactions &&
+                std::ranges::find(FrozenPacks(), std::string(ALL_FACTIONS)) == FrozenPacks().end())
             {
-                std::lock_guard lock(filmPackMutex);
-                pack = filmPack;
-            }
-            // (not one the film's map comes with itself: its own factions')
-            const bool withMap = std::any_of(zoneInfo, zoneInfo + std::min<std::uint32_t>(count, 32), [&](const auto& z) {
-                return z.name && pack == z.name;
-            });
-            if (level && !pack.empty() && !withMap && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
-                !IsZoneLoaded(pack) && count < 16)
-            {
-                AllowAssetsOfTwoZones(true);
                 std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
-                zones.push_back({pack.c_str(), level->allocFlags, 0});
-                LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x})", pack, level->name,
-                         level->allocFlags);
-                MarkLoading(pack);
-                // (the names are copied as it's handed them)
-                DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
-                return;
+                std::string added;
+                for (const auto& pack : PACKS)
+                {
+                    const bool withMap = std::any_of(zoneInfo, zoneInfo + count, [&](const auto& z) {
+                        return z.name && std::string_view(pack.zone) == z.name;
+                    });
+                    std::error_code error;
+                    if (withMap ||
+                        !std::filesystem::exists(GameFolder() / "zone" / "all" / (std::string(pack.zone) + ".ff"), error))
+                        continue;
+                    zones.push_back({pack.zone, level->allocFlags, 0});
+                    added += std::format(" {}", pack.zone);
+                }
+                if (!added.empty())
+                {
+                    AllowAssetsOfTwoZones(true);
+                    LOG_INFO("T6: the other factions' zones load with the map {} (allocated {:#x}):{}", level->name,
+                             level->allocFlags, added);
+                    MarkLoading(std::string(ALL_FACTIONS));
+                    // (the names are copied as it's handed them)
+                    DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
+                    return;
+                }
             }
             DB_QueueZones_Trampoline(zoneInfo, count);
         }
@@ -1779,15 +1791,12 @@ namespace IWXMVM::T6::Props
         packError.clear();
         // (the map's zones are loaded: the game's check as it was)
         AllowAssetsOfTwoZones(false);
-        if (!pack.empty() && IsPackLoaded(pack))
         {
-            loadedPack = pack;
-            LOG_INFO("T6: the pack {} loaded with the film", pack);
-        }
-        else if (!pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end())
-        {
-            packError = std::format("{} didn't load with the film", pack);
-            LOG_WARN("T6: the pack {} didn't load with the film", pack);
+            std::string loaded;
+            for (const auto& each : PACKS)
+                if (IsPackLoaded(each.zone))
+                    loaded += std::format(" {}", each.zone);
+            LOG_INFO("T6: the factions' zones loaded with the film:{}", loaded.empty() ? " none" : loaded);
         }
         BuildCatalog();
     }
@@ -2950,16 +2959,7 @@ namespace IWXMVM::T6::Props
         std::unique_lock lock(catalogMutex);
         auto catalog = std::make_shared<Types::ActorCatalog>();
         catalog->listsOnlyLoaded = true;
-        // (the packs: the other factions' zones the game's folder has)
-        for (const auto& pack : PACKS)
-        {
-            std::error_code error;
-            if (std::filesystem::exists(GameFolder() / "zone" / "all" / (std::string(pack.zone) + ".ff"), error))
-                catalog->packs.push_back({pack.zone, pack.name, pack.group});
-        }
-        catalog->loadedPack = loadedPack;
-        catalog->loadingPack = loadingPack;
-        catalog->packError = packError;
+        // (no packs to pick: every faction's characters load with each film's map)
         // (nothing of the zones while one loads)
         if (!loadingPack.empty())
         {
