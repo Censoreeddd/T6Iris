@@ -86,6 +86,20 @@ namespace IWXMVM::Components::ForeignAnimations
             return found;
         }
 
+        // Whether a zones' folder is the game's, by its common.ff: both games' zones start "IWff", then (after four
+        // more characters) their version, 5 in Call of Duty 4 and 276 or 277 in Modern Warfare 2. Another game's
+        // (2019's Modern Warfare has a common.ff too) isn't read at all
+        bool IsGamesZones(Game game, const std::filesystem::path& zones)
+        {
+            std::ifstream file(zones / "common.ff", std::ios::binary);
+            std::array<char, 12> header{};
+            if (!file.read(header.data(), header.size()) || std::string_view(header.data(), 4) != "IWff")
+                return false;
+            std::uint32_t version = 0;
+            std::memcpy(&version, header.data() + 8, 4);
+            return game == Game::CoD4 ? version == 5 : (version == 276 || version == 277);
+        }
+
         std::wstring Quoted(const std::filesystem::path& path)
         {
             return L"\"" + path.wstring() + L"\"";
@@ -293,6 +307,15 @@ namespace IWXMVM::Components::ForeignAnimations
                                             : std::format("{} has no zone\\english\\common.ff: pick the folder {} is "
                                                           "installed in",
                                                           folder.string(), GetName(game));
+                return;
+            }
+            if (!IsGamesZones(game, *zones))
+            {
+                state.failed = true;
+                state.result = std::format("{} is another game's folder, not {}'s: pick the folder {} is installed in",
+                                           folder.string(), GetName(game),
+                                           game == Game::CoD4 ? "Call of Duty 4: Modern Warfare (2007)"
+                                                              : "Modern Warfare 2 (2009)");
                 return;
             }
             state.building = true;

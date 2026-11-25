@@ -240,7 +240,8 @@ namespace IWXMVM::UI
                             Foreign::Build(game, *folder);
                     ImGui::SetItemTooltip("The folder %s is installed in (the one with its zone folder). Reading its "
                                           "campaign takes a minute or two",
-                                          Foreign::GetName(game));
+                                          game == Foreign::Game::CoD4 ? "Call of Duty 4: Modern Warfare (2007)"
+                                                                      : "Modern Warfare 2 (2009)");
                     if (status.built)
                     {
                         ImGui::SameLine();
