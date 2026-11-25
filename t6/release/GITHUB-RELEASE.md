@@ -1,4 +1,4 @@
-# T6Iris 1.3.6
+# T6Iris 1.3.7
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,7 +6,7 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.3.6.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.3.7.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
@@ -49,6 +49,13 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ![The Normals pass: surfaces coloured by which way they face, with the list of streams](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/normals.webp)
 
 **Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **No gun**, **Depth** and **Normals**.
+
+## New in 1.3.7
+
+- **Swirly bokeh.** The Lens (Bokeh) depth of field has two new sliders: **Swirl** squeezes the blur's discs into cat's eyes towards the edges of the picture, so the background turns round its middle like an old portrait lens; **Ring** gives the discs brighter rims, like soap bubbles. Both can be keyed.
+- **Soft edges on blurred foreground.** Something out of focus close to the camera no longer has a dark hard rim round it: its blur fades into what's behind.
+- **Depth of field with ReShade's MXAO.** Preferences has *Blur and lens effects after ReShade's effects*: tick it when a ReShade effect that reads the depth, like MXAO, draws sharp shadows over the blurred picture.
+- **A timeline marker you can see.** It has a colour of its own now (red at first), which you can change or turn off in Preferences.
 
 ## New in 1.3.6
 
