@@ -2868,7 +2868,8 @@ namespace IWXMVM::UI
                            CountBones(catalog, {body.kind == ModelKind::FullBody ? "" : parts.head}) + body.bones;
                 },
                 [&] {
-                    if (!Components::Actors::HasCharacterZones())
+                    // (nothing to pick where the game has no packs: BO2 loads every faction's with a demo)
+                    if (!Components::Actors::HasCharacterZones() && !catalog.packs.empty())
                         RenderPackMenu(catalog);
                 }))
         {
