@@ -708,6 +708,55 @@ TEST("a trip of the hand is found on a curve, and none where the hand doesn't go
     CHECK(ReloadLogic::FindTrip(low, ReloadLogic::MIN_NAMED_TRIP).has_value());
 }
 
+TEST("a launcher's rocket is brought by the hand and loaded, whatever the animation says of a magazine; none falls")
+{
+    // a rifle reload (its sounds and the hand's trip say a pulled magazine) with a launcher in the hand
+    auto recorded = ReadRecorded("pt_reload_stand_auto");
+    recorded.rig->launcher = true;
+    const auto profile = ReloadLogic::MakeProfile(recorded.Input());
+    CHECK(profile.kind == ReloadKind::Rocket);
+    CHECK(profile.out && profile.swap && profile.in && profile.newGrip && !profile.oldGrip);
+    CHECK(GripError(recorded, profile, *profile.newGrip, profile.in->time) < 1e-3f);
+    CHECK(!profile.fall);
+    const auto moments = ReloadLogic::GetMoments(profile);
+    CHECK(moments && moments->dropped && moments->swap);
+
+    // without notetracks, where the hand goes tells the moments, and it's still a rocket
+    auto quiet = recorded;
+    quiet.notetracks.clear();
+    const auto found = ReloadLogic::MakeProfile(quiet.Input());
+    CHECK(found.kind == ReloadKind::Rocket && found.kindSource == ReloadSource::Geometry && !found.fall);
+    CHECK(found.newGrip && ReloadLogic::GetMoments(found));
+
+    // the user's own choice of a dropped magazine stays theirs
+    const ReloadLogic::ProfileEntry dropped{.kind = ReloadKind::DroppedMagazine};
+    auto input = recorded.Input();
+    input.override = &dropped;
+    CHECK(ReloadLogic::MakeProfile(input).kind == ReloadKind::DroppedMagazine);
+
+    // a launcher without a rocket to draw keeps its moments, for what the game draws of it
+    auto bare = recorded.Input();
+    bare.rig.reset();
+    const auto none = ReloadLogic::MakeProfile(bare);
+    CHECK(none.kind == ReloadKind::None);
+}
+
+TEST("shotgun shells keep their moments for the hand to load one at a time")
+{
+    const std::vector<Types::ActorNotetrack> notetracks{{"sndnt#fly_shotgun_npc_reload_shell_in", 0.225f},
+                                                        {"sndnt#fly_shotgun_npc_reload_shell_in", 0.427f},
+                                                        {"sndnt#fly_shotgun_npc_reload_shell_in", 0.674f},
+                                                        {"sndnt#fly_shotgun_npc_reload_shell_in", 0.865f},
+                                                        {"end", 1.0f}};
+    const auto profile = ReloadLogic::MakeProfile({.animation = "pt_shot_stand_reload", .duration = 2.97f,
+                                                   .notetracks = notetracks});
+    CHECK(profile.kind == ReloadKind::Shells && profile.kindSource == ReloadSource::SoundNotetracks);
+    CHECK(profile.inserts.size() == 4 && profile.in);
+    CHECK_NEAR(profile.inserts.front(), 0.225, 1e-6);
+    CHECK_NEAR(profile.in->time, 0.865, 1e-6);
+    CHECK(!ReloadLogic::GetMoments(profile));
+}
+
 TEST("a clip maps a profile's moments to its ticks")
 {
     Types::Actor actor;

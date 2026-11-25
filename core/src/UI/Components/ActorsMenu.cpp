@@ -3912,9 +3912,9 @@ namespace IWXMVM::UI
                 case Types::ReloadKind::Box:
                     return "an LMG box (not drawn yet)";
                 case Types::ReloadKind::Shells:
-                    return "shotgun shells (not drawn yet)";
+                    return "shotgun shells, one at a time";
                 case Types::ReloadKind::Rocket:
-                    return "a rocket (not drawn yet)";
+                    return "a rocket";
                 default:
                     return "off";
             }
@@ -3946,6 +3946,11 @@ namespace IWXMVM::UI
                                        static_cast<char>(std::toupper(hand[0])), hand + 1);
                 case Types::ReloadKind::DroppedMagazine:
                     return std::format("The magazine drops from the gun; {} puts a new one in.", hand);
+                case Types::ReloadKind::Rocket:
+                    return std::format("{}{} brings a new rocket and loads it.",
+                                       static_cast<char>(std::toupper(hand[0])), hand + 1);
+                case Types::ReloadKind::Shells:
+                    return "The left hand loads the shells one at a time.";
                 case Types::ReloadKind::None:
                     if (profile.kindSource == Types::ReloadSource::Override)
                         return "Off: the magazine stays on the gun.";

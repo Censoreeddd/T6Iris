@@ -2103,6 +2103,10 @@ namespace IWXMVM::T6::Props
 
         // a weapon's world flash effect, the sound it fires and its casing's effect
         constexpr std::size_t WEAPDEF_WORLD_FLASH = 0x70, WEAPDEF_FIRE_SOUND = 0xB0, WEAPDEF_WORLD_SHELL = 0x1D4;
+        // its class (weapClass_t: 6 a launcher's) and the model it fires, as OpenAssetTools lays BO2's WeaponDef out
+        // at 32 bits (where the three above are too)
+        constexpr std::size_t WEAPDEF_CLASS = 0x20, WEAPDEF_PROJECTILE_MODEL = 0x6E8;
+        constexpr std::int32_t WEAPCLASS_ROCKETLAUNCHER = 6;
         // every weapon's definition by its variant's name (the killstreaks' too, which have no world model)
         std::map<std::string, const std::uint8_t*, std::less<>> weaponDefs;
 
@@ -3185,6 +3189,7 @@ namespace IWXMVM::T6::Props
             bool gunHeld = false;  // a death's gun in the dead hand, drawn on its own (see HeldPlace)
             std::optional<HandMagazine> handMagazine;     // (a reload without a profile: by its fixed moments)
             std::optional<HeldMagazineDraw> heldMagazine;  // (a measured one)
+            std::optional<float> handShell;  // a shotgun shell in the left hand's fingers: its scale as it's taken
         };
         // a part of a body a drop falls off rather than through: a segment and how far round it the body is
         struct Capsule
@@ -3210,6 +3215,10 @@ namespace IWXMVM::T6::Props
         std::map<std::tuple<std::uint32_t, std::uint32_t, int>, Drop> drops;
         constexpr std::size_t MAX_DROPPED_MAGAZINES = 3;
         constexpr float NEW_MAGAZINE_GROW_MS = 120.0f;  // (of the animation)
+        // a shotgun shell: in the hand from this far between the one before going in (or as far before the first as
+        // the next is after it) and its own, growing into the fingers over a moment of the animation
+        constexpr float SHELL_TAKEN = 0.45f, SHELL_FIRST_FETCH = 0.2f, SHELL_GROW_MS = 80.0f;
+        constexpr auto SHELL_MODEL = "fx_shotgun_shell";
         constexpr float DROP_GRAVITY = 800.0f;
         constexpr float MAGAZINE_REST = 1.0f;
 
@@ -3312,12 +3321,18 @@ namespace IWXMVM::T6::Props
         std::map<std::string, std::optional<Types::WeaponRig>, std::less<>> rigs;
         // each gun's magazine model on the gun model (its tag at rest, its offsets and turn), under rigMutex
         std::map<std::string, glm::mat4, std::less<>> magazinesOnGun;
+        // the rockets of launchers without one as a part of their own (see LauncherRocket), by gun, on the game's
+        // thread
+        std::map<std::string, WeaponPart, std::less<>> launcherRockets;
+        // how far inside its tube's muzzle such a rocket's front is on the launcher
+        constexpr float LAUNCHER_ROCKET_INSIDE = 2.0f;
 
         void ForgetRigs()
         {
             std::lock_guard lock(rigMutex);
             rigs.clear();
             magazinesOnGun.clear();
+            launcherRockets.clear();
         }
 
         void EnsurePoseBoneIds()
@@ -3336,6 +3351,33 @@ namespace IWXMVM::T6::Props
                 if (part.clip)
                     return &part;
             return nullptr;
+        }
+
+        // whether a gun is a launcher, by its class
+        bool IsLauncher(const std::string& weapon)
+        {
+            const auto info = weaponInfo.find(weapon);
+            const auto def = info != weaponInfo.end() ? info->second.def : nullptr;
+            return def && *reinterpret_cast<const std::int32_t*>(def + WEAPDEF_CLASS) == WEAPCLASS_ROCKETLAUNCHER;
+        }
+
+        // A launcher whose rocket isn't a part of its own (the SMAW's and the FHJ-18's, where the RPG's warhead is
+        // one): the model it fires, as the rocket its reload loads, drawn in the hand and, on the launcher, in the
+        // tube (see MeasureLauncherRig); none for one that fires no model
+        const WeaponPart* LauncherRocket(const std::string& weapon)
+        {
+            if (const auto found = launcherRockets.find(weapon); found != launcherRockets.end())
+                return found->second.model.empty() ? nullptr : &found->second;
+            WeaponPart rocket{.tag = "tag_flash", .clip = true};
+            const auto info = weaponInfo.find(weapon);
+            const auto def = info != weaponInfo.end() ? info->second.def : nullptr;
+            const auto model = def ? *reinterpret_cast<const std::uint8_t* const*>(def + WEAPDEF_PROJECTILE_MODEL)
+                                   : nullptr;
+            const auto name = model ? *reinterpret_cast<const char* const*>(model) : nullptr;
+            if (name && *name && modelPointers.contains(name))
+                rocket.model = name;
+            const auto& kept = launcherRockets[weapon] = rocket;
+            return kept.model.empty() ? nullptr : &kept;
         }
 
         // a gun's rig as measured (see MeasureRig), none before
@@ -3401,7 +3443,8 @@ namespace IWXMVM::T6::Props
                                 bounds->maxs.z);
             const Types::WeaponRig rig{.model = weapon,
                                        .magazineBone = part.tag,
-                                       .magazine = glm::translate(glm::mat4(1.0f), glm::vec3(*onGun * glm::vec4(top, 1.0f)))};
+                                       .magazine = glm::translate(glm::mat4(1.0f), glm::vec3(*onGun * glm::vec4(top, 1.0f))),
+                                       .launcher = IsLauncher(weapon)};
             {
                 std::lock_guard lock(rigMutex);
                 rigs[weapon] = rig;
@@ -3410,6 +3453,40 @@ namespace IWXMVM::T6::Props
             LOG_DEBUG("T6: {}'s magazine ({}) measured on the gun at {:.1f} {:.1f} {:.1f}, its top at {:.1f} {:.1f} {:.1f}",
                       weapon, part.model, (*onGun)[3].x, (*onGun)[3].y, (*onGun)[3].z, rig.magazine[3].x,
                       rig.magazine[3].y, rig.magazine[3].z);
+            Components::ReloadProfiles::ForgetWeapon(weapon);
+        }
+
+        // (on the game's thread, for an actor drawn with a launcher whose rocket isn't a part of it) its rig once: the
+        // rocket it fires along the tube, its front a little inside the muzzle (tag_flash, on the tube's axis), where
+        // the launcher hides it; the "bone" the profiles measure the hands against its back, where the hand pushes it
+        void MeasureLauncherRig(const std::string& weapon, const Drawn& drawn, const WeaponPart& rocket)
+        {
+            {
+                std::lock_guard lock(rigMutex);
+                if (rigs.contains(weapon))
+                    return;
+            }
+            float gunAxis[3][3]{}, gunOrigin[3]{}, flashAxis[3][3]{}, flashOrigin[3]{};
+            const auto bounds = ModelBounds(rocket.model);
+            if (!bounds || !GetTag(drawn, "tag_weapon_right", gunAxis, gunOrigin) ||
+                !GetTag(drawn, "tag_flash", flashAxis, flashOrigin))
+                return;
+            const auto muzzle = glm::vec3(glm::inverse(ToMatrix(gunAxis, gunOrigin)) *
+                                          glm::vec4(flashOrigin[0], flashOrigin[1], flashOrigin[2], 1.0f));
+            const auto across = glm::vec2((bounds->mins.y + bounds->maxs.y) * 0.5f, (bounds->mins.z + bounds->maxs.z) * 0.5f);
+            const glm::vec3 front(bounds->maxs.x, across.x, across.y), back(bounds->mins.x, across.x, across.y);
+            const auto onGun = glm::translate(glm::mat4(1.0f), muzzle - glm::vec3(LAUNCHER_ROCKET_INSIDE, 0.0f, 0.0f) - front);
+            const Types::WeaponRig rig{.model = weapon,
+                                       .magazineBone = rocket.tag,
+                                       .magazine = glm::translate(glm::mat4(1.0f), glm::vec3(onGun * glm::vec4(back, 1.0f))),
+                                       .launcher = true};
+            {
+                std::lock_guard lock(rigMutex);
+                rigs[weapon] = rig;
+                magazinesOnGun[weapon] = onGun;
+            }
+            LOG_DEBUG("T6: {}'s rocket ({}) put in its tube, its back at {:.1f} {:.1f} {:.1f} from the hand's tag", weapon,
+                      rocket.model, rig.magazine[3].x, rig.magazine[3].y, rig.magazine[3].z);
             Components::ReloadProfiles::ForgetWeapon(weapon);
         }
 
@@ -3422,6 +3499,38 @@ namespace IWXMVM::T6::Props
         constexpr float HELD_TOWARD_FINGERS = 12.0f, HELD_TOWARD_THUMB = 5.0f;
         constexpr std::uint32_t HELD_KEY = 0x20000000u;           // | the actor's id
         constexpr std::uint32_t HAND_MAGAZINE_KEY = 0x10000000u;  // | the actor's id
+        constexpr std::uint32_t HAND_SHELL_KEY = 0x08000000u;     // | the actor's id
+
+        // Where a shotgun shell is in the left hand's fingers: between the thumb's and the index finger's last bones,
+        // its long side along the gun (as the hand pushes it into the tube under the barrel); none for a body without
+        // them
+        std::optional<glm::mat4> ShellPlace(const Drawn& drawn)
+        {
+            const auto bone = [&](const char* name) -> std::optional<glm::vec3> {
+                float axis[3][3]{}, origin[3]{};
+                if (!GetTag(drawn, name, axis, origin))
+                    return std::nullopt;
+                return glm::vec3(origin[0], origin[1], origin[2]);
+            };
+            const auto thumb = bone("j_thumb_le_3"), index = bone("j_index_le_3");
+            const auto bounds = ModelBounds(SHELL_MODEL);
+            float gunAxis[3][3]{}, gunOrigin[3]{};
+            if (!thumb || !index || !bounds || !GetTag(drawn, "tag_weapon_right", gunAxis, gunOrigin))
+                return std::nullopt;
+            const glm::mat3 gun(glm::vec3(gunAxis[0][0], gunAxis[0][1], gunAxis[0][2]),
+                                glm::vec3(gunAxis[1][0], gunAxis[1][1], gunAxis[1][2]),
+                                glm::vec3(gunAxis[2][0], gunAxis[2][1], gunAxis[2][2]));
+            // (its longest side along the gun, the others turned with it the same way round)
+            const auto size = bounds->maxs - bounds->mins;
+            const int along = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+            glm::mat3 turn{1.0f};
+            turn[along] = gun[0];
+            turn[(along + 1) % 3] = gun[1];
+            turn[(along + 2) % 3] = gun[2];
+            glm::mat4 place(turn);
+            place[3] = glm::vec4((*thumb + *index) * 0.5f - turn * ((bounds->mins + bounds->maxs) * 0.5f), 1.0f);
+            return place;
+        }
 
         bool IsDeath(const Types::ActorClip& clip, const Types::ActorCatalog::Animation* animation)
         {
@@ -3577,6 +3686,10 @@ namespace IWXMVM::T6::Props
                 for (const auto& part : info->second.parts)
                     if (part.clip)
                         magazine = &part;
+            // (a launcher's rocket that isn't a part of it: the model it fires, in its tube)
+            const auto* looseRocket = !magazine && IsLauncher(actor.weapon) ? LauncherRocket(actor.weapon) : nullptr;
+            if (looseRocket)
+                magazine = looseRocket;
             const auto drawn = drawnModels.find(actor.id);
             // (the magazine on the gun this frame, and how fast it was going: from the frame before, if that was a
             // moment ago)
@@ -3637,13 +3750,15 @@ namespace IWXMVM::T6::Props
             // (reloads as their profiles measure them: the magazine off the gun, in the hand and falling; those
             // without a profile go by fixed moments below)
             EnsurePoseBoneIds();
-            if (magazine && drawn != drawnModels.end() && drawn->second.obj &&
-                std::ranges::any_of(drawn->second.models,
-                                    [&](const std::string& name) { return name.starts_with(magazine->model + "@"); }))
+            if (looseRocket && drawn != drawnModels.end() && drawn->second.obj)
+                MeasureLauncherRig(actor.weapon, drawn->second, *looseRocket);
+            else if (magazine && drawn != drawnModels.end() && drawn->second.obj &&
+                     std::ranges::any_of(drawn->second.models,
+                                         [&](const std::string& name) { return name.starts_with(magazine->model + "@"); }))
                 MeasureRig(actor.weapon, drawn->second, *magazine);
             const auto rig = magazine ? RigFor(actor.weapon) : std::nullopt;
-            // (what the profiles make of each reload, once each, for the log)
-            if (rig)
+            // (what the profiles make of each reload, once each, for the log: a shotgun's shells and a launcher's
+            // rocket too, whose guns may have no magazine)
             {
                 static std::set<std::string> logged;
                 for (const auto& clip : actor.clips)
@@ -3662,11 +3777,11 @@ namespace IWXMVM::T6::Props
                         return m ? std::format("{:.2f} (source {})", m->time, static_cast<int>(m->source))
                                  : std::string("-");
                     };
-                    LOG_DEBUG("T6: reload {} with {}: kind {} (source {}), hand {}, out {}, swap {}, in {}, grips {}{}, "
-                              "fall {}; {}",
+                    LOG_DEBUG("T6: reload {} with {}: kind {} (source {}), hand {}, out {}, swap {}, in {}, shells {}, "
+                              "grips {}{}, fall {}; {}",
                               clip.animation, actor.weapon, static_cast<int>(profile->kind),
                               static_cast<int>(profile->kindSource), static_cast<int>(profile->hand),
-                              moment(profile->out), moment(profile->swap), moment(profile->in),
+                              moment(profile->out), moment(profile->swap), moment(profile->in), profile->inserts.size(),
                               profile->oldGrip ? "old" : "-", profile->newGrip ? "+new" : "",
                               profile->fall ? std::format("at {:.2f}{}", profile->fall->time,
                                                           profile->fall->fromGun ? " from the gun" : " from the hand")
@@ -3766,6 +3881,35 @@ namespace IWXMVM::T6::Props
                     drops[key] = std::move(drop);
                 }
             }
+            // (a shotgun's shells as its profile says each goes in: one in the left hand's fingers from a little before
+            // it does, taken from the belt as the hand comes back from it, until it's in)
+            for (const auto& clip : actor.clips)
+            {
+                if (clip.start > tick || tick >= clip.End() || !ReloadLogic::IsReloadName(clip.animation))
+                    continue;
+                const auto* animation = catalog->FindAnimation(clip.animation);
+                const float duration = animation ? animation->duration : 0.0f;
+                if (duration <= 0.0f)
+                    continue;
+                const auto profile =
+                    Components::ReloadProfiles::Get(clip.animation, actor.models.front(), actor.weapon);
+                if (!profile || profile->kind != Types::ReloadKind::Shells || profile->inserts.empty())
+                    continue;
+                const auto& inserts = profile->inserts;
+                const auto now = ActorLogic::GetTimeInPlay(clip, duration, ActorLogic::GetPlayAt(clip, duration, tick), tick);
+                for (std::size_t i = 0; i < inserts.size(); ++i)
+                {
+                    const auto before = i > 0 ? inserts[i - 1]
+                                              : std::max(inserts[0] - (inserts.size() > 1 ? inserts[1] - inserts[0]
+                                                                                           : SHELL_FIRST_FETCH),
+                                                         0.0f);
+                    const auto taken = before + (inserts[i] - before) * SHELL_TAKEN;
+                    if (now < taken || now >= inserts[i])
+                        continue;
+                    const auto grown = std::clamp((now - taken) * duration * 1000.0f / SHELL_GROW_MS, 0.0f, 1.0f);
+                    state.handShell = 0.3f + 0.7f * grown * grown * (3.0f - 2.0f * grown);
+                }
+            }
             for (const auto& clip : actor.clips)
             {
                 if (clip.start > tick)
@@ -3776,10 +3920,11 @@ namespace IWXMVM::T6::Props
                     continue;
                 if (measured && clip.animation.find("reload") != std::string::npos)
                     continue;
-                // a reload's magazine (a knife's and a crossbow's have none)
+                // a reload's magazine (a knife's and a crossbow's have none; a launcher's rocket waits for its profile,
+                // as it was fired rather than dropped)
                 if (magazine && clip.animation.find("reload") != std::string::npos &&
                     clip.animation.find("knife") == std::string::npos &&
-                    clip.animation.find("crossbow") == std::string::npos)
+                    clip.animation.find("crossbow") == std::string::npos && !IsLauncher(actor.weapon))
                 {
                     const auto profile = Components::ReloadProfiles::Get(clip.animation, actor.models.front(),
                                                                          actor.weapon);
@@ -5057,6 +5202,20 @@ namespace IWXMVM::T6::Props
                         drawing = Drawing::Game;
                     }
                 }
+            // (a shotgun shell in the left hand's fingers as the hand loads it)
+            if (drops.handShell && !gunless)
+                if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
+                    if (const auto place = ShellPlace(drawn->second))
+                    {
+                        float axis[3][3]{};
+                        for (int i = 0; i < 3; ++i)
+                            for (int j = 0; j < 3; ++j)
+                                axis[i][j] = (*place)[i][j];
+                        drawing = Drawing::Prop;
+                        Draw(HAND_SHELL_KEY | actor.id, {SHELL_MODEL}, glm::vec3((*place)[3]), AxisToAngles(axis),
+                             *drops.handShell);
+                        drawing = Drawing::Game;
+                    }
             // (a reload's new magazine in its left hand, then going into the gun: held as the gun has it, at the
             // palm, and moved to the gun's own place for it as it goes in)
             if (drops.handMagazine && !gunless)

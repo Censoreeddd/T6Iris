@@ -501,16 +501,30 @@ namespace IWXMVM::ReloadLogic
             AddNote(profile, "Not a reload: its name, notetracks and Reload setting say nothing of one.");
             return profile;
         }
-        if (profile.kindSource != ReloadSource::None && !IsMagazineKind(profile.kind))
+        // (a launcher's rocket is one whatever the animation says of a magazine: the old one was fired)
+        const auto& rig = input.rig;
+        const auto asRocket = [&] {
+            if (rig && rig->launcher && IsMagazineKind(profile.kind) && profile.kindSource != ReloadSource::Override &&
+                profile.kindSource != ReloadSource::Curated)
+                profile.kind = ReloadKind::Rocket;
+        };
+        asRocket();
+        if (profile.kindSource != ReloadSource::None && !IsMagazineKind(profile.kind) &&
+            !(profile.kind == ReloadKind::Rocket && rig && rig->launcher))
         {
-            AddNote(profile, profile.kind == ReloadKind::None
-                                 ? "Turned off."
-                                 : "LMG boxes, shotgun shells and rockets aren't moved yet.");
+            AddNote(profile, profile.kind == ReloadKind::None     ? "Turned off."
+                             : profile.kind == ReloadKind::Shells ? "Shells, drawn in the hand one at a time."
+                             : profile.kind == ReloadKind::Rocket ? "A rocket, drawn with a launcher in the hand."
+                                                                  : "LMG boxes aren't moved yet.");
             return profile;
         }
-        const auto& rig = input.rig;
         if (!rig || rig->magazineBone.empty())
         {
+            if (profile.kind == ReloadKind::Rocket)
+            {
+                AddNote(profile, "The launcher has no rocket to draw.");
+                return profile;
+            }
             AddNote(profile, rig ? "The gun has no magazine of its own." : "There is no gun in the hand.");
             profile.kind = ReloadKind::None;
             profile.kindSource = ReloadSource::None;
@@ -615,6 +629,7 @@ namespace IWXMVM::ReloadLogic
         {
             profile.kind = ReloadKind::Magazine;
             profile.kindSource = profile.out->source;
+            asRocket();
         }
         if (samples.empty())
             return profile;
@@ -714,9 +729,11 @@ namespace IWXMVM::ReloadLogic
             const auto hand = handAt(time);
             return hand ? std::optional(*hand * profile.oldGrip->magazine) : std::nullopt;
         };
+        // (a rocket was fired: none falls)
         const auto fallTime = profile.kind == ReloadKind::DroppedMagazine ? std::optional(profile.out->time)
-                              : profile.swap                              ? std::optional(profile.swap->time)
-                                                                          : std::nullopt;
+                              : profile.kind == ReloadKind::Magazine && profile.swap
+                                  ? std::optional(profile.swap->time)
+                                  : std::nullopt;
         if (const auto start = fallTime ? oldAt(*fallTime) : std::nullopt)
         {
             Types::ReloadFall fall{.time = *fallTime,
@@ -772,14 +789,15 @@ namespace IWXMVM::ReloadLogic
 
     std::optional<ActorLogic::ReloadMoments> GetMoments(const Types::ReloadProfile& profile)
     {
-        if (!IsMagazineKind(profile.kind) || !profile.out || !profile.in || !profile.newGrip ||
-            (profile.kind == ReloadKind::Magazine && !profile.oldGrip))
+        if (!(IsMagazineKind(profile.kind) || profile.kind == ReloadKind::Rocket) || !profile.out || !profile.in ||
+            !profile.newGrip || (profile.kind == ReloadKind::Magazine && !profile.oldGrip))
             return std::nullopt;
+        // (a rocket is off the launcher from out as a dropped magazine is, with nothing falling: it has no fall)
         return ActorLogic::ReloadMoments{
             .out = profile.out->time,
             .in = profile.in->time,
             .swap = profile.swap ? std::optional(profile.swap->time) : std::nullopt,
-            .dropped = profile.kind == ReloadKind::DroppedMagazine,
+            .dropped = profile.kind != ReloadKind::Magazine,
         };
     }
 

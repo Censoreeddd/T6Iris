@@ -12,5 +12,8 @@ namespace IWXMVM::Types
         std::string model;         // the world model
         std::string magazineBone;  // the bone the magazine is on (tag_clip, or a bigger one); empty for none
         glm::mat4 magazine{1.0f};  // where that bone is
+        // its "magazine" is the rocket it fires (a launcher's, as the RPG's warhead, or its projectile in the tube):
+        // a reload neither drops nor pulls it, the hand brings a new one
+        bool launcher = false;
     };
 }  // namespace IWXMVM::Types
