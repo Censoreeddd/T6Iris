@@ -690,7 +690,7 @@ namespace IWXMVM::T6::Theater
             std::size_t count = 0;
             std::uintptr_t eip = 0;
             bool read = false;
-            const std::size_t most = main ? values.size() : 12;
+            const std::size_t most = main ? values.size() : 24;
             if (SuspendThread(thread) != static_cast<DWORD>(-1))
             {
                 CONTEXT context{};
@@ -705,7 +705,7 @@ namespace IWXMVM::T6::Theater
                     if (VirtualQuery(reinterpret_cast<const void*>(context.Esp), &region, sizeof(region)) ==
                             sizeof(region) &&
                         region.State == MEM_COMMIT && (region.Protect & (PAGE_READWRITE | PAGE_READONLY)))
-                        end = std::min<std::uintptr_t>(context.Esp + 0x2000,
+                        end = std::min<std::uintptr_t>(context.Esp + 0x8000,
                                                        reinterpret_cast<std::uintptr_t>(region.BaseAddress) +
                                                            region.RegionSize);
                     for (std::uintptr_t p = context.Esp; p + 4 <= end && count < most; p += 4)

@@ -241,6 +241,9 @@ int main(int argc, char** argv)
         std::memcpy(auth.data(), "PHEEBs71", 8);
         std::memcpy(auth.data() + 12, zoneName.data(), std::min<std::size_t>(zoneName.size(), 31));
         bytes.insert(bytes.begin() + 12, auth.begin(), auth.end());
+        // (the file's size a multiple of 0x40 again, as the game's own are: its reader never finished one that
+        // wasn't)
+        bytes.resize((bytes.size() + 0x3F) & ~std::size_t(0x3F), 0);
         std::ofstream(out, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     }
     std::fprintf(stderr, "wrote %s (%ju bytes)\n", out.string().c_str(),
