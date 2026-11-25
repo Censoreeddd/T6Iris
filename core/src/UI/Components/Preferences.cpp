@@ -5,7 +5,6 @@
 #include "UI/Fonts.hpp"
 #include "Utilities/PathUtils.hpp"
 #include "Components/ForeignAnimations.hpp"
-#include "Mod.hpp"
 
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "UI/UIManager.hpp"

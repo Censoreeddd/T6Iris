@@ -204,9 +204,6 @@ namespace IWXMVM::Types
         std::string loadedPack;                // empty for none
         std::string loadingPack;               // what is being loaded, if anything
         std::string packError;                 // why the last pack didn't load
-        // BO2: the factions picked for every demo, and those loaded with this one
-        std::vector<std::string> wantedPacks;
-        std::vector<std::string> loadedPacks;
         std::int32_t packMemoryMegabytes = 0;  // what the game uses after loading the pack
 
         const Model* FindModel(std::string_view name) const

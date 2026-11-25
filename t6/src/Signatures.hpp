@@ -237,31 +237,6 @@ namespace IWXMVM::T6::Signatures
         // database thread; the film's map comes through it even when another plugin (Redacted's ZonePlugin) calls
         // DB_LoadXAssets past a hook at its start
         Sig("?? ?? ?? ?? ?? ?? 40 53 55 8B 6C 24 10 75 0F 68", GAType::Code, 0) > DB_QueueZones;
-        // What the database thread does once the zones it was handed are loaded (0x57CA10): the images among the
-        // assets that take another's place (the list at +0x53, its count at +0x45: an entry each, which the main
-        // thread links after) are made ready. A zone built by t6/tools/effects handed with a map, it read a null
-        // entry of that list there and the thread died; watched for what the list has (Props.cpp)
-        Sig("?? ?? ?? ?? ?? ?? 68 F0 F5 74 00 6A 08 E8 ?? ?? ?? ?? 83 C4 14 84 C0 75", GAType::Code, 0)
-            > DB_PostLoadImages;
-        // the database thread's load of one zone (0x7FDF40): (the queued zone {name[64], allocFlags}, allocFlags, ...),
-        // 0 for one that didn't load
-        Sig("?? ?? ?? ?? ?? 81 EC 18 01 00 00 53 55 56 57 8D 34 C0 6A 48", GAType::Code, 0) > DB_LoadZone;
-        // The asset pools by type (DB_XAssetPool, 0xD4B390), from DB_AllocXAssetHeader (0x7FD360): each a list of its
-        // free entries (the pool's first word the next free one, each free one's first word the one after), counted
-        // before a faction's zone is loaded as a film plays (Props.cpp)
-        Sig("51 8B 44 24 08 8B 0C 85 ?? ?? ?? ?? 8B 14 85 ?? ?? ?? ?? 56 51 FF D2", GAType::Data, 8,
-            Lambda::DereferenceAddress) > dbAssetPools;
-        // the zones' names by an asset entry's zone (0x1804908, 0x4C bytes each), as DB_LinkXAssetEntry names them in
-        // that error: which zone an asset is of, and so whether a pack's zone has loaded (Props.cpp)
-        Sig("6B D2 4C 8B 4C 24 14 6B C0 4C 81 C2 ?? ?? ?? ?? 52 05", GAType::Data, 12, Lambda::DereferenceAddress)
-            > dbZoneNames;
-        // Where DB_LinkXAssetEntry (0x7FD8C0) ends the level for an asset two zones have, of a type without a default
-        // one (0x7FDA27: "Attempting to override asset '%s' from zone '%s' with zone '%s'"; a faction's zone has its
-        // sound bank, as every other faction's does, which is what ended the films another faction's zone was loaded
-        // with). Passed over (a jump to 0x7FDA5D, where the types that may be in two go on), the asset is kept from
-        // the zone loaded first, as theirs are
-        // (found by what follows it, 7 bytes on)
-        Sig("0F B6 56 08 0F B6 43 08 6B D2 4C 8B 4C 24 14 6B C0 4C", GAType::Code, -7) > dbOverrideError;
         // A weapon's camo as the client draws a player's (0x481090, through 0x437760): for this frame, an image of the
         // models of a mask (bits of a DObj's models) replaced by another, R_AddImageOverride(mask, from, to, &slot)
         // (0x726660), and a constant of their materials set, R_AddConstOverride(mask, code, x, y, z, w, &slot)

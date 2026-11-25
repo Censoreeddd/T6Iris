@@ -690,7 +690,7 @@ namespace IWXMVM::T6::Theater
             std::size_t count = 0;
             std::uintptr_t eip = 0;
             bool read = false;
-            const std::size_t most = main ? values.size() : 24;
+            const std::size_t most = main ? values.size() : 12;
             if (SuspendThread(thread) != static_cast<DWORD>(-1))
             {
                 CONTEXT context{};
@@ -705,7 +705,7 @@ namespace IWXMVM::T6::Theater
                     if (VirtualQuery(reinterpret_cast<const void*>(context.Esp), &region, sizeof(region)) ==
                             sizeof(region) &&
                         region.State == MEM_COMMIT && (region.Protect & (PAGE_READWRITE | PAGE_READONLY)))
-                        end = std::min<std::uintptr_t>(context.Esp + 0x8000,
+                        end = std::min<std::uintptr_t>(context.Esp + 0x2000,
                                                        reinterpret_cast<std::uintptr_t>(region.BaseAddress) +
                                                            region.RegionSize);
                     for (std::uintptr_t p = context.Esp; p + 4 <= end && count < most; p += 4)
@@ -749,12 +749,6 @@ namespace IWXMVM::T6::Theater
                         reportedAt = now;
                         LOG_WARN("T6: the game hasn't drawn a frame for {} s; what its threads are doing:",
                                  (now - last) / 1000);
-                        // (an error of the game's on a thread that isn't its main one leaves it waiting, with
-                        // nothing shown: Sys_Error, 0x5AA7E0, keeps its text at 0x2B6C900)
-                        if (const auto text = reinterpret_cast<const char*>(0x2B6C900);
-                            !IsBadReadPtr(text, 0x400) && text[0])
-                            LOG_ERROR("T6: the game stopped with an error of its own: {}",
-                                      std::string(text, strnlen(text, 0x400)));
                         // (all read first, then logged: those running the game's code first, as a busy one is
                         // likely what it's stuck in, then the drawing thread, then the rest)
                         const auto mainId = mainThreadId.load();

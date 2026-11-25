@@ -1,7 +1,6 @@
 #include "StdInclude.hpp"
 #include "Props.hpp"
 
-#include <sstream>
 #include <shared_mutex>
 
 #include "Addresses.hpp"
@@ -20,7 +19,6 @@
 #include "Components/VehicleLogic.hpp"
 #include "Components/CharacterLogic.hpp"
 #include "Components/CameraManager.hpp"
-#include "Configuration/PreferencesConfiguration.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Mod.hpp"
 #include "Utilities/HookManager.hpp"
@@ -1256,43 +1254,16 @@ namespace IWXMVM::T6::Props
             const char* zone;
             const char* name;
             const char* group;
-            // what its zone takes of the game's pools: images and materials (counted from the zones with
-            // OpenAssetTools; the other kinds are a few each)
-            std::size_t images = 0;
-            std::size_t materials = 0;
         };
-        constexpr std::array<PackInfo, 16> PACKS = {{
-            {"faction_seals_mp", "Navy SEALs", "Multiplayer", 108, 51},
-            {"faction_seals_snow_mp", "Navy SEALs (snow)", "Multiplayer", 135, 60},
-            {"faction_seals_wet_mp", "Navy SEALs (wet)", "Multiplayer", 113, 54},
-            {"faction_pmc_mp", "Mercenaries", "Multiplayer", 88, 41},
-            {"faction_pmc_snow_mp", "Mercenaries (snow)", "Multiplayer", 110, 46},
-            {"faction_pla_mp", "PLA", "Multiplayer", 100, 47},
-            {"faction_pla_wet_mp", "PLA (wet)", "Multiplayer", 100, 47},
-            {"faction_isa_mp", "ISA", "Multiplayer", 82, 43},
-            {"faction_isa_sand_mp", "ISA (sand)", "Multiplayer", 82, 43},
-            {"faction_cd_mp", "Cordis Die", "Multiplayer", 99, 58},
-            {"faction_cd_sand_mp", "Cordis Die (sand)", "Multiplayer", 99, 58},
-            {"faction_fbi_mp", "FBI", "Multiplayer", 94, 45},
-            {"faction_multiteam_mp", "Multi-team", "Multiplayer", 251, 124},
-            {"faction_multiteam_sand_mp", "Multi-team (sand)", "Multiplayer", 255, 126},
-            {"faction_multiteam_snow_mp", "Multi-team (snow)", "Multiplayer", 285, 126},
-            {"faction_multiteam_wet_mp", "Multi-team (wet)", "Multiplayer", 253, 124},
+        constexpr std::array<PackInfo, 7> PACKS = {{
+            {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
+            {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
+            {"faction_pla_mp", "PLA", "Multiplayer"},
+            {"faction_isa_mp", "ISA", "Multiplayer"},
+            {"faction_cd_mp", "Cordis Die", "Multiplayer"},
+            {"faction_fbi_mp", "FBI", "Multiplayer"},
+            {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
         }};
-        // The factions picked in More characters...: loaded with every demo, one after another once it plays (kept
-        // in the game's folder), each while the game's pools have room for it; those waiting to load in this film;
-        // and what the film's map is allocated as
-        std::vector<std::string> wantedPacks;  // (changed under filmPackMutex: the database's hook reads it)
-        std::vector<std::string> handedPacks;  // those handed with this film's map
-        // (tests, for what the game says of them) a faction's zone loaded as a film plays, and a zone built by
-        // t6/tools/effects handed with a film's map once
-        constexpr std::string_view LIVE_TEST = "test:live", TEST_ZONE = "t6iris_test";
-        std::atomic<bool> liveTestAsked = false;
-        std::atomic<std::int32_t> testAllocFlags = 0x8000;
-        std::string liveTestZone;
-        int liveTestFrames = 0;
-        bool testZoneHanded = false;
-        std::string filmMap;                   // the film's map, as its zone is named
         std::mutex packMutex;
         bool packedNamed = false;  // the campaign animations' bones' script strings made for this film
         std::string requestedPack = "\x01";  // under packMutex; \x01 for none asked for
@@ -1325,30 +1296,6 @@ namespace IWXMVM::T6::Props
             return false;
         }
 
-        // Whether a pack's zone has loaded: by the assets, one of them of a zone of its name (the zones' names by an
-        // asset entry's zone, see dbZoneNames; the game's list of zones above didn't have a film's own factions')
-        bool IsPackLoaded(std::string_view zone)
-        {
-            if (zone.empty())
-                return false;
-            const auto names = reinterpret_cast<const char*>(GetGameAddresses().dbZoneNames());
-            std::array<bool, 256> named{};
-            bool any = false;
-            for (std::size_t i = 0; i < 64; ++i)
-            {
-                const auto name = names + i * 0x4C;
-                if (IsBadReadPtr(name, 0x40))
-                    break;
-                named[i] = std::string_view(name, strnlen(name, 0x40)) == zone;
-                any |= named[i];
-            }
-            if (!any)
-                return false;
-            bool loaded = false;
-            ForEachAsset([&](const XAssetEntry& entry) { loaded |= named[entry.zoneIndex]; });
-            return loaded;
-        }
-
         struct XZoneInfo
         {
             const char* name;
@@ -1360,59 +1307,6 @@ namespace IWXMVM::T6::Props
         DB_LoadXAssets_t DB_LoadXAssets_Trampoline = nullptr;
         typedef void(__cdecl * DB_QueueZones_t)(XZoneInfo * zoneInfo, std::uint32_t count);
         DB_QueueZones_t DB_QueueZones_Trampoline = nullptr;
-
-        // (the database thread) Each zone's load, and what it left: logged for the zones a film's map is handed
-        // with, while a test zone is among them (see TEST_ZONE)
-        std::atomic<bool> watchLoads = false;
-        typedef std::int32_t(__cdecl * DB_LoadZone_t)(const char* zone, std::int32_t allocFlags, std::int32_t a,
-                                                      std::int32_t b);
-        DB_LoadZone_t DB_LoadZone_Trampoline = nullptr;
-        std::int32_t __cdecl DB_LoadZone_Hook(const char* zone, std::int32_t allocFlags, std::int32_t a, std::int32_t b)
-        {
-            const bool watch = watchLoads.load();
-            const std::string name = zone && !IsBadReadPtr(zone, 1) ? std::string(zone, strnlen(zone, 64)) : "?";
-            const auto loaded = DB_LoadZone_Trampoline(zone, allocFlags, a, b);
-            if (watch)
-                LOG_INFO("T6: the database's load of {} (allocated {:#x}) returned {}", name, allocFlags, loaded);
-            return loaded;
-        }
-
-        // The list of entries the database thread goes through once its zones are loaded (see DB_PostLoadImages): a
-        // null one in it is what killed the thread with a built zone, so those are taken out before the game reads
-        // it, and what it had is logged
-        typedef void(__cdecl * DB_PostLoadImages_t)();
-        DB_PostLoadImages_t DB_PostLoadImages_Trampoline = nullptr;
-        void __cdecl DB_PostLoadImages_Hook()
-        {
-            const auto function = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().DB_PostLoadImages());
-            const auto count = *reinterpret_cast<std::uint32_t* const*>(function + 0x45);
-            const auto entries = *reinterpret_cast<const XAssetEntry** const*>(function + 0x53);
-            if (!IsBadReadPtr(count, 4) && *count <= 0xC00 && !IsBadReadPtr(entries, *count * 4))
-            {
-                std::uint32_t kept = 0, nulls = 0, bad = 0;
-                std::int64_t firstNull = -1;
-                for (std::uint32_t i = 0; i < *count; ++i)
-                {
-                    const auto entry = entries[i];
-                    if (!entry || IsBadReadPtr(entry, sizeof(XAssetEntry)))
-                    {
-                        firstNull = firstNull < 0 ? i : firstNull;
-                        ++(entry ? bad : nulls);
-                        continue;
-                    }
-                    entries[kept++] = entry;
-                }
-                if (watchLoads || nulls || bad)
-                    LOG_INFO("T6: the database's zones are loaded: {} entries take another's place, {} of them null and "
-                             "{} unreadable (the first at {}){}",
-                             *count, nulls, bad, firstNull, nulls || bad ? ": taken out" : "");
-                if (nulls || bad)
-                    *count = kept;
-            }
-            DB_PostLoadImages_Trampoline();
-            if (watchLoads.exchange(false))
-                LOG_INFO("T6: the database is done with the map's zones");
-        }
 
         // The pack loaded with each film: the game loads it with the film's map, as it loads the map's zones (a
         // zone loaded as a film plays hung the game, or stopped the film), and frees it with the map. Kept in a
@@ -1434,11 +1328,11 @@ namespace IWXMVM::T6::Props
         }
         std::filesystem::path PendingFile()
         {
-            return GameFolder() / "T6iris-factions-loading.txt";
+            return GameFolder() / "T6iris-pack-loading-with-film.txt";
         }
         std::filesystem::path FrozeFile()
         {
-            return GameFolder() / "T6iris-factions-that-broke-a-demo.txt";
+            return GameFolder() / "T6iris-packs-that-broke-a-film.txt";
         }
 
         std::vector<std::string> ReadLines(const std::filesystem::path& path)
@@ -1483,90 +1377,13 @@ namespace IWXMVM::T6::Props
             return GameFolder() / "T6iris-pack.txt";
         }
 
-        // What each map leaves of the game's image and material pools with its own zones loaded, by its name, in the
-        // game's folder: measured as a film of it starts, read as the next one's zones are handed
-        constexpr std::int32_t ASSET_TYPE_MATERIAL = 6, ASSET_TYPE_IMAGE = 8;
-        constexpr std::size_t ROOM_TO_SPARE = 12;
-        std::vector<std::string> loadedPacks;  // those loaded with this film
-        std::filesystem::path MapRoomFile()
-        {
-            return GameFolder() / "T6iris-map-room.txt";
-        }
-        std::optional<std::pair<std::size_t, std::size_t>> ReadMapRoom(std::string_view map)
-        {
-            for (const auto& line : ReadLines(MapRoomFile()))
-            {
-                std::istringstream in(line);
-                std::string name;
-                std::size_t images = 0, materials = 0;
-                if (in >> name >> images >> materials && name == map)
-                    return std::pair{images, materials};
-            }
-            return std::nullopt;
-        }
-        void SaveMapRoom(const std::string& map, std::size_t images, std::size_t materials)
-        {
-            auto lines = ReadLines(MapRoomFile());
-            std::erase_if(lines, [&](const std::string& line) { return line.starts_with(map + " "); });
-            lines.push_back(std::format("{} {} {}", map, images, materials));
-            std::ofstream out(MapRoomFile(), std::ios::trunc);
-            for (const auto& line : lines)
-                out << line << "\n";
-        }
-
-        void SaveWantedPacks()
+        void SaveFilmPack(const std::string& pack)
         {
             std::error_code error;
-            if (wantedPacks.empty())
-            {
+            if (pack.empty())
                 std::filesystem::remove(FilmPackFile(), error);
-                return;
-            }
-            std::ofstream out(FilmPackFile(), std::ios::trunc);
-            for (const auto& pack : wantedPacks)
-                out << pack << "\n";
-        }
-
-        std::string DescribePackZone(std::string_view zone)
-        {
-            const auto pack = std::ranges::find_if(PACKS, [&](const auto& each) { return zone == each.zone; });
-            return pack != PACKS.end() ? pack->name : std::string(zone);
-        }
-
-        // How many entries of an asset pool are free, up to a limit: each pool is a list of its free entries (see
-        // dbAssetPools). Read while the database loads nothing.
-        std::size_t CountFree(std::int32_t type, std::size_t limit)
-        {
-            const auto pools = reinterpret_cast<const void* const* const*>(GetGameAddresses().dbAssetPools());
-            if (IsBadReadPtr(pools + type, sizeof(void*)) || !pools[type] || IsBadReadPtr(pools[type], sizeof(void*)))
-                return limit;
-            std::size_t count = 0;
-            for (auto entry = *pools[type]; entry && count < limit && !IsBadReadPtr(entry, sizeof(void*));
-                 entry = *static_cast<const void* const*>(entry))
-                ++count;
-            return count;
-        }
-
-        // What the game has too little of left for one more faction's zone: none when there's room. The pools are the game's own, sized for a map and its
-        // two factions, and the images' can't be made larger (the game finds an image by its place in it)
-        std::string ShortPool(std::string_view zone)
-        {
-            const auto pack = std::ranges::find_if(PACKS, [&](const auto& each) { return zone == each.zone; });
-            const std::size_t images = pack != PACKS.end() ? pack->images : 300;
-            const std::size_t materials = pack != PACKS.end() ? pack->materials : 130;
-            // (a few to spare of each)
-            const std::array<std::tuple<std::int32_t, std::size_t, const char*>, 6> NEEDS{{
-                {8, images + 4, "textures"},
-                {6, materials + 4, "materials"},
-                {5, 16, "models"},
-                {7, 16, "shaders"},
-                {9, 2, "sound banks"},
-                {48, 12, "scripts"},
-            }};
-            for (const auto& [type, need, name] : NEEDS)
-                if (const auto free = CountFree(type, need); free < need)
-                    return std::format("{} (it needs {}, {} are left)", name, need, free);
-            return {};
+            else
+                std::ofstream(FilmPackFile(), std::ios::trunc) << pack << "\n";
         }
 
         void MarkLoading(const std::string& pack)
@@ -1581,33 +1398,6 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
-        // Whether an asset of two zones, of a type without a default one, ends the level (see dbOverrideError): not
-        // while a pack loads with a film's map, a faction's zone having the sound bank the film's own factions' have.
-        // The two bytes there (push 0x43) are a jump over the error then; the game's own again once the film starts.
-        std::atomic<bool> twoZonesAllowed = false;
-        void AllowAssetsOfTwoZones(bool allow)
-        {
-            const auto site = reinterpret_cast<std::uint8_t*>(GetGameAddresses().dbOverrideError());
-            constexpr std::array<std::uint8_t, 2> GAMES{0x6A, 0x43}, OURS{0xEB, 0x34};
-            const auto& from = allow ? GAMES : OURS;
-            const auto& to = allow ? OURS : GAMES;
-            if (twoZonesAllowed.exchange(allow) == allow || IsBadReadPtr(site, 2))
-                return;
-            if (std::memcmp(site, from.data(), 2) != 0)
-            {
-                LOG_WARN("T6: the game's check of an asset of two zones isn't as expected ({:02x} {:02x}): left as it is",
-                         site[0], site[1]);
-                return;
-            }
-            DWORD old = 0;
-            if (!VirtualProtect(site, 2, PAGE_EXECUTE_READWRITE, &old))
-                return;
-            std::memcpy(site, to.data(), 2);
-            VirtualProtect(site, 2, old, &old);
-            FlushInstructionCache(GetCurrentProcess(), site, 2);
-            LOG_INFO("T6: an asset of two zones {} the level", allow ? "doesn't end" : "ends");
-        }
-
         // The zones the database is handed (DB_QueueZones, hooked): with the film's map (the zone of an mp_ map, not
         // its loading screen's or patch's) comes the film's pack, allocated as the map is so the game frees it with
         // the map
@@ -1624,81 +1414,22 @@ namespace IWXMVM::T6::Props
                     level = &zoneInfo[i];
             }
             LOG_DEBUG("T6: the database is handed zones{}", names);
-            // The factions picked, with the film's map: after its zones, allocated as the map is so the game frees
-            // them with it, as many (in the order picked) as the map leaves room for in the game's pools. What a map
-            // leaves is known once a film of it has played (see OnFilmStarted): none are handed before.
-            if (level)
-                testAllocFlags = level->allocFlags;
-            // (the test of a zone built by t6/tools/effects: zone\all\t6iris_test.ff, where it's there, handed with
-            // the map once, a file beside it saying it was; the film's start says whether it loaded)
-            if (level && count < 16)
+            std::string pack;
             {
-                std::error_code error;
-                const auto file = GameFolder() / "zone" / "all" / (std::string(TEST_ZONE) + ".ff");
-                const auto tried = GameFolder() / "T6iris-test-zone-tried-2.txt";
-                if (std::filesystem::exists(file, error) && !std::filesystem::exists(tried, error))
-                {
-                    std::ofstream(tried) << "handed with " << level->name << "\n";
-                    watchLoads = true;
-                    std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
-                    zones.push_back({TEST_ZONE.data(), level->allocFlags, 0});
-                    testZoneHanded = true;
-                    LOG_INFO("T6: TEST: the built zone {} is handed with the map {} ({} bytes)", TEST_ZONE, level->name,
-                             std::filesystem::file_size(file, error));
-                    DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
-                    return;
-                }
+                std::lock_guard lock(filmPackMutex);
+                pack = filmPack;
             }
-            if (level && count < 16)
+            if (level && !pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end() &&
+                !IsZoneLoaded(pack) && count < 16)
             {
-                std::vector<std::string> wanted;
-                {
-                    std::lock_guard lock(filmPackMutex);
-                    wanted = wantedPacks;
-                    filmMap = level->name;
-                    handedPacks.clear();
-                }
-                const auto room = ReadMapRoom(level->name);
                 std::vector<XZoneInfo> zones(zoneInfo, zoneInfo + count);
-                std::vector<std::string> names;
-                std::size_t images = 0, materials = 0;
-                for (const auto& zone : wanted)
-                {
-                    const auto pack = std::ranges::find_if(PACKS, [&](const auto& each) { return zone == each.zone; });
-                    const bool withMap = std::any_of(zoneInfo, zoneInfo + count,
-                                                     [&](const auto& z) { return z.name && zone == z.name; });
-                    std::error_code error;
-                    if (pack == PACKS.end() || withMap || !room ||
-                        std::ranges::find(FrozenPacks(), zone) != FrozenPacks().end() ||
-                        !std::filesystem::exists(GameFolder() / "zone" / "all" / (zone + ".ff"), error) ||
-                        images + pack->images + ROOM_TO_SPARE > room->first ||
-                        materials + pack->materials + ROOM_TO_SPARE > room->second)
-                        continue;
-                    images += pack->images;
-                    materials += pack->materials;
-                    names.push_back(zone);
-                }
-                if (!names.empty())
-                {
-                    std::string list, pending;
-                    for (const auto& name : names)
-                    {
-                        zones.push_back({name.c_str(), level->allocFlags, 0});
-                        list += " " + name;
-                        pending += (pending.empty() ? "" : "\n") + name;
-                    }
-                    AllowAssetsOfTwoZones(true);
-                    LOG_INFO("T6: with the map {} (allocated {:#x}, room for {} images and {} materials):{}", level->name,
-                             level->allocFlags, room->first, room->second, list);
-                    MarkLoading(pending);
-                    {
-                        std::lock_guard lock(filmPackMutex);
-                        handedPacks = names;
-                    }
-                    // (the names are copied as it's handed them)
-                    DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
-                    return;
-                }
+                zones.push_back({pack.c_str(), level->allocFlags, 0});
+                LOG_INFO("T6: the pack {} loads with the map {} (allocated {:#x})", pack, level->name,
+                         level->allocFlags);
+                MarkLoading(pack);
+                // (the names are copied as it's handed them)
+                DB_QueueZones_Trampoline(zones.data(), static_cast<std::uint32_t>(zones.size()));
+                return;
             }
             DB_QueueZones_Trampoline(zoneInfo, count);
         }
@@ -1870,141 +1601,71 @@ namespace IWXMVM::T6::Props
                                 reinterpret_cast<std::uintptr_t*>(&R_AddDObjToScene_Trampoline));
         {
             std::lock_guard lock(filmPackMutex);
-            // (the factions picked before, those that are packs still)
-            for (const auto& saved : ReadLines(FilmPackFile()))
-                if (std::ranges::any_of(PACKS, [&](const auto& pack) { return pack.zone == saved; }) &&
-                    std::ranges::find(wantedPacks, saved) == wantedPacks.end())
-                    wantedPacks.push_back(saved);
+            const auto saved = ReadLines(FilmPackFile());
+            filmPack = saved.empty() ? std::string() : saved.front();
+            // (one left out since, as the campaign's zone: its animations come from the animation pack now)
+            if (std::ranges::none_of(PACKS, [&](const auto& pack) { return pack.zone == filmPack; }))
+                filmPack.clear();
+            // (no pack loads with films for now: More characters... is left out)
             filmPack.clear();
         }
-        LOG_INFO("T6: {} factions' characters load with demos", wantedPacks.size());
+        LOG_INFO("T6: the pack loaded with films: {}", filmPack.empty() ? "none" : filmPack);
         HookManager::CreateHook(GetGameAddresses().DB_LoadXAssets(), reinterpret_cast<std::uintptr_t>(DB_LoadXAssets_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&DB_LoadXAssets_Trampoline));
         HookManager::CreateHook(GetGameAddresses().DB_QueueZones(), reinterpret_cast<std::uintptr_t>(DB_QueueZones_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&DB_QueueZones_Trampoline));
-        HookManager::CreateHook(GetGameAddresses().DB_LoadZone(), reinterpret_cast<std::uintptr_t>(DB_LoadZone_Hook),
-                                reinterpret_cast<std::uintptr_t*>(&DB_LoadZone_Trampoline));
-        HookManager::CreateHook(GetGameAddresses().DB_PostLoadImages(),
-                                reinterpret_cast<std::uintptr_t>(DB_PostLoadImages_Hook),
-                                reinterpret_cast<std::uintptr_t*>(&DB_PostLoadImages_Trampoline));
     }
 
     void LoadPack(const std::string& zone)
     {
-        LOG_INFO("T6: the pack {} is asked for", zone);
-        // (the test of a load as a film plays: see Update)
-        if (zone == LIVE_TEST)
-        {
-            liveTestAsked = true;
-            return;
-        }
-        if (!zone.empty() && std::ranges::none_of(PACKS, [&](const auto& pack) { return pack.zone == zone; }))
-        {
-            LOG_WARN("T6: the pack {} isn't one that loads, so it's not loaded", zone);
-            return;
-        }
-        std::lock_guard lock(packMutex);
-        requestedPack = zone;
+        LOG_INFO("T6: the pack {} is asked for, but packs are left out for now", zone);
     }
 
     void Update()
     {
         if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
             return;
-        // The test of a load as a film plays (Developer tools, More characters...): a faction's zone the pools have
-        // room for is handed to the database now, not synced, allocated as the map is. The game's renderer has stopped
-        // with an error of its own at that; the freeze's log has its text (Theater.cpp), which is what this is for.
-        if (liveTestAsked.exchange(false))
-        {
-            const PackInfo* test = nullptr;
-            for (const auto& pack : PACKS)
-            {
-                std::error_code error;
-                if (!test && !IsPackLoaded(pack.zone) && ShortPool(pack.zone).empty() &&
-                    std::filesystem::exists(GameFolder() / "zone" / "all" / (std::string(pack.zone) + ".ff"), error))
-                    test = &pack;
-            }
-            if (!test)
-            {
-                packError = "Test: no room for a faction now. Pick Multiplayer only, open the demo again, then test";
-                LOG_WARN("T6: the test of a load as the film plays has no faction the pools have room for");
-                BuildCatalog();
-            }
-            else
-            {
-                static std::array<char, 64> name{};
-                std::ranges::fill(name, '\0');
-                std::copy_n(test->zone, std::min(std::strlen(test->zone), name.size() - 1), name.data());
-                XZoneInfo info{name.data(), testAllocFlags.load(), 0};
-                AllowAssetsOfTwoZones(true);
-                LOG_INFO("T6: TEST: the zone {} is handed to the database as the film plays (allocated {:#x}, {} images "
-                         "and {} materials free, {} assets)",
-                         test->zone, info.allocFlags, CountFree(ASSET_TYPE_IMAGE, 100000),
-                         CountFree(ASSET_TYPE_MATERIAL, 100000), CountAssets());
-                const auto load = reinterpret_cast<DB_LoadXAssets_t>(GetGameAddresses().DB_LoadXAssets());
-                load(&info, 1, 0, 0);
-                LOG_INFO("T6: TEST: DB_LoadXAssets returned");
-                liveTestZone = test->zone;
-                liveTestFrames = 0;
-            }
-        }
-        if (!liveTestZone.empty() && ++liveTestFrames % 30 == 0)
-        {
-            const bool loaded = IsPackLoaded(liveTestZone);
-            LOG_INFO("T6: TEST: {} frames on, {} assets, the zone {}", liveTestFrames, CountAssets(),
-                     loaded ? "has loaded" : "hasn't loaded yet");
-            if (loaded || liveTestFrames >= 1800)
-            {
-                packError = loaded ? "Test: the faction loaded as the demo played" : "Test: the faction didn't load";
-                liveTestZone.clear();
-                AllowAssetsOfTwoZones(false);
-                failedModels.clear();
-                BuildCatalog();
-            }
-        }
-
-        // A faction picked in More characters...: one more for every demo, loaded with its map from the next time one
-        // is opened (loaded as a film plays, the game's renderer stopped with an error of its own); none: no more of
-        // them from the next demo on
+        // a pack asked for: the one the next film loads with its map (this film's, if it's loaded already)
         std::string wanted;
+        bool asked = false;
         {
             std::lock_guard lock(packMutex);
-            if (requestedPack == "\x01")
-                return;
-            wanted = std::exchange(requestedPack, "\x01");
+            if (requestedPack != "\x01")
+            {
+                wanted = std::exchange(requestedPack, "\x01");
+                asked = true;
+            }
         }
+        if (!asked)
+            return;
+        {
+            std::lock_guard lock(filmPackMutex);
+            if (wanted == filmPack && (wanted.empty() || wanted == loadedPack))
+                return;
+            filmPack = wanted;
+        }
+        SaveFilmPack(wanted);
         if (wanted.empty())
         {
-            if (wantedPacks.empty())
-                return;
-            {
-                std::lock_guard lock(filmPackMutex);
-                wantedPacks.clear();
-            }
-            SaveWantedPacks();
+            LOG_INFO("T6: no pack with films from now on");
             packError.clear();
-            LOG_INFO("T6: no more factions' characters from the next demo on");
-            BuildCatalog();
-            return;
         }
-        if (std::ranges::find(wantedPacks, wanted) == wantedPacks.end())
-        {
-            {
-                std::lock_guard lock(filmPackMutex);
-                wantedPacks.push_back(wanted);
-            }
-            SaveWantedPacks();
-        }
-        if (IsPackLoaded(wanted))
-            packError.clear();
         else if (std::ranges::find(FrozenPacks(), wanted) != FrozenPacks().end())
-            packError = std::format("{} broke a demo before, so it's left out", DescribePackZone(wanted));
-        else if (const auto short_ = ShortPool(wanted); !short_.empty())
-            packError = std::format("No room for {} on this map: the game is at its limit of {}",
-                                    DescribePackZone(wanted), short_);
+        {
+            LOG_WARN("T6: the pack {} broke a film before, so it's not loaded", wanted);
+            packError = std::format("{} broke a film before, so it's left out", wanted);
+        }
+        else if (IsZoneLoaded(wanted))
+        {
+            LOG_INFO("T6: the pack {} is loaded already", wanted);
+            loadedPack = wanted;
+            packError.clear();
+        }
         else
-            packError = std::format("{} loads the next time you open a demo", DescribePackZone(wanted));
-        LOG_INFO("T6: the pack {} is wanted: {}", wanted, packError.empty() ? "loaded already" : packError);
+        {
+            LOG_INFO("T6: the pack {} loads with the next film", wanted);
+            packError = "Load the film again to load these animations";
+        }
         BuildCatalog();
     }
 
@@ -2046,64 +1707,15 @@ namespace IWXMVM::T6::Props
         }
         loadedPack.clear();
         packError.clear();
-        // (the map's zones are loaded: the game's check as it was)
-        AllowAssetsOfTwoZones(false);
-        if (std::exchange(testZoneHanded, false))
+        if (!pack.empty() && IsZoneLoaded(pack))
         {
-            std::size_t effects = 0;
-            const bool loaded = IsPackLoaded(TEST_ZONE);
-            if (loaded)
-                LOG_INFO("T6: TEST: the built zone {} LOADED with the film: the game takes zones built by the tool",
-                         TEST_ZONE);
-            else
-                LOG_WARN("T6: TEST: the built zone {} did not load with the film", TEST_ZONE);
-            packError = loaded ? "Test: the built file loaded" : "Test: the built file didn't load";
+            loadedPack = pack;
+            LOG_INFO("T6: the pack {} loaded with the film", pack);
         }
-        liveTestZone.clear();
-        // The factions loaded with the film, and what its map leaves of the game's pools without any (what's free
-        // now and what they took): kept by the map's name for the next film of it. Those picked and not loaded say
-        // why.
+        else if (!pack.empty() && std::ranges::find(FrozenPacks(), pack) == FrozenPacks().end())
         {
-            std::string map;
-            {
-                std::lock_guard lock(filmPackMutex);
-                map = filmMap;
-            }
-            std::size_t images = CountFree(ASSET_TYPE_IMAGE, 100000), materials = CountFree(ASSET_TYPE_MATERIAL, 100000);
-            std::string loaded;
-            loadedPacks.clear();
-            for (const auto& each : PACKS)
-            {
-                if (!IsPackLoaded(each.zone) || std::ranges::find(handedPacks, each.zone) == handedPacks.end())
-                    continue;
-                loadedPacks.emplace_back(each.zone);
-                loaded += std::format(" {}", each.zone);
-                images += each.images;
-                materials += each.materials;
-            }
-            const bool known = ReadMapRoom(map).has_value();
-            if (!map.empty())
-                SaveMapRoom(map, images, materials);
-            LOG_INFO("T6: the map {} leaves room for {} images and {} materials; the factions loaded with it:{}", map,
-                     images, materials, loaded.empty() ? " none" : loaded);
-            if (!loadedPacks.empty())
-                loadedPack = loadedPacks.back();
-            for (const auto& zone : wantedPacks)
-            {
-                if (IsPackLoaded(zone))
-                    continue;
-                if (std::ranges::find(FrozenPacks(), zone) != FrozenPacks().end())
-                    packError = std::format("{} broke a demo before, so it's left out", DescribePackZone(zone));
-                else if (!known)
-                    packError = std::format("Open the demo again for {}: this map's room for it is known now",
-                                            DescribePackZone(zone));
-                else if (const auto short_ = ShortPool(zone); !short_.empty())
-                    packError = std::format("No room for {} on this map: the game is at its limit of {}",
-                                            DescribePackZone(zone), short_);
-                else
-                    continue;
-                break;
-            }
+            packError = std::format("{} didn't load with the film", pack);
+            LOG_WARN("T6: the pack {} didn't load with the film", pack);
         }
         BuildCatalog();
     }
@@ -3266,18 +2878,13 @@ namespace IWXMVM::T6::Props
         std::unique_lock lock(catalogMutex);
         auto catalog = std::make_shared<Types::ActorCatalog>();
         catalog->listsOnlyLoaded = true;
-        // (the packs: the factions' zones the game's folder has, but the film's own; those loaded are marked)
-        for (const auto& pack : PACKS)
+        // (no packs offered in BO2 for now: More characters... and its messages left out, as no pack loads in a film)
+        // (nothing of the zones while one loads)
+        if (!loadingPack.empty())
         {
-            std::error_code error;
-            if (std::filesystem::exists(GameFolder() / "zone" / "all" / (std::string(pack.zone) + ".ff"), error))
-                catalog->packs.push_back({pack.zone, pack.name, pack.group});
+            Components::Actors::SetCatalog(std::move(catalog));
+            return;
         }
-        catalog->loadedPack = loadedPack;
-        catalog->loadingPack = loadingPack;
-        catalog->packError = packError;
-        catalog->wantedPacks = wantedPacks;
-        catalog->loadedPacks = loadedPacks;
         std::optional<std::uint8_t> mapZone;
         ForEachAsset([&](const XAssetEntry& entry) {
             if (entry.type == ASSET_TYPE_CLIPMAP_MP && !mapZone)

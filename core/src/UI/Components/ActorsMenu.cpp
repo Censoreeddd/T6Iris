@@ -1286,20 +1286,11 @@ namespace IWXMVM::UI
             return;
         }
         const auto pack = Components::Actors::GetPack();
-        // (BO2's packs are the other factions' zones, loaded with a demo's map)
-        const bool factions = Mod::GetGameInterface()->GetGame() == Types::Game::T6;
-        ImGui::TextDisabled(factions ? "More factions' characters, with the map's own.\nPicked ones load with every demo you open,\nas many as the map leaves room for"
-                                     : "The characters of a campaign level or Zombies map,\nand the campaign's animations");
-        if (ImGui::MenuItem("Multiplayer only", nullptr, factions ? catalog.wantedPacks.empty() : pack.empty()))
-        {
+        ImGui::TextDisabled("The characters of a campaign level or Zombies map,\nand the campaign's animations");
+        if (ImGui::MenuItem("Multiplayer only", nullptr, pack.empty()))
             Components::Actors::SetPack({});
-            // (BO2 is told of none too: its factions picked before load with every demo until then)
-            if (factions)
-                Mod::GetGameInterface()->LoadContentPack({});
-        }
         ImGuiEx::Keyframeable::Record("actors.pack.none");
-        ImGui::SetItemTooltip(factions ? "No more factions' characters from the next demo on"
-                                       : "The map's own characters alone");
+        ImGui::SetItemTooltip("The map's own characters alone");
         std::string group;
         for (const auto& entry : catalog.packs)
         {
@@ -1309,26 +1300,11 @@ namespace IWXMVM::UI
                 ImGui::SeparatorText(group.c_str());
             }
             const bool loading = catalog.loadingPack == entry.name;
-            const bool picked = std::ranges::find(catalog.wantedPacks, entry.name) != catalog.wantedPacks.end();
-            const bool loaded = std::ranges::find(catalog.loadedPacks, entry.name) != catalog.loadedPacks.end();
             if (ImGui::MenuItem(std::format("{}##{}", entry.displayName, entry.name).c_str(),
-                                loading ? "loading" : loaded ? "loaded" : picked ? "next demo" : nullptr,
-                                factions ? picked : pack == entry.name))
+                                loading ? "loading" : nullptr, pack == entry.name))
                 Components::Actors::SetPack(entry.name);
             ImGuiEx::Keyframeable::Record("actors.pack." + entry.name);
-            ImGui::SetItemTooltip(factions ? "Its characters load with every demo you open from now on, where the "
-                                             "map leaves room for them"
-                                           : "Loads its characters in place of the pack loaded before; it takes a few "
-                                             "seconds");
-        }
-        // (BO2, Developer tools: the test of a load as the demo plays, for what the game says of it)
-        if (factions && PreferencesConfiguration::Get().developerTools)
-        {
-            ImGui::Separator();
-            if (ImGui::MenuItem("Test: load a faction now (may freeze the game)"))
-                Mod::GetGameInterface()->LoadContentPack("test:live");
-            ImGui::SetItemTooltip("Loads a faction while the demo plays, which has frozen the game: the log then has "
-                                  "the game's own error. Wait ten seconds before closing the game");
+            ImGui::SetItemTooltip("Loads its characters in place of the pack loaded before; it takes a few seconds");
         }
         ImGui::EndMenu();
         ImGui::Separator();
@@ -2459,9 +2435,7 @@ namespace IWXMVM::UI
         else
         {
             RenderPackState(catalog);
-            // (the character zones are Black Ops': BO2's packs are the game's own zones)
-            if (Mod::GetGameInterface()->GetGame() != Types::Game::T6)
-                RenderZoneSetup();
+            RenderZoneSetup();
         }
 
         // a dog has no face of a person's and holds nothing (what its clips do is the dogs' own), nor a killstreak
@@ -2886,8 +2860,7 @@ namespace IWXMVM::UI
                            CountBones(catalog, {body.kind == ModelKind::FullBody ? "" : parts.head}) + body.bones;
                 },
                 [&] {
-                    // (nothing to pick where the game has no packs: BO2 loads every faction's with a demo)
-                    if (!Components::Actors::HasCharacterZones() && !catalog.packs.empty())
+                    if (!Components::Actors::HasCharacterZones())
                         RenderPackMenu(catalog);
                 }))
         {
