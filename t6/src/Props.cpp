@@ -1256,24 +1256,28 @@ namespace IWXMVM::T6::Props
             const char* zone;
             const char* name;
             const char* group;
+            // what its zone takes of the game's pools: images and materials (counted from the zones with
+            // OpenAssetTools; the other kinds are a few each)
+            std::size_t images = 0;
+            std::size_t materials = 0;
         };
         constexpr std::array<PackInfo, 16> PACKS = {{
-            {"faction_seals_mp", "Navy SEALs", "Multiplayer"},
-            {"faction_seals_snow_mp", "Navy SEALs (snow)", "Multiplayer"},
-            {"faction_seals_wet_mp", "Navy SEALs (wet)", "Multiplayer"},
-            {"faction_pmc_mp", "Mercenaries", "Multiplayer"},
-            {"faction_pmc_snow_mp", "Mercenaries (snow)", "Multiplayer"},
-            {"faction_pla_mp", "PLA", "Multiplayer"},
-            {"faction_pla_wet_mp", "PLA (wet)", "Multiplayer"},
-            {"faction_isa_mp", "ISA", "Multiplayer"},
-            {"faction_isa_sand_mp", "ISA (sand)", "Multiplayer"},
-            {"faction_cd_mp", "Cordis Die", "Multiplayer"},
-            {"faction_cd_sand_mp", "Cordis Die (sand)", "Multiplayer"},
-            {"faction_fbi_mp", "FBI", "Multiplayer"},
-            {"faction_multiteam_mp", "Multi-team", "Multiplayer"},
-            {"faction_multiteam_sand_mp", "Multi-team (sand)", "Multiplayer"},
-            {"faction_multiteam_snow_mp", "Multi-team (snow)", "Multiplayer"},
-            {"faction_multiteam_wet_mp", "Multi-team (wet)", "Multiplayer"},
+            {"faction_seals_mp", "Navy SEALs", "Multiplayer", 108, 51},
+            {"faction_seals_snow_mp", "Navy SEALs (snow)", "Multiplayer", 135, 60},
+            {"faction_seals_wet_mp", "Navy SEALs (wet)", "Multiplayer", 113, 54},
+            {"faction_pmc_mp", "Mercenaries", "Multiplayer", 88, 41},
+            {"faction_pmc_snow_mp", "Mercenaries (snow)", "Multiplayer", 110, 46},
+            {"faction_pla_mp", "PLA", "Multiplayer", 100, 47},
+            {"faction_pla_wet_mp", "PLA (wet)", "Multiplayer", 100, 47},
+            {"faction_isa_mp", "ISA", "Multiplayer", 82, 43},
+            {"faction_isa_sand_mp", "ISA (sand)", "Multiplayer", 82, 43},
+            {"faction_cd_mp", "Cordis Die", "Multiplayer", 99, 58},
+            {"faction_cd_sand_mp", "Cordis Die (sand)", "Multiplayer", 99, 58},
+            {"faction_fbi_mp", "FBI", "Multiplayer", 94, 45},
+            {"faction_multiteam_mp", "Multi-team", "Multiplayer", 251, 124},
+            {"faction_multiteam_sand_mp", "Multi-team (sand)", "Multiplayer", 255, 126},
+            {"faction_multiteam_snow_mp", "Multi-team (snow)", "Multiplayer", 285, 126},
+            {"faction_multiteam_wet_mp", "Multi-team (wet)", "Multiplayer", 253, 124},
         }};
         // The factions picked in More characters...: loaded with every demo, one after another once it plays (kept
         // in the game's folder), each while the game's pools have room for it; those waiting to load in this film;
@@ -1451,14 +1455,17 @@ namespace IWXMVM::T6::Props
             return count;
         }
 
-        // What the game has too little of left for one more faction's zone (about 135 images, 60 materials, 8 models
-        // and a sound bank at most): none when there's room. The pools are the game's own, sized for a map and its
+        // What the game has too little of left for one more faction's zone: none when there's room. The pools are the game's own, sized for a map and its
         // two factions, and the images' can't be made larger (the game finds an image by its place in it)
-        std::string ShortPool()
+        std::string ShortPool(std::string_view zone)
         {
-            constexpr std::array<std::tuple<std::int32_t, std::size_t, const char*>, 6> NEEDS{{
-                {8, 200, "textures"},
-                {6, 100, "materials"},
+            const auto pack = std::ranges::find_if(PACKS, [&](const auto& each) { return zone == each.zone; });
+            const std::size_t images = pack != PACKS.end() ? pack->images : 300;
+            const std::size_t materials = pack != PACKS.end() ? pack->materials : 130;
+            // (a few to spare of each)
+            const std::array<std::tuple<std::int32_t, std::size_t, const char*>, 6> NEEDS{{
+                {8, images + 4, "textures"},
+                {6, materials + 4, "materials"},
                 {5, 16, "models"},
                 {7, 16, "shaders"},
                 {9, 2, "sound banks"},
@@ -1466,7 +1473,7 @@ namespace IWXMVM::T6::Props
             }};
             for (const auto& [type, need, name] : NEEDS)
                 if (const auto free = CountFree(type, need); free < need)
-                    return std::format("{} ({} left)", name, free);
+                    return std::format("{} (it needs {}, {} are left)", name, need, free);
             return {};
         }
 
@@ -1792,7 +1799,7 @@ namespace IWXMVM::T6::Props
                 BuildCatalog();
                 continue;
             }
-            if (const auto short_ = ShortPool(); !short_.empty())
+            if (const auto short_ = ShortPool(zone); !short_.empty())
             {
                 LOG_WARN("T6: no room for the pack {}: {}", zone, short_);
                 packError = std::format("No room for {} in this demo: the game is at its limit of {}",
