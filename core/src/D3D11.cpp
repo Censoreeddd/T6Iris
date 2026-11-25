@@ -815,7 +815,8 @@ float lensTileDilate(VS_OUTPUT input) : SV_Target
     return most;
 }
 
-// The gather: rings of taps shaped as the aperture, out to the most blur that can reach this pixel, in three lots.
+)"
+                                                R"(// The gather: rings of taps shaped as the aperture, out to the most blur that can reach this pixel, in three lots.
 // Those of this pixel's own layer or behind a far pixel count as much as their blur covers it (softly, at its edge; a
 // farther one's no more than twice this pixel's own: what's behind doesn't spread over a sharper thing in front).
 // Those nearer than it (a near blur over this pixel) are a layer in front: its colour, and how much of this pixel it
@@ -897,7 +898,8 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
     return float4(color, alpha);
 }
 
-float4 lensComposite(VS_OUTPUT input) : SV_Target
+)"
+                                                R"(float4 lensComposite(VS_OUTPUT input) : SV_Target
 {
     float3 sharp = frame.SampleLevel(clampSampler, input.uv, 0).rgb;
     float s = focusNow();
