@@ -17,7 +17,11 @@ namespace IWXMVM::Components::GrenadeLogic
         std::string_view flying;  // and in the air
         std::string_view burst;   // the effect it goes off with
         std::string_view sound;   // and its sound, if any
-        bool sticks = false;      // stays on what it first hits (Semtex)
+        bool sticks = false;      // stays on what it first hits (Semtex, C4)
+        // how it lies once it's still: on its side (a grenade), flat on what it's on (C4), or standing on it, facing the
+        // way it was thrown (a claymore)
+        enum class Rest : std::uint8_t { Lies, Flat, Stands } rest = Rest::Lies;
+        bool placed = false;      // not thrown: put on the ground in front of the actor (a claymore)
     };
     std::span<const Kind> GetKinds();
     // the kind an event has (the first, the frag, for one unknown)
@@ -32,7 +36,15 @@ namespace IWXMVM::Components::GrenadeLogic
     struct Flight
     {
         std::vector<glm::vec3> points;
+        // how far it has turned by each point, degrees: tumbling in the air, rolling as fast as it goes on the ground
+        std::vector<float> turned;
+        // the first point it's still at (none: it moves to the end), and what it lies on there (out of it)
+        std::optional<std::size_t> stillAt;
+        glm::vec3 restNormal{0.0f, 0.0f, 1.0f};
         glm::vec3 At(std::uint32_t ms) const;
+        float Turned(std::uint32_t ms) const;
+        // how much of the way it has settled to lying still, 0 to 1, over its last moments of moving
+        float Settled(std::uint32_t ms) const;
         glm::vec3 End() const;
         // whether it's still moving then (it tumbles while it does)
         bool Moves(std::uint32_t ms) const;

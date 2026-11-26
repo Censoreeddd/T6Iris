@@ -5077,6 +5077,7 @@ namespace IWXMVM::T6::Props
             std::optional<std::uint32_t> letGoAt;
             glm::vec3 letGoFrom{0.0f}, letGoWay{0.0f};
             std::optional<Components::GrenadeLogic::Flight> flight;
+            float yaw = 0.0f;    // the way it was thrown, degrees
             bool burst = false;  // its burst begun
             bool seen = false;
         };
@@ -5135,10 +5136,12 @@ namespace IWXMVM::T6::Props
                     // seconds after the event at the latest)
                     constexpr std::uint32_t SWING_LATEST = 5000, SWING_SAMPLE = 8;
                     constexpr float SWING_SPEED = 250.0f;  // units a second a throw's hand goes at least
-                    auto release = !event.grenadeAuto ? event.tick + event.grenadeHold
-                                   : thrown.letGoAt   ? *thrown.letGoAt
-                                                      : event.tick + SWING_LATEST;
-                    if (event.grenadeThrown && event.grenadeAuto && !thrown.letGoAt && tick < release)
+                    // (one put down, a claymore, isn't swung: after its hold)
+                    const bool swings = event.grenadeAuto && !kind.placed;
+                    auto release = !swings          ? event.tick + event.grenadeHold
+                                   : thrown.letGoAt ? *thrown.letGoAt
+                                                    : event.tick + SWING_LATEST;
+                    if (event.grenadeThrown && swings && !thrown.letGoAt && tick < release)
                     {
                         const auto drawn = drawnModels.find(actor.id);
                         float axis[3][3]{};
@@ -5209,7 +5212,7 @@ namespace IWXMVM::T6::Props
                     {
                         const auto placement = Components::Actors::EvaluatePlacement(actor, release);
                         const auto ahead = Grenades::GetThrow(placement.yaw, 0.0f, 1.0f);
-                        const bool swung = event.grenadeAuto && thrown.letGoAt.has_value();
+                        const bool swung = swings && thrown.letGoAt.has_value();
                         const bool fromHand =
                             swung || (thrown.hand && thrown.handTick <= release && release - thrown.handTick < 200);
                         const auto from = swung      ? thrown.letGoFrom
@@ -5220,9 +5223,14 @@ namespace IWXMVM::T6::Props
                         auto yaw = placement.yaw;
                         if (swung && glm::length(glm::vec2(thrown.letGoWay)) > 100.0f)
                             yaw = glm::degrees(std::atan2(thrown.letGoWay.y, thrown.letGoWay.x));
-                        thrown.flight = Grenades::Simulate(from,
-                                                           Grenades::GetThrow(yaw, event.grenadePitch, event.grenadeSpeed),
-                                                           trace, event.grenadeFuse, kind.sticks);
+                        thrown.yaw = yaw;
+                        // (one put down: from over the ground a step ahead of the actor, straight down)
+                        thrown.flight =
+                            kind.placed
+                                ? Grenades::Simulate(placement.position + ahead * 26.0f + glm::vec3(0.0f, 0.0f, 24.0f),
+                                                     glm::vec3(0.0f), trace, event.grenadeFuse, true)
+                                : Grenades::Simulate(from, Grenades::GetThrow(yaw, event.grenadePitch, event.grenadeSpeed),
+                                                     trace, event.grenadeFuse, kind.sticks);
                         LOG_DEBUG("T6: actor {}'s {} grenade thrown from ({:.0f}, {:.0f}, {:.0f}){}, lands at ({:.0f}, "
                                   "{:.0f}, {:.0f})",
                                   actor.id, kind.key, from.x, from.y, from.z, fromHand ? " (the hand)" : "",
@@ -5231,12 +5239,39 @@ namespace IWXMVM::T6::Props
                     const auto since = tick - release;
                     if (since < event.grenadeFuse)
                     {
-                        // in the air, tumbling while it moves
+                        // in the air, tumbling; on the ground rolling as fast as it goes; then lying as its kind
+                        // does on what it came to rest on, turned to that over its last moments of moving
                         const auto at = thrown.flight->At(since);
-                        const auto placement = Components::Actors::EvaluatePlacement(actor, release);
-                        const auto tumble = thrown.flight->Moves(since)
-                                                ? std::fmod(static_cast<float>(since) * 0.72f, 360.0f)
-                                                : 0.0f;
+                        const auto turned = thrown.flight->Turned(since);
+                        const auto tumbling =
+                            glm::quat_cast(MathUtils::AnglesToAxis(glm::vec3(turned, thrown.yaw, turned * 0.5f)));
+                        auto facing = tumbling;
+                        if (const auto settled = thrown.flight->Settled(since); settled > 0.0f)
+                        {
+                            const auto up = glm::normalize(thrown.flight->restNormal);
+                            auto ahead = Grenades::GetThrow(thrown.yaw, 0.0f, 1.0f);
+                            ahead -= up * glm::dot(ahead, up);
+                            ahead = glm::length(ahead) > 0.01f
+                                        ? glm::normalize(ahead)
+                                        : glm::normalize(glm::cross(up, glm::vec3(0.0f, 1.0f, 0.0f)));
+                            glm::mat3 rest{1.0f};
+                            if (kind.rest == Grenades::Kind::Rest::Lies)
+                            {
+                                // (its own up along the ground, the way it stopped rolling)
+                                const auto along =
+                                    glm::angleAxis(glm::radians(thrown.flight->turned.back()), up) * ahead;
+                                const auto forward = glm::normalize(glm::cross(up, along));
+                                rest = glm::mat3(forward, glm::cross(along, forward), along);
+                            }
+                            else
+                                rest = glm::mat3(ahead, glm::cross(up, ahead), up);
+                            facing = glm::slerp(tumbling, glm::quat_cast(rest), settled);
+                        }
+                        const auto turnedAxes = glm::mat3_cast(facing);
+                        float flightAxis[3][3]{};
+                        for (int i = 0; i < 3; ++i)
+                            for (int j = 0; j < 3; ++j)
+                                flightAxis[i][j] = turnedAxes[i][j];
                         // (one that doesn't go off shrinks away over its last moments)
                         constexpr std::uint32_t SHRINK = 500;
                         const auto left = event.grenadeFuse - since;
@@ -5244,8 +5279,7 @@ namespace IWXMVM::T6::Props
                                                ? std::max(static_cast<float>(left) / static_cast<float>(SHRINK), 0.02f)
                                                : 1.0f;
                         drawing = Drawing::Prop;
-                        Draw(drawKey, {std::string(kind.flying)}, at, glm::vec3(tumble, placement.yaw, tumble * 0.5f),
-                             scale);
+                        Draw(drawKey, {std::string(kind.flying)}, at, AxisToAngles(flightAxis), scale);
                         drawing = Drawing::Game;
                         continue;
                     }
