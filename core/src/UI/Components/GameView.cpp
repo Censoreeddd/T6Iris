@@ -613,6 +613,101 @@ namespace IWXMVM::UI
         drawList->AddLine(middle - ImVec2(0, arm), middle + ImVec2(0, arm + 1), IM_COL32(255, 255, 255, 120));
     }
 
+    constexpr ImU32 GUIDE_LINE = IM_COL32(255, 255, 255, 150), GUIDE_SHADE = IM_COL32(0, 0, 0, 90),
+                    GUIDE_FAINT = IM_COL32(255, 255, 255, 70);
+
+    // A guide for framing over the image (the timeline's Guides button, View > Composition guide): the rule of
+    // thirds, the golden ratio's lines, the golden spiral or the diagonals, stretched to the picture as After
+    // Effects' are; only the editor shows them, not the recording
+    void DrawCompositionGuide(ImVec2 min, ImVec2 max, int guide, int turn)
+    {
+        auto drawList = ImGui::GetWindowDrawList();
+        const auto size = max - min;
+        // (each line over a dark one a pixel off, so it shows on a bright picture too)
+        const auto line = [&](ImVec2 from, ImVec2 to, ImU32 color = GUIDE_LINE) {
+            drawList->AddLine(ImFloor(from) + ImVec2(1, 1), ImFloor(to) + ImVec2(1, 1), GUIDE_SHADE);
+            drawList->AddLine(ImFloor(from), ImFloor(to), color);
+        };
+        const auto grid = [&](float first) {
+            for (const float share : {first, 1.0f - first})
+            {
+                line(ImVec2(min.x + size.x * share, min.y), ImVec2(min.x + size.x * share, max.y));
+                line(ImVec2(min.x, min.y + size.y * share), ImVec2(max.x, min.y + size.y * share));
+            }
+        };
+        constexpr float PHI = 1.6180339887f;
+        switch (guide)
+        {
+            case 1:
+                grid(1.0f / 3.0f);
+                break;
+            case 2:
+                grid(1.0f / (1.0f + PHI));
+                break;
+            case 3:
+            {
+                // in a golden rectangle (PHI wide, 1 high) laid over the picture: a square cut from its left, then
+                // from the top, the right and the bottom of what is left, a quarter circle through each
+                const auto place = [&](float x, float y) {
+                    float u = x / PHI, v = y;
+                    if (turn & 1)
+                        u = 1.0f - u;
+                    if (turn & 2)
+                        v = 1.0f - v;
+                    return ImVec2(min.x + size.x * u, min.y + size.y * v);
+                };
+                float x = 0.0f, y = 0.0f, w = PHI, h = 1.0f;
+                std::vector<ImVec2> curve;
+                for (int step = 0; step < 10; ++step)
+                {
+                    const int side = step % 4;
+                    const float r = (side % 2 == 0) ? h : w;
+                    ImVec2 centre;
+                    switch (side)
+                    {
+                        case 0:
+                            centre = ImVec2(x + h, y + h);
+                            line(place(x + h, y), place(x + h, y + h), GUIDE_FAINT);
+                            x += h;
+                            w -= h;
+                            break;
+                        case 1:
+                            centre = ImVec2(x, y + w);
+                            line(place(x, y + w), place(x + w, y + w), GUIDE_FAINT);
+                            y += w;
+                            h -= w;
+                            break;
+                        case 2:
+                            centre = ImVec2(x + w - h, y);
+                            line(place(x + w - h, y), place(x + w - h, y + h), GUIDE_FAINT);
+                            w -= h;
+                            break;
+                        default:
+                            centre = ImVec2(x + w, y + h - w);
+                            line(place(x, y + h - w), place(x + w, y + h - w), GUIDE_FAINT);
+                            h -= w;
+                            break;
+                    }
+                    constexpr int PARTS = 24;
+                    for (int part = step == 0 ? 0 : 1; part <= PARTS; ++part)
+                    {
+                        const float angle = glm::radians(180.0f + 90.0f * side + 90.0f * part / PARTS);
+                        curve.push_back(place(centre.x + r * std::cos(angle), centre.y + r * std::sin(angle)));
+                    }
+                }
+                for (std::size_t i = 1; i < curve.size(); ++i)
+                    line(curve[i - 1], curve[i]);
+                break;
+            }
+            case 4:
+                line(min, max);
+                line(ImVec2(max.x, min.y), ImVec2(min.x, max.y));
+                break;
+            default:
+                break;
+        }
+    }
+
     void GameView::DrawRenderSizeSwitch()
     {
         auto& captureManager = Components::CaptureManager::Get();
@@ -878,6 +973,10 @@ namespace IWXMVM::UI
         {
             if (PreferencesConfiguration::Get().showSafeFrames && !switchingRenderSize)
                 DrawSafeFrames(viewportPosition, viewportPosition + this->viewportSize);
+            if (PreferencesConfiguration::Get().compositionGuide != 0 && !switchingRenderSize)
+                DrawCompositionGuide(viewportPosition, viewportPosition + this->viewportSize,
+                                     PreferencesConfiguration::Get().compositionGuide,
+                                     PreferencesConfiguration::Get().compositionGuideTurn);
             DrawGizmoControls(viewHovered);
         }
 

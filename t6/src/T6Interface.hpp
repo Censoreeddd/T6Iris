@@ -603,9 +603,14 @@ namespace IWXMVM::T6
         }
 
         // The HUD: 2D Elements is the theater's own HUD (the killfeed, score and the rest, F2 in the theater), hidden by
-        // default while the editor is up or records (Theater::SetHudShown); ui_hud_hardcore and the names over players
-        // for the player's HUD, cg_drawCrosshair, cg_drawShellshock and ui_hud_obituaries (the killfeed). The score,
-        // icons and blood have no switch of their own here, so they stay shown.
+        // default while the editor is up or records (Theater::SetHudShown). The player's HUD is the game's Lua one,
+        // drawn by its visibility bits: off, it is the hardcore HUD's (the bit a hardcore match sets, set in the mask
+        // the game ors into them each frame, UI_SetVisibilityBit; ui_hud_hardcore is a name no code of BO2's reads).
+        // Icons and Text are the names, ranks and icons over players and the objectives' icons (ui_hud_showobjicons);
+        // cg_drawCrosshair, cg_drawShellshock and ui_hud_obituaries (the killfeed). The score and blood have no
+        // switch of their own here, so they stay shown.
+        static constexpr int VISIBILITY_BIT_HUD_HARDCORE = 13;
+        bool playerHudShown = true;
         Types::HudInfo GetHudInfo() override
         {
             const auto shown = [](std::string_view name, bool inverted = false) {
@@ -614,11 +619,11 @@ namespace IWXMVM::T6
             };
             Types::HudInfo hud{};
             hud.show2DElements = false;
-            hud.showPlayerHUD = shown("ui_hud_hardcore", true);
+            hud.showPlayerHUD = playerHudShown;
             hud.showShellshock = shown("cg_drawShellshock");
             hud.showCrosshair = shown("cg_drawCrosshair");
             hud.showScore = true;
-            hud.showIconsAndText = true;
+            hud.showIconsAndText = shown("ui_hud_showobjicons");
             hud.showBloodOverlay = true;
             hud.showKillfeed = shown("ui_hud_obituaries");
             hud.killfeedTeam1Color = glm::vec3(0.6f, 0.8f, 1.0f);
@@ -849,13 +854,18 @@ namespace IWXMVM::T6
         void SetHudInfo(Types::HudInfo hud) override
         {
             Theater::SetHudShown(hud.show2DElements);
-            Functions::SetDvarNumber("ui_hud_hardcore", hud.showPlayerHUD ? 0.0f : 1.0f);
-            // the names, ranks and icons over players, as T5 does: their defaults back, or 0
+            if (std::exchange(playerHudShown, hud.showPlayerHUD) != hud.showPlayerHUD)
+                LOG_DEBUG("T6: the player's HUD {}", hud.showPlayerHUD ? "shown" : "hidden (as a hardcore match's)");
+            typedef void(__cdecl * UI_SetVisibilityBit_t)(int localClientNum, int bit, int on);
+            reinterpret_cast<UI_SetVisibilityBit_t>(GetGameAddresses().UI_SetVisibilityBit())(
+                0, VISIBILITY_BIT_HUD_HARDCORE, hud.showPlayerHUD ? 0 : 1);
+            // the names, ranks and icons over players: their defaults back, or 0; and the objectives' icons
             for (const auto name : {"cg_overheadNamesSize", "cg_overheadRankSize", "cg_overheadIconSize"})
             {
                 if (const auto standard = Functions::GetDvarDefault(name))
-                    Functions::SetDvarNumber(name, hud.showPlayerHUD ? *standard : 0.0f);
+                    Functions::SetDvarNumber(name, hud.showIconsAndText ? *standard : 0.0f);
             }
+            Functions::SetDvarNumber("ui_hud_showobjicons", hud.showIconsAndText ? 1.0f : 0.0f);
             Functions::SetDvarNumber("cg_drawShellshock", hud.showShellshock ? 1.0f : 0.0f);
             Functions::SetDvarNumber("cg_drawCrosshair", hud.showCrosshair ? 1.0f : 0.0f);
             Functions::SetDvarNumber("ui_hud_obituaries", hud.showKillfeed ? 1.0f : 0.0f);

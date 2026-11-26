@@ -8,6 +8,8 @@
 #include <imgui_internal.h>
 
 #include "Mod.hpp"
+#include "Configuration/Configuration.hpp"
+#include "Configuration/PreferencesConfiguration.hpp"
 #include "Events.hpp"
 #include "Components/Actors.hpp"
 #include "Components/BoneCameraLogic.hpp"
@@ -318,6 +320,7 @@ namespace IWXMVM::UI
         constexpr auto RENAME_POPUP = "Rename marker##timelineRename";
         constexpr auto TIME_POPUP = "##timelineTime";
         constexpr auto KEYS_MENU = "##timelineKeys";
+        constexpr auto GUIDES_MENU = "##timelineGuides";
         constexpr auto CLEAR_POPUP = "Clear all keys?##timelineClear";
         constexpr auto TRACK_MENU = "##timelineAddTrack";
 
@@ -1426,10 +1429,53 @@ namespace IWXMVM::UI
         const auto graphLabel = ICON_FA_CHART_LINE " Graph";
         const auto fitLabel = ICON_FA_EXPAND " Fit";
         const auto rangeLabel = ICON_FA_ARROWS_LEFT_RIGHT_TO_LINE " Range";
-        const auto right = ImGui::CalcTextSize(graphLabel).x + ImGui::CalcTextSize(fitLabel).x +
-                           ImGui::CalcTextSize(rangeLabel).x + ImGui::CalcTextSize(ICON_FA_ELLIPSIS).x +
-                           style.FramePadding.x * 8 + style.ItemSpacing.x * 3;
+        const auto guidesLabel = ICON_FA_BORDER_ALL " Guides";
+        const auto right = ImGui::CalcTextSize(guidesLabel).x + ImGui::CalcTextSize(graphLabel).x +
+                           ImGui::CalcTextSize(fitLabel).x + ImGui::CalcTextSize(rangeLabel).x +
+                           ImGui::CalcTextSize(ICON_FA_ELLIPSIS).x + style.FramePadding.x * 10 +
+                           style.ItemSpacing.x * 4;
         ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - right));
+        // a guide for framing over the view: the rule of thirds, the golden ratio, the golden spiral, the diagonals
+        {
+            auto& preferences = PreferencesConfiguration::Get();
+            if (toggle(guidesLabel, preferences.compositionGuide != 0))
+                ImGui::OpenPopup(GUIDES_MENU);
+            row("guides");
+            ImGui::SetItemTooltip("A composition guide over the view: rule of thirds, golden ratio, golden "
+                                  "(Fibonacci) spiral or diagonals. Only the editor shows it, not the recording");
+            if (ImGui::BeginPopup(GUIDES_MENU))
+            {
+                constexpr std::array GUIDES{"None", "Rule of thirds", "Golden ratio", "Golden spiral (Fibonacci)",
+                                            "Diagonals"};
+                bool changed = false;
+                for (int guide = 0; guide < static_cast<int>(GUIDES.size()); ++guide)
+                    if (ImGui::MenuItem(GUIDES[guide], nullptr, preferences.compositionGuide == guide))
+                    {
+                        preferences.compositionGuide = guide;
+                        changed = true;
+                    }
+                if (preferences.compositionGuide == 3)
+                {
+                    ImGui::Separator();
+                    bool mirrored = (preferences.compositionGuideTurn & 1) != 0;
+                    bool upsideDown = (preferences.compositionGuideTurn & 2) != 0;
+                    if (ImGui::MenuItem("Spiral flipped left to right", nullptr, mirrored))
+                    {
+                        preferences.compositionGuideTurn ^= 1;
+                        changed = true;
+                    }
+                    if (ImGui::MenuItem("Spiral flipped top to bottom", nullptr, upsideDown))
+                    {
+                        preferences.compositionGuideTurn ^= 2;
+                        changed = true;
+                    }
+                }
+                if (changed)
+                    Configuration::Get().Write(true);
+                ImGui::EndPopup();
+            }
+        }
+        ImGui::SameLine();
         if (toggle(graphLabel, TimelineGraph::IsOpen()))
         {
             if (TimelineGraph::IsOpen())

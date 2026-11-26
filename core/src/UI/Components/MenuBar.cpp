@@ -197,6 +197,18 @@ namespace IWXMVM::UI
         CommandMenuItem("view.actorRings", "Rings under actors", preferences.showActorRings);
         CommandMenuItem("view.actorPaths", "Other actors' paths", preferences.showActorPaths);
         CommandMenuItem("view.safeFrames", "Safe frames", preferences.showSafeFrames);
+        if (ImGui::BeginMenu("Composition guide"))
+        {
+            constexpr std::array GUIDES{"None", "Rule of thirds", "Golden ratio", "Golden spiral (Fibonacci)",
+                                        "Diagonals"};
+            for (int guide = 0; guide < static_cast<int>(GUIDES.size()); ++guide)
+                if (ImGui::MenuItem(GUIDES[guide], nullptr, preferences.compositionGuide == guide))
+                {
+                    PreferencesConfiguration::Get().compositionGuide = guide;
+                    Configuration::Get().Write(true);
+                }
+            ImGui::EndMenu();
+        }
         CommandMenuItem("view.keyHints", "Keys in the mode strip", preferences.showKeybindHints);
         ImGui::Separator();
 

@@ -75,6 +75,11 @@ namespace IWXMVM
         bool bestModelDetail = true;
         // how near the camera something can be before it's cut away, in the game's units (the game's own: 4)
         float nearClip = 1.0f;
+        // a guide for framing drawn over the view (only the editor shows it): 0 none, 1 the rule of thirds, 2 the
+        // golden ratio's lines, 3 the golden (Fibonacci) spiral, 4 the diagonals; the spiral turned (bit 0 mirrored
+        // left to right, bit 1 top to bottom)
+        int compositionGuide = 0;
+        int compositionGuideTurn = 0;
         // the first-run card's steps done by name, and whether it was closed (see UI::GettingStarted)
         std::vector<std::string> gettingStartedDone;
         bool gettingStartedHidden = false;

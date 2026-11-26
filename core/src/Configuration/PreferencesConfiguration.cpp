@@ -58,6 +58,10 @@ namespace IWXMVM
         Configuration::ReadValueInto<bool>(j, "effectsAfterReShade", effectsAfterReShade);
         Configuration::ReadValueInto<bool>(j, "bestModelDetail", bestModelDetail);
         Configuration::ReadValueInto<float>(j, "nearClip", nearClip);
+        Configuration::ReadValueInto<int>(j, "compositionGuide", compositionGuide);
+        Configuration::ReadValueInto<int>(j, "compositionGuideTurn", compositionGuideTurn);
+        compositionGuide = std::clamp(compositionGuide, 0, 4);
+        compositionGuideTurn &= 3;
         if (j.contains(NODE_GETTING_STARTED) && j[NODE_GETTING_STARTED].is_object())
         {
             Configuration::ReadValueInto<std::vector<std::string>>(j[NODE_GETTING_STARTED], "done", gettingStartedDone);
@@ -143,6 +147,8 @@ namespace IWXMVM
         j["effectsAfterReShade"] = effectsAfterReShade;
         j["bestModelDetail"] = bestModelDetail;
         j["nearClip"] = nearClip;
+        j["compositionGuide"] = compositionGuide;
+        j["compositionGuideTurn"] = compositionGuideTurn;
         j[NODE_GETTING_STARTED] = {{"done", gettingStartedDone}, {"hidden", gettingStartedHidden}};
         j[NODE_FREECAM_SPEED] = freecamSpeed;
         j[NODE_FREECAM_MOUSE_SPEED] = freecamMouseSpeed;
