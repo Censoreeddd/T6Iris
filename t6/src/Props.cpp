@@ -1724,6 +1724,7 @@ namespace IWXMVM::T6::Props
         void ForgetLaserMaterial();
         void ForgetFiredDrops();
         void ForgetGrenades();
+        void ForgetMuzzleFlashes();
     }
 
     void OnFilmStarted()
@@ -1746,6 +1747,7 @@ namespace IWXMVM::T6::Props
         ForgetLaserMaterial();
         ForgetFiredDrops();
         ForgetGrenades();
+        ForgetMuzzleFlashes();
         packedNamed = false;
         {
             const auto load = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().DB_LoadXAssets());
@@ -4656,6 +4658,70 @@ namespace IWXMVM::T6::Props
             }
         }
 
+        // A muzzle flash, bolted to its gun's muzzle as the game's own third person flashes are (FX_SpawnEffect with
+        // the DObj's handle and the bone's index in the whole DObj, the gun being one of its later models): played
+        // in the world instead it stays where the muzzle was as the gun moves on, each shot of a burst leaving its
+        // flash and smoke behind it. Its reference is kept till it has burnt out, then let go (it stops, what is
+        // left of it fading); at once if its DObj is made again, its actor isn't drawn or the film goes back.
+        struct MuzzleFlash
+        {
+            std::uint32_t actor = 0;
+            std::int32_t handle = 0;
+            void* obj = nullptr;
+            std::int32_t time = 0;
+        };
+        std::vector<MuzzleFlash> muzzleFlashes;
+        constexpr std::int32_t MUZZLE_FLASH_KEPT = 3000;  // ms of the film
+        void KillEffect(std::int32_t handle, bool immediately);
+
+        bool PlayMuzzleFlash(std::uint32_t actor, const void* def, const Drawn& drawn, const char* tag,
+                             const float (&origin)[3], const float (&axis)[3][3])
+        {
+            if (!def || !drawn.obj)
+                return false;
+            const auto bone = Bones::GetBoneIndex(drawn.obj, ScriptString(tag));
+            const auto system = *reinterpret_cast<void* const*>(GetGameAddresses().fx_system());
+            const auto cg = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+            if (!bone || !system || !cg)
+                return false;
+            const auto time = *reinterpret_cast<const std::int32_t*>(cg + 0x4808C);
+            typedef std::int32_t(__cdecl * FX_SpawnEffect_t)(
+                void* system, const void* def, std::int32_t msecBegin, const float* origin, const float(*axis)[3],
+                std::uint32_t dobjHandle, std::uint32_t bone, std::uint32_t sortOrder, std::uint32_t owner,
+                std::uint32_t markEntnum, const float* offset, std::int32_t, std::int32_t, std::int32_t, float scale,
+                std::int32_t);
+            static constexpr float NO_OFFSET[3] = {};
+            const auto handle = reinterpret_cast<FX_SpawnEffect_t>(GetGameAddresses().FX_SpawnEffect())(
+                system, def, time, origin, axis, static_cast<std::uint32_t>(drawn.handle), *bone, 0xFF, 0, 0x3FF,
+                NO_OFFSET, 0, 0, -1, 1.0f, 0);
+            if (!handle)
+                return false;
+            muzzleFlashes.push_back({actor, handle, drawn.obj, time});
+            return true;
+        }
+
+        void EndMuzzleFlashes()
+        {
+            const auto cg = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+            const auto time = cg ? *reinterpret_cast<const std::int32_t*>(cg + 0x4808C) : 0;
+            std::erase_if(muzzleFlashes, [&](const MuzzleFlash& flash) {
+                const auto drawn = drawnModels.find(flash.actor);
+                const bool there = drawn != drawnModels.end() && drawn->second.drawn && drawn->second.obj == flash.obj;
+                if (!there || time < flash.time)
+                    KillEffect(flash.handle, true);
+                else if (time - flash.time >= MUZZLE_FLASH_KEPT)
+                    KillEffect(flash.handle, false);
+                else
+                    return false;
+                return true;
+            });
+        }
+
+        void ForgetMuzzleFlashes()
+        {
+            muzzleFlashes.clear();
+        }
+
         // a shot of the actor's gun: its flash and sound at its muzzle, its casing from its ejection port, and its
         // bullet: a tracer to what it hits, and an impact there
         void Fire(const Types::Actor& actor, const Drawn& drawn)
@@ -4684,7 +4750,8 @@ namespace IWXMVM::T6::Props
                 const auto hit = HitShootTarget(actor, origin);
                 if (hit)
                     AimAxis(axis, *hit - glm::vec3(origin[0], origin[1], origin[2]));
-                PlayEffect(flash, origin, axis);
+                if (!PlayMuzzleFlash(actor.id, flash, drawn, "tag_flash", origin, axis))
+                    PlayEffect(flash, origin, axis);
                 PlaySound(sound, origin);
                 FireBullet(drawn, glm::vec3(origin[0], origin[1], origin[2]),
                            glm::vec3(axis[0][0], axis[0][1], axis[0][2]), hit);
@@ -4696,7 +4763,8 @@ namespace IWXMVM::T6::Props
         // A shot of a killstreak's guns: each one's muzzle flash and its weapon's sound, at its muzzle (its weapon's
         // world flash, else a heavy machine gun's; the guns of a killstreak whose weapon the game hasn't loaded fire as
         // an LMG does)
-        void FireKillstreak(const Components::KillstreakLogic::Info& info, const Drawn& drawn)
+        void FireKillstreak(const Types::Actor& actor, const Components::KillstreakLogic::Info& info,
+                            const Drawn& drawn)
         {
             const std::uint8_t* def = nullptr;
             for (const std::string_view name : {info.weapon, std::string_view("lsat_mp"), std::string_view("mk48_mp"),
@@ -4731,7 +4799,8 @@ namespace IWXMVM::T6::Props
                 float axis[3][3]{}, origin[3]{};
                 if (!GetTag(drawn, tag.c_str(), axis, origin))
                     continue;
-                PlayEffect(own, origin, axis);
+                if (!PlayMuzzleFlash(actor.id, own, drawn, tag.c_str(), origin, axis))
+                    PlayEffect(own, origin, axis);
                 PlaySound(sound, origin);
             }
         }
@@ -4742,7 +4811,7 @@ namespace IWXMVM::T6::Props
             {
                 case Types::ActorEventType::Fire:
                     if (const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models))
-                        FireKillstreak(Components::KillstreakLogic::Get(*killstreak), drawn);
+                        FireKillstreak(actor, Components::KillstreakLogic::Get(*killstreak), drawn);
                     else
                         Fire(actor, drawn);
                     break;
@@ -6230,6 +6299,7 @@ namespace IWXMVM::T6::Props
         }
 
         EndKillstreakEffects(lit);
+        EndMuzzleFlashes();
         // those not drawn this frame go
         std::erase_if(drawnModels, [](auto& entry) {
             auto& drawn = entry.second;
