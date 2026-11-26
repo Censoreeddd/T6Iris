@@ -693,6 +693,20 @@ namespace IWXMVM::UI::ActorActions
                 break;
             }
         }
+        // (none walks: a walk is made for it from where it stands, as Walk on does, and its points clicked; a path
+        // with nothing to walk it left the actor standing at its start whatever gait was picked after)
+        if (!walk)
+        {
+            float guessedSpeed = 0.0f;
+            const auto here = Components::Actors::EvaluatePlacement(*actor, tick).position;
+            if (const auto clip = Components::Actors::WalkTo(*actor, tick, here, &guessedSpeed); clip != 0)
+            {
+                Change(*actor, std::format("path for {}", actor->name));
+                PlacePoints(*actor, clip, guessedSpeed);
+                Toasts::Show(std::format("Click the ground where {} goes, {} when done", actor->name, GetFinishKey()));
+                return;
+            }
+        }
         // from where it is as that clip starts (or at the playhead); the clips before then stood, as they did
         const auto from = walk ? walk->start : tick;
         const auto walkId = walk ? walk->id : 0u;

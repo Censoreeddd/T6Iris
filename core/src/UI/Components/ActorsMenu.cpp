@@ -5475,8 +5475,8 @@ namespace IWXMVM::UI
         if (mode && MODES[*mode] != actor.movement)
         {
             const auto placement = Components::Actors::EvaluatePlacement(actor, tick);
-            // a path: from where it stands, its points clicked next, walked by the clips it has (no walk added: a
-            // gait adds one)
+            // a path: from where it stands, its points clicked next, walked by the clips it has (or, with none that
+            // walks, by a walk made for it)
             if (MODES[*mode] == Movement::Path && !ActorActions::GetWalkUnavailableReason(actor.id, true))
             {
                 Components::Actors::Update(actor);
