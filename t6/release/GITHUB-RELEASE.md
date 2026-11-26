@@ -1,4 +1,4 @@
-# T6Iris 1.3.8
+# T6Iris 1.3.9
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,7 +6,7 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.3.8.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.3.9.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
@@ -50,9 +50,14 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 
 **Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **No gun**, **Depth** and **Normals**.
 
+## New in 1.3.9
+
+- **Grenades.** A new *Grenade* event on an actor puts a grenade in its right or left hand. Tick *Throws it* and it leaves the hand with the swing of whatever throw animation plays (or after a time you set), flies, bounces, rolls to a stop and goes off when its fuse is out. Frag, Semtex, flashbang, concussion, smoke and EMP; turn *Explodes* off for one that just lies there and disappears.
+- **C4 and claymores.** C4 is thrown and sticks flat to what it hits; a claymore is put down on the ground in front of the actor.
+- **See through any player.** In First person and Third person the Camera panel has a *Player* row: pick any player or bot of the match by name, or step to the one before or after.
+
 ## New in 1.3.8
 
-- **Grenades.** A new *Grenade* event on an actor: a frag, Semtex, flashbang, concussion, smoke or EMP grenade appears in its hand, is thrown after the time you set, flies, bounces off the map and goes off when its fuse is out.
 - **Laser Sight beam.** An actor's gun with the Laser Sight draws its beam, in a colour you pick (the *Laser* swatch under Camo).
 - **Move and turn the gun in the hand.** *Gun position* and *Gun rotation* in an actor's Look, so the gun doesn't go through the body in a pose.
 - **Guns no longer turn to boxes.** Some guns (the SCAR-H, for one) were drawn at their lowest detail on actors, with the camo smeared over them. Models are drawn at their best detail while a demo plays (Preferences: *Best model detail in demos*).
