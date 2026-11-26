@@ -830,16 +830,20 @@ float lensTileDilate(VS_OUTPUT input) : SV_Target
 // pixel as soon as any reached it, a dark hard rim round every near thing, cut off by the tiles).
 // (Highlights: brightened spots, above.) Its alpha: how much a nearer blur is over this pixel.
 // how much a tap counts by where this pixel is in its disc (offset: from this pixel to it, in pixels; its radius):
-// inside the second disc of its cat's eye (Swirl), and more towards the rim of the two (Ring: as much in all)
-float bokehShape(float2 offset, float2 eyeAxis, float size)
+// inside both discs of its cat's eye (Swirl), each moved half the way from the tap, so the eye stays about it (one
+// disc moved the whole way put a blurred thing's picture beside the thing: a ghost of it); and more towards the rim
+// of the two (rims: Ring, as much in all; none for a nearer blur's taps or a near pixel's own, whose brighter rims
+// drew a hard line round a blurred thing in front)
+float bokehShape(float2 offset, float2 eyeAxis, float size, float rims)
 {
-    if (swirl <= 0.0f && ring <= 0.0f)
+    if (swirl <= 0.0f && rims <= 0.0f)
         return 1.0f;
-    float second = length(offset + eyeAxis * size);
-    float inside = saturate((size - second) * 0.5f + 0.5f);
-    float rim = saturate(max(length(offset), second) / max(size, 1.0f));
+    float2 half_ = eyeAxis * size * 0.5f;
+    float farthest = max(length(offset + half_), length(offset - half_));
+    float inside = saturate((size - farthest) * 0.5f + 0.5f);
+    float rim = saturate(farthest / max(size, 1.0f));
     rim *= rim;
-    return inside * lerp(1.0f, 0.3f + 2.1f * rim * rim, ring);
+    return inside * lerp(1.0f, 0.3f + 2.1f * rim * rim, rims);
 }
 float4 lensGather(VS_OUTPUT input) : SV_Target
 {
@@ -889,14 +893,14 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
             if (tap.w < centre.w - 1.0f && tap.w < -1.0f)
             {
                 // (the taps are spread over the search's disc, its blur over its own: so many times a tap each)
-                float covers = saturate((size - ringRadius) * 0.5f + 0.5f) * bokehShape(offset, eyeAxis, size) / eyeArea;
+                float covers = saturate((size - ringRadius) * 0.5f + 0.5f) * bokehShape(offset, eyeAxis, size, 0.0f) / eyeArea;
                 float w = covers * min(search * search / max(size * size, 1.0f), 16.0f);
                 front += tap.rgb * w;
                 frontTotal += w;
             }
             else if (nearCentre && tap.w > centre.w + 1.0f)
             {
-                float covers = saturate((own - ringRadius) * 0.5f + 0.5f);
+                float covers = saturate((own - ringRadius) * 0.5f + 0.5f) * bokehShape(offset, eyeAxis, own, 0.0f);
                 float w = covers / (1.0f + ringRadius * ringRadius / (behindReach * behindReach));
                 behind += tap.rgb * w;
                 behindTotal += w;
@@ -906,7 +910,8 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
             {
                 if (tap.w > centre.w)
                     size = min(size, own * 2.0f);
-                float covers = saturate((size - ringRadius) * 0.5f + 0.5f) * bokehShape(offset, eyeAxis, size);
+                float covers = saturate((size - ringRadius) * 0.5f + 0.5f) *
+                               bokehShape(offset, eyeAxis, size, nearCentre ? 0.0f : ring);
                 back += tap.rgb * covers;
                 backTotal += covers;
             }
