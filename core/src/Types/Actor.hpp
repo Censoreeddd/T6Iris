@@ -420,10 +420,11 @@ namespace IWXMVM::Types
         std::uint32_t lookActor = 0;   // Look at an Actor: its id
         std::int32_t lookPlayer = 0;   // Look at a Player: the client number
         std::uint32_t lookTurn = 400;  // Look: ticks it takes to turn there from what it looked at before
-        // Grenade (see Components::GrenadeLogic): its kind, the ticks it is held in the hand (on the event's tag)
-        // before it is thrown, how fast and how far up from the way the actor faces, and the ticks from then to its
-        // burst
+        // Grenade (see Components::GrenadeLogic): its kind; held in a hand (the event's tag: j_wrist_ri or
+        // j_wrist_le) from the event on, and only if thrown let go after the ticks it is held, as fast and as far up
+        // from the way the actor faces, going off the fuse's ticks after
         std::string grenade = "frag";
+        bool grenadeThrown = false;
         std::uint32_t grenadeHold = 700;
         float grenadeSpeed = 900.0f;
         float grenadePitch = 20.0f;
@@ -440,7 +441,7 @@ namespace IWXMVM::Types
         std::uint32_t End() const
         {
             if (type == ActorEventType::Grenade)
-                return tick + grenadeHold;
+                return grenadeThrown ? tick + grenadeHold : tick;
             return type == ActorEventType::Fire && shots > 1 ? tick + (shots - 1) * interval : tick;
         }
 

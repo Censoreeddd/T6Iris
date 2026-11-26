@@ -4464,7 +4464,7 @@ namespace IWXMVM::UI
                             if (type == Types::ActorEventType::Effect)
                                 event.tag = "j_spine4";
                             if (type == Types::ActorEventType::Grenade)
-                                event.tag = "tag_inhand";
+                                event.tag = "j_wrist_ri";
                             // (a killstreak's Fire as the game's, at the tick clicked: see MakeFire)
                             const auto killstreak = type == Types::ActorEventType::Fire
                                                         ? Components::KillstreakLogic::FindByModels(actor->models)

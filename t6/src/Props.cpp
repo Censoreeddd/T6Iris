@@ -4035,6 +4035,35 @@ namespace IWXMVM::T6::Props
             return true;
         }
 
+        // a hand's palm, for what it holds (a grenade): from its wrist a little toward the fingers and the thumb, and
+        // the wrist's axes
+        bool HandPalm(const Drawn& drawn, bool left, glm::vec3& palm, float (&axis)[3][3])
+        {
+            float at[3]{};
+            if (!GetTag(drawn, left ? "j_wrist_le" : "j_wrist_ri", axis, at))
+                return false;
+            const glm::vec3 wrist(at[0], at[1], at[2]);
+            palm = wrist;
+            const std::array<std::pair<std::array<std::string, 2>, float>, 2> toward{
+                {{{std::string("j_mid_") + (left ? "le" : "ri") + "_1", std::string("j_ring_") + (left ? "le" : "ri") + "_1"},
+                  3.5f},
+                 {{std::string("j_thumb_") + (left ? "le" : "ri") + "_2",
+                   std::string("j_thumb_") + (left ? "le" : "ri") + "_1"},
+                  1.5f}}};
+            for (const auto& [names, distance] : toward)
+                for (const auto& name : names)
+                {
+                    float unused[3][3]{}, bone[3]{};
+                    if (!GetTag(drawn, name.c_str(), unused, bone))
+                        continue;
+                    const auto way = glm::vec3(bone[0], bone[1], bone[2]) - wrist;
+                    if (glm::length(way) > 0.01f)
+                        palm += glm::normalize(way) * distance;
+                    break;
+                }
+            return true;
+        }
+
         // the left hand's palm: from the wrist a little toward the fingers and the thumb
         bool LeftPalm(const Drawn& drawn, glm::vec3& palm)
         {
@@ -5089,15 +5118,16 @@ namespace IWXMVM::T6::Props
                         thrown.burst = false;
                     const auto drawKey = GRENADE_KEY | ((actor.id & 0xFFFFu) << 8) | (event.id & 0xFFu);
                     const auto release = event.tick + event.grenadeHold;
-                    if (tick < release)
+                    if (!event.grenadeThrown || tick < release)
                     {
-                        // in the hand
+                        // in the hand: at its palm, turned as its wrist
                         const auto drawn = drawnModels.find(actor.id);
-                        float axis[3][3]{}, origin[3]{};
+                        float axis[3][3]{};
+                        glm::vec3 palm{0.0f};
                         if (drawn == drawnModels.end() || !drawn->second.drawn ||
-                            !GetTag(drawn->second, event.tag.empty() ? "tag_inhand" : event.tag.c_str(), axis, origin))
+                            !HandPalm(drawn->second, event.tag == "j_wrist_le", palm, axis))
                             continue;
-                        thrown.hand = glm::vec3(origin[0], origin[1], origin[2]);
+                        thrown.hand = palm;
                         thrown.handTick = tick;
                         thrown.flight.reset();
                         drawing = Drawing::Prop;

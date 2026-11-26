@@ -4951,8 +4951,11 @@ namespace IWXMVM::UI
             case Types::ActorEventType::Look:
                 return DescribeLook(actor, event);
             case Types::ActorEventType::Grenade:
-                return std::format("{}, thrown after {:.2f} s", Components::GrenadeLogic::Find(event.grenade).name,
-                                   static_cast<float>(event.grenadeHold) / 1000.0f);
+                return event.grenadeThrown
+                           ? std::format("{}, thrown after {:.2f} s", Components::GrenadeLogic::Find(event.grenade).name,
+                                         static_cast<float>(event.grenadeHold) / 1000.0f)
+                           : std::format("{}, in its {} hand", Components::GrenadeLogic::Find(event.grenade).name,
+                                         event.tag == "j_wrist_le" ? "left" : "right");
             case Types::ActorEventType::Effect:
             {
                 // the effect's own name, without its folder
@@ -5051,8 +5054,8 @@ namespace IWXMVM::UI
                  {.type = Types::ActorEventType::Look});
             if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 && !vehicle && !actor.mortar)
                 item(ICON_FA_BOMB " Grenade", "grenade",
-                     "Takes a grenade in its hand, then throws it: it flies, bounces and goes off", std::nullopt,
-                     {.type = Types::ActorEventType::Grenade, .tag = "tag_inhand"});
+                     "Takes a grenade in its hand; it can throw it after: it flies, bounces and goes off", std::nullopt,
+                     {.type = Types::ActorEventType::Grenade, .tag = "j_wrist_ri"});
             item(ICON_FA_EYE " Show", "show", "Shows it from here; before its first Show it is hidden", std::nullopt,
                  {.type = Types::ActorEventType::Show});
             item(ICON_FA_EYE_SLASH " Hide", "hide", "Hides it from here", std::nullopt,
@@ -5175,31 +5178,45 @@ namespace IWXMVM::UI
                         event->grenade = std::string(kind.key);
                 ImGui::EndCombo();
             }
-            Label("In hand");
-            TagCombo("##eventGrenadeTag", event->tag);
-            ImGui::SetItemTooltip("The bone it's held on until it's thrown (the game's own for it: tag_inhand)");
-            Label("Thrown after");
-            auto hold = static_cast<float>(event->grenadeHold) / 1000.0f;
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::DragFloat("##eventGrenadeHold", &hold, 0.01f, 0.0f, 30.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
-                event->grenadeHold = static_cast<std::uint32_t>(std::lround(hold * 1000.0f));
-            ImGui::SetItemTooltip("How long it stays in the hand from the event: set it to where the throw animation "
-                                  "lets go");
-            Label("Speed");
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat("##eventGrenadeSpeed", &event->grenadeSpeed, 5.0f, 0.0f, 3000.0f, "%.0f units/s",
-                             ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SetItemTooltip("How hard it's thrown, the way the actor faces. 0 drops it");
-            Label("Upward");
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat("##eventGrenadePitch", &event->grenadePitch, 0.5f, -89.0f, 89.0f, "%.0f deg",
-                             ImGuiSliderFlags_AlwaysClamp);
-            Label("Fuse");
-            auto fuse = static_cast<float>(event->grenadeFuse) / 1000.0f;
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::DragFloat("##eventGrenadeFuse", &fuse, 0.05f, 0.1f, 15.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
-                event->grenadeFuse = static_cast<std::uint32_t>(std::lround(fuse * 1000.0f));
-            ImGui::SetItemTooltip("From the throw to when it goes off");
+            Label("Hand");
+            const bool left = event->tag == "j_wrist_le";
+            if (const auto picked = ButtonRow("##eventGrenadeHand",
+                                              {{ICON_FA_HAND, "Right", "Held in its right hand", false, !left,
+                                                "actors.event.grenade.right"},
+                                               {ICON_FA_HAND, "Left", "Held in its left hand", false, left,
+                                                "actors.event.grenade.left"}}))
+                event->tag = *picked == 1 ? "j_wrist_le" : "j_wrist_ri";
+            Label("Throw");
+            ImGui::Checkbox("Throws it##eventGrenadeThrown", &event->grenadeThrown);
+            ImGui::SetItemTooltip("Off, it stays in the hand. On, the hand lets it go after the time below: it flies, "
+                                  "bounces and goes off");
+            if (event->grenadeThrown)
+            {
+                Label("Thrown after");
+                auto hold = static_cast<float>(event->grenadeHold) / 1000.0f;
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::DragFloat("##eventGrenadeHold", &hold, 0.01f, 0.0f, 30.0f, "%.2f s",
+                                     ImGuiSliderFlags_AlwaysClamp))
+                    event->grenadeHold = static_cast<std::uint32_t>(std::lround(hold * 1000.0f));
+                ImGui::SetItemTooltip("How long it stays in the hand from the event: set it to where the throw animation "
+                                      "lets go");
+                Label("Speed");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::DragFloat("##eventGrenadeSpeed", &event->grenadeSpeed, 5.0f, 0.0f, 3000.0f, "%.0f units/s",
+                                 ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SetItemTooltip("How hard it's thrown, the way the actor faces. 0 drops it");
+                Label("Upward");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::DragFloat("##eventGrenadePitch", &event->grenadePitch, 0.5f, -89.0f, 89.0f, "%.0f deg",
+                                 ImGuiSliderFlags_AlwaysClamp);
+                Label("Fuse");
+                auto fuse = static_cast<float>(event->grenadeFuse) / 1000.0f;
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::DragFloat("##eventGrenadeFuse", &fuse, 0.05f, 0.1f, 15.0f, "%.2f s",
+                                     ImGuiSliderFlags_AlwaysClamp))
+                    event->grenadeFuse = static_cast<std::uint32_t>(std::lround(fuse * 1000.0f));
+                ImGui::SetItemTooltip("From the throw to when it goes off");
+            }
         }
         if (event->type == Types::ActorEventType::Look)
             RenderLookAt(actor, *event);
