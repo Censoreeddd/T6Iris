@@ -41,6 +41,9 @@ namespace IWXMVM::Components
     constexpr std::string_view NODE_AUTO_EASE_IN = "autoEaseIn";
     constexpr std::string_view NODE_AUTO_EASE_OUT = "autoEaseOut";
     constexpr std::string_view NODE_CONSTANT_SPEED = "constantSpeed";
+    // the campath's angles are kept as they are set (a node a whole turn on turns the camera that turn): a file
+    // without it is from when each node's were taken the short way round from the node's before, and is read so
+    constexpr std::string_view NODE_ANGLES_KEPT = "anglesKept";
     // a key's Bezier handles (the graph's; older builds skip them)
     constexpr std::string_view NODE_HANDLE_IN = "handleIn";
     constexpr std::string_view NODE_HANDLE_OUT = "handleOut";
@@ -119,6 +122,7 @@ namespace IWXMVM::Components
             rootNode[NODE_FROZEN_TICK] = Components::Playback::GetFrozenTick().value();
         }
         
+        rootNode[NODE_ANGLES_KEPT] = true;
         json properties = json::array();
 
         for (auto& [p, ks] : KeyframeManager::Get().GetKeyframes())
@@ -401,6 +405,12 @@ namespace IWXMVM::Components
                     readHandle(NODE_HANDLE_IN, read.handleIn);
                     readHandle(NODE_HANDLE_OUT, read.handleOut);
                     keyframes.push_back(KeyframeLogic::Normalize(read, property.type));
+                }
+                if (property.valueType == Types::KeyframeValueType::CameraData &&
+                    !rootNode.value(NODE_ANGLES_KEPT, false))
+                {
+                    std::ranges::stable_sort(keyframes, {}, &Types::Keyframe::tick);
+                    KeyframeLogic::KeepShortTurns(keyframes);
                 }
             }
 

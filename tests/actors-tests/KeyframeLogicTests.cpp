@@ -531,7 +531,7 @@ TEST("eases slow a way down at its ends, and never take it back")
     CHECK(At(keys, 900) > 9.5f);
 }
 
-TEST("angles are unwrapped against the key before: the camera turns the short way round")
+TEST("a camera's angles are taken the short way round as a node is made, and kept as they are set after")
 {
     std::vector<float> yaws = {170.0f, -170.0f, 150.0f, 900.0f};
     KeyframeLogic::Unwrap(yaws);
@@ -540,14 +540,18 @@ TEST("angles are unwrapped against the key before: the camera turns the short wa
     CHECK_NEAR(yaws[3], 180.0f, 1e-4);
 
     // one node placed from the player's view at 170, the next in the free camera at -170: through 180, not 0
-    const std::vector nodes = {Node(0, {0, 0, 0}, {0, 170, 0}, 80, KeyInterpolation::Linear),
-                               Node(1000, {100, 0, 0}, {0, -170, 0}, 80, KeyInterpolation::Linear)};
+    std::vector nodes = {Node(0, {0, 0, 0}, {0, 170, 0}, 80, KeyInterpolation::Linear),
+                         Node(1000, {100, 0, 0}, {0, -170, 0}, 80, KeyInterpolation::Linear)};
+    nodes[1].value.cameraData.rotation =
+        KeyframeLogic::NearestTurns(nodes[1].value.cameraData.rotation, nodes[0].value.cameraData.rotation);
     const auto middle = KeyframeLogic::Evaluate(Types::KeyframeValueType::CameraData, nodes, 500.0);
     CHECK_NEAR(middle.cameraData.rotation.y, 180.0f, 1e-3);
     CHECK_NEAR(middle.cameraData.position.x, 50.0f, 1e-3);
     // the free camera's yaw two turns on, and roll too
-    const std::vector spun = {Node(0, {0, 0, 0}, {0, 10, -175}, 80, KeyInterpolation::Smooth),
-                              Node(1000, {0, 0, 0}, {0, 730 + 20, 175}, 80, KeyInterpolation::Smooth)};
+    // (a file of before: its nodes' angles unwrapped as it is read)
+    std::vector spun = {Node(0, {0, 0, 0}, {0, 10, -175}, 80, KeyInterpolation::Smooth),
+                        Node(1000, {0, 0, 0}, {0, 730 + 20, 175}, 80, KeyInterpolation::Smooth)};
+    KeyframeLogic::KeepShortTurns(spun);
     const auto halfway = KeyframeLogic::Evaluate(Types::KeyframeValueType::CameraData, spun, 500.0);
     CHECK_NEAR(halfway.cameraData.rotation.y, 20.0f, 1e-3);
     CHECK_NEAR(halfway.cameraData.rotation.z, -180.0f, 1e-3);
@@ -557,6 +561,14 @@ TEST("angles are unwrapped against the key before: the camera turns the short wa
         node.interpolation = KeyInterpolation::Auto;
     CHECK_NEAR(KeyframeLogic::Evaluate(Types::KeyframeValueType::CameraData, old, 500.0).cameraData.rotation.y, 180.0f,
                1e-3);
+    // a node set a whole turn on turns the camera that turn: a roll right round, through upside down
+    const std::vector rolled = {Node(0, {0, 0, 0}, {0, 0, 0}, 80, KeyInterpolation::Linear),
+                                Node(1000, {0, 0, 0}, {0, 0, 180}, 80, KeyInterpolation::Linear),
+                                Node(2000, {0, 0, 0}, {0, 0, 360}, 80, KeyInterpolation::Linear)};
+    CHECK_NEAR(KeyframeLogic::Evaluate(Types::KeyframeValueType::CameraData, rolled, 1000.0).cameraData.rotation.z,
+               180.0f, 1e-3);
+    CHECK_NEAR(KeyframeLogic::Evaluate(Types::KeyframeValueType::CameraData, rolled, 1500.0).cameraData.rotation.z,
+               270.0f, 1e-3);
     // other values aren't angles
     CHECK(!KeyframeLogic::IsAngle(Types::KeyframeValueType::Vector3, 1));
     CHECK(KeyframeLogic::IsAngle(Types::KeyframeValueType::CameraData, 4));

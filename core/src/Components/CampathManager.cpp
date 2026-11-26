@@ -49,12 +49,16 @@ namespace IWXMVM::Components
             return it != nodes.end() ? &*it : nullptr;
         }
 
-        Types::CameraData GetCameraData()
+        // the camera, its angles the short way round from the reference's (the path's where a node is put, the
+        // node's own when it is set to the camera): the nodes' angles are kept as they are, whole turns and all
+        Types::CameraData GetCameraData(const std::optional<glm::vec3>& reference)
         {
             const auto& camera = CameraManager::Get().GetActiveCamera();
             Types::CameraData data;
             data.position = camera->GetPosition();
             data.rotation = camera->GetRotation();
+            if (reference)
+                data.rotation = KeyframeLogic::NearestTurns(data.rotation, *reference);
             data.fov = camera->GetFov();
             return data;
         }
@@ -71,7 +75,10 @@ namespace IWXMVM::Components
                 return;
             }
 
-            const auto node = GetCameraData();
+            const auto node = GetCameraData(
+                keyframeManager.GetKeyframes(property).empty()
+                    ? std::nullopt
+                    : std::optional(keyframeManager.Interpolate(property, tick).cameraData.rotation));
             keyframeManager.AddKeyframe(property, Types::Keyframe(property, tick, node));
             keyframeManager.SortAndSaveKeyframes(keyframeManager.GetKeyframes(property));
             LOG_DEBUG("Placed node at (x: {}; y: {}; z: {}) with (pitch: {}; yaw: {}; roll: {}) at tick {}",
@@ -160,7 +167,7 @@ namespace IWXMVM::Components
                     auto& keyframeManager = KeyframeManager::Get();
                     auto node = GetNodeToUpdate();
                     keyframeManager.BeginModifyingKeyframeValue(*node);
-                    node->value = GetCameraData();
+                    node->value = GetCameraData(node->value.cameraData.rotation);
                     keyframeManager.EndModifyingKeyframeValue(GetCampathProperty(), *node);
                     keyframeManager.SortAndSaveKeyframes(keyframeManager.GetKeyframes(GetCampathProperty()));
                     UI::Toasts::Show(std::format("Node at {} moved to the camera", UI::Toasts::FormatTime(node->tick)),

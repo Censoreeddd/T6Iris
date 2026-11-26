@@ -18,7 +18,16 @@ namespace IWXMVM::KeyframeLogic
     // Angles, each moved by whole turns to within 180 degrees of the one before it
     void Unwrap(std::span<float> degrees);
 
-    // One value (index) of each key, unwrapped when it is an angle: what the curves go through
+    // A camera's angles, each moved by whole turns to within 180 degrees of the reference's: how a node takes the
+    // camera's, from the path's angles where it is put, so the camera turns the short way round to it
+    glm::vec3 NearestTurns(glm::vec3 angles, const glm::vec3& reference);
+
+    // A campath's nodes (in time's order) from a file of before angles were kept as they are: each node's angles
+    // unwrapped against the node's before, as the curves took them then
+    void KeepShortTurns(std::span<Types::Keyframe> keys);
+
+    // One value (index) of each key, as it is kept: what the curves go through. (A node's angles are kept as they
+    // are set, so one set a whole turn on from the node before it turns the camera that turn.)
     std::vector<float> GetValues(std::span<const Types::Keyframe> keys, std::uint32_t index, bool angle);
 
     // A fraction of the way from a key to the next (0 to 1) as the first key's ease out and the next key's ease in

@@ -33,9 +33,32 @@ namespace IWXMVM::KeyframeLogic
         values.reserve(keys.size());
         for (const auto& key : keys)
             values.push_back(key.value.GetByIndex(index));
-        if (angle)
-            Unwrap(values);
+        // (angles go as they are kept: a node a whole turn on from the one before it turns the camera that turn. What
+        // puts a camera's angles in a node takes them the short way round from the path there, NearestTurns)
+        (void)angle;
         return values;
+    }
+
+    glm::vec3 NearestTurns(glm::vec3 angles, const glm::vec3& reference)
+    {
+        for (int i = 0; i < 3; ++i)
+            angles[i] -= std::round((angles[i] - reference[i]) / 360.0f) * 360.0f;
+        return angles;
+    }
+
+    void KeepShortTurns(std::span<Types::Keyframe> keys)
+    {
+        if (keys.empty() || keys.front().property.get().valueType != Types::KeyframeValueType::CameraData)
+            return;
+        for (std::uint32_t index = 3; index <= 5; ++index)
+        {
+            std::vector<float> values;
+            for (const auto& key : keys)
+                values.push_back(key.value.GetByIndex(index));
+            Unwrap(values);
+            for (std::size_t i = 0; i < keys.size(); ++i)
+                keys[i].value.SetByIndex(index, values[i]);
+        }
     }
 
     double Ease(double fraction, float easeOut, float easeIn)
