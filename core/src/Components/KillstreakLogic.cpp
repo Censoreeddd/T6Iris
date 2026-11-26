@@ -1241,7 +1241,7 @@ namespace IWXMVM::Components::KillstreakLogic
             // (they fall straight down, see DropLogic: the middle one from over the middle of the pass)
             fire.shots = 3;
             fire.interval = 150;
-            before = 0.15f;
+            before = 0.15f + actor.flyHeight / 8000.0f;
         }
         else if (info.fireDrop == FireDrop::BombRun)
         {

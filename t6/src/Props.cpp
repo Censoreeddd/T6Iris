@@ -5310,12 +5310,13 @@ namespace IWXMVM::T6::Props
                 turns.push_back({std::string(info.spin),
                                  toQuat(glm::vec3(0.0f, 0.0f,
                                                   Vehicles::GetSpin(actor.events, tick, info.guns.front().fireTime)))});
-            // its rotors, spinning at their rates (about the bone's up, a tail rotor's side) by the actor's time
+            // its rotors, spinning at their rates by the actor's time: about the bone's own forward, which the models
+            // have along the rotor's shaft (up for a main rotor's, to the side for a tail rotor's, up for each of the
+            // Dragonfire's four); about another of its axes the blades tumbled end over end
             for (const auto& rotor : info.rotors)
             {
                 const auto turned = std::fmod(static_cast<float>(tick) / 1000.0f * rotor.rate, 360.0f);
-                turns.push_back({std::string(rotor.bone),
-                                 toQuat(rotor.tail ? glm::vec3(turned, 0.0f, 0.0f) : glm::vec3(0.0f, turned, 0.0f))});
+                turns.push_back({std::string(rotor.bone), toQuat(glm::vec3(0.0f, 0.0f, turned))});
             }
             if (turns.empty() || actor.models.empty())
                 return;
@@ -5374,9 +5375,12 @@ namespace IWXMVM::T6::Props
                 std::uint32_t markEntnum, const float* offset, std::int32_t, std::int32_t, std::int32_t, float scale,
                 std::int32_t);
             static constexpr float NO_OFFSET[3] = {};
+            // (begun a while ago, so it's going already: with the film slowed far down or frozen, one begun now
+            // takes that long of the film's time to show at all, an exhaust or a light never)
+            constexpr std::int32_t BOLTED_AGE = 1500;  // ms, under ActorLogic::MAX_EFFECT_CATCH_UP
             return reinterpret_cast<FX_SpawnEffect_t>(GetGameAddresses().FX_SpawnEffect())(
-                system, def, time, origin, axis, static_cast<std::uint32_t>(drawn.handle), bone, 0xFF, 0, 0x3FF,
-                NO_OFFSET, 0, 0, -1, 1.0f, 0);
+                system, def, time - BOLTED_AGE, origin, axis, static_cast<std::uint32_t>(drawn.handle), bone, 0xFF, 0,
+                0x3FF, NO_OFFSET, 0, 0, -1, 1.0f, 0);
         }
 
         // The bones of a drawn model a tag stands for: itself, or for "*a|b|c" those whose names have the first of
