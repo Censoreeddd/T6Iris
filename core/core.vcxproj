@@ -196,6 +196,7 @@
     <ClCompile Include="src\Components\TransitionLogic.cpp" />
     <ClCompile Include="src\Components\KillstreakLogic.cpp" />
     <ClCompile Include="src\Components\DropLogic.cpp" />
+    <ClCompile Include="src\Components\GrenadeLogic.cpp" />
     <ClCompile Include="src\Components\VehicleLogic.cpp" />
     <ClCompile Include="src\Components\PoseSignatures.cpp" />
     <ClCompile Include="src\Components\Rendering.cpp" />
@@ -354,6 +355,7 @@
     <ClInclude Include="src\Components\TransitionLogic.hpp" />
     <ClInclude Include="src\Components\KillstreakLogic.hpp" />
     <ClInclude Include="src\Components\DropLogic.hpp" />
+    <ClInclude Include="src\Components\GrenadeLogic.hpp" />
     <ClInclude Include="src\Components\VehicleLogic.hpp" />
     <ClInclude Include="src\Components\PoseSignatures.hpp" />
     <ClInclude Include="src\Types\Actor.hpp" />

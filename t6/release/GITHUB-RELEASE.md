@@ -52,6 +52,7 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 
 ## New in 1.3.8
 
+- **Grenades.** A new *Grenade* event on an actor: a frag, Semtex, flashbang, concussion, smoke or EMP grenade appears in its hand, is thrown after the time you set, flies, bounces off the map and goes off when its fuse is out.
 - **Laser Sight beam.** An actor's gun with the Laser Sight draws its beam, in a colour you pick (the *Laser* swatch under Camo).
 - **Move and turn the gun in the hand.** *Gun position* and *Gun rotation* in an actor's Look, so the gun doesn't go through the body in a pose.
 - **Guns no longer turn to boxes.** Some guns (the SCAR-H, for one) were drawn at their lowest detail on actors, with the camo smeared over them. Models are drawn at their best detail while a demo plays (Preferences: *Best model detail in demos*).

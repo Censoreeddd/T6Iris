@@ -670,6 +670,8 @@ namespace IWXMVM::UI
                     return ICON_FA_EYE_SLASH;
                 case Types::ActorEventType::Look:
                     return ICON_FA_CROSSHAIRS;
+                case Types::ActorEventType::Grenade:
+                    return ICON_FA_BOMB;
             }
             return "";
         }
@@ -690,6 +692,8 @@ namespace IWXMVM::UI
                     return "Hide";
                 case Types::ActorEventType::Look:
                     return "Look";
+                case Types::ActorEventType::Grenade:
+                    return "Grenade";
             }
             return "";
         }
@@ -4433,8 +4437,14 @@ namespace IWXMVM::UI
                     ImGui::Separator();
                     for (const auto type :
                          {Types::ActorEventType::Fire, Types::ActorEventType::Hit, Types::ActorEventType::Effect,
-                          Types::ActorEventType::Show, Types::ActorEventType::Hide, Types::ActorEventType::Look})
+                          Types::ActorEventType::Show, Types::ActorEventType::Hide, Types::ActorEventType::Look,
+                          Types::ActorEventType::Grenade})
                     {
+                        // (a grenade: Black Ops 2's people)
+                        if (type == Types::ActorEventType::Grenade &&
+                            (Mod::GetGameInterface()->GetGame() != Types::Game::T6 || actor->mortar ||
+                             Components::KillstreakLogic::FindByModels(actor->models)))
+                            continue;
                         // (the Mortar Team has no body: its Fire, Show and Hide alone)
                         const bool bodily = type == Types::ActorEventType::Hit ||
                                             type == Types::ActorEventType::Effect ||
@@ -4453,6 +4463,8 @@ namespace IWXMVM::UI
                                                       : Components::Actors::MakeGunFire(*actor, actorTick);
                             if (type == Types::ActorEventType::Effect)
                                 event.tag = "j_spine4";
+                            if (type == Types::ActorEventType::Grenade)
+                                event.tag = "tag_inhand";
                             // (a killstreak's Fire as the game's, at the tick clicked: see MakeFire)
                             const auto killstreak = type == Types::ActorEventType::Fire
                                                         ? Components::KillstreakLogic::FindByModels(actor->models)

@@ -18,6 +18,7 @@
 #include "Components/Rendering.hpp"
 #include "Components/KillstreakLogic.hpp"
 #include "Components/DropLogic.hpp"
+#include "Components/GrenadeLogic.hpp"
 #include "Components/VehicleLogic.hpp"
 #include "Components/CharacterLogic.hpp"
 #include "Components/CameraManager.hpp"
@@ -1722,6 +1723,7 @@ namespace IWXMVM::T6::Props
         void ForgetKillstreakEffects();
         void ForgetLaserMaterial();
         void ForgetFiredDrops();
+        void ForgetGrenades();
     }
 
     void OnFilmStarted()
@@ -1743,6 +1745,7 @@ namespace IWXMVM::T6::Props
         MarkLoading({});
         ForgetLaserMaterial();
         ForgetFiredDrops();
+        ForgetGrenades();
         packedNamed = false;
         {
             const auto load = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().DB_LoadXAssets());
@@ -5025,6 +5028,135 @@ namespace IWXMVM::T6::Props
             std::erase_if(firedDrops, [](const auto& entry) { return !entry.second.seen; });
         }
 
+        // An actor's Grenade events (Components::GrenadeLogic): the grenade on the bone of its hand from the event's
+        // tick, thrown after its hold from where the hand is then (as seen a moment before; where the actor stands,
+        // chest high, when the timeline lands past the throw without playing through it), flying and bouncing until
+        // its fuse is out, then its burst. The flight is kept until the actors change.
+        struct ThrownGrenade
+        {
+            std::uint32_t generation = 0;  // of core's actors
+            std::optional<glm::vec3> hand;  // where the hand had it last, and when
+            std::uint32_t handTick = 0;
+            std::optional<Components::GrenadeLogic::Flight> flight;
+            bool burst = false;  // its burst begun
+            bool seen = false;
+        };
+        std::map<std::pair<std::uint32_t, std::uint32_t>, ThrownGrenade> thrownGrenades;  // by actor and event
+        std::optional<std::uint32_t> grenadesTick;
+        constexpr std::uint32_t GRENADE_KEY = 0x04000000u;  // | the actor and the event
+
+        void ForgetGrenades()
+        {
+            thrownGrenades.clear();
+            grenadesTick.reset();
+        }
+
+        void PlayGrenades(std::uint32_t tick)
+        {
+            namespace Grenades = Components::GrenadeLogic;
+            const auto cg = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+            if (!cg)
+                return;
+            const auto time = *reinterpret_cast<const std::int32_t*>(cg + 0x4808C);
+            const bool jumped = !grenadesTick || tick < *grenadesTick || tick - *grenadesTick > MAX_EVENT_STEP;
+            grenadesTick = tick;
+            const auto generation = Components::Actors::GetGeneration();
+            const auto trace = [](glm::vec3 from, glm::vec3 to) -> std::optional<Components::DropLogic::Hit> {
+                if (const auto hit = Functions::TraceMapSurface(from, to))
+                    return Components::DropLogic::Hit{hit->point, hit->normal};
+                return std::nullopt;
+            };
+            for (auto& [key, thrown] : thrownGrenades)
+                thrown.seen = false;
+            for (const auto& actor : scene)
+            {
+                if (actor.hidden)
+                    continue;
+                for (const auto& event : actor.events)
+                {
+                    if (event.type != Types::ActorEventType::Grenade || tick < event.tick)
+                        continue;
+                    const auto& kind = Grenades::Find(event.grenade);
+                    auto& thrown = thrownGrenades[{actor.id, event.id}];
+                    thrown.seen = true;
+                    if (thrown.generation != generation)
+                    {
+                        // (the actor changed: its flight worked out again, from the hand if it was seen just now)
+                        thrown.flight.reset();
+                        thrown.generation = generation;
+                    }
+                    if (jumped)
+                        thrown.burst = false;
+                    const auto drawKey = GRENADE_KEY | ((actor.id & 0xFFFFu) << 8) | (event.id & 0xFFu);
+                    const auto release = event.tick + event.grenadeHold;
+                    if (tick < release)
+                    {
+                        // in the hand
+                        const auto drawn = drawnModels.find(actor.id);
+                        float axis[3][3]{}, origin[3]{};
+                        if (drawn == drawnModels.end() || !drawn->second.drawn ||
+                            !GetTag(drawn->second, event.tag.empty() ? "tag_inhand" : event.tag.c_str(), axis, origin))
+                            continue;
+                        thrown.hand = glm::vec3(origin[0], origin[1], origin[2]);
+                        thrown.handTick = tick;
+                        thrown.flight.reset();
+                        drawing = Drawing::Prop;
+                        Draw(drawKey, {std::string(kind.held)}, *thrown.hand, AxisToAngles(axis), 1.0f);
+                        drawing = Drawing::Game;
+                        continue;
+                    }
+                    if (!thrown.flight)
+                    {
+                        const auto placement = Components::Actors::EvaluatePlacement(actor, release);
+                        const auto ahead = Grenades::GetThrow(placement.yaw, 0.0f, 1.0f);
+                        const bool fromHand = thrown.hand && thrown.handTick <= release && release - thrown.handTick < 200;
+                        const auto from = fromHand ? *thrown.hand
+                                                   : placement.position + glm::vec3(0.0f, 0.0f, 56.0f) + ahead * 14.0f;
+                        thrown.flight = Grenades::Simulate(
+                            from, Grenades::GetThrow(placement.yaw, event.grenadePitch, event.grenadeSpeed), trace,
+                            event.grenadeFuse, kind.sticks);
+                        LOG_DEBUG("T6: actor {}'s {} grenade thrown from ({:.0f}, {:.0f}, {:.0f}){}, lands at ({:.0f}, "
+                                  "{:.0f}, {:.0f})",
+                                  actor.id, kind.key, from.x, from.y, from.z, fromHand ? " (the hand)" : "",
+                                  thrown.flight->End().x, thrown.flight->End().y, thrown.flight->End().z);
+                    }
+                    const auto since = tick - release;
+                    if (since < event.grenadeFuse)
+                    {
+                        // in the air, tumbling while it moves
+                        const auto at = thrown.flight->At(since);
+                        const auto placement = Components::Actors::EvaluatePlacement(actor, release);
+                        const auto tumble = thrown.flight->Moves(since)
+                                                ? std::fmod(static_cast<float>(since) * 0.72f, 360.0f)
+                                                : 0.0f;
+                        drawing = Drawing::Prop;
+                        Draw(drawKey, {std::string(kind.flying)}, at, glm::vec3(tumble, placement.yaw, tumble * 0.5f),
+                             1.0f);
+                        drawing = Drawing::Game;
+                        continue;
+                    }
+                    // gone off
+                    if (since >= event.grenadeFuse + Grenades::BURST_LIFE || std::exchange(thrown.burst, true))
+                        continue;
+                    const auto at = thrown.flight->End();
+                    const float origin[3] = {at.x, at.y, at.z};
+                    if (const auto def = effectDefs.find(kind.burst); def != effectDefs.end())
+                    {
+                        float axis[3][3]{};
+                        AimAxis(axis, glm::vec3(0.0f, 0.0f, 1.0f));
+                        const auto back = std::min(since - event.grenadeFuse, ActorLogic::MAX_EFFECT_CATCH_UP);
+                        SpawnWorldEffect(def->second, origin, axis, time - static_cast<std::int32_t>(back), false);
+                    }
+                    else
+                        LOG_DEBUG("T6: a grenade's effect {} isn't loaded", kind.burst);
+                    // (its sound only as the timeline plays past it)
+                    if (!kind.sound.empty() && !jumped && since - event.grenadeFuse < MAX_EVENT_STEP)
+                        PlaySound(std::string(kind.sound).c_str(), origin);
+                }
+            }
+            std::erase_if(thrownGrenades, [](const auto& entry) { return !entry.second.seen; });
+        }
+
         // The effect browser's preview (Components::Props::GetEffectPreview): the effect of the tile hovered where the
         // camera looks, out of what's there (facing up ahead where there's nothing), as an added one is put; gone at
         // once as the browser stops asking, asks for another, or the camera looks elsewhere. One that loops is kept;
@@ -5935,6 +6067,7 @@ namespace IWXMVM::T6::Props
         // the scene's effects, on their own, and the effect browser's preview
         PlaySceneEffects(tick);
         PlayFiredDrops(tick);
+        PlayGrenades(tick);
         PlayEffectPreview();
 
         // the browser's preview, in front of the camera as a prop put in the scene goes

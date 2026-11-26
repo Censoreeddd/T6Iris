@@ -10,6 +10,9 @@ contributors, through Iris Studio; Black Ops II runs with Plutonium's files
 (https://plutonium.pw).
 
 New in 1.3.8 (a test release):
+- Grenades: a new Grenade event on an actor. A frag, Semtex, flashbang, concussion,
+  smoke or EMP grenade appears in its hand, is thrown after the time you set, flies,
+  bounces off the map and goes off when its fuse is out.
 - Laser Sight beam: an actor's gun with the Laser Sight draws its beam, in a colour
   you pick (the Laser swatch under Camo).
 - Move and turn the gun in the hand: Gun position and Gun rotation in an actor's

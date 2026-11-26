@@ -387,6 +387,8 @@ namespace IWXMVM::Types
         Show,    // is drawn from here on
         Hide,    // isn't drawn from here on
         Look,    // turns its head to look at something from here on
+        // (Black Ops 2) takes a grenade in its hand, and throws it after a while: it flies, bounces and bursts
+        Grenade,
     };
 
     // What a Look event has an actor look at
@@ -418,6 +420,14 @@ namespace IWXMVM::Types
         std::uint32_t lookActor = 0;   // Look at an Actor: its id
         std::int32_t lookPlayer = 0;   // Look at a Player: the client number
         std::uint32_t lookTurn = 400;  // Look: ticks it takes to turn there from what it looked at before
+        // Grenade (see Components::GrenadeLogic): its kind, the ticks it is held in the hand (on the event's tag)
+        // before it is thrown, how fast and how far up from the way the actor faces, and the ticks from then to its
+        // burst
+        std::string grenade = "frag";
+        std::uint32_t grenadeHold = 700;
+        float grenadeSpeed = 900.0f;
+        float grenadePitch = 20.0f;
+        std::uint32_t grenadeFuse = 2500;
         // Hit: the clip of the death it dies with (its id; 0 for none), which starts as it goes off: moving either
         // moves both (see ActorLogic::Normalize). Effect, Hide: the clip of the death it is part of (a killstreak's),
         // which it goes off deathAt ticks after the start of (after its end with
@@ -429,6 +439,8 @@ namespace IWXMVM::Types
         // the ticks its shots (one for the others) go off at
         std::uint32_t End() const
         {
+            if (type == ActorEventType::Grenade)
+                return tick + grenadeHold;
             return type == ActorEventType::Fire && shots > 1 ? tick + (shots - 1) * interval : tick;
         }
 

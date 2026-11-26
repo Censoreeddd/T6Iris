@@ -6488,6 +6488,11 @@ namespace IWXMVM::ActorLogic
                                       : -1},
                     {"lookPlayer", event.lookPlayer},
                     {"lookTurn", event.lookTurn},
+                    {"grenade", event.grenade},
+                    {"grenadeHold", event.grenadeHold},
+                    {"grenadeSpeed", event.grenadeSpeed},
+                    {"grenadePitch", event.grenadePitch},
+                    {"grenadeFuse", event.grenadeFuse},
                 });
                 // a Hit's death by where it is among the clips, as ids aren't saved
                 if (event.type == Types::ActorEventType::Hit)
@@ -6794,7 +6799,7 @@ namespace IWXMVM::ActorLogic
             {
                 Types::ActorEvent event;
                 event.type = static_cast<Types::ActorEventType>(
-                    std::clamp(eventNode.value("type", 0), 0, static_cast<int>(Types::ActorEventType::Look)));
+                    std::clamp(eventNode.value("type", 0), 0, static_cast<int>(Types::ActorEventType::Grenade)));
                 event.tick = eventNode.value("tick", 0u);
                 event.shots = eventNode.value("shots", 1u);
                 event.interval = eventNode.value("interval", 100u);
@@ -6812,6 +6817,11 @@ namespace IWXMVM::ActorLogic
                 event.lookActor = static_cast<std::uint32_t>(eventNode.value("lookActor", -1) + 1);
                 event.lookPlayer = eventNode.value("lookPlayer", 0);
                 event.lookTurn = eventNode.value("lookTurn", 400u);
+                event.grenade = eventNode.value("grenade", "frag");
+                event.grenadeHold = eventNode.value("grenadeHold", 700u);
+                event.grenadeSpeed = eventNode.value("grenadeSpeed", 900.0f);
+                event.grenadePitch = eventNode.value("grenadePitch", 20.0f);
+                event.grenadeFuse = eventNode.value("grenadeFuse", 2500u);
                 // (the clips get the ids 1, 2, ... in order)
                 if (event.type == Types::ActorEventType::Hit)
                 {
