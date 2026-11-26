@@ -737,8 +737,8 @@ namespace IWXMVM::Types
         glm::vec3 gunAngles{};
         // its Laser Sight's beam's colour, 0xRRGGBB (red as the game's)
         std::uint32_t laserColor = 0xFF0000;
-        // what a beam of another colour than red is drawn with (T6: one of the game's own white effect materials,
-        // Props' LASER_BEAMS): 0 a streak, 1 a tracer, 2 a glow, 3 a searchlight's ray
+        // what a beam of another colour than red is drawn with (T6, Props' LASER_BEAMS): 0 the game's own laser's
+        // look, 1 a streak, 2 a glow
         std::uint32_t laserBeam = 0;
         // the gun on its back, as players carry their other one: a base weapon of the loadouts, empty for none
         std::string stowedWeapon;

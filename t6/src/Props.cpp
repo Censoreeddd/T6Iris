@@ -3484,38 +3484,98 @@ namespace IWXMVM::T6::Props
         // the game draws its own laser beams. (The game shows other players' laser sights as a small glow only.)
         // (a beam of another colour than the game's red: of a white ray's material, the one the game's laser glow
         // on other players' guns has, in that colour; looked for once a film)
-        // (the game's own white effect materials, all in the zone every match has: a lens flare's streak, the
-        // theater's dolly camera's tracer and a hot light's glow, none of which fades by the depth behind it or the
-        // angle it is seen at, and a searchlight's ray, which does both and doesn't always show)
-        constexpr std::array<const char*, 4> LASER_BEAMS{"gfx_fxt_lensflare_stripe_white_dtle", "gfx_dollycam_tracer",
-                                                         "gfx_fxt_light_hot_add_z0", "gfx_fxt_light_ray_search_z1"};
-        std::array<const void*, LASER_BEAMS.size()> laserRayMaterials{};
+        // What a beam of another colour is drawn with (Actor::laserBeam):
+        // 0, the game's own laser's look. Its shader (trivial_laser) lays its dust over its colour map times the
+        // beam's colour, and its colour map is the red: so its material with a white colour map takes any colour.
+        // The renderer finds a material by where it stands in its list, so a copy of one is drawn as the one copied;
+        // one the films never draw, the theater's dolly camera's tracer, is made that laser instead (all of the
+        // laser's material past its name and place: its technique set, state bits and textures, the colour map
+        // the game's white image).
+        // 1 and 2, the game's own white effect materials that show as they are: a lens flare's streak, a hot
+        // light's glow (used too when the laser's can't be made).
+        constexpr std::size_t LASER_BEAM_KINDS = 3;
+        constexpr std::array<const char*, LASER_BEAM_KINDS> LASER_BEAMS{nullptr, "gfx_fxt_lensflare_stripe_white_dtle",
+                                                                        "gfx_fxt_light_hot_add_z0"};
+        std::array<const void*, LASER_BEAM_KINDS> laserRayMaterials{};
         bool laserRayLooked = false;
+        // (the made laser's two textures: the game's reads them for as long as the material is drawn)
+        std::array<std::uint8_t, 32> laserTextures{};
         void ForgetLaserMaterial()
         {
             laserRayMaterials = {};
             laserRayLooked = false;
         }
+
+        const void* MakeColouredLaser(std::uint8_t* laser, std::uint8_t* spare, const std::uint8_t* white)
+        {
+            constexpr std::size_t MATERIAL_SIZE = 0x70, MATERIAL_BODY = 0x30, TEXTURE_IMAGE = 12;
+            constexpr std::uint32_t COLOR_MAP = 0xA0AB1041;
+            if (!laser || !spare || !white || !Readable(laser, MATERIAL_SIZE) || !Readable(spare, MATERIAL_SIZE) ||
+                IsBadWritePtr(spare, MATERIAL_SIZE))
+                return nullptr;
+            const auto whiteImage = ColorMapOf(white);
+            const auto count = laser[MATERIAL_TEXTURE_COUNT];
+            const auto table = *reinterpret_cast<const std::uint8_t* const*>(laser + MATERIAL_TEXTURES);
+            if (!whiteImage || count != 2 || !Readable(table, laserTextures.size()))
+                return nullptr;
+            std::memcpy(laserTextures.data(), table, laserTextures.size());
+            bool put = false;
+            for (std::size_t t = 0; t < 2; ++t)
+            {
+                const auto def = laserTextures.data() + t * TEXTURE_DEF_SIZE;
+                if (*reinterpret_cast<const std::uint32_t*>(def) != COLOR_MAP)
+                    continue;
+                *reinterpret_cast<const void**>(def + TEXTURE_IMAGE) = whiteImage;
+                put = true;
+            }
+            if (!put)
+                return nullptr;
+            std::memcpy(spare + MATERIAL_BODY, laser + MATERIAL_BODY, MATERIAL_SIZE - MATERIAL_BODY);
+            *reinterpret_cast<const std::uint8_t**>(spare + MATERIAL_TEXTURES) = laserTextures.data();
+            return spare;
+        }
+
         const void* FindLaserRayMaterial(std::uint32_t beam)
         {
-            beam = std::min<std::uint32_t>(beam, LASER_BEAMS.size() - 1);
+            beam = std::min<std::uint32_t>(beam, LASER_BEAM_KINDS - 1);
+            const auto pick = [&]() -> const void* {
+                if (laserRayMaterials[beam])
+                    return laserRayMaterials[beam];
+                for (const auto material : laserRayMaterials)
+                    if (material)
+                        return material;
+                return nullptr;
+            };
             if (std::exchange(laserRayLooked, true))
-                return laserRayMaterials[beam];
+                return pick();
             constexpr std::int32_t ASSET_TYPE_MATERIAL = 6;
+            std::uint8_t* laser = nullptr;
+            std::uint8_t* spare = nullptr;
+            const std::uint8_t* white = nullptr;
             ForEachAsset([&](const XAssetEntry& entry) {
                 if (entry.type != ASSET_TYPE_MATERIAL)
                     return;
                 const auto name = GetAssetName(entry);
                 if (!name)
                     return;
-                for (std::size_t i = 0; i < LASER_BEAMS.size(); ++i)
-                    if (!laserRayMaterials[i] && std::string_view(name) == LASER_BEAMS[i])
+                const std::string_view material(name);
+                if (material == "gfx_laser")
+                    laser = static_cast<std::uint8_t*>(entry.header);
+                else if (material == "gfx_dollycam_tracer")
+                    spare = static_cast<std::uint8_t*>(entry.header);
+                else if (material == "white")
+                    white = static_cast<const std::uint8_t*>(entry.header);
+                for (std::size_t i = 1; i < LASER_BEAM_KINDS; ++i)
+                    if (!laserRayMaterials[i] && material == LASER_BEAMS[i])
                         laserRayMaterials[i] = entry.header;
             });
-            for (std::size_t i = 0; i < LASER_BEAMS.size(); ++i)
-                LOG_DEBUG("T6: a coloured laser's material {} {}", LASER_BEAMS[i],
-                          laserRayMaterials[i] ? "found" : "not found");
-            return laserRayMaterials[beam];
+            laserRayMaterials[0] = MakeColouredLaser(laser, spare, white);
+            LOG_DEBUG("T6: a coloured laser's materials: the laser's own {} (gfx_laser {}, gfx_dollycam_tracer {}, "
+                      "white {}), the streak {}, the glow {}",
+                      laserRayMaterials[0] ? "made" : "not made", laser ? "found" : "not found",
+                      spare ? "found" : "not found", white ? "found" : "not found",
+                      laserRayMaterials[1] ? "found" : "not found", laserRayMaterials[2] ? "found" : "not found");
+            return pick();
         }
 
         void DrawLaser(const Drawn& drawn, std::uint32_t color, std::uint32_t beamKind)
