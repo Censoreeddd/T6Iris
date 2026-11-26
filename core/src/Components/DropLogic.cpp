@@ -37,8 +37,9 @@ namespace IWXMVM::Components::DropLogic
         // (how long each goes on being seen for, for a playhead that lands inside it)
         constexpr std::uint32_t DROP_EFFECT_LIFE = 3000, BURST_LIFE = 6000, FIRE_LIFE = 13000;
 
-        // Black Ops 2's Lightning Strike: its bombs aren't seen as they fall (they keep half the plane's speed, as the
-        // napalm's); each bursts where it lands
+        // Black Ops 2's Lightning Strike: its bombs aren't seen as they fall, straight down from where the plane lets
+        // them go (as fast as it flies, one keeping any of its speed would land far outside the map); each bursts
+        // where it lands
         constexpr std::string_view STRIKE_BURST = "explosions/fx_exp_bomb_f35_concrete_mp";
         constexpr std::uint32_t STRIKE_BURST_LIFE = 6000;
 
@@ -154,7 +155,7 @@ namespace IWXMVM::Components::DropLogic
             else if (strike)
             {
                 // (no model, and none shown: gone as it's let go)
-                drop.release.velocity = going * BOMB_SPEED;
+                drop.release.velocity = glm::vec3(0.0f);
                 drop.goneAt = tick;
             }
             else

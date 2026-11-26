@@ -520,7 +520,10 @@ namespace IWXMVM::Components::KillstreakLogic
              EffectRow::Afterburners},
         }};
         // their rotors: the Stealth Chopper's main and tail ones, the Dragonfire's four
-        constexpr std::array<Rotor, 2> T6_HELI_ROTORS{{{"main_rotor_jnt"}, {"tail_rotor_jnt", true, 2400.0f}}};
+        // (their blades hang from tag_main_rotor and tag_tail_rotor, not the _jnt bones beside them: once still, once
+        // blurred; the still ones are left out)
+        constexpr std::array<Rotor, 2> T6_HELI_ROTORS{{{"tag_main_rotor", false, 1440.0f, "tag_main_rotor_static"},
+                                                       {"tag_tail_rotor", true, 2400.0f, "tag_tail_rotor_static"}}};
         constexpr std::array<Rotor, 4> T6_QUAD_ROTORS{
             {{"tag_rotor_fl", false, 2400.0f}, {"tag_rotor_fr", false, -2400.0f},
              {"tag_rotor_rl", false, -2400.0f}, {"tag_rotor_rr", false, 2400.0f}}};
@@ -1235,9 +1238,10 @@ namespace IWXMVM::Components::KillstreakLogic
         else if (info.fireDrop == FireDrop::Bombs)
         {
             // (the Lightning Strike's three, on the points picked for it)
+            // (they fall straight down, see DropLogic: the middle one from over the middle of the pass)
             fire.shots = 3;
-            fire.interval = 300;
-            before = fall / 2.0f;
+            fire.interval = 150;
+            before = 0.15f;
         }
         else if (info.fireDrop == FireDrop::BombRun)
         {

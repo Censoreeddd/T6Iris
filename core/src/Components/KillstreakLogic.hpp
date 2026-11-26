@@ -98,6 +98,8 @@ namespace IWXMVM::Components::KillstreakLogic
         std::string_view bone;
         bool tail = false;
         float rate = 1440.0f;
+        // a part of the model left out while it spins: its blades standing still, where the model has them blurred too
+        std::string_view hide;
     };
 
     // What a killstreak without a gun does when it fires: what the game has it drop

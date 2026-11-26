@@ -4962,6 +4962,20 @@ namespace IWXMVM::T6::Props
                         fired.drops = Drops::MakeDrops(info, actor, event, place, trace);
                         fired.generation = generation;
                         fired.begun.clear();
+                        const auto landed = std::ranges::count_if(
+                            fired.drops, [](const Drops::Drop& drop) { return drop.landing.has_value(); });
+                        std::size_t plays = 0;
+                        for (const auto& drop : fired.drops)
+                            plays += drop.plays.size();
+                        static std::set<std::tuple<std::uint32_t, std::uint32_t, std::size_t, std::size_t>> told;
+                        if (told.insert({actor.id, event.id, fired.drops.size(), static_cast<std::size_t>(landed)}).second)
+                            LOG_DEBUG("T6: actor {}'s Fire at {} drops {} ({} land, {} effects){}", actor.id, event.tick,
+                                      fired.drops.size(), landed, plays,
+                                      fired.drops.empty() ? ""
+                                                          : std::format("; the first from ({:.0f}, {:.0f}, {:.0f})",
+                                                                        fired.drops.front().release.point.x,
+                                                                        fired.drops.front().release.point.y,
+                                                                        fired.drops.front().release.point.z));
                     }
                     if (jumped)
                         fired.begun.clear();
@@ -5002,6 +5016,8 @@ namespace IWXMVM::T6::Props
                             const float origin[3] = {play.point.x, play.point.y, play.point.z};
                             const auto back = std::min(tick - play.tick, ActorLogic::MAX_EFFECT_CATCH_UP);
                             SpawnWorldEffect(def->second, origin, axis, time - static_cast<std::int32_t>(back), false);
+                            LOG_DEBUG("T6: actor {}'s drop plays {} at ({:.0f}, {:.0f}, {:.0f})", actor.id, play.effect,
+                                      play.point.x, play.point.y, play.point.z);
                         }
                     }
                 }
@@ -5742,6 +5758,12 @@ namespace IWXMVM::T6::Props
                 own.gunless = gunless;
                 own.magazineOut = drops.magazineOut;
                 own.models = actor.models;
+                // (a helicopter's blades standing still left out: its blurred ones spin)
+                if (const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models))
+                    for (const auto& rotor : Components::KillstreakLogic::Get(*killstreak).rotors)
+                        if (!rotor.hide.empty())
+                            own.models.push_back(
+                                std::format("!{}^0", ScriptString(std::string(rotor.hide).c_str()) & 0xFFFF));
                 own.heldModels.clear();
                 if (!gunless && !actor.weapon.empty() && drops.gunHeld)
                     AddWeapon(own.heldModels, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
