@@ -5218,13 +5218,18 @@ namespace IWXMVM::UI
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 ImGui::DragFloat("##eventGrenadePitch", &event->grenadePitch, 0.5f, -89.0f, 89.0f, "%.0f deg",
                                  ImGuiSliderFlags_AlwaysClamp);
-                Label("Fuse");
+                Label("Goes off");
+                ImGui::Checkbox("Explodes##eventGrenadeExplodes", &event->grenadeExplodes);
+                ImGui::SetItemTooltip("Off, it doesn't go off: it lies where it lands and shrinks away when its time "
+                                      "is out");
+                Label(event->grenadeExplodes ? "Fuse" : "Gone after");
                 auto fuse = static_cast<float>(event->grenadeFuse) / 1000.0f;
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 if (ImGui::DragFloat("##eventGrenadeFuse", &fuse, 0.05f, 0.1f, 15.0f, "%.2f s",
                                      ImGuiSliderFlags_AlwaysClamp))
                     event->grenadeFuse = static_cast<std::uint32_t>(std::lround(fuse * 1000.0f));
-                ImGui::SetItemTooltip("From the throw to when it goes off");
+                ImGui::SetItemTooltip(event->grenadeExplodes ? "From the throw to when it goes off"
+                                                             : "From the throw to when it is gone");
             }
         }
         if (event->type == Types::ActorEventType::Look)

@@ -6495,6 +6495,7 @@ namespace IWXMVM::ActorLogic
                     {"grenadeSpeed", event.grenadeSpeed},
                     {"grenadePitch", event.grenadePitch},
                     {"grenadeFuse", event.grenadeFuse},
+                    {"grenadeExplodes", event.grenadeExplodes},
                 });
                 // a Hit's death by where it is among the clips, as ids aren't saved
                 if (event.type == Types::ActorEventType::Hit)
@@ -6826,6 +6827,7 @@ namespace IWXMVM::ActorLogic
                 event.grenadeSpeed = eventNode.value("grenadeSpeed", 900.0f);
                 event.grenadePitch = eventNode.value("grenadePitch", 20.0f);
                 event.grenadeFuse = eventNode.value("grenadeFuse", 2500u);
+                event.grenadeExplodes = eventNode.value("grenadeExplodes", true);
                 // (the clips get the ids 1, 2, ... in order)
                 if (event.type == Types::ActorEventType::Hit)
                 {

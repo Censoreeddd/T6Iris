@@ -5237,12 +5237,20 @@ namespace IWXMVM::T6::Props
                         const auto tumble = thrown.flight->Moves(since)
                                                 ? std::fmod(static_cast<float>(since) * 0.72f, 360.0f)
                                                 : 0.0f;
+                        // (one that doesn't go off shrinks away over its last moments)
+                        constexpr std::uint32_t SHRINK = 500;
+                        const auto left = event.grenadeFuse - since;
+                        const auto scale = !event.grenadeExplodes && left < SHRINK
+                                               ? std::max(static_cast<float>(left) / static_cast<float>(SHRINK), 0.02f)
+                                               : 1.0f;
                         drawing = Drawing::Prop;
                         Draw(drawKey, {std::string(kind.flying)}, at, glm::vec3(tumble, placement.yaw, tumble * 0.5f),
-                             1.0f);
+                             scale);
                         drawing = Drawing::Game;
                         continue;
                     }
+                    if (!event.grenadeExplodes)
+                        continue;
                     // gone off
                     if (since >= event.grenadeFuse + Grenades::BURST_LIFE || std::exchange(thrown.burst, true))
                         continue;

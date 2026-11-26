@@ -431,6 +431,8 @@ namespace IWXMVM::Types
         float grenadeSpeed = 900.0f;
         float grenadePitch = 20.0f;
         std::uint32_t grenadeFuse = 2500;
+        // off, it doesn't go off: it shrinks away as the fuse's time is out
+        bool grenadeExplodes = true;
         // Hit: the clip of the death it dies with (its id; 0 for none), which starts as it goes off: moving either
         // moves both (see ActorLogic::Normalize). Effect, Hide: the clip of the death it is part of (a killstreak's),
         // which it goes off deathAt ticks after the start of (after its end with
