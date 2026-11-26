@@ -73,6 +73,8 @@ namespace IWXMVM
         bool effectsAfterReShade = false;
         // models drawn at their best detail while a film plays, however far they are
         bool bestModelDetail = true;
+        // how near the camera something can be before it's cut away, in the game's units (the game's own: 4)
+        float nearClip = 1.0f;
         // the first-run card's steps done by name, and whether it was closed (see UI::GettingStarted)
         std::vector<std::string> gettingStartedDone;
         bool gettingStartedHidden = false;

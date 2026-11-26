@@ -1647,6 +1647,28 @@ namespace IWXMVM::T6::Props
                 detailWas.reset();
             }
         }
+        // How near the camera something can be before it's cut away (Preferences), while a film plays: the game's
+        // r_znear, 4 units of its own, which cuts into a face the camera is close to; put back as it was after.
+        {
+            static std::optional<float> nearWas;
+            const bool inDemo = Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo;
+            const float wanted = std::clamp(PreferencesConfiguration::Get().nearClip, 0.1f, 4.0f);
+            if (inDemo)
+            {
+                if (!nearWas)
+                {
+                    nearWas = Functions::GetDvarNumber("r_znear");
+                    LOG_INFO("T6: the camera's near clip {} (r_znear was {})", wanted, nearWas ? *nearWas : -1.0f);
+                }
+                if (nearWas)
+                    Functions::SetDvarNumber("r_znear", wanted);
+            }
+            else if (nearWas)
+            {
+                Functions::SetDvarNumber("r_znear", *nearWas);
+                nearWas.reset();
+            }
+        }
         if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
             return;
         // a pack asked for: the one the next film loads with its map (this film's, if it's loaded already)

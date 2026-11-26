@@ -230,6 +230,16 @@ namespace IWXMVM::UI
             changed |= ImGui::Checkbox("Best model detail in demos", &preferences.bestModelDetail);
             ImGui::SetItemTooltip("Guns, characters and the map's models are drawn at their most detailed however far they "
                               "are. Off, the game simplifies them with distance, and some guns turn to boxes");
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+            ImGui::DragFloat("Camera near clip", &preferences.nearClip, 0.02f, 0.1f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            changed |= ImGui::IsItemDeactivatedAfterEdit();
+            ImGui::SetItemTooltip("How close the camera can get to something before cutting into it. Lower for close-ups "
+                                  "of a face; the game's own is 4. Right-click for 1");
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+            {
+                preferences.nearClip = 1.0f;
+                changed = true;
+            }
         }
         changed |= ImGui::Checkbox("Keep each demo's scene and campath inside its file", &preferences.sceneInFilm);
         ImGui::SetItemTooltip("Anyone with T6Iris who plays a demo you share sees its actors, animations, campath, keys "
