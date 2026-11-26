@@ -4,7 +4,6 @@
 #include "UI/Theme.hpp"
 #include "UI/Fonts.hpp"
 #include "Utilities/PathUtils.hpp"
-#include "Components/ForeignAnimations.hpp"
 
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "UI/UIManager.hpp"
@@ -245,55 +244,6 @@ namespace IWXMVM::UI
         ImGui::SetItemTooltip("Anyone with T6Iris who plays a demo you share sees its actors, animations, campath, keys "
                               "and effects. The demo still plays as before for everyone; its original is kept in "
                               "iris\\film-backups");
-        // (BO2: Call of Duty 4's and Modern Warfare 2's animations, built from the folder of whoever has the game)
-        if (Components::ForeignAnimations::IsAvailable())
-        {
-            namespace Foreign = Components::ForeignAnimations;
-            ImGui::Dummy(ImVec2(0, 4));
-            ImGui::SeparatorText("Animations from other games");
-            ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextDisabled("Play Call of Duty 4's and Modern Warfare 2's campaign animations on actors. Pick the "
-                                "folder the game is installed in: they're built from your own copy");
-            ImGui::PopTextWrapPos();
-            for (const auto game : Foreign::GAMES)
-            {
-                ImGui::PushID(static_cast<int>(game));
-                const auto status = Foreign::GetStatus(game);
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(Foreign::GetName(game));
-                ImGui::SameLine();
-                if (status.building)
-                    ImGui::TextDisabled("%s...", status.progress.empty() ? "Building" : status.progress.c_str());
-                else
-                {
-                    if (ImGui::Button(status.built ? "Build again..." : "Choose its folder..."))
-                        if (const auto folder = PathUtils::OpenFolderBrowseDialog())
-                            Foreign::Build(game, *folder);
-                    ImGui::SetItemTooltip("The folder %s is installed in (the one with its zone folder). Reading its "
-                                          "campaign takes a minute or two",
-                                          game == Foreign::Game::CoD4 ? "Call of Duty 4: Modern Warfare (2007)"
-                                                                      : "Modern Warfare 2 (2009)");
-                    if (status.built)
-                    {
-                        ImGui::SameLine();
-                        if (ImGui::Button("Remove"))
-                            Foreign::Remove(game);
-                        ImGui::SameLine();
-                        ImGui::TextDisabled("built (%.0f MB)", static_cast<double>(status.size) / (1024.0 * 1024.0));
-                    }
-                }
-                if (!status.result.empty())
-                {
-                    ImGui::PushTextWrapPos(0.0f);
-                    if (status.failed)
-                        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", status.result.c_str());
-                    else
-                        ImGui::TextDisabled("%s", status.result.c_str());
-                    ImGui::PopTextWrapPos();
-                }
-                ImGui::PopID();
-            }
-        }
         changed |= ImGui::Checkbox("Developer tools", &preferences.developerTools);
         ImGui::SetItemTooltip("The ImGui demo and the debug panel, in the Help menu");
     }

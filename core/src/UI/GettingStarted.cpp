@@ -148,8 +148,8 @@ namespace IWXMVM::UI::GettingStarted
                          key("campath.addNode")),
              Tab::Camera},
             {ICON_FA_SLIDERS, "Look", "Colour, depth of field, sky and fog, and your own game .cfg files.", Tab::Look},
-            {ICON_FA_PERSON, "Scene", "Actors, killstreaks, props and effects, with animations and shots. Preferences can add Call of Duty 4's and "
-             "Modern Warfare 2's campaign animations from your copy of those games.", Tab::Scene},
+            {ICON_FA_PERSON, "Scene", "Actors, killstreaks, props and effects, with animations and shots. An actor's Animation section can add Call of "
+             "Duty 4's and Modern Warfare 2's campaign animations from your copy of those games.", Tab::Scene},
             {ICON_FA_CIRCLE, "Record",
              std::format("Set the range with {} and {}, then record video or multi-pass streams.",
                          key("capture.setStart"), key("capture.setEnd")),

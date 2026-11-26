@@ -6,6 +6,8 @@
 #include "UI/Theme.hpp"
 
 #include "Mod.hpp"
+#include "Utilities/PathUtils.hpp"
+#include "Components/ForeignAnimations.hpp"
 #include "Resources.hpp"
 #include "Events.hpp"
 #include "Components/Actors.hpp"
@@ -59,6 +61,58 @@ namespace IWXMVM::UI
 
     // the players of the demo by client number, from the kill finder's scan
     std::vector<std::pair<std::int32_t, std::string>> GetPlayers();
+
+    namespace
+    {
+        // Call of Duty 4's and Modern Warfare 2's animations (BO2): built from the folder of whoever has the game
+        void RenderForeignAnimations()
+        {
+            namespace Foreign = Components::ForeignAnimations;
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
+            ImGui::TextDisabled("Play Call of Duty 4's and Modern Warfare 2's campaign animations on actors. Pick the "
+                                "folder the game is installed in: they're built from your own copy. Open a demo again "
+                                "after a build, then search cod4 or mw2 in Browse...");
+            ImGui::PopTextWrapPos();
+            for (const auto game : Foreign::GAMES)
+            {
+                ImGui::PushID(static_cast<int>(game));
+                const auto status = Foreign::GetStatus(game);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(Foreign::GetName(game));
+                ImGui::SameLine();
+                if (status.building)
+                    ImGui::TextDisabled("%s...", status.progress.empty() ? "Building" : status.progress.c_str());
+                else
+                {
+                    if (ImGui::Button(status.built ? "Build again..." : "Choose its folder..."))
+                        if (const auto folder = PathUtils::OpenFolderBrowseDialog())
+                            Foreign::Build(game, *folder);
+                    ImGui::SetItemTooltip("The folder %s is installed in (the one with its zone folder). Reading its "
+                                          "campaign takes a minute or two",
+                                          game == Foreign::Game::CoD4 ? "Call of Duty 4: Modern Warfare (2007)"
+                                                                      : "Modern Warfare 2 (2009)");
+                    if (status.built)
+                    {
+                        ImGui::SameLine();
+                        if (ImGui::Button("Remove"))
+                            Foreign::Remove(game);
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("built (%.0f MB)", static_cast<double>(status.size) / (1024.0 * 1024.0));
+                    }
+                }
+                if (!status.result.empty())
+                {
+                    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
+                    if (status.failed)
+                        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", status.result.c_str());
+                    else
+                        ImGui::TextDisabled("%s", status.result.c_str());
+                    ImGui::PopTextWrapPos();
+                }
+                ImGui::PopID();
+            }
+        }
+    }  // namespace
 
     void ActorsMenu::Initialize()
     {
@@ -3196,6 +3250,20 @@ namespace IWXMVM::UI
             Components::Actors::SelectFaceClip(Components::Actors::AddFaceClip(actor.id, added));
             actor = *Components::Actors::GetActor(actor.id);
             return;
+        }
+        // (BO2: animations of other games, built from the folder of whoever has them)
+        if (!onFace && Components::ForeignAnimations::IsAvailable())
+        {
+            constexpr auto FOREIGN_POPUP = "##actorForeignAnimations";
+            if (ImGui::Button(ICON_FA_GAMEPAD " CoD4 and MW2 animations...", ImVec2(-FLT_MIN, 0)))
+                ImGui::OpenPopup(FOREIGN_POPUP);
+            ImGui::SetItemTooltip("Adds Call of Duty 4's and Modern Warfare 2's campaign animations to Browse..., built "
+                                  "from your own copy of the game");
+            if (ImGui::BeginPopup(FOREIGN_POPUP))
+            {
+                RenderForeignAnimations();
+                ImGui::EndPopup();
+            }
         }
         if (clicked == 0 && !onFace)
             ImGui::OpenPopup(ADD_THEN_POPUP);
