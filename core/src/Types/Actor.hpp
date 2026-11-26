@@ -714,6 +714,10 @@ namespace IWXMVM::Types
         std::uint32_t shootAt = 0;
         std::vector<std::string> attachments;  // sorted
         std::int32_t camo = 0;
+        // its gun moved and turned in its hand, from where the hand's bone has it: along the bone's axes (x forward,
+        // y left, z up), and pitch, yaw and roll in degrees; so it doesn't go through the body in a pose
+        glm::vec3 gunOffset{};
+        glm::vec3 gunAngles{};
         // its Laser Sight's beam's colour, 0xRRGGBB (red as the game's)
         std::uint32_t laserColor = 0xFF0000;
         // the gun on its back, as players carry their other one: a base weapon of the loadouts, empty for none

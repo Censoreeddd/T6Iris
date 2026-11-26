@@ -2511,10 +2511,16 @@ namespace IWXMVM::T6::Props
         // The entries Draw takes for a gun on a tag of the body (models[0]) with its attachments: "model@tag", its
         // attachments' "model@tag^parent^x^y^z^pitch^yaw^roll" on it, and "!tag^model" for each of its tags hidden
         void AddWeapon(std::vector<std::string>& models, const std::string& gun, const std::vector<std::string>& chosen,
-                       std::int32_t camo, const char* tag, bool withMagazine = true)
+                       std::int32_t camo, const char* tag, bool withMagazine = true, glm::vec3 offset = {},
+                       glm::vec3 angles = {})
         {
             const auto gunIndex = models.size();
-            models.push_back(gun + "@" + tag);
+            // (moved and turned from the body's bone, where the actor has it so)
+            if (offset != glm::vec3(0.0f) || angles != glm::vec3(0.0f))
+                models.push_back(std::format("{}@{}^0^{}^{}^{}^{}^{}^{}", gun, tag, offset.x, offset.y, offset.z, angles.x,
+                                             angles.y, angles.z));
+            else
+                models.push_back(gun + "@" + tag);
             // (the camo's set of the gun's WeaponCamo, by the catalog's camo)
             const std::int32_t set =
                 camo > 0 && static_cast<std::size_t>(camo) < camoSetIndex.size() ? camoSetIndex[camo] : -1;
@@ -5604,7 +5610,7 @@ namespace IWXMVM::T6::Props
                     AddWeapon(own.heldModels, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
                 else if (!gunless && !actor.weapon.empty())
                     AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right",
-                              !drops.magazineOut);
+                              !drops.magazineOut, actor.gunOffset, actor.gunAngles);
                 if (!gunless && !actor.stowedWeapon.empty())
                     AddWeapon(own.models, actor.stowedWeapon, actor.stowedAttachments, actor.stowedCamo,
                               "tag_stowed_back");

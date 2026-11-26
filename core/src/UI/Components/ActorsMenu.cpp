@@ -4747,6 +4747,22 @@ namespace IWXMVM::UI
             RenderAttachments(*loadouts, "actors.attachment", actor.weapon, actor.attachments);
         if (!loadouts->camos.empty())
             RenderCamos(*loadouts, "Camo", "actors.camo", actor.camo);
+        // (the gun moved and turned in the hand)
+        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+        {
+            Label("Gun position");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::DragFloat3("##actorGunOffset", &actor.gunOffset.x, 0.05f, -30.0f, 30.0f, "%.2f");
+            ImGui::SetItemTooltip("Moves the gun in the hand: forward, left and up. Right-click to put it back");
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+                actor.gunOffset = {};
+            Label("Gun rotation");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::DragFloat3("##actorGunAngles", &actor.gunAngles.x, 0.5f, -180.0f, 180.0f, "%.1f deg");
+            ImGui::SetItemTooltip("Turns the gun in the hand: pitch, yaw and roll. Right-click to put it back");
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+                actor.gunAngles = {};
+        }
         // (its Laser Sight's beam's colour)
         if (std::ranges::any_of(actor.attachments, [](const std::string& name) { return name.starts_with("steadyaim"); }))
         {
