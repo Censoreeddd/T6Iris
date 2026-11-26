@@ -106,6 +106,7 @@ namespace IWXMVM::Components::KillstreakLogic
         None,
         NapalmBombs,  // bombs that fall, burst on the ground and leave it burning
         BombRun,      // an effect the game plays on the plane again and again, which drops and bursts the bombs itself
+        Bombs,        // Black Ops 2's Lightning Strike: bombs unseen as they fall, which burst where they land
         Crate,        // the care package, which falls from behind it and stays where it lands
         Detonate,     // it goes off: its Detonate death
     };

@@ -662,7 +662,8 @@ namespace IWXMVM::Components::KillstreakLogic
              .weapon = "littlebird_guard_minigun_mp",
              .guns = T6_SMALL_GUNS,
              .seat = "tag_driver",
-             .deaths = T6_HELI_DEATHS},
+             .deaths = T6_HELI_DEATHS,
+             .rotors = T6_HELI_ROTORS},
             {.killstreak = Killstreak::Dragonfire,
              .name = "Dragonfire",
              .vehicleClass = VehicleClass::Helicopter,
@@ -732,6 +733,7 @@ namespace IWXMVM::Components::KillstreakLogic
              .tiltTime = 1.5f,
              .passLength = 48000.0f,
              .effects = T6_F38_EFFECTS,
+             .fireDrop = FireDrop::Bombs,
              .deaths = EXPLODE},
         }};
         std::atomic<bool> blackOps2 = false;
@@ -1230,6 +1232,13 @@ namespace IWXMVM::Components::KillstreakLogic
             fire.interval = 200;
             before = fall / 2.0f;
         }
+        else if (info.fireDrop == FireDrop::Bombs)
+        {
+            // (the Lightning Strike's three, on the points picked for it)
+            fire.shots = 3;
+            fire.interval = 300;
+            before = fall / 2.0f;
+        }
         else if (info.fireDrop == FireDrop::BombRun)
         {
             fire.shots = 30;
@@ -1317,6 +1326,7 @@ namespace IWXMVM::Components::KillstreakLogic
         {
             case FireDrop::NapalmBombs:
             case FireDrop::BombRun:
+            case FireDrop::Bombs:
                 return "Drops its bombs";
             case FireDrop::Crate:
                 return "Drops a care package";

@@ -17,6 +17,7 @@
 #include "Components/PoseLogic.hpp"
 #include "Components/Rendering.hpp"
 #include "Components/KillstreakLogic.hpp"
+#include "Components/DropLogic.hpp"
 #include "Components/VehicleLogic.hpp"
 #include "Components/CharacterLogic.hpp"
 #include "Components/CameraManager.hpp"
@@ -1720,6 +1721,7 @@ namespace IWXMVM::T6::Props
         void ForgetSceneEffects();
         void ForgetKillstreakEffects();
         void ForgetLaserMaterial();
+        void ForgetFiredDrops();
     }
 
     void OnFilmStarted()
@@ -1740,6 +1742,7 @@ namespace IWXMVM::T6::Props
         FrozenPacks();
         MarkLoading({});
         ForgetLaserMaterial();
+        ForgetFiredDrops();
         packedNamed = false;
         {
             const auto load = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().DB_LoadXAssets());
@@ -4894,6 +4897,118 @@ namespace IWXMVM::T6::Props
             }
         }
 
+        // What a killstreak's Fire events drop (Components::DropLogic, as Black Ops'): the supply drone's care package,
+        // falling to the ground and staying there, and the Lightning Strike's bombs bursting where they land. Kept
+        // only so the ground isn't looked for every frame: worked out again as the actors change; the plays begun
+        // start again after a jump of the timeline.
+        struct FiredDrops
+        {
+            std::uint32_t generation = 0;  // of core's actors
+            std::vector<Components::DropLogic::Drop> drops;
+            std::set<std::pair<std::uint32_t, std::size_t>> begun;  // by shot and play
+            bool seen = false;
+        };
+        std::map<std::pair<std::uint32_t, std::uint32_t>, FiredDrops> firedDrops;  // by actor and event
+        std::optional<std::uint32_t> firedDropsTick;
+        constexpr std::uint32_t FIRED_DROP_KEY = 0x80000000u;  // | the actor, the event and the shot
+
+        void ForgetFiredDrops()
+        {
+            firedDrops.clear();
+            firedDropsTick.reset();
+        }
+
+        void PlayFiredDrops(std::uint32_t tick)
+        {
+            namespace Killstreaks = Components::KillstreakLogic;
+            namespace Drops = Components::DropLogic;
+            const auto cg = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+            if (!cg)
+                return;
+            const auto time = *reinterpret_cast<const std::int32_t*>(cg + 0x4808C);
+            const bool jumped = !firedDropsTick || tick < *firedDropsTick || tick - *firedDropsTick > MAX_EVENT_STEP;
+            firedDropsTick = tick;
+            const auto generation = Components::Actors::GetGeneration();
+            const auto trace = [](glm::vec3 from, glm::vec3 to) -> std::optional<Drops::Hit> {
+                if (const auto hit = Functions::TraceMapSurface(from, to))
+                    return Drops::Hit{hit->point, hit->normal};
+                return std::nullopt;
+            };
+            for (auto& [key, fired] : firedDrops)
+                fired.seen = false;
+            for (const auto& actor : scene)
+            {
+                const auto killstreak = Killstreaks::FindByModels(actor.models);
+                if (!killstreak || actor.hidden)
+                    continue;
+                const auto& info = Killstreaks::Get(*killstreak);
+                if (info.fireDrop != Killstreaks::FireDrop::NapalmBombs && info.fireDrop != Killstreaks::FireDrop::Crate &&
+                    info.fireDrop != Killstreaks::FireDrop::Bombs)
+                    continue;
+                for (const auto& event : actor.events)
+                {
+                    if (event.type != Types::ActorEventType::Fire)
+                        continue;
+                    auto& fired = firedDrops[{actor.id, event.id}];
+                    fired.seen = true;
+                    if (fired.drops.empty() || fired.generation != generation)
+                    {
+                        const auto place = [&](std::uint32_t at) {
+                            auto placement = Components::Actors::EvaluatePlacement(actor, at);
+                            if (const auto body = Components::Actors::GetVehicleBody(actor, at))
+                                placement.position += body->drift;
+                            return placement;
+                        };
+                        fired.drops = Drops::MakeDrops(info, actor, event, place, trace);
+                        fired.generation = generation;
+                        fired.begun.clear();
+                    }
+                    if (jumped)
+                        fired.begun.clear();
+                    for (const auto& drop : fired.drops)
+                    {
+                        if (!drop.model.empty())
+                            if (const auto shown = Drops::GetShown(drop, tick))
+                            {
+                                float axis[3][3]{};
+                                for (int i = 0; i < 3; ++i)
+                                    for (int j = 0; j < 3; ++j)
+                                        axis[i][j] = shown->rotation[i][j];
+                                drawing = Drawing::Prop;
+                                Draw(FIRED_DROP_KEY | ((actor.id & 0xFFFu) << 14) | ((event.id & 0xFFu) << 6) |
+                                         (drop.shot & 0x3Fu),
+                                     {std::string(drop.model)}, shown->point, AxisToAngles(axis), 1.0f);
+                                drawing = Drawing::Game;
+                            }
+                        for (std::size_t i = 0; i < drop.plays.size(); ++i)
+                        {
+                            const auto& play = drop.plays[i];
+                            if (tick < play.tick || tick >= play.tick + play.life ||
+                                !fired.begun.insert({drop.shot, i}).second)
+                                continue;
+                            const auto def = effectDefs.find(play.effect);
+                            if (def == effectDefs.end())
+                            {
+                                static std::set<std::string> missed;
+                                if (missed.insert(std::string(play.effect)).second)
+                                    LOG_DEBUG("T6: a drop's effect {} isn't loaded", play.effect);
+                                continue;
+                            }
+                            const auto turned = MathUtils::AnglesToAxis(play.angles);
+                            float axis[3][3]{};
+                            for (int a = 0; a < 3; ++a)
+                                for (int b = 0; b < 3; ++b)
+                                    axis[a][b] = turned[a][b];
+                            const float origin[3] = {play.point.x, play.point.y, play.point.z};
+                            const auto back = std::min(tick - play.tick, ActorLogic::MAX_EFFECT_CATCH_UP);
+                            SpawnWorldEffect(def->second, origin, axis, time - static_cast<std::int32_t>(back), false);
+                        }
+                    }
+                }
+            }
+            std::erase_if(firedDrops, [](const auto& entry) { return !entry.second.seen; });
+        }
+
         // The effect browser's preview (Components::Props::GetEffectPreview): the effect of the tile hovered where the
         // camera looks, out of what's there (facing up ahead where there's nothing), as an added one is put; gone at
         // once as the browser stops asking, asks for another, or the camera looks elsewhere. One that loops is kept;
@@ -5793,6 +5908,7 @@ namespace IWXMVM::T6::Props
 
         // the scene's effects, on their own, and the effect browser's preview
         PlaySceneEffects(tick);
+        PlayFiredDrops(tick);
         PlayEffectPreview();
 
         // the browser's preview, in front of the camera as a prop put in the scene goes

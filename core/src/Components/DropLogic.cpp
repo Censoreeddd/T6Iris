@@ -37,6 +37,11 @@ namespace IWXMVM::Components::DropLogic
         // (how long each goes on being seen for, for a playhead that lands inside it)
         constexpr std::uint32_t DROP_EFFECT_LIFE = 3000, BURST_LIFE = 6000, FIRE_LIFE = 13000;
 
+        // Black Ops 2's Lightning Strike: its bombs aren't seen as they fall (they keep half the plane's speed, as the
+        // napalm's); each bursts where it lands
+        constexpr std::string_view STRIKE_BURST = "explosions/fx_exp_bomb_f35_concrete_mp";
+        constexpr std::uint32_t STRIKE_BURST_LIFE = 6000;
+
         // The care package (_supplydrop.gsc, heliDropCrate): from the chopper's rear hatch, 400 behind it and 200 under
         // it. The chopper is stopped there in the game; here it may be going, and the crate goes on with it.
         constexpr float CRATE_BEHIND = 400.0f;
@@ -125,7 +130,8 @@ namespace IWXMVM::Components::DropLogic
     {
         std::vector<Drop> drops;
         const bool bombs = info.fireDrop == FireDrop::NapalmBombs, crates = info.fireDrop == FireDrop::Crate;
-        if (event.type != Types::ActorEventType::Fire || (!bombs && !crates) || !trace)
+        const bool strike = info.fireDrop == FireDrop::Bombs;
+        if (event.type != Types::ActorEventType::Fire || (!bombs && !crates && !strike) || !trace)
             return drops;
         constexpr std::uint32_t HALF_STEP = 25;
         const auto look = actor.models.empty() ? 0 : KillstreakLogic::GetLook(info, actor.models.front());
@@ -145,6 +151,12 @@ namespace IWXMVM::Components::DropLogic
                 drop.model = BOMB_MODEL;
                 drop.release.velocity = going * BOMB_SPEED;
             }
+            else if (strike)
+            {
+                // (no model, and none shown: gone as it's let go)
+                drop.release.velocity = going * BOMB_SPEED;
+                drop.goneAt = tick;
+            }
             else
             {
                 // (the friendly crate from the friendly chopper, the enemy's from the enemy's)
@@ -156,6 +168,13 @@ namespace IWXMVM::Components::DropLogic
             drop.landing = FindLanding(drop.release, trace);
             if (bombs)
                 AddNapalm(drop, trace);
+            if (strike && drop.landing)
+            {
+                const auto facing = ActorLogic::GetFacing(drop.landing->normal);
+                drop.plays.push_back({STRIKE_BURST,
+                                      tick + static_cast<std::uint32_t>(std::lround(drop.landing->seconds * 1000.0f)),
+                                      STRIKE_BURST_LIFE, drop.landing->point, glm::vec3(facing.x, facing.y, 0.0f)});
+            }
             drops.push_back(std::move(drop));
         }
         return drops;
