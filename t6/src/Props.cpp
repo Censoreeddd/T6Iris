@@ -3484,30 +3484,41 @@ namespace IWXMVM::T6::Props
         // the game draws its own laser beams. (The game shows other players' laser sights as a small glow only.)
         // (a beam of another colour than the game's red: of a white ray's material, the one the game's laser glow
         // on other players' guns has, in that colour; looked for once a film)
-        const void* laserRayMaterial = nullptr;
+        // (the game's own white effect materials, all in the zone every match has: a lens flare's streak, the
+        // theater's dolly camera's tracer and a hot light's glow, none of which fades by the depth behind it or the
+        // angle it is seen at, and a searchlight's ray, which does both and doesn't always show)
+        constexpr std::array<const char*, 4> LASER_BEAMS{"gfx_fxt_lensflare_stripe_white_dtle", "gfx_dollycam_tracer",
+                                                         "gfx_fxt_light_hot_add_z0", "gfx_fxt_light_ray_search_z1"};
+        std::array<const void*, LASER_BEAMS.size()> laserRayMaterials{};
         bool laserRayLooked = false;
         void ForgetLaserMaterial()
         {
-            laserRayMaterial = nullptr;
+            laserRayMaterials = {};
             laserRayLooked = false;
         }
-        const void* FindLaserRayMaterial()
+        const void* FindLaserRayMaterial(std::uint32_t beam)
         {
+            beam = std::min<std::uint32_t>(beam, LASER_BEAMS.size() - 1);
             if (std::exchange(laserRayLooked, true))
-                return laserRayMaterial;
+                return laserRayMaterials[beam];
             constexpr std::int32_t ASSET_TYPE_MATERIAL = 6;
             ForEachAsset([&](const XAssetEntry& entry) {
-                if (entry.type != ASSET_TYPE_MATERIAL || laserRayMaterial)
+                if (entry.type != ASSET_TYPE_MATERIAL)
                     return;
                 const auto name = GetAssetName(entry);
-                if (name && std::string_view(name) == "gfx_fxt_light_ray_search_z1")
-                    laserRayMaterial = entry.header;
+                if (!name)
+                    return;
+                for (std::size_t i = 0; i < LASER_BEAMS.size(); ++i)
+                    if (!laserRayMaterials[i] && std::string_view(name) == LASER_BEAMS[i])
+                        laserRayMaterials[i] = entry.header;
             });
-            LOG_DEBUG("T6: a coloured laser's material {}", laserRayMaterial ? "found" : "not found: the game's red beam");
-            return laserRayMaterial;
+            for (std::size_t i = 0; i < LASER_BEAMS.size(); ++i)
+                LOG_DEBUG("T6: a coloured laser's material {} {}", LASER_BEAMS[i],
+                          laserRayMaterials[i] ? "found" : "not found");
+            return laserRayMaterials[beam];
         }
 
-        void DrawLaser(const Drawn& drawn, std::uint32_t color)
+        void DrawLaser(const Drawn& drawn, std::uint32_t color, std::uint32_t beamKind)
         {
             constexpr float RANGE = 4000.0f, RADIUS = 0.5f;
             float axis[3][3]{}, origin[3]{};
@@ -3525,7 +3536,7 @@ namespace IWXMVM::T6::Props
             if (glm::distance(begin, end) < 1.0f)
                 return;
             const auto view = reinterpret_cast<const float*>(cg + 0x4D8C4);
-            if (const auto material = (color & 0xFFFFFF) != 0xFF0000 ? FindLaserRayMaterial() : nullptr)
+            if (const auto material = (color & 0xFFFFFF) != 0xFF0000 ? FindLaserRayMaterial(beamKind) : nullptr)
             {
                 struct FxBeam
                 {
@@ -6193,7 +6204,7 @@ namespace IWXMVM::T6::Props
             if (!gunless && std::ranges::any_of(actor.attachments,
                                                 [](const std::string& name) { return name.starts_with("steadyaim"); }))
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
-                    DrawLaser(drawn->second, actor.laserColor);
+                    DrawLaser(drawn->second, actor.laserColor, actor.laserBeam);
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
                 {
