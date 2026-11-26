@@ -3560,9 +3560,9 @@ namespace IWXMVM::T6::Props
                     return;
                 const std::string_view material(name);
                 if (material == "gfx_laser")
-                    laser = static_cast<std::uint8_t*>(entry.header);
+                    laser = const_cast<std::uint8_t*>(static_cast<const std::uint8_t*>(entry.header));
                 else if (material == "gfx_dollycam_tracer")
-                    spare = static_cast<std::uint8_t*>(entry.header);
+                    spare = const_cast<std::uint8_t*>(static_cast<const std::uint8_t*>(entry.header));
                 else if (material == "white")
                     white = static_cast<const std::uint8_t*>(entry.header);
                 for (std::size_t i = 1; i < LASER_BEAM_KINDS; ++i)
