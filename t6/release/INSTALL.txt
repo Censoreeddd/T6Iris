@@ -9,7 +9,28 @@ Built on IWXMVM (https://github.com/reallyluckyy/IWXMVM) by reallyluckyy and its
 contributors, through Iris Studio; Black Ops II runs with Plutonium's files
 (https://plutonium.pw).
 
-New in 1.3.7 (a test release):
+New in 1.3.8 (a test release):
+- Laser Sight beam: an actor's gun with the Laser Sight draws its beam, in a colour
+  you pick (the Laser swatch under Camo).
+- Move and turn the gun in the hand: Gun position and Gun rotation in an actor's
+  Look, so the gun doesn't go through the body in a pose.
+- Guns no longer turn to boxes: some guns (the SCAR-H, for one) were drawn at their
+  lowest detail on actors, with the camo smeared over them. Models are drawn at
+  their best detail while a demo plays (Preferences: Best model detail in demos).
+- Closer close-ups: the camera can get much nearer to a face before cutting into it
+  (Preferences: Camera near clip).
+- Paths that are walked: switching an actor to Path adds a walk for it when none of
+  its clips walks; before, it stood at the start whatever speed you picked.
+- Air killstreaks: the Stealth Chopper's and Escort Drone's rotors spin, the
+  Lightning Strike drops bombs that explode on a Fire event, the supply drone drops
+  its care package, and exhaust and lights show even with the demo slowed far down.
+- Bokeh: Swirl and Ring no longer ghost or outline something blurred in front of the
+  focus.
+- Call of Duty 4's and Modern Warfare 2's animations are set up from an actor's
+  Animation section (CoD4 and MW2 animations...) and have their own sources in the
+  animation browser.
+
+New in 1.3.7:
 - Swirly bokeh: the Lens (Bokeh) depth of field has two new sliders. Swirl squeezes
   the blur's discs into cat's eyes towards the edges of the picture, so the
   background turns round its middle like an old portrait lens; Ring gives the discs

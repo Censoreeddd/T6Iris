@@ -1,4 +1,4 @@
-# T6Iris 1.3.7
+# T6Iris 1.3.8
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,7 +6,7 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.3.7.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.3.8.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
@@ -49,6 +49,17 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ![The Normals pass: surfaces coloured by which way they face, with the list of streams](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/normals.webp)
 
 **Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **No gun**, **Depth** and **Normals**.
+
+## New in 1.3.8
+
+- **Laser Sight beam.** An actor's gun with the Laser Sight draws its beam, in a colour you pick (the *Laser* swatch under Camo).
+- **Move and turn the gun in the hand.** *Gun position* and *Gun rotation* in an actor's Look, so the gun doesn't go through the body in a pose.
+- **Guns no longer turn to boxes.** Some guns (the SCAR-H, for one) were drawn at their lowest detail on actors, with the camo smeared over them. Models are drawn at their best detail while a demo plays (Preferences: *Best model detail in demos*).
+- **Closer close-ups.** The camera can get much nearer to a face before cutting into it (Preferences: *Camera near clip*).
+- **Paths that are walked.** Switching an actor to Path adds a walk for it when none of its clips walks; before, it stood at the start whatever speed you picked.
+- **Air killstreaks.** The Stealth Chopper's and Escort Drone's rotors spin, the Lightning Strike drops bombs that explode on a Fire event, the supply drone drops its care package, and exhaust and lights show even with the demo slowed far down.
+- **Bokeh:** Swirl and Ring no longer ghost or outline something blurred in front of the focus.
+- **Call of Duty 4 and Modern Warfare 2 animations** are set up from an actor's Animation section (*CoD4 and MW2 animations...*) and have their own sources in the animation browser.
 
 ## New in 1.3.7
 
