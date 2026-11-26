@@ -500,16 +500,32 @@ namespace IWXMVM::AnimationCatalogLogic
             if (catalog.Find(animation.name) || !IsListed(animation.name, animation.family) ||
                 Components::KillstreakLogic::IsMotion(animation.name))
                 continue;
-            if (loadedHeading == SIZE_MAX)
+            // (those built from another game's files, BO2's: a source of their own each, by their names' start)
+            constexpr std::array<std::pair<std::string_view, const char*>, 2> OTHER_GAMES{
+                {{"cod4_", "Call of Duty 4"}, {"mw2_", "Modern Warfare 2"}}};
+            std::size_t heading = SIZE_MAX;
+            for (const auto& [prefix, game_] : OTHER_GAMES)
+                if (std::string_view(animation.name).starts_with(prefix))
+                {
+                    const auto it = std::ranges::find(list.headings, std::string(game_));
+                    heading = static_cast<std::size_t>(it - list.headings.begin());
+                    if (it == list.headings.end())
+                        list.headings.emplace_back(game_);
+                }
+            if (heading == SIZE_MAX)
             {
-                loadedHeading = list.headings.size();
-                list.headings.emplace_back("Loaded in the game");
+                if (loadedHeading == SIZE_MAX)
+                {
+                    loadedHeading = list.headings.size();
+                    list.headings.emplace_back("Loaded in the game");
+                }
+                heading = loadedHeading;
             }
             Listed listed{.name = animation.name, .loaded = &animation, .kind = animation.kind};
             listed.category = categoryOf(animation.name, animation.kind, nullptr);
-            listed.heading = loadedHeading;
+            listed.heading = heading;
             listed.lowerName = Lower(animation.name);
-            listed.lowerWhere = Lower(list.headings[loadedHeading]);
+            listed.lowerWhere = Lower(list.headings[heading]);
             list.animations.push_back(std::move(listed));
         }
         return list;
