@@ -309,6 +309,16 @@ namespace IWXMVM
         {
             return std::nullopt;
         }
+        // The player the demo is seen through (its first and third person views), for a game whose demos have them
+        // all (T6's theater films): which it is (none elsewhere), and seeing through another, as the game's own
+        // theater switches players
+        virtual std::optional<std::int32_t> GetFollowedPlayer()
+        {
+            return std::nullopt;
+        }
+        virtual void FollowPlayer(std::int32_t clientNum)
+        {
+        }
 
         // Where a bone of the bone camera's target is, with where the target stands and faces; nullopt while it isn't
         // there (a player not in the demo now, an actor not drawn) or hasn't the bone. Any thread: games that build

@@ -873,6 +873,21 @@ namespace IWXMVM::T6
             return Bones::GetBoneData(entityId, name);
         }
 
+        // (demo_client: the client the film is seen through; "demo_switchplayer <any> <client>" (0x927560) goes to
+        // one by its number, or with a negative one to the next)
+        std::optional<std::int32_t> GetFollowedPlayer() override
+        {
+            if (GetGameState() != Types::GameState::InDemo)
+                return std::nullopt;
+            const auto client = Functions::GetDvarNumber("demo_client");
+            return client ? std::optional(static_cast<std::int32_t>(*client)) : std::nullopt;
+        }
+        void FollowPlayer(std::int32_t clientNum) override
+        {
+            if (clientNum >= 0 && clientNum < Bones::MAX_CLIENTS)
+                Functions::Cbuf_AddText(std::format("demo_switchplayer 1 {}", clientNum));
+        }
+
         std::optional<std::string> GetPlayerName(std::int32_t clientNum) override
         {
             return Bones::GetPlayerName(clientNum);

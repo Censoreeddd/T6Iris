@@ -412,6 +412,50 @@ namespace IWXMVM::UI
             if (!key.empty())
                 ImGui::SetItemTooltip("%s (%s)", Commands::Find(mode.command)->label.data(), key.c_str());
         }
+
+        // whose eyes: the player the demo is seen through in first and third person, where the game's demos have all
+        // of them (BO2's): the one before, a list of them by name, the one after
+        if (current != Components::Camera::Mode::FirstPerson && current != Components::Camera::Mode::ThirdPerson)
+            return;
+        const auto game = Mod::GetGameInterface();
+        const auto followed = game->GetFollowedPlayer();
+        if (!followed)
+            return;
+        std::vector<std::pair<std::int32_t, std::string>> players;
+        for (std::int32_t client = 0; client < 32; ++client)
+            if (auto name = game->GetPlayerName(client))
+                players.emplace_back(client, std::move(*name));
+        if (players.empty())
+            return;
+        const auto at = std::ranges::find(players, *followed, [](const auto& player) { return player.first; });
+        const auto step = [&](std::ptrdiff_t by) {
+            const auto from = at != players.end() ? at - players.begin() : 0;
+            const auto count = static_cast<std::ptrdiff_t>(players.size());
+            game->FollowPlayer(players[static_cast<std::size_t>(((from + by) % count + count) % count)].first);
+        };
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Player");
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_CHEVRON_LEFT "##followPrevious"))
+            step(-1);
+        ImGui::SetItemTooltip("The player before");
+        ImGui::SameLine();
+        const auto buttonWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+        ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - buttonWidth, ImGui::GetFontSize() * 6.0f));
+        if (ImGui::BeginCombo("##followedPlayer", at != players.end() ? at->second.c_str() : "?",
+                              ImGuiComboFlags_HeightLarge))
+        {
+            for (const auto& [client, name] : players)
+                if (ImGui::Selectable(std::format("{}##follow{}", name, client).c_str(), client == *followed) &&
+                    client != *followed)
+                    game->FollowPlayer(client);
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Whose eyes the demo is seen through: any player or bot of the match");
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_CHEVRON_RIGHT "##followNext"))
+            step(1);
+        ImGui::SetItemTooltip("The player after");
     }
 
     // A button that runs a command, with its key; greyed out with why when it can't run now
