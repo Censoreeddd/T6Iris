@@ -5066,6 +5066,16 @@ namespace IWXMVM::T6::Props
             std::uint32_t generation = 0;  // of core's actors
             std::optional<glm::vec3> hand;  // where the hand had it last, and when
             std::uint32_t handTick = 0;
+            // the hand's swing, for a throw let go with it: where it was a sample before and how fast it went then, the
+            // fastest it has gone, and once it slows from that the tick it let go at and the way it was going
+            std::optional<glm::vec3> sample;
+            std::uint32_t sampleTick = 0;
+            glm::vec3 swing{0.0f};
+            float fastest = 0.0f;
+            std::uint32_t fastestTick = 0;
+            glm::vec3 fastestFrom{0.0f};
+            std::optional<std::uint32_t> letGoAt;
+            glm::vec3 letGoFrom{0.0f}, letGoWay{0.0f};
             std::optional<Components::GrenadeLogic::Flight> flight;
             bool burst = false;  // its burst begun
             bool seen = false;
@@ -5110,14 +5120,74 @@ namespace IWXMVM::T6::Props
                     thrown.seen = true;
                     if (thrown.generation != generation)
                     {
-                        // (the actor changed: its flight worked out again, from the hand if it was seen just now)
+                        // (the actor changed: its flight worked out again, from the hand if it was seen just now,
+                        // and where its hand lets go looked for again)
                         thrown.flight.reset();
+                        thrown.letGoAt.reset();
+                        thrown.sample.reset();
+                        thrown.fastest = 0.0f;
                         thrown.generation = generation;
                     }
                     if (jumped)
                         thrown.burst = false;
                     const auto drawKey = GRENADE_KEY | ((actor.id & 0xFFFFu) << 8) | (event.id & 0xFFu);
-                    const auto release = event.tick + event.grenadeHold;
+                    // when it's let go: after its hold, or with the hand's swing (as found playing through it; five
+                    // seconds after the event at the latest)
+                    constexpr std::uint32_t SWING_LATEST = 5000, SWING_SAMPLE = 8;
+                    constexpr float SWING_SPEED = 250.0f;  // units a second a throw's hand goes at least
+                    auto release = !event.grenadeAuto ? event.tick + event.grenadeHold
+                                   : thrown.letGoAt   ? *thrown.letGoAt
+                                                      : event.tick + SWING_LATEST;
+                    if (event.grenadeThrown && event.grenadeAuto && !thrown.letGoAt && tick < release)
+                    {
+                        const auto drawn = drawnModels.find(actor.id);
+                        float axis[3][3]{};
+                        glm::vec3 palm{0.0f};
+                        if (drawn != drawnModels.end() && drawn->second.drawn &&
+                            HandPalm(drawn->second, event.tag == "j_wrist_le", palm, axis))
+                        {
+                            // (the hand against the actor: one that runs goes fast with all of it)
+                            const auto own = palm - Components::Actors::EvaluatePlacement(actor, tick).position;
+                            if (jumped || !thrown.sample || tick < thrown.sampleTick)
+                            {
+                                thrown.sample = own;
+                                thrown.sampleTick = tick;
+                                thrown.fastest = 0.0f;
+                            }
+                            else if (tick - thrown.sampleTick >= SWING_SAMPLE)
+                            {
+                                const auto going =
+                                    (own - *thrown.sample) / (static_cast<float>(tick - thrown.sampleTick) / 1000.0f);
+                                // (as fast as it goes the way the actor faces: the swing back before a throw is
+                                // fast too, and isn't one)
+                                const auto ahead = Grenades::GetThrow(
+                                    Components::Actors::EvaluatePlacement(actor, tick).yaw, 0.0f, 1.0f);
+                                const auto speed = glm::dot(going, ahead);
+                                if (speed > thrown.fastest)
+                                {
+                                    // its fastest so far: where it would leave the hand
+                                    thrown.fastest = speed;
+                                    thrown.swing = going;
+                                    thrown.fastestTick = tick;
+                                    thrown.fastestFrom = palm;
+                                }
+                                else if (thrown.fastest > SWING_SPEED && speed < thrown.fastest * 0.85f)
+                                {
+                                    // (slowing from a throw's speed: it left the hand at its fastest)
+                                    thrown.letGoAt = thrown.fastestTick;
+                                    thrown.letGoFrom = thrown.fastestFrom;
+                                    thrown.letGoWay = thrown.swing;
+                                    thrown.flight.reset();
+                                    release = *thrown.letGoAt;
+                                    LOG_DEBUG("T6: actor {}'s grenade leaves the hand at {} ({} ms after its event), the "
+                                              "hand going {:.0f} units/s",
+                                              actor.id, release, release - event.tick, thrown.fastest);
+                                }
+                                thrown.sample = own;
+                                thrown.sampleTick = tick;
+                            }
+                        }
+                    }
                     if (!event.grenadeThrown || tick < release)
                     {
                         // in the hand: at its palm, turned as its wrist
@@ -5139,12 +5209,20 @@ namespace IWXMVM::T6::Props
                     {
                         const auto placement = Components::Actors::EvaluatePlacement(actor, release);
                         const auto ahead = Grenades::GetThrow(placement.yaw, 0.0f, 1.0f);
-                        const bool fromHand = thrown.hand && thrown.handTick <= release && release - thrown.handTick < 200;
-                        const auto from = fromHand ? *thrown.hand
-                                                   : placement.position + glm::vec3(0.0f, 0.0f, 56.0f) + ahead * 14.0f;
-                        thrown.flight = Grenades::Simulate(
-                            from, Grenades::GetThrow(placement.yaw, event.grenadePitch, event.grenadeSpeed), trace,
-                            event.grenadeFuse, kind.sticks);
+                        const bool swung = event.grenadeAuto && thrown.letGoAt.has_value();
+                        const bool fromHand =
+                            swung || (thrown.hand && thrown.handTick <= release && release - thrown.handTick < 200);
+                        const auto from = swung      ? thrown.letGoFrom
+                                          : fromHand ? *thrown.hand
+                                                     : placement.position + glm::vec3(0.0f, 0.0f, 56.0f) + ahead * 14.0f;
+                        // (with the hand's swing: the way it went over the ground, where that's plain; else the way
+                        // the actor faces)
+                        auto yaw = placement.yaw;
+                        if (swung && glm::length(glm::vec2(thrown.letGoWay)) > 100.0f)
+                            yaw = glm::degrees(std::atan2(thrown.letGoWay.y, thrown.letGoWay.x));
+                        thrown.flight = Grenades::Simulate(from,
+                                                           Grenades::GetThrow(yaw, event.grenadePitch, event.grenadeSpeed),
+                                                           trace, event.grenadeFuse, kind.sticks);
                         LOG_DEBUG("T6: actor {}'s {} grenade thrown from ({:.0f}, {:.0f}, {:.0f}){}, lands at ({:.0f}, "
                                   "{:.0f}, {:.0f})",
                                   actor.id, kind.key, from.x, from.y, from.z, fromHand ? " (the hand)" : "",

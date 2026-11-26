@@ -6490,6 +6490,7 @@ namespace IWXMVM::ActorLogic
                     {"lookTurn", event.lookTurn},
                     {"grenade", event.grenade},
                     {"grenadeThrown", event.grenadeThrown},
+                    {"grenadeAuto", event.grenadeAuto},
                     {"grenadeHold", event.grenadeHold},
                     {"grenadeSpeed", event.grenadeSpeed},
                     {"grenadePitch", event.grenadePitch},
@@ -6820,6 +6821,7 @@ namespace IWXMVM::ActorLogic
                 event.lookTurn = eventNode.value("lookTurn", 400u);
                 event.grenade = eventNode.value("grenade", "frag");
                 event.grenadeThrown = eventNode.value("grenadeThrown", false);
+                event.grenadeAuto = eventNode.value("grenadeAuto", true);
                 event.grenadeHold = eventNode.value("grenadeHold", 700u);
                 event.grenadeSpeed = eventNode.value("grenadeSpeed", 900.0f);
                 event.grenadePitch = eventNode.value("grenadePitch", 20.0f);

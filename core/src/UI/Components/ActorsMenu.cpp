@@ -4951,7 +4951,9 @@ namespace IWXMVM::UI
             case Types::ActorEventType::Look:
                 return DescribeLook(actor, event);
             case Types::ActorEventType::Grenade:
-                return event.grenadeThrown
+                return event.grenadeThrown && event.grenadeAuto
+                           ? std::format("{}, thrown with the hand", Components::GrenadeLogic::Find(event.grenade).name)
+                       : event.grenadeThrown
                            ? std::format("{}, thrown after {:.2f} s", Components::GrenadeLogic::Find(event.grenade).name,
                                          static_cast<float>(event.grenadeHold) / 1000.0f)
                            : std::format("{}, in its {} hand", Components::GrenadeLogic::Find(event.grenade).name,
@@ -5192,14 +5194,21 @@ namespace IWXMVM::UI
                                   "bounces and goes off");
             if (event->grenadeThrown)
             {
-                Label("Thrown after");
-                auto hold = static_cast<float>(event->grenadeHold) / 1000.0f;
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::DragFloat("##eventGrenadeHold", &hold, 0.01f, 0.0f, 30.0f, "%.2f s",
-                                     ImGuiSliderFlags_AlwaysClamp))
-                    event->grenadeHold = static_cast<std::uint32_t>(std::lround(hold * 1000.0f));
-                ImGui::SetItemTooltip("How long it stays in the hand from the event: set it to where the throw animation "
-                                      "lets go");
+                Label("Lets go");
+                ImGui::Checkbox("With the hand's swing##eventGrenadeAuto", &event->grenadeAuto);
+                ImGui::SetItemTooltip("It leaves the hand as the hand swings fastest, the way it swings: the throw of "
+                                      "whatever animation plays after the event. Off, after a time you set, the way "
+                                      "the actor faces");
+                if (!event->grenadeAuto)
+                {
+                    Label("Thrown after");
+                    auto hold = static_cast<float>(event->grenadeHold) / 1000.0f;
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::DragFloat("##eventGrenadeHold", &hold, 0.01f, 0.0f, 30.0f, "%.2f s",
+                                         ImGuiSliderFlags_AlwaysClamp))
+                        event->grenadeHold = static_cast<std::uint32_t>(std::lround(hold * 1000.0f));
+                    ImGui::SetItemTooltip("How long it stays in the hand from the event");
+                }
                 Label("Speed");
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 ImGui::DragFloat("##eventGrenadeSpeed", &event->grenadeSpeed, 5.0f, 0.0f, 3000.0f, "%.0f units/s",

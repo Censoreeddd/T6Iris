@@ -425,6 +425,8 @@ namespace IWXMVM::Types
         // from the way the actor faces, going off the fuse's ticks after
         std::string grenade = "frag";
         bool grenadeThrown = false;
+        // thrown as the hand's swing is at its fastest (the throw of whatever animation plays), not after a time
+        bool grenadeAuto = true;
         std::uint32_t grenadeHold = 700;
         float grenadeSpeed = 900.0f;
         float grenadePitch = 20.0f;
@@ -441,7 +443,7 @@ namespace IWXMVM::Types
         std::uint32_t End() const
         {
             if (type == ActorEventType::Grenade)
-                return grenadeThrown ? tick + grenadeHold : tick;
+                return grenadeThrown && !grenadeAuto ? tick + grenadeHold : tick;
             return type == ActorEventType::Fire && shots > 1 ? tick + (shots - 1) * interval : tick;
         }
 
