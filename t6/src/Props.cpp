@@ -145,6 +145,55 @@ namespace IWXMVM::T6::Props
         typedef void(__cdecl* Free_t)(void* pointer, int size);
 
         std::map<std::uint32_t, std::string> lastShown;  // what each actor showed, for the log
+
+        // Where an actor stands at a tick: as core places it, and on a path that keeps to the ground (Snap to
+        // ground) on the ground below where it walks, wherever that goes up or down between the path's points:
+        // stairs, ramps, a kerb. The ground is what the map has under the path there (looked for from a step above
+        // it, so a floor the line dips under is still found, down to well below it); its height is taken over a
+        // fifth of a second of the walk around the tick, so a flight of stairs is a slope under the feet and a kerb
+        // is stepped up, not jumped. Where the map has nothing below, the path's own height.
+        Types::ActorPlacement PlaceActor(const Types::Actor& actor, std::uint32_t tick)
+        {
+            auto placement = Components::Actors::EvaluatePlacement(actor, tick);
+            if (actor.movement != Types::ActorMovement::Path || !actor.followGround)
+                return placement;
+            constexpr float STEP_UP = 40.0f, REACH_DOWN = 1024.0f;
+            const auto groundAt = [&](const glm::vec3& at) {
+                const auto hit = Functions::TraceMapSurface(at + glm::vec3(0.0f, 0.0f, STEP_UP),
+                                                            at - glm::vec3(0.0f, 0.0f, REACH_DOWN));
+                // (from inside something solid the trace ends where it began: the path's own height then)
+                return hit && hit->point.z < at.z + STEP_UP - 0.5f ? hit->point.z : at.z;
+            };
+            // (kept for the frame's other askers: each asks for the same actor and tick several times)
+            struct Kept
+            {
+                std::uint32_t generation = 0;
+                std::uint32_t tick = 0;
+                float height = 0.0f;
+            };
+            static std::map<std::uint32_t, Kept> kept;
+            const auto generation = Components::Actors::GetGeneration();
+            if (const auto found = kept.find(actor.id);
+                found != kept.end() && found->second.generation == generation && found->second.tick == tick)
+            {
+                placement.position.z = found->second.height;
+                return placement;
+            }
+            constexpr std::array<std::int32_t, 5> AROUND{-100, -50, 0, 50, 100};
+            float sum = 0.0f;
+            for (const auto offset : AROUND)
+            {
+                const auto when = static_cast<std::uint32_t>(
+                    std::max<std::int64_t>(static_cast<std::int64_t>(tick) + offset, 0));
+                sum += groundAt(offset == 0 ? placement.position
+                                            : Components::Actors::EvaluatePlacement(actor, when).position);
+            }
+            placement.position.z = sum / static_cast<float>(AROUND.size());
+            if (kept.size() > 512)
+                kept.clear();
+            kept[actor.id] = {generation, tick, placement.position.z};
+            return placement;
+        }
         // the animation browser's preview, and when it started
         std::optional<std::string> previewedAnimation;
         std::uint64_t previewStart = 0;
@@ -3505,7 +3554,7 @@ namespace IWXMVM::T6::Props
             if (other == scene.end() || !Components::Actors::IsVisible(*other, tick))
                 return std::nullopt;
             const bool killstreak = Components::KillstreakLogic::FindByModels(other->models).has_value();
-            return Components::Actors::EvaluatePlacement(*other, tick).position +
+            return PlaceActor(*other, tick).position +
                    glm::vec3(0.0f, 0.0f, killstreak ? 20.0f : 46.0f);
         }
 
@@ -4552,7 +4601,7 @@ namespace IWXMVM::T6::Props
                         if (relative && GetTag(drawn->second, bone.c_str(), axis, origin))
                             drawnMagazine = toMatrix(axis, origin) * *relative;
                     }
-                    const auto at = Components::Actors::EvaluatePlacement(actor, fallen.start);
+                    const auto at = PlaceActor(actor, fallen.start);
                     const auto placement = glm::translate(glm::mat4(1.0f), at.position) *
                                            glm::mat4(MathUtils::AnglesToAxis(glm::vec3(0.0f, at.yaw, 0.0f)));
                     const auto fall = ReloadLogic::PlaceFall(profile, *rig, placement, fallen.reload->clip->speed,
@@ -5251,7 +5300,7 @@ namespace IWXMVM::T6::Props
                     if (fired.drops.empty() || fired.generation != generation)
                     {
                         const auto place = [&](std::uint32_t at) {
-                            auto placement = Components::Actors::EvaluatePlacement(actor, at);
+                            auto placement = PlaceActor(actor, at);
                             if (const auto body = Components::Actors::GetVehicleBody(actor, at))
                                 placement.position += body->drift;
                             return placement;
@@ -5415,7 +5464,7 @@ namespace IWXMVM::T6::Props
                             HandPalm(drawn->second, event.tag == "j_wrist_le", palm, axis))
                         {
                             // (the hand against the actor: one that runs goes fast with all of it)
-                            const auto own = palm - Components::Actors::EvaluatePlacement(actor, tick).position;
+                            const auto own = palm - PlaceActor(actor, tick).position;
                             if (jumped || !thrown.sample || tick < thrown.sampleTick)
                             {
                                 thrown.sample = own;
@@ -5429,7 +5478,7 @@ namespace IWXMVM::T6::Props
                                 // (as fast as it goes the way the actor faces: the swing back before a throw is
                                 // fast too, and isn't one)
                                 const auto ahead = Grenades::GetThrow(
-                                    Components::Actors::EvaluatePlacement(actor, tick).yaw, 0.0f, 1.0f);
+                                    PlaceActor(actor, tick).yaw, 0.0f, 1.0f);
                                 const auto speed = glm::dot(going, ahead);
                                 if (speed > thrown.fastest)
                                 {
@@ -5475,7 +5524,7 @@ namespace IWXMVM::T6::Props
                     }
                     if (!thrown.flight)
                     {
-                        const auto placement = Components::Actors::EvaluatePlacement(actor, release);
+                        const auto placement = PlaceActor(actor, release);
                         const auto ahead = Grenades::GetThrow(placement.yaw, 0.0f, 1.0f);
                         const bool swung = swings && thrown.letGoAt.has_value();
                         const bool fromHand =
@@ -5806,7 +5855,7 @@ namespace IWXMVM::T6::Props
                     const auto other = std::ranges::find(scene, event.lookActor, &Types::Actor::id);
                     if (other == scene.end())
                         return std::nullopt;
-                    return Components::Actors::EvaluatePlacement(*other, Components::Playback::GetActorTick())
+                    return PlaceActor(*other, Components::Playback::GetActorTick())
                                .position +
                            glm::vec3(0.0f, 0.0f, 40.0f);
                 }
@@ -6061,7 +6110,7 @@ namespace IWXMVM::T6::Props
                 const auto body = Components::Actors::GetVehicleBody(actor, tick);
                 if (!body)
                     continue;
-                const auto at = Components::Actors::EvaluatePlacement(actor, tick).position;
+                const auto at = PlaceActor(actor, tick).position;
                 const auto ground =
                     Functions::TraceMapSurface(at + glm::vec3(0.0f, 0.0f, 8.0f), at - glm::vec3(0.0f, 0.0f, 40.0f));
                 auto surface = ground ? Killstreaks::GetTreadSurface(ground->surface) : std::string_view();
@@ -6244,7 +6293,7 @@ namespace IWXMVM::T6::Props
             if (actor.placedProp || actor.light || actor.effect || actor.mortar || actor.models.empty() ||
                 !Components::Actors::IsVisible(actor, tick))
                 continue;
-            const auto placement = Components::Actors::EvaluatePlacement(actor, tick);
+            const auto placement = PlaceActor(actor, tick);
             const auto layers = Components::Actors::GetLayers(actor, tick, Components::Actors::GetBody(actor));
             auto shown = ActorLogic::WeighLayers(
                 layers, [](const std::string&) { return PoseLogic::SpineKind::AtRest; });
