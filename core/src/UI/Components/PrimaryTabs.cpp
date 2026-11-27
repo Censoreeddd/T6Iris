@@ -48,6 +48,12 @@ namespace IWXMVM::UI
             return Mod::GetGameInterface()->IsHostingLiveGame();
         }
 
+        // (BO2 has no Players page for now: what it changes of a film's players isn't made there yet)
+        bool HasPlayersPage()
+        {
+            return Mod::GetGameInterface()->GetGame() != Types::Game::T6;
+        }
+
         // the pages of a tab that has two; the Scene tab's are others in a game you host
         std::span<const PageButton> GetPages(Tab tab)
         {
@@ -64,7 +70,12 @@ namespace IWXMVM::UI
             if (tab == Tab::Demo)
                 return {};
             if (tab == Tab::Scene)
-                return IsLive() ? std::span<const PageButton>(LIVE_SCENE) : std::span<const PageButton>(SCENE);
+            {
+                if (IsLive())
+                    return std::span<const PageButton>(LIVE_SCENE);
+                // (Actors alone, without a row of one button)
+                return HasPlayersPage() ? std::span<const PageButton>(SCENE) : std::span<const PageButton>();
+            }
             return {};
         }
 
@@ -290,7 +301,8 @@ namespace IWXMVM::UI
             case Tab::Scene:
                 // (Bots and You are the Actors window's, see ActorsMenu::Render)
                 UIManager::Get()
-                    .GetUIComponent(page == Page::Players ? UI::Component::PlayersMenu : UI::Component::ActorsMenu)
+                    .GetUIComponent(page == Page::Players && HasPlayersPage() ? UI::Component::PlayersMenu
+                                                                              : UI::Component::ActorsMenu)
                     ->Render();
                 break;
             case Tab::Record:
