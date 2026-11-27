@@ -102,7 +102,10 @@ namespace IWXMVM::T6
 
             const auto start = GetTickCount64();
             if (findWindow())
+            {
+                PutBackStartupDvars();
                 return;
+            }
             LOG_INFO("T6: waiting for the game's window before hooking");
             constexpr std::uint64_t TIMEOUT_MS = 120000;
             while (!findWindow())
@@ -112,11 +115,79 @@ namespace IWXMVM::T6
                     LOG_WARN("T6: the game's window didn't show in {} s; hooking anyway", TIMEOUT_MS / 1000);
                     return;
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                PutBackStartupDvars();
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
             }
             // the game makes its device just after its window
-            std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+            for (int step = 0; step < 100; ++step)
+            {
+                PutBackStartupDvars();
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
             LOG_INFO("T6: the game's window is up after {} ms", GetTickCount64() - start);
+        }
+
+        // A dvar the game takes only as it starts (latched, set once or read only: DVAR_INIT 0x10, DVAR_LATCH 0x20,
+        // DVAR_ROM 0x40): written while it runs it changes nothing then, is saved with the player's settings as the
+        // game closes, and is what the game starts with the next time. The Dvars section doesn't offer those.
+        static bool IsStartupDvar(const Structures::dvar_t& dvar)
+        {
+            return (dvar.flags & 0x70) != 0;
+        }
+
+        // The renderer's start-up settings an earlier build's Dvars section wrote (antialiasing samples and alpha,
+        // SSAO, texture filtering: saved with the player's settings as the game closed, and one of them, 16
+        // samples, stopped the renderer making its targets the next time), put back to the game's own before it
+        // makes its device: over and over while the plugin waits for the game's window, once for each time that
+        // build's list (dvars.json) still names them. And never more samples than the game can make.
+        static void PutBackStartupDvars()
+        {
+            static std::optional<std::vector<std::string>> toPutBack;
+            if (!toPutBack)
+            {
+                toPutBack.emplace();
+                try
+                {
+                    std::ifstream file(PathUtils::GetModPath() / "dvars.json");
+                    if (file)
+                    {
+                        const auto root = nlohmann::json::parse(file);
+                        for (const auto name : {"r_aasamples", "r_aaalpha", "r_ssao", "r_texFilterMipMode",
+                                                "r_texFilterAnisoMin", "r_texFilterAnisoMax"})
+                            if (root.contains("held") && root["held"].contains(name))
+                                toPutBack->emplace_back(name);
+                    }
+                }
+                catch (const std::exception&)
+                {
+                }
+            }
+            static std::set<std::string> told;
+            for (const auto& name : *toPutBack)
+            {
+                const auto dvar = Functions::FindDvar(name);
+                if (!dvar || std::memcmp(&dvar->current, &dvar->reset, sizeof(dvar->current)) == 0)
+                    continue;
+                dvar->current = dvar->reset;
+                dvar->latched = dvar->reset;
+                dvar->modified = true;
+                if (told.insert(name).second)
+                    LOG_WARN("T6: {} put back to the game's own (an earlier build's Dvars section had set it)", name);
+            }
+            const auto samples = Functions::FindDvar("r_aaSamples");
+            if (!samples || samples->type != Structures::DVAR_TYPE_INT)
+                return;
+            const auto now = samples->current.integer;
+            if (now == 1 || now == 2 || now == 4 || now == 8)
+                return;
+            const auto own = samples->reset.integer;
+            const auto back = own == 1 || own == 2 || own == 4 || own == 8 ? own : 1;
+            samples->current.integer = back;
+            samples->latched.integer = back;
+            samples->modified = true;
+            if (told.insert("r_aaSamples count").second)
+                LOG_WARN("T6: r_aaSamples was {} (not a count the game can make its targets with): put back to {}", now,
+                         back);
         }
 
         void InstallHooksAndPatches() override
@@ -657,7 +728,7 @@ namespace IWXMVM::T6
         std::optional<Types::DvarInfo> GetDvarInfo(std::string_view name) override
         {
             const auto dvar = Functions::FindDvar(name);
-            if (!dvar)
+            if (!dvar || IsStartupDvar(*dvar))
                 return std::nullopt;
             using Kind = Types::DvarInfo::Kind;
             Types::DvarInfo info;
@@ -757,6 +828,8 @@ namespace IWXMVM::T6
                 {
                     if (IsBadReadPtr(dvar, sizeof(Structures::dvar_t)))
                         break;
+                    if (IsStartupDvar(*dvar))
+                        continue;
                     if (dvar->type == Structures::DVAR_TYPE_STRING || dvar->type == Structures::DVAR_TYPE_INVALID ||
                         dvar->type > Structures::DVAR_TYPE_LINEAR_COLOR_RGB || dvar->type == 10)
                         continue;
@@ -770,7 +843,7 @@ namespace IWXMVM::T6
         bool SetDvarValue(std::string_view name, const std::array<float, 4>& value) override
         {
             const auto dvar = Functions::FindDvar(name);
-            if (!dvar)
+            if (!dvar || IsStartupDvar(*dvar))
                 return false;
             switch (dvar->type)
             {

@@ -13,6 +13,7 @@ namespace IWXMVM::Components::DvarControls
         std::vector<std::string> added;
         std::map<std::string, std::array<float, 4>, std::less<>> held;
         bool loaded = false;
+        std::vector<std::string> droppedStartup;
         FogState fogState;
         bool fogApplied = false;
 
@@ -68,6 +69,7 @@ namespace IWXMVM::Components::DvarControls
                     for (const auto& name : root["added"])
                         if (name.is_string() && std::ranges::find(added, name.get<std::string>()) == added.end())
                             added.push_back(name.get<std::string>());
+                bool dropped = false;
                 if (root.contains("held") && root["held"].is_object())
                     for (const auto& [name, values] : root["held"].items())
                     {
@@ -76,6 +78,16 @@ namespace IWXMVM::Components::DvarControls
                         std::array<float, 4> value{};
                         for (std::size_t i = 0; i < values.size() && i < value.size(); ++i)
                             value[i] = values[i].is_number() ? values[i].get<float>() : 0.0f;
+                        // (the renderer's start-up settings an earlier build held: never again)
+                        constexpr std::array<std::string_view, 6> NEVER{"r_aasamples", "r_aaalpha", "r_ssao",
+                                                                       "r_texFilterMipMode", "r_texFilterAnisoMin",
+                                                                       "r_texFilterAnisoMax"};
+                        if (std::ranges::find(NEVER, name) != NEVER.end())
+                        {
+                            dropped = true;
+                            droppedStartup.push_back(name);
+                            continue;
+                        }
                         held[name] = value;
                     }
                 if (root.contains("fog") && root["fog"].is_object())
@@ -101,6 +113,9 @@ namespace IWXMVM::Components::DvarControls
                     fog.opacity = node.value("opacity", fog.opacity);
                     fog.sunOpacity = node.value("sunOpacity", fog.sunOpacity);
                 }
+                // (written again without them, so the game's start doesn't put its settings back a second time)
+                if (dropped)
+                    Save();
             }
             catch (const std::exception& error)
             {
@@ -129,6 +144,12 @@ namespace IWXMVM::Components::DvarControls
             for (const auto& [name, value] : held)
                 game->SetDvarValue(name, value);
         });
+    }
+
+    const std::vector<std::string>& GetDroppedStartupDvars()
+    {
+        Load();
+        return droppedStartup;
     }
 
     const std::vector<std::string>& GetAdded()

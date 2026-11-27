@@ -17,13 +17,15 @@ namespace IWXMVM::Components::DvarControls
     void SetFog(const FogState& state);
 
     // The dvars a movie's config most often sets, shown in the Dvars section without being added, each with the
-    // value such a config gives it (ApplyBasic holds them all at those)
+    // value such a config gives it (ApplyBasic holds them all at those). The renderer's own settings such a config
+    // has too (antialiasing, texture filtering, SSAO) are left out: the game takes those only as it starts, and one
+    // it can't start with (16 antialiasing samples) stops it starting at all.
     struct BasicDvar
     {
         std::string_view name;
         std::string_view value;
     };
-    inline constexpr std::array<BasicDvar, 55> BASIC{{
+    inline constexpr std::array<BasicDvar, 49> BASIC{{
         {"cg_chatHeight", "0"},
         {"cg_drawCrosshair", "0"},
         {"cg_drawGun", "1"},
@@ -50,12 +52,6 @@ namespace IWXMVM::Components::DvarControls
         {"r_clearColor2", "0 0 0 0"},
         {"r_bloomTweaks", "0"},
         {"r_bloomHiQuality", "1"},
-        {"r_ssao", "3_HBAO"},
-        {"r_aaalpha", "2"},
-        {"r_aasamples", "16"},
-        {"r_texFilterMipMode", "Force Trilinear"},
-        {"r_texFilterAnisoMin", "16"},
-        {"r_texFilterAnisoMax", "16"},
         {"r_autoLodScale", "0"},
         {"r_lodBiasRigid", "-1000"},
         {"r_lodBiasSkinned", "-1000"},
@@ -86,6 +82,10 @@ namespace IWXMVM::Components::DvarControls
     void ReleaseBasic();
 
     void Initialize();
+
+    // The renderer's start-up settings an earlier build held (antialiasing, SSAO, texture filtering), found in the
+    // saved list as it was read and taken out of it: the game puts those back to its own as it starts, this once
+    const std::vector<std::string>& GetDroppedStartupDvars();
 
     // the dvars added by name, in the order they were
     const std::vector<std::string>& GetAdded();
