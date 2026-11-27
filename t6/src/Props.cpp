@@ -153,6 +153,30 @@ namespace IWXMVM::T6::Props
         // the ground at places around actors that keep to it (actor and place: the height looked from, the ground
         // found; PlaceActor)
         std::unordered_map<std::uint64_t, std::pair<float, float>> groundCells;
+        // the legs of the people whose feet are put on the ground (PlantFeet, below)
+        struct LegBones
+        {
+            std::uint8_t hip = 0, knee = 0, ankle = 0, ball = 0;
+            std::vector<std::uint8_t> thigh, shin, foot;  // each with the bones that move with it
+            float ankleRest = 5.0f, ballRest = 1.5f;      // how high they are with the foot flat on the ground
+        };
+        struct LegRig
+        {
+            const void* obj = nullptr;
+            std::vector<LegBones> legs;
+        };
+        std::map<std::int32_t, LegRig> legRigs;  // by handle
+        // the ground at places around planted feet (actor and place: the height looked from, the ground found)
+        std::unordered_map<std::uint64_t, std::pair<float, float>> footCells;
+
+        // Whether an actor's feet are put on the ground under each of them (PlantFeet): a person that keeps to the ground
+        bool PlantsFeet(const Types::Actor& actor)
+        {
+            return actor.followGround &&
+                   (actor.movement == Types::ActorMovement::Path || actor.movement == Types::ActorMovement::Still) &&
+                   Components::Actors::GetActorKind(actor) == Types::ActorKind::Human;
+        }
+
         // the ground heights last worked out, by actor (for the editor's ring, drawn from another thread)
         std::mutex groundHeightsMutex;
         std::map<std::uint32_t, std::pair<std::uint32_t, float>> groundHeights;
@@ -449,12 +473,15 @@ namespace IWXMVM::T6::Props
                     std::min(glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) - AROUND))),
                              glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) + AROUND))));
                 const auto walking = glm::smoothstep(0.0f, WALKED_IN, walked);
-                placement.position.z = here + lift * walking;
+                // (one whose feet are each put on the ground under them needs no lifting clear of the steps: it is
+                // a little lower on a slope, so the leg on the lower ground reaches it)
+                const bool planted = PlantsFeet(actor);
+                placement.position.z = here + (planted ? -0.25f : 1.0f) * lift * walking;
                 // (and standing, where it stops or before it sets off, its feet are side by side: on a slope, or
                 // across a flight of stairs, one of them is on higher ground than the middle of it, and that leg
                 // went into the step. It stands as high as the ground under the higher foot, and comes to that
                 // over its last strides)
-                if (walking < 1.0f)
+                if (!planted && walking < 1.0f)
                 {
                     constexpr float FEET_APART = 7.0f, HEEL = 4.0f, TOE = 6.0f, SETTLES = 4.0f;
                     constexpr std::int64_t BEYOND = 300;
@@ -1241,7 +1268,8 @@ namespace IWXMVM::T6::Props
         // (and again once the game has freed it, as it frees the client's DObjs with a map)
         void Draw(std::uint32_t key, const std::vector<std::string>& names, glm::vec3 origin, glm::vec3 angles,
                   float scale, glm::vec3 lightingOffset = glm::vec3(0.0f, 0.0f, 32.0f),
-                  const ActorLogic::TreeWeights* shown = nullptr, const std::vector<std::string>* upcoming = nullptr)
+                  const ActorLogic::TreeWeights* shown = nullptr, const std::vector<std::string>* upcoming = nullptr,
+                  const std::function<void(Drawn&)>* posed = nullptr)
         {
             // the animations it shows: those its tree has, else the tree made again with them too
             std::vector<std::string> animations;
@@ -1536,6 +1564,9 @@ namespace IWXMVM::T6::Props
             std::memcpy(entity->pose.angles, &angles.x, sizeof(float) * 3);
             if (shown && drawn.tree)
                 Animate(drawn, *shown);
+            // (its bones changed, once its animations have posed it and before it is drawn)
+            if (posed)
+                (*posed)(drawn);
 
             // as the client's general entities are (0x7A1DD0): lit from a little above where it stands
             typedef void(__cdecl * R_AddDObjToScene_t)(void* obj, void* pose, int entnum, std::uint32_t renderFlags,
@@ -2103,6 +2134,8 @@ namespace IWXMVM::T6::Props
         // (another map's floors)
         walkedHeights.clear();
         groundCells.clear();
+        footCells.clear();
+        legRigs.clear();
         ForgetSceneEffects();
         // (the effects went with the film before)
         ForgetKillstreakEffects();
@@ -3829,6 +3862,216 @@ namespace IWXMVM::T6::Props
         {
             const auto entity = GetEntity(drawn.handle);
             return entity && drawn.obj && Bones::GetWorldBone(entity, drawn.obj, ScriptString(tag), axis, origin);
+        }
+
+        // ---- Feet on the ground --------------------------------------------------------------------------------------
+        //
+        // A person that keeps to the ground (Snap to ground) is as high as the ground around it, a slope where there
+        // are stairs; its animation steps on a flat floor at that height. Each foot is put on the ground under it:
+        // up onto the step it comes down on, down to the one it leaves, the knee bending as far as that takes. The
+        // DObj's bones are the game's for this frame (DObjAnimMat, 0x20 bytes each at the DObj's +0x54, in the world:
+        // a quaternion, where it is at +0x10 and 2 over the quaternion's length squared at +0x1C, as
+        // CG_DObjGetWorldBoneMatrix reads them, 0x5E8AC0); the legs' are worked out first (the game works out a bone
+        // when it is asked for, and the rest as it draws, leaving those it has), then changed.
+        const LegRig& LegsOf(const Drawn& drawn)
+        {
+            auto& rig = legRigs[drawn.handle];
+            if (rig.obj == drawn.obj)
+                return rig;
+            rig = LegRig{.obj = drawn.obj};
+            const auto pointer = drawn.models.empty() ? modelPointers.end() : modelPointers.find(drawn.models.front());
+            const auto view = pointer != modelPointers.end() ? ViewModel(pointer->second) : std::nullopt;
+            if (!view)
+                return rig;
+            const auto rest = GetRestBones(*view);
+            Types::AnimationPose pose{};
+            PoseLogic::Compose(rest, pose);
+            const auto find = [&](const std::string& name) -> std::int32_t {
+                const auto id = static_cast<std::uint16_t>(ScriptString(name.c_str()));
+                for (std::uint32_t b = 0; b < view->numBones; ++b)
+                    if (view->boneNames[b] == id)
+                        return static_cast<std::int32_t>(b);
+                return -1;
+            };
+            for (const std::string side : {"le", "ri"})
+            {
+                const auto hip = find("j_hip_" + side), knee = find("j_knee_" + side), ankle = find("j_ankle_" + side),
+                           ball = find("j_ball_" + side);
+                if (hip < 0 || knee < 0 || ankle < 0)
+                    continue;
+                const auto inObj = [&](std::int32_t bone) {
+                    return bone < 0 ? std::optional<std::uint8_t>()
+                                    : Bones::GetBoneIndex(drawn.obj, view->boneNames[bone], 0);
+                };
+                const auto hipIn = inObj(hip), kneeIn = inObj(knee), ankleIn = inObj(ankle), ballIn = inObj(ball);
+                if (!hipIn || !kneeIn || !ankleIn)
+                    continue;
+                LegBones leg{.hip = *hipIn, .knee = *kneeIn, .ankle = *ankleIn, .ball = ballIn.value_or(*ankleIn)};
+                for (std::uint32_t b = 0; b < view->numBones; ++b)
+                {
+                    std::vector<std::uint8_t>* part = nullptr;
+                    for (auto up = static_cast<std::int32_t>(b), steps = 0; up >= 0 && steps < 256 && !part;
+                         up = rest[up].parent < up ? rest[up].parent : -1, ++steps)
+                        part = up == ankle ? &leg.foot : up == knee ? &leg.shin : up == hip ? &leg.thigh : nullptr;
+                    if (const auto in = part ? inObj(static_cast<std::int32_t>(b)) : std::nullopt)
+                        part->push_back(*in);
+                }
+                if (pose.positions.size() == view->numBones)
+                {
+                    const auto sane = [](float height, float fallback) {
+                        return std::isfinite(height) && height > 0.5f && height < 12.0f ? height : fallback;
+                    };
+                    leg.ankleRest = sane(pose.positions[ankle].z, leg.ankleRest);
+                    if (ball >= 0)
+                        leg.ballRest = sane(pose.positions[ball].z, leg.ballRest);
+                }
+                rig.legs.push_back(std::move(leg));
+            }
+            LOG_DEBUG("T6: {}'s legs for planting its feet: {} ({})", drawn.models.empty() ? "?" : drawn.models.front(),
+                      rig.legs.size(),
+                      rig.legs.empty() ? std::string("none")
+                                       : std::format("ankle {:.1f} and ball {:.1f} up at rest; {} thigh, {} shin, {} "
+                                                     "foot bones",
+                                                     rig.legs.front().ankleRest, rig.legs.front().ballRest,
+                                                     rig.legs.front().thigh.size(), rig.legs.front().shin.size(),
+                                                     rig.legs.front().foot.size()));
+            return rig;
+        }
+
+        void PlantFeet(std::uint32_t actorId, Drawn& drawn, float floor, bool reachDown)
+        {
+            const auto entity = GetEntity(drawn.handle);
+            if (!entity || !drawn.obj)
+                return;
+            const auto& rig = LegsOf(drawn);
+            if (rig.legs.empty())
+                return;
+            struct SkelBone
+            {
+                float quat[4];
+                float trans[3];
+                float transWeight;
+            };
+            // (worked out by the game, as it stands in its animations)
+            for (const auto& leg : rig.legs)
+                for (const auto* part : {&leg.thigh, &leg.shin, &leg.foot})
+                    for (const auto bone : *part)
+                    {
+                        float axis[3][3]{}, origin[3]{};
+                        if (!Bones::GetWorldBoneByIndex(entity, drawn.obj, bone, axis, origin))
+                            return;
+                    }
+            const auto skel = *reinterpret_cast<SkelBone* const*>(static_cast<const std::uint8_t*>(drawn.obj) + 0x54);
+            if (!skel)
+                return;
+            const auto placeOf = [&](std::uint8_t bone) { return glm::make_vec3(skel[bone].trans); };
+
+            // the ground at places a few units apart that stay where they are, each looked at once and kept; none
+            // where there is a wall or nothing near the floor it stands on
+            constexpr float CELL = 3.0f, ABOVE = 26.0f, BELOW = 40.0f, KEPT_WITHIN = 8.0f;
+            if (footCells.size() > 200000)
+                footCells.clear();
+            const auto cellAt = [&](std::int32_t x, std::int32_t y) {
+                const auto key = (static_cast<std::uint64_t>(actorId & 0xFFFF) << 48) |
+                                 (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x) & 0xFFFFFF) << 24) |
+                                 static_cast<std::uint64_t>(static_cast<std::uint32_t>(y) & 0xFFFFFF);
+                if (const auto found = footCells.find(key);
+                    found != footCells.end() && std::abs(found->second.first - floor) < KEPT_WITHIN)
+                    return found->second.second;
+                const auto spot = glm::vec2(static_cast<float>(x), static_cast<float>(y)) * CELL;
+                const auto hit = Functions::TraceMapSurface(glm::vec3(spot, floor + ABOVE), glm::vec3(spot, floor - BELOW));
+                const auto height = hit && hit->point.z < floor + ABOVE - 1.0f ? hit->point.z : floor;
+                footCells[key] = {floor, height};
+                return height;
+            };
+            // the ground a foot is put on: under it where it stands, and around a step's edge the edge's height
+            // from a little before it, so a foot coming to a step rises to it and doesn't go through its corner
+            const auto raised = [&](std::int32_t x, std::int32_t y) {
+                auto highest = cellAt(x, y);
+                for (std::int32_t dy = -1; dy <= 1; ++dy)
+                    for (std::int32_t dx = -1; dx <= 1; ++dx)
+                        highest = std::max(highest, cellAt(x + dx, y + dy));
+                return highest;
+            };
+            const auto weighed = [&](glm::vec2 at, bool edges) {
+                const auto base = glm::floor(at / CELL);
+                const auto part = at / CELL - base;
+                const auto x = static_cast<std::int32_t>(base.x), y = static_cast<std::int32_t>(base.y);
+                const auto value = [&](std::int32_t cx, std::int32_t cy) { return edges ? raised(cx, cy) : cellAt(cx, cy); };
+                return glm::mix(glm::mix(value(x, y), value(x + 1, y), part.x),
+                                glm::mix(value(x, y + 1), value(x + 1, y + 1), part.x), part.y);
+            };
+            const auto arc = [](glm::vec3 from, glm::vec3 to) {
+                const auto w = 1.0f + glm::dot(from, to);
+                if (w < 1e-4f)
+                    return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                return glm::normalize(glm::quat(w, glm::cross(from, to)));
+            };
+            const auto move = [&](std::uint8_t bone, const glm::quat& turn, glm::vec3 pivot, glm::vec3 pivotTo) {
+                auto& mat = skel[bone];
+                const auto was = glm::normalize(glm::quat(mat.quat[3], mat.quat[0], mat.quat[1], mat.quat[2]));
+                const auto now = glm::normalize(turn * was);
+                const auto at = pivotTo + turn * (glm::make_vec3(mat.trans) - pivot);
+                mat.quat[0] = now.x;
+                mat.quat[1] = now.y;
+                mat.quat[2] = now.z;
+                mat.quat[3] = now.w;
+                mat.trans[0] = at.x;
+                mat.trans[1] = at.y;
+                mat.trans[2] = at.z;
+                mat.transWeight = 2.0f;
+            };
+            for (const auto& leg : rig.legs)
+            {
+                const auto hip = placeOf(leg.hip), knee = placeOf(leg.knee), ankle = placeOf(leg.ankle),
+                           ball = placeOf(leg.ball);
+                if (!std::isfinite(hip.x + knee.x + ankle.x + ball.x))
+                    continue;
+                // how far off its floor the foot is in the animation: none while it stands on it
+                const auto clear =
+                    std::max(std::min(ankle.z - leg.ankleRest, ball.z - leg.ballRest) - floor, 0.0f);
+                const auto middle = (glm::vec2(ankle) + glm::vec2(ball)) * 0.5f;
+                const auto under = std::max(weighed(glm::vec2(ankle), false), weighed(glm::vec2(ball), false));
+                const auto ground = glm::mix(under, std::max(under, weighed(middle, true)),
+                                             glm::smoothstep(0.5f, 3.0f, clear));
+                // (on the ground while the animation has it there or near; a foot swung high goes as animated, over
+                // the slope; and never under the ground)
+                const auto rise = std::max((ground - floor) * (1.0f - glm::smoothstep(4.0f, 12.0f, clear)),
+                                           ground - floor - clear);
+                // (one standing where it was put may be on something the map hasn't, a prop or a vehicle: its feet
+                // are lifted out of ground, not stretched down to it)
+                if (std::abs(rise) < 0.05f || std::abs(rise) > ABOVE + BELOW || (rise < 0.0f && !reachDown))
+                    continue;
+                const auto upper = glm::distance(hip, knee), lower = glm::distance(knee, ankle);
+                if (upper < 1.0f || lower < 1.0f)
+                    continue;
+                auto to = ankle + glm::vec3(0.0f, 0.0f, rise);
+                const auto reach = std::clamp(glm::distance(hip, to), std::abs(upper - lower) + 0.1f, upper + lower - 0.05f);
+                const auto toward = glm::normalize(to - hip);
+                to = hip + toward * reach;
+                // the knee: bent the way it was
+                const auto was = glm::normalize(ankle - hip);
+                auto bend = (knee - hip) - was * glm::dot(knee - hip, was);
+                if (glm::length(bend) < 0.05f)
+                    bend = glm::vec3(std::cos(glm::radians(entity->pose.angles[1])),
+                                     std::sin(glm::radians(entity->pose.angles[1])), 0.0f);
+                bend -= toward * glm::dot(bend, toward);
+                if (glm::length(bend) < 1e-3f)
+                    continue;
+                bend = glm::normalize(bend);
+                const auto along = (upper * upper - lower * lower + reach * reach) / (2.0f * reach);
+                const auto kneeTo =
+                    hip + toward * along + bend * std::sqrt(std::max(upper * upper - along * along, 0.0f));
+                const auto thighTurn = arc(glm::normalize(knee - hip), glm::normalize(kneeTo - hip));
+                const auto shinTurn =
+                    arc(glm::normalize(thighTurn * (ankle - knee)), glm::normalize(to - kneeTo)) * thighTurn;
+                for (const auto bone : leg.thigh)
+                    move(bone, thighTurn, hip, hip);
+                for (const auto bone : leg.shin)
+                    move(bone, shinTurn, knee, kneeTo);
+                for (const auto bone : leg.foot)
+                    move(bone, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), ankle, to);
+            }
         }
 
         void PlayEffect(const void* def, const float (&origin)[3], const float (&axis)[3][3])
@@ -6732,7 +6975,14 @@ namespace IWXMVM::T6::Props
                 PoseKillstreak(actor, info, tick, position, angles.y, body, shown);
             }
             drawing = Drawing::Person;
-            Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
+            // (a person that keeps to the ground: its feet on the ground under each)
+            const bool walksGround = actor.movement == Types::ActorMovement::Path ||
+                                     glm::distance(glm::vec2(position), glm::vec2(actor.position)) > 0.01f;
+            const std::function<void(Drawn&)> plant = [&](Drawn& posed) {
+                PlantFeet(actor.id, posed, position.z, walksGround);
+            };
+            Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming,
+                 PlantsFeet(actor) ? &plant : nullptr);
             drawing = Drawing::Game;
             // (its gun held in its dead hand, where the hand is now)
             if (!own.heldModels.empty())
