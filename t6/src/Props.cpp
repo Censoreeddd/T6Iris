@@ -351,8 +351,8 @@ namespace IWXMVM::T6::Props
             // however slowly the film plays. Stairs with open risers let a look straight down through between two
             // steps, to the step below or the floor under the flight: such a dip, narrower than a couple of steps,
             // is filled to the ground either side of it before the heights are weighed)
-            constexpr float APART = 2.0f, REACH = 24.0f, STRIDE = 16.0f, HIGHEST_LIFT = 20.0f;
-            constexpr std::int32_t CLOSE = 4, SMOOTHED = 15, SAMPLED = SMOOTHED + 2 * CLOSE;
+            constexpr float APART = 3.0f, REACH = 24.0f, STRIDE = 16.0f, HIGHEST_LIFT = 20.0f;
+            constexpr std::int32_t CLOSE = 3;
             const auto placedAt = [&](std::int64_t when) {
                 return Components::Actors::EvaluatePlacement(actor, static_cast<std::uint32_t>(std::max<std::int64_t>(when, 0)))
                     .position;
@@ -379,41 +379,79 @@ namespace IWXMVM::T6::Props
             }
             else
             {
-                const auto along = glm::dot(glm::vec2(placement.position), way);
-                const auto base = std::floor(along / APART) * APART - along;
-                std::array<float, 2 * SAMPLED + 1> ground{};
-                for (std::int32_t i = -SAMPLED; i <= SAMPLED; ++i)
+                // (the ground along a line through the actor: looked at every few units, at places that stay
+                // where they are as it moves along the line; and since it moves across the line too, wandering
+                // as an animation carries it or crossing a flight of stairs at a slant, along two lines either
+                // side of it that stay where they are as well, each weighed by how near it is)
+                constexpr float WALL = 18.0f;
+                struct Line
                 {
-                    const auto ahead = base + static_cast<float>(i) * APART;
-                    ground[i + SAMPLED] = groundAt(origin + glm::vec3(way * ahead, carried ? 0.0f : climb * ahead));
-                }
-                std::array<float, 2 * SMOOTHED + 1> closed{};
-                for (std::int32_t i = -SMOOTHED; i <= SMOOTHED; ++i)
-                {
-                    auto lowest = std::numeric_limits<float>::max();
-                    for (std::int32_t j = -CLOSE; j <= CLOSE; ++j)
+                    float base = 0.0f;
+                    std::int32_t smoothed = 0;
+                    std::vector<float> closed;
+                };
+                const auto here2 = glm::vec2(placement.position);
+                const auto lineAt = [&](glm::vec2 axis, float slope, glm::vec2 through, std::int32_t smoothed,
+                                        std::optional<float> level) {
+                    Line line;
+                    line.smoothed = smoothed;
+                    const auto along = glm::dot(through, axis);
+                    line.base = std::floor(along / APART) * APART - along;
+                    const auto sampled = smoothed + 2 * CLOSE;
+                    std::vector<float> ground(2 * sampled + 1);
+                    for (std::int32_t i = -sampled; i <= sampled; ++i)
                     {
-                        auto highest = std::numeric_limits<float>::lowest();
-                        for (std::int32_t k = -CLOSE; k <= CLOSE; ++k)
-                            highest = std::max(highest, ground[i + j + k + SAMPLED]);
-                        lowest = std::min(lowest, highest);
+                        const auto ahead = line.base + static_cast<float>(i) * APART;
+                        ground[i + sampled] = groundAt(glm::vec3(through + axis * ahead, origin.z + slope * ahead));
+                        // (beside it: what stands more than a couple of steps over where it walks is a wall or a
+                        // crate it passes, not ground a foot comes down on)
+                        if (level && ground[i + sampled] > *level + WALL)
+                            ground[i + sampled] = *level;
                     }
-                    closed[i + SMOOTHED] = lowest;
-                }
-                const auto smoothAt = [&](float ahead, float reach) {
-                    float sum = 0.0f, weights = 0.0f;
-                    for (std::int32_t i = -SMOOTHED; i <= SMOOTHED; ++i)
+                    line.closed.resize(2 * smoothed + 1);
+                    for (std::int32_t i = -smoothed; i <= smoothed; ++i)
                     {
-                        const auto apart = (base + static_cast<float>(i) * APART - ahead) / reach;
+                        auto lowest = std::numeric_limits<float>::max();
+                        for (std::int32_t j = -CLOSE; j <= CLOSE; ++j)
+                        {
+                            auto highest = std::numeric_limits<float>::lowest();
+                            for (std::int32_t k = -CLOSE; k <= CLOSE; ++k)
+                                highest = std::max(highest, ground[i + j + k + sampled]);
+                            lowest = std::min(lowest, highest);
+                        }
+                        line.closed[i + smoothed] = lowest;
+                    }
+                    return line;
+                };
+                const auto weigh = [&](const Line& line, float ahead, float reach) {
+                    float sum = 0.0f, weights = 0.0f;
+                    for (std::int32_t i = -line.smoothed; i <= line.smoothed; ++i)
+                    {
+                        const auto apart = (line.base + static_cast<float>(i) * APART - ahead) / reach;
                         if (std::abs(apart) >= 1.0f)
                             continue;
                         const auto weight = 0.5f + 0.5f * std::cos(apart * glm::pi<float>());
-                        sum += weight * closed[i + SMOOTHED];
+                        sum += weight * line.closed[i + line.smoothed];
                         weights += weight;
                     }
-                    return weights > 0.0f ? sum / weights : closed[SMOOTHED];
+                    return weights > 0.0f ? sum / weights : line.closed[line.smoothed];
                 };
+                const auto smoother = [&](glm::vec2 axis, float slope, std::int32_t smoothed,
+                                          std::optional<float> level) {
+                    const auto across = glm::vec2(-axis.y, axis.x);
+                    const auto aside = glm::dot(here2, across);
+                    const auto nearSide = std::floor(aside / APART) * APART;
+                    const auto share = (aside - nearSide) / APART;
+                    return [=, nearLine = lineAt(axis, slope, here2 + across * (nearSide - aside), smoothed, level),
+                            farLine = lineAt(axis, slope, here2 + across * (nearSide + APART - aside), smoothed, level)](
+                               float ahead, float reach) {
+                        return glm::mix(weigh(nearLine, ahead, reach), weigh(farLine, ahead, reach), share);
+                    };
+                };
+                constexpr std::int32_t ALONG_SMOOTHED = 10, ACROSS_SMOOTHED = 8;
+                const auto smoothAt = smoother(way, carried ? 0.0f : climb, ALONG_SMOOTHED, std::nullopt);
                 const auto here = smoothAt(0.0f, REACH);
+                const auto smoothAcross = smoother(glm::vec2(-way.y, way.x), 0.0f, ACROSS_SMOOTHED, here);
                 // (a foot lands a stride ahead of the body, and the other leaves the ground one behind it: on a
                 // slope one of those is on higher ground than the body is over, and went into it. While it
                 // walks the body is as high as the higher of the two, so the foot comes down on the step it
@@ -424,8 +462,14 @@ namespace IWXMVM::T6::Props
                 // all at once as the actor sets off)
                 constexpr float FOOT_REACH = 12.0f, WALKED_IN = 48.0f;
                 constexpr std::int64_t AROUND = 1000;
+                // (and one that goes across a slope, or sideways up a flight of stairs, has the higher ground
+                // beside it, where a foot comes down as well)
+                constexpr float BESIDE = 10.0f;
                 const auto lift = std::clamp(
-                    std::max(smoothAt(STRIDE, FOOT_REACH), smoothAt(-STRIDE, FOOT_REACH)) - here, 0.0f, HIGHEST_LIFT);
+                    std::max(std::max(smoothAt(STRIDE, FOOT_REACH), smoothAt(-STRIDE, FOOT_REACH)) - here,
+                             std::max(smoothAcross(BESIDE, FOOT_REACH), smoothAcross(-BESIDE, FOOT_REACH)) -
+                                 smoothAcross(0.0f, FOOT_REACH)),
+                    0.0f, HIGHEST_LIFT);
                 const auto flat = glm::vec2(placement.position);
                 const auto walked =
                     std::min(glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) - AROUND))),
