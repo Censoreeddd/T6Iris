@@ -897,6 +897,11 @@ namespace IWXMVM::T6
         };
         std::optional<KeptFog> keptFog;
 
+        std::optional<float> GetActorGroundHeight(std::uint32_t actor, std::uint32_t tick) override
+        {
+            return Props::GetGroundHeight(actor, tick);
+        }
+
         bool HasFogControls() override
         {
             return true;

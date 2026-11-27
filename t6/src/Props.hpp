@@ -28,6 +28,9 @@ namespace IWXMVM::T6::Props
     // catalog says whether this film has it
     void LoadPack(const std::string& zone);
     void Update();
+    // The height of the ground an actor on a path was last put on (Snap to ground), when that was around this tick.
+    // Any thread.
+    std::optional<float> GetGroundHeight(std::uint32_t actor, std::uint32_t tick);
     // A loaded model in a loaded animation at a time from 0 to 1, decoded from the animation's data, for the animation
     // browser's preview (GameInterface::GetAnimationPoseByName); none while a pack loads. Any thread.
     std::optional<Types::AnimationPose> GetAnimationPose(std::string_view animation, std::string_view model, float time);

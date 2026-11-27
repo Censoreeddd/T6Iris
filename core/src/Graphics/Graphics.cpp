@@ -1193,7 +1193,9 @@ namespace IWXMVM::GFX
             const auto actor = Components::Actors::GetActor(id);
             if (!actor)
                 return points;
-            const auto feet = Components::Actors::EvaluatePlacement(*actor, tick).position + glm::vec3(0, 0, 2);
+            auto feet = Components::Actors::EvaluatePlacement(*actor, tick).position + glm::vec3(0, 0, 2);
+            if (const auto ground = Mod::GetGameInterface()->GetActorGroundHeight(id, tick))
+                feet.z = *ground + 2.0f;
             for (int i = 0; i <= 32; ++i)
             {
                 const auto angle = glm::two_pi<float>() * i / 32;
@@ -1891,7 +1893,9 @@ namespace IWXMVM::GFX
                     chosen = actor;
                 if (!isSelected && !isHovered && !(preferences.showActorRings && onActors))
                     continue;
-                const auto feet = Components::Actors::EvaluatePlacement(actor, actorTick).position;
+                auto feet = Components::Actors::EvaluatePlacement(actor, actorTick).position;
+                if (const auto ground = Mod::GetGameInterface()->GetActorGroundHeight(actor.id, actorTick))
+                    feet.z = *ground;
                 ringAt(feet, isSelected ? glm::vec3(1.0f) : isHovered ? glm::vec3(1.0f, 0.9f, 0.5f)
                                                                       : glm::vec3(0.6f, 0.6f, 0.6f));
             }

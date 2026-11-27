@@ -146,6 +146,9 @@ namespace IWXMVM::T6::Props
 
         std::map<std::uint32_t, std::string> lastShown;  // what each actor showed, for the log
 
+        // the ground heights last worked out, by actor (for the editor's ring, drawn from another thread)
+        std::mutex groundHeightsMutex;
+        std::map<std::uint32_t, std::pair<std::uint32_t, float>> groundHeights;
         // Where an actor stands at a tick: as core places it, and on a path that keeps to the ground (Snap to
         // ground) on the ground below where it walks, wherever that goes up or down between the path's points:
         // stairs, ramps, a kerb. The ground is what the map has under the path there (looked for from a step above
@@ -158,11 +161,25 @@ namespace IWXMVM::T6::Props
             if (actor.movement != Types::ActorMovement::Path || !actor.followGround)
                 return placement;
             constexpr float STEP_UP = 40.0f, REACH_DOWN = 1024.0f;
+            // (a path's line between two points runs straight, so on a flight of stairs it is well under the steps
+            // by the middle: when no ground is within a step of the line, it's looked for from higher above too,
+            // and the nearest to the line is the one walked on)
+            constexpr std::array<float, 4> FROM_ABOVE{STEP_UP, 96.0f, 192.0f, 384.0f};
             const auto groundAt = [&](const glm::vec3& at) {
-                const auto hit = Functions::TraceMapSurface(at + glm::vec3(0.0f, 0.0f, STEP_UP),
-                                                            at - glm::vec3(0.0f, 0.0f, REACH_DOWN));
-                // (from inside something solid the trace ends where it began: the path's own height then)
-                return hit && hit->point.z < at.z + STEP_UP - 0.5f ? hit->point.z : at.z;
+                std::optional<float> nearest;
+                for (const auto above : FROM_ABOVE)
+                {
+                    const auto hit = Functions::TraceMapSurface(at + glm::vec3(0.0f, 0.0f, above),
+                                                                at - glm::vec3(0.0f, 0.0f, REACH_DOWN));
+                    // (from inside something solid the trace ends where it began: no ground from there)
+                    if (!hit || hit->point.z >= at.z + above - 0.5f)
+                        continue;
+                    if (!nearest || std::abs(hit->point.z - at.z) < std::abs(*nearest - at.z))
+                        nearest = hit->point.z;
+                    if (std::abs(*nearest - at.z) <= STEP_UP)
+                        break;
+                }
+                return nearest.value_or(at.z);
             };
             // (kept for the frame's other askers: each asks for the same actor and tick several times)
             struct Kept
@@ -192,6 +209,14 @@ namespace IWXMVM::T6::Props
             if (kept.size() > 512)
                 kept.clear();
             kept[actor.id] = {generation, tick, placement.position.z};
+            // (the tick being shown: other ticks are asked about too, for what was dropped or thrown)
+            if (tick == Components::Playback::GetActorTick())
+            {
+                const std::scoped_lock lock(groundHeightsMutex);
+                if (groundHeights.size() > 512)
+                    groundHeights.clear();
+                groundHeights[actor.id] = {tick, placement.position.z};
+            }
             return placement;
         }
         // the animation browser's preview, and when it started
@@ -1677,6 +1702,16 @@ namespace IWXMVM::T6::Props
         // (the film's players' guns, CG_SetNextSnap_Hook: left out for now, with the Players page's Loadout; not yet
         // seen working in the game)
         (void)&CG_SetNextSnap_Hook;
+    }
+
+    std::optional<float> GetGroundHeight(std::uint32_t actor, std::uint32_t tick)
+    {
+        const std::scoped_lock lock(groundHeightsMutex);
+        const auto found = groundHeights.find(actor);
+        if (found == groundHeights.end())
+            return std::nullopt;
+        const auto apart = static_cast<std::int64_t>(found->second.first) - static_cast<std::int64_t>(tick);
+        return std::abs(apart) <= 250 ? std::optional(found->second.second) : std::nullopt;
     }
 
     void LoadPack(const std::string& zone)

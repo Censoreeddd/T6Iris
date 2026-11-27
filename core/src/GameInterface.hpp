@@ -446,6 +446,12 @@ namespace IWXMVM
         {
             return false;
         }
+        // The height an actor on a path stands at where the game keeps it to the ground under the path (Snap to
+        // ground), for the editor's markers; none where it stands at the path's own height. Any thread.
+        virtual std::optional<float> GetActorGroundHeight(std::uint32_t actor, std::uint32_t tick)
+        {
+            return std::nullopt;
+        }
         // The fog the film has now (the map's, as its scripts set it), and one of the editor's put in its place:
         // none for the film's own back. HasFogControls: whether the game offers them (the Look tab's Fog section).
         virtual bool HasFogControls()
