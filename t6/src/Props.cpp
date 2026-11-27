@@ -5051,7 +5051,11 @@ namespace IWXMVM::T6::Props
                     continue;
                 }
                 // a death's gun held in the dead hand (Hold); not once a clip after it has started (the actor up again)
-                if (IsDeath(clip, animation) && clip.deathGun == 1 &&
+                // (and all through a death of Call of Duty 4's or Modern Warfare 2's: those games took the gun out
+                // of the hand as the death began, and their animations leave its bone adrift, the gun shaking in
+                // the air beside the body)
+                const bool adrift = clip.animation.starts_with("cod4_") || clip.animation.starts_with("mw2_");
+                if (IsDeath(clip, animation) && (clip.deathGun == 1 || adrift) &&
                     std::ranges::none_of(actor.clips, [&](const auto& other) {
                         return other.start > clip.start && other.start <= tick;
                     }))

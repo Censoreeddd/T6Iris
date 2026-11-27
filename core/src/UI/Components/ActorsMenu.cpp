@@ -3897,7 +3897,10 @@ namespace IWXMVM::UI
                 Label("Gun");
                 const auto gunChoice = ButtonRow(
                     "##clipDeathGun",
-                    {{ICON_FA_FILM, "Auto", "The gun goes as the death animation has it (many let it fall)", false,
+                    {{ICON_FA_FILM, "Auto",
+                      "The gun goes as the death animation has it (many let it fall). Call of Duty 4's and Modern "
+                      "Warfare 2's have nowhere for it to go: the hand keeps it",
+                      false,
                       clip->deathGun == 0, "actors.clip.gun.auto"},
                      {ICON_FA_HAND, "Holdgun", "The hand keeps hold of the gun all through the death, where the dead hand is "
                                                 "each frame", false,
