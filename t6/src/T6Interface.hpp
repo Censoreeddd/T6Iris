@@ -17,6 +17,7 @@
 #include "Camera.hpp"
 #include "Bones.hpp"
 #include "Props.hpp"
+#include "Components/DvarControls.hpp"
 
 // Black Ops II multiplayer (t6mp) on the Redacted LAN client.
 //
@@ -138,32 +139,13 @@ namespace IWXMVM::T6
         // The renderer's start-up settings an earlier build's Dvars section wrote (antialiasing samples and alpha,
         // SSAO, texture filtering: saved with the player's settings as the game closed, and one of them, 16
         // samples, stopped the renderer making its targets the next time), put back to the game's own before it
-        // makes its device: over and over while the plugin waits for the game's window, once for each time that
-        // build's list (dvars.json) still names them. And never more samples than the game can make.
+        // makes its device: over and over while the plugin waits for the game's window, the one time that build's
+        // list still names them (Components::DvarControls takes them out as it reads it). And never more samples than the game can make.
         static void PutBackStartupDvars()
         {
-            static std::optional<std::vector<std::string>> toPutBack;
-            if (!toPutBack)
-            {
-                toPutBack.emplace();
-                try
-                {
-                    std::ifstream file(PathUtils::GetModPath() / "dvars.json");
-                    if (file)
-                    {
-                        const auto root = nlohmann::json::parse(file);
-                        for (const auto name : {"r_aasamples", "r_aaalpha", "r_ssao", "r_texFilterMipMode",
-                                                "r_texFilterAnisoMin", "r_texFilterAnisoMax"})
-                            if (root.contains("held") && root["held"].contains(name))
-                                toPutBack->emplace_back(name);
-                    }
-                }
-                catch (const std::exception&)
-                {
-                }
-            }
+            const auto& toPutBack = Components::DvarControls::GetDroppedStartupDvars();
             static std::set<std::string> told;
-            for (const auto& name : *toPutBack)
+            for (const auto& name : toPutBack)
             {
                 const auto dvar = Functions::FindDvar(name);
                 if (!dvar || std::memcmp(&dvar->current, &dvar->reset, sizeof(dvar->current)) == 0)
