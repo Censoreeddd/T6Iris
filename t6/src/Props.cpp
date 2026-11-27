@@ -820,8 +820,9 @@ namespace IWXMVM::T6::Props
         }
 
         // Why an animation can't be one a person plays (none for one that can): its data doesn't decode, it moves
-        // few of a body's bones (another skeleton's, as the vehicles' and turrets'), or the body it poses is broken
-        // up or thrown far off (an animation of another rig, or one the game only blends into others)
+        // few of a body's bones (another skeleton's, as the vehicles' and turrets'), the body it poses is broken
+        // up or thrown far off (an animation of another rig, or one the game only blends into others), or it has
+        // the body up off the floor from start to end (one made for a seat on a vehicle, or a scene's own place)
         std::optional<std::string_view> WhyUnusable(const std::uint8_t* parts, const ModelView& body)
         {
             const auto decoded = Decode(parts, body);
@@ -830,9 +831,39 @@ namespace IWXMVM::T6::Props
             const auto moved = std::ranges::count_if(decoded->rotations, [](const auto& track) { return track.has_value(); });
             if (moved < 20)
                 return "it moves few of a body's bones";
+            // (the bones that say how the body is held: by their script strings, none for one the game hasn't named)
+            typedef std::uint32_t(__cdecl * SL_FindString_t)(const char* text);
+            const auto SL_FindString = reinterpret_cast<SL_FindString_t>(GetGameAddresses().SL_FindString());
+            const auto boneOf = [&](const char* name) -> std::int32_t {
+                const auto id = static_cast<std::uint16_t>(SL_FindString(name) & 0xFFFF);
+                for (std::uint32_t b = 0; id && b < body.numBones; ++b)
+                    if (body.boneNames[b] == id)
+                        return static_cast<std::int32_t>(b);
+                return -1;
+            };
+            const auto root = boneOf("j_mainroot"), head = boneOf("j_head");
+            std::vector<std::int32_t> limbs;
+            for (const auto name : {"j_ankle_le", "j_ankle_ri", "j_ball_le", "j_ball_ri", "j_knee_le", "j_knee_ri",
+                                    "j_wrist_le", "j_wrist_ri", "j_elbow_le", "j_elbow_ri", "j_head", "j_mainroot",
+                                    "j_spine4"})
+                if (const auto bone = boneOf(name); bone >= 0)
+                    limbs.push_back(bone);
+            int offFloor = 0, lyingInAir = 0;
             for (const float time : {0.0f, 0.5f, 1.0f})
             {
                 const auto pose = PoseAt(*decoded, body, time * decoded->numFrames);
+                // (where it is over the floor it stands on: an animation made for a seat on a boat or a vehicle, or
+                // for a scene's own place, has the body up in the air, often lying there, all the way through)
+                if (root >= 0 && head >= 0 && limbs.size() >= 8 && pose.positions.size() == body.numBones)
+                {
+                    constexpr float OFF_FLOOR = 20.0f, LYING_OFF_FLOOR = 12.0f, LYING = 15.0f;
+                    auto lowest = FLT_MAX;
+                    for (const auto bone : limbs)
+                        lowest = std::min(lowest, pose.positions[bone].z);
+                    offFloor += lowest > OFF_FLOOR;
+                    lyingInAir += lowest > LYING_OFF_FLOOR &&
+                                  std::abs(pose.positions[head].z - pose.positions[root].z) < LYING;
+                }
                 float low = FLT_MAX, high = -FLT_MAX, reach = 0.0f;
                 for (const auto& position : pose.positions)
                 {
@@ -851,6 +882,10 @@ namespace IWXMVM::T6::Props
                 if (high - low < 3.0f || high - low > 160.0f || reach > 160.0f)
                     return "it poses the body broken up";
             }
+            if (lyingInAir == 3)
+                return "it has the body lying in the air throughout";
+            if (offFloor == 3)
+                return "it has the body off the floor throughout";
             return std::nullopt;
         }
 
