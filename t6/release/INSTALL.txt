@@ -9,7 +9,32 @@ Built on IWXMVM (https://github.com/reallyluckyy/IWXMVM) by reallyluckyy and its
 contributors, through Iris Studio; Black Ops II runs with Plutonium's files
 (https://plutonium.pw).
 
-New in 1.3.9 (a test release):
+New in 1.3.10 (a test release):
+- Fog: A new Fog section in the Look tab sets the map's fog: where it starts, how
+  thick it is, its height, colour and opacity, and a second colour towards the fog's
+  own sun. It starts from a fog you can see, keeps your values while it is off, and
+  Reset gives the map's back.
+- Dvars: A new Dvars section in the Look tab: type part of any dvar's name, pick it
+  from the game's own list, and it gets a control of its own (a switch, a number to
+  drag, a list or a colour). What you set is kept and set again each time; right-
+  click a value for the game's own. A Basic group has the ones a movie config
+  usually sets, with one button for a movie config's values.
+- Game .cfg files that take: A config run from the Look tab now writes its dvars
+  straight into the game, so the ones the console refuses (the sky's, the ambient
+  light's and most of the renderer's) change too.
+- Composition guides: The timeline's new Guides button (and View > Composition
+  guide) draws the rule of thirds, the golden ratio, the golden spiral or the
+  diagonals over the view. Only the editor shows them, not the recording.
+- Laser Sight in any colour: A coloured beam has the same dusty look as the game's
+  red one.
+- HUD switches that work: Player HUD hides the game's HUD as a hardcore match does,
+  and Icons and Text hides the medals and score lines, the names over players and
+  the objective icons. The switches Black Ops II has nothing for are gone.
+- Camera rolls right round: A campath node's angles are used as you set them: set a
+  roll of 180 and then 360 on the next node and the camera turns all the way over.
+  Before, it turned back the short way.
+
+New in 1.3.9:
 - Grenades: a new Grenade event on an actor puts a grenade in its right or left
   hand. Tick Throws it and it leaves the hand with the swing of whatever throw
   animation plays (or after a time you set), flies, bounces, rolls to a stop and

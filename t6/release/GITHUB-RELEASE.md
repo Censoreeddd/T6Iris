@@ -1,4 +1,4 @@
-# T6Iris 1.3.9
+# T6Iris 1.3.10
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,7 +6,7 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.3.9.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.3.10.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
@@ -19,7 +19,7 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ## What's in it
 
 - **Cameras:** free, dolly (campaths with keyframes) and bone cameras; lenses, depth of field with bokeh, shake, lens flares and lens dirt.
-- **Look:** colour grading, sky and fog, and your own game `.cfg` files.
+- **Look:** colour grading, sky and fog, any of the game's dvars with a control of its own, and your own game `.cfg` files.
 - **Scene:** actors (any multiplayer character) with animations, guns, shots and hits; killstreaks with moving parts, lights and blasts; props and effects. An actor can **shoot at** another.
 - **Record:** ProRes or video straight from the game, and multi-pass streams: Full frame, **Green screen**, World only, No gun, Gun only, Depth and Normals.
 - **The editor:** tabs as icons on the right, a glass look with a gradient you can colour, and the Alte Haas Grotesk font.
@@ -49,6 +49,16 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ![The Normals pass: surfaces coloured by which way they face, with the list of streams](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/normals.webp)
 
 **Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **No gun**, **Depth** and **Normals**.
+
+## New in 1.3.10
+
+- **Fog.** A new *Fog* section in the Look tab sets the map's fog: where it starts, how thick it is, its height, colour and opacity, and a second colour towards the fog's own sun. It starts from a fog you can see, keeps your values while it is off, and *Reset* gives the map's back.
+- **Dvars.** A new *Dvars* section in the Look tab: type part of any dvar's name, pick it from the game's own list, and it gets a control of its own (a switch, a number to drag, a list or a colour). What you set is kept and set again each time; right-click a value for the game's own. A *Basic* group has the ones a movie config usually sets, with one button for a movie config's values.
+- **Game .cfg files that take.** A config run from the Look tab now writes its dvars straight into the game, so the ones the console refuses (the sky's, the ambient light's and most of the renderer's) change too.
+- **Composition guides.** The timeline's new *Guides* button (and View > Composition guide) draws the rule of thirds, the golden ratio, the golden spiral or the diagonals over the view. Only the editor shows them, not the recording.
+- **Laser Sight in any colour.** A coloured beam has the same dusty look as the game's red one.
+- **HUD switches that work.** *Player HUD* hides the game's HUD as a hardcore match does, and *Icons and Text* hides the medals and score lines, the names over players and the objective icons. The switches Black Ops II has nothing for are gone.
+- **Camera rolls right round.** A campath node's angles are used as you set them: set a roll of 180 and then 360 on the next node and the camera turns all the way over. Before, it turned back the short way.
 
 ## New in 1.3.9
 
