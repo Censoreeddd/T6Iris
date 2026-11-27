@@ -1402,6 +1402,45 @@ namespace IWXMVM::UI
             std::map<void* const*, IUnknown*> held;
         };
 
+        // The game's image as a texture ImGui can draw, with a reference of our own; none when it isn't one, or when
+        // the game let it go as it was asked (its streaming frees and swaps textures on its own thread: what was
+        // there a moment ago can be gone, and asking it then stopped the editor with an error; it's asked again the
+        // next frame)
+        IUnknown* TakeTexture(void* const* where, bool d3d11)
+        {
+            __try
+            {
+                const auto unknown = static_cast<IUnknown*>(*where);
+                if (!unknown)
+                    return nullptr;
+                if (d3d11)
+                {
+                    // (a view of a 2D texture: what ImGui's DirectX 11 drawing takes)
+                    ID3D11ShaderResourceView* view = nullptr;
+                    if (FAILED(unknown->QueryInterface(__uuidof(ID3D11ShaderResourceView),
+                                                       reinterpret_cast<void**>(&view))) ||
+                        !view)
+                        return nullptr;
+                    D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+                    view->GetDesc(&desc);
+                    if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
+                    {
+                        view->Release();
+                        return nullptr;
+                    }
+                    return view;
+                }
+                IDirect3DTexture9* flat = nullptr;
+                if (FAILED(unknown->QueryInterface(__uuidof(IDirect3DTexture9), reinterpret_cast<void**>(&flat))) || !flat)
+                    return nullptr;
+                return flat;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                return nullptr;
+            }
+        }
+
         ImTextureID GameTexture(HeldTextures& textures, const std::shared_ptr<const void>& of, void* const* where)
         {
             if (textures.of != of)
@@ -1437,33 +1476,12 @@ namespace IWXMVM::UI
                                             static_cast<const char*>(table), &owner) ||
                 owner != api)
                 return nullptr;
-            const auto unknown = static_cast<IUnknown*>(object);
-            IUnknown* texture = nullptr;
-            if (d3d11)
-            {
-                // (a view of a 2D texture: what ImGui's DirectX 11 drawing takes)
-                ID3D11ShaderResourceView* view = nullptr;
-                if (FAILED(unknown->QueryInterface(__uuidof(ID3D11ShaderResourceView),
-                                                   reinterpret_cast<void**>(&view))) ||
-                    !view)
-                    return nullptr;
-                D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
-                view->GetDesc(&desc);
-                if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
-                {
-                    view->Release();
-                    return nullptr;
-                }
-                texture = view;
-            }
-            else
-            {
-                IDirect3DTexture9* flat = nullptr;
-                if (FAILED(unknown->QueryInterface(__uuidof(IDirect3DTexture9), reinterpret_cast<void**>(&flat))) ||
-                    !flat)
-                    return nullptr;
-                texture = flat;
-            }
+            // (still what was looked at: the game may have put another in its place meanwhile)
+            if (*where != object)
+                return nullptr;
+            const auto texture = TakeTexture(where, d3d11);
+            if (!texture)
+                return nullptr;
             textures.held.emplace(where, texture);
             return reinterpret_cast<ImTextureID>(texture);
         }
