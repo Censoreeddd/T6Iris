@@ -1308,24 +1308,24 @@ namespace IWXMVM::UI
                        "How far past its start the fog hides half of what is behind it: smaller is thicker");
                 number("Height", "##fogBase", &fog.baseHeight, -100000.0f, 100000.0f, 5.0f, "%.0f",
                        "The height the fog lies at: under it the fog is whole");
-                number("Height Falloff", "##fogHalfHeight", &fog.halfHeight, 0.0f, 100000.0f,
+                number("Height Falloff", "##fogHalfHeight", &fog.halfHeight, 1.0f, 1000000.0f,
                        std::max(1.0f, fog.halfHeight * 0.01f), "%.0f",
-                       "How far above its height the fog is half as thick; 0 for fog at every height");
+                       "How far above its height the fog is half as thick");
                 label("Color", "The fog's color");
                 changed |= ImGui::ColorEdit3("##fogColor", glm::value_ptr(fog.color), ImGuiColorEditFlags_Float);
-                number("Brightness", "##fogBrightness", &fog.brightness, 0.0f, 20.0f, 0.01f, "%.2f",
-                       "How bright the fog's color is");
                 number("Opacity", "##fogOpacity", &fog.opacity, 0.0f, 1.0f, 0.005f, "%.2f",
                        "How much the fog hides at its thickest");
                 label("Sun Color", "The fog's color towards its sun (between the two angles below)");
                 changed |= ImGui::ColorEdit3("##fogSunColor", glm::value_ptr(fog.sunColor), ImGuiColorEditFlags_Float);
+                number("Sun Opacity", "##fogSunOpacity", &fog.sunOpacity, 0.0f, 1.0f, 0.005f, "%.2f",
+                       "How much the fog hides towards its sun");
                 number("Sun Inner Angle", "##fogSunInner", &fog.sunInnerAngle, 0.0f, 180.0f, 0.5f, "%.0f\xC2\xB0",
                        "Within this angle of its sun the fog is all the sun's color");
                 number("Sun Outer Angle", "##fogSunOuter", &fog.sunOuterAngle, 0.0f, 180.0f, 0.5f, "%.0f\xC2\xB0",
                        "Past this angle of its sun the fog is all its own color");
-                number("Sun Elevation", "##fogSunPitch", &fog.sunPitch, -90.0f, 90.0f, 0.5f, "%.0f\xC2\xB0",
+                number("Sun Elevation", "##fogSunPitch", &fog.sunPitch, -180.0f, 180.0f, 0.5f, "%.0f\xC2\xB0",
                        "The fog's sun: how high it is");
-                number("Sun Rotation", "##fogSunYaw", &fog.sunYaw, -180.0f, 180.0f, 0.5f, "%.0f\xC2\xB0",
+                number("Sun Rotation", "##fogSunYaw", &fog.sunYaw, -360.0f, 360.0f, 0.5f, "%.0f\xC2\xB0",
                        "The fog's sun: which way it is, round the horizon");
             }
         }
@@ -1349,8 +1349,9 @@ namespace IWXMVM::UI
             static std::string why;
             const auto add = ImGui::CalcTextSize(ICON_FA_PLUS " Add").x + ImGui::GetStyle().FramePadding.x * 2;
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - add - ImGui::GetStyle().ItemSpacing.x);
-            const bool entered = ImGui::InputTextWithHint("##dvarName", "a dvar's name, or a name and a value: cg_fov 90", name,
+            const bool entered = ImGui::InputTextWithHint("##dvarName", "part of a dvar's name, or a name and a value", name,
                                                           sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
+            const bool boxClicked = ImGui::IsItemActivated();
             ImGui::SameLine();
             if ((ImGui::Button(ICON_FA_PLUS " Add##dvar") || entered) && name[0])
             {
@@ -1360,8 +1361,52 @@ namespace IWXMVM::UI
             }
             ImGui::SetItemTooltip("Adds the dvar with a control of its own. What is set here is kept and set again "
                                   "each time; right-click a value for the game's own");
+            // (the game's dvars with the letters typed in their names, to pick from: read as the box is clicked)
+            static std::vector<std::string> names;
+            static bool namesRead = false;
+            if (boxClicked || !std::exchange(namesRead, true))
+            {
+                names = Mod::GetGameInterface()->GetDvarNames();
+                std::ranges::sort(names);
+            }
             if (!why.empty())
                 ImGui::TextDisabled("%s", why.c_str());
+            {
+                std::string typed(name);
+                if (const auto space = typed.find(' '); space != std::string::npos)
+                    typed.erase(space);
+                std::ranges::transform(typed, typed.begin(), [](unsigned char c) { return std::tolower(c); });
+                if (typed.size() >= 2)
+                {
+                    constexpr std::size_t SHOWN = 12;
+                    const auto& added = DvarControls::GetAdded();
+                    std::vector<const std::string*> matches;
+                    std::size_t more = 0;
+                    for (const auto& each : names)
+                    {
+                        std::string lower(each);
+                        std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return std::tolower(c); });
+                        if (lower.find(typed) == std::string::npos || std::ranges::find(added, each) != added.end())
+                            continue;
+                        if (matches.size() < SHOWN)
+                            matches.push_back(&each);
+                        else
+                            ++more;
+                    }
+                    for (const auto match : matches)
+                        if (ImGui::Selectable(std::format(ICON_FA_PLUS "  {}##suggest", *match).c_str()))
+                        {
+                            why.clear();
+                            if (DvarControls::Add(*match, why))
+                                name[0] = 0;
+                            break;
+                        }
+                    if (more > 0)
+                        ImGui::TextDisabled("... and %zu more: type more of the name", more);
+                    if (!matches.empty())
+                        ImGui::Separator();
+                }
+            }
             std::optional<std::string> removed;
             for (const auto& dvar : DvarControls::GetAdded())
                 if (DrawDvarRow(dvar, dvar.c_str(), nullptr, true))

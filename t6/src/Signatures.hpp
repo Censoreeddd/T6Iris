@@ -101,15 +101,17 @@ namespace IWXMVM::T6::Signatures
         // Lua HUD is drawn by. The bits by name are the script's (0x8544A0): 12 ammocounterhide, 13 hud_hardcore.
         Sig("?? ?? ?? ?? ?? F9 40 77 3B 56 8B 74 24 08 B8 01 00 00 00 33 D2 E8 ?? ?? ?? ?? 83 7C 24 10 00", GAType::Code, 0)
             > UI_SetVisibilityBit;
-        // R_SetFogBank(localClientNum, 17 floats) (0x74C240): the renderer's fog (0x35EB374 + 0x1E4 a client), its
-        // bank 1, as the scripts' setVolFog and switchToClientVolumetricFog (0x7CDD30) give it: the start, the colour,
-        // 1 / the half distance, 1 / the half height (0 under 1), the base height, the colour's scale, the sun's
-        // colour, its direction, its two angles, the most it hides. Then R_SwitchFog(localClientNum, bank, time,
-        // duration) (0x74C420) makes it the fog drawn. The film's own is in cg at 0x81FD4, the same 17 floats.
-        // (r_fogTweak and its dvars are registered, and read by no code of this build.)
-        Sig("?? ?? ?? ?? ?? 0F 10 44 24 08 69 C0 E4 01 00 00 F3 0F 10 4C 24 20 05", GAType::Code, 0) > R_SetFogBank;
-        Sig("?? ?? ?? ?? ?? D2 E4 01 00 00 81 C2 ?? ?? ?? ?? F3 0F 10 82 BC 00 00 00 0F 2E 05", GAType::Code, 0)
-            > R_SwitchFog;
+        // the dvars' hash table (0x2A1EC48): 1,024 chains by a dvar's hash, each linked by its hashNext, as
+        // Dvar_FindMalleableVar (0x8C88E0) walks them
+        Sig("8B CE 81 E1 FF 03 00 00 8B 04 8D ?? ?? ?? ?? 85 C0 74", GAType::Data, 11, Lambda::DereferenceAddress)
+            > dvarHashTable;
+        // The map drawn (rgp's world, [0x35AE280]), from where the renderer works out each frame's fog (0x7274D0):
+        // the map's own fog at +0xC0 (GfxWorldFog, 16 floats: the base distance, half distance, base height, half
+        // height, the fog sun's pitch, yaw, inner and outer angle, the colour and opacity, the sun's colour and
+        // opacity) and its fog volumes' (the count at +0x134, the array at +0x138, 0x64 each, the fog at +0x24),
+        // one of which the frame's fog is blended towards. (r_fogTweak and its dvars, of the same names, are
+        // registered and read by no code of this build; the scripts' setVolFog fills a bank this replaces.)
+        Sig("8B 3D ?? ?? ?? ?? 8D 8E C0 6D 01 00 89 4C 24 20", GAType::Data, 2, Lambda::DereferenceAddress) > rgpWorld;
         // CG_UpdateVisibilityBits(localClientNum) (0x5DE4A0): the HUD's visibility bits made anew each frame, from
         // the match's flags (cg + 0x68958, shifted up 4: the script's by name, 8 enable_popups), the client's and
         // the mask above; then the Lua HUD is told what changed, so what should be hidden is taken out before it runs

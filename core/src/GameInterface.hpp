@@ -436,6 +436,11 @@ namespace IWXMVM
         {
             return std::nullopt;
         }
+        // the names of the game's dvars a control can be made for (GetDvarInfo has one), to pick from; in no order
+        virtual std::vector<std::string> GetDvarNames()
+        {
+            return {};
+        }
         // sets a dvar's value (as many numbers as its DvarInfo's count); false when it couldn't be
         virtual bool SetDvarValue(std::string_view name, const std::array<float, 4>& value)
         {

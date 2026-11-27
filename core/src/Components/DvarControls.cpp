@@ -36,13 +36,13 @@ namespace IWXMVM::Components::DvarControls
                            {"baseHeight", fog.baseHeight},
                            {"halfHeight", fog.halfHeight},
                            {"color", {fog.color.x, fog.color.y, fog.color.z}},
-                           {"brightness", fog.brightness},
                            {"sunColor", {fog.sunColor.x, fog.sunColor.y, fog.sunColor.z}},
                            {"sunPitch", fog.sunPitch},
                            {"sunYaw", fog.sunYaw},
                            {"sunInnerAngle", fog.sunInnerAngle},
                            {"sunOuterAngle", fog.sunOuterAngle},
-                           {"opacity", fog.opacity}};
+                           {"opacity", fog.opacity},
+                           {"sunOpacity", fog.sunOpacity}};
             try
             {
                 std::ofstream file(File());
@@ -93,13 +93,13 @@ namespace IWXMVM::Components::DvarControls
                     fog.baseHeight = node.value("baseHeight", fog.baseHeight);
                     fog.halfHeight = node.value("halfHeight", fog.halfHeight);
                     colour("color", fog.color);
-                    fog.brightness = node.value("brightness", fog.brightness);
                     colour("sunColor", fog.sunColor);
                     fog.sunPitch = node.value("sunPitch", fog.sunPitch);
                     fog.sunYaw = node.value("sunYaw", fog.sunYaw);
                     fog.sunInnerAngle = node.value("sunInnerAngle", fog.sunInnerAngle);
                     fog.sunOuterAngle = node.value("sunOuterAngle", fog.sunOuterAngle);
                     fog.opacity = node.value("opacity", fog.opacity);
+                    fog.sunOpacity = node.value("sunOpacity", fog.sunOpacity);
                 }
             }
             catch (const std::exception& error)

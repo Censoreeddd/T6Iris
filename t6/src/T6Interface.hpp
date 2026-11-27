@@ -743,6 +743,29 @@ namespace IWXMVM::T6
             return info;
         }
 
+        std::vector<std::string> GetDvarNames() override
+        {
+            std::vector<std::string> names;
+            const auto table = reinterpret_cast<Structures::dvar_t* const*>(GetGameAddresses().dvarHashTable());
+            if (!table || IsBadReadPtr(table, 1024 * sizeof(void*)))
+                return names;
+            for (std::size_t chain = 0; chain < 1024; ++chain)
+            {
+                std::size_t steps = 0;
+                for (auto dvar = table[chain]; dvar && steps < 4096; dvar = dvar->hashNext, ++steps)
+                {
+                    if (IsBadReadPtr(dvar, sizeof(Structures::dvar_t)))
+                        break;
+                    if (dvar->type == Structures::DVAR_TYPE_STRING || dvar->type == Structures::DVAR_TYPE_INVALID ||
+                        dvar->type > Structures::DVAR_TYPE_LINEAR_COLOR_RGB || dvar->type == 10)
+                        continue;
+                    if (dvar->name && !IsBadReadPtr(dvar->name, 1) && dvar->name[0])
+                        names.emplace_back(dvar->name);
+                }
+            }
+            return names;
+        }
+
         bool SetDvarValue(std::string_view name, const std::array<float, 4>& value) override
         {
             const auto dvar = Functions::FindDvar(name);
@@ -790,101 +813,131 @@ namespace IWXMVM::T6
             }
         }
 
-        // The fog: the renderer's, set as the game's scripts set it (R_SetFogBank, R_SwitchFog); the film's own is
-        // cg's (0x81FD4), which is what is read, and put back when the editor's is let go
-        struct FogFloats
+        // The fog: the map's own (GfxWorldFog, see Signatures' rgpWorld), which the renderer blends each frame's
+        // fog towards. The editor's is written over the map's and over each of its fog volumes', the map's kept to
+        // show (as what the editor's starts from) and to put back.
+        struct WorldFog
         {
-            float start;
-            float color[3];
-            float invHalfDistance;
-            float invHalfHeight;
+            float baseDist;
+            float halfDist;
             float baseHeight;
-            float colorScale;
+            float halfHeight;
+            float sunPitch;
+            float sunYaw;
+            float sunInner;
+            float sunOuter;
+            float color[3];
+            float opacity;
             float sunColor[3];
-            float sunDirection[3];
-            float sunStartAngle;
-            float sunEndAngle;
-            float maxOpacity;
+            float sunOpacity;
         };
-        static_assert(sizeof(FogFloats) == 0x44);
-        static constexpr std::uintptr_t CG_SERVER_FOG = 0x81FD4, CG_TIME = 0x4808C;
-        bool fogSet = false;
+        static_assert(sizeof(WorldFog) == 0x40);
+        static constexpr std::uintptr_t WORLD_FOG = 0xC0, WORLD_FOG_VOLUME_COUNT = 0x134, WORLD_FOG_VOLUMES = 0x138,
+                                        FOG_VOLUME_SIZE = 0x64, FOG_VOLUME_FOG = 0x24;
+        struct KeptFog
+        {
+            std::uint8_t* world = nullptr;
+            WorldFog own{};
+            std::vector<WorldFog> volumes;
+        };
+        std::optional<KeptFog> keptFog;
 
         bool HasFogControls() override
         {
             return true;
         }
 
-        static const std::uint8_t* GetCg()
+        static std::uint8_t* GetWorld()
         {
-            return *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+            const auto world = *reinterpret_cast<std::uint8_t* const*>(GetGameAddresses().rgpWorld());
+            return world && !IsBadWritePtr(world, WORLD_FOG_VOLUMES + sizeof(void*)) ? world : nullptr;
+        }
+
+        // the map's fog volumes' fogs (none where the count or the array doesn't look like one)
+        static std::vector<WorldFog*> GetFogVolumes(std::uint8_t* world)
+        {
+            std::vector<WorldFog*> fogs;
+            const auto count = *reinterpret_cast<const std::uint32_t*>(world + WORLD_FOG_VOLUME_COUNT);
+            const auto volumes = *reinterpret_cast<std::uint8_t* const*>(world + WORLD_FOG_VOLUMES);
+            if (count == 0 || count > 256 || !volumes || IsBadWritePtr(volumes, count * FOG_VOLUME_SIZE))
+                return fogs;
+            for (std::uint32_t i = 0; i < count; ++i)
+                fogs.push_back(reinterpret_cast<WorldFog*>(volumes + i * FOG_VOLUME_SIZE + FOG_VOLUME_FOG));
+            return fogs;
         }
 
         std::optional<Types::Fog> GetFog() override
         {
-            const auto cg = GetCg();
-            if (!cg)
+            const auto world = GetWorld();
+            if (!world || GetGameState() != Types::GameState::InDemo)
                 return std::nullopt;
-            const auto& own = *reinterpret_cast<const FogFloats*>(cg + CG_SERVER_FOG);
+            const auto& own = keptFog && keptFog->world == world ? keptFog->own
+                                                                : *reinterpret_cast<const WorldFog*>(world + WORLD_FOG);
             Types::Fog fog;
-            fog.start = own.start;
-            fog.color = {own.color[0], own.color[1], own.color[2]};
-            fog.halfDistance = own.invHalfDistance > 0.0f ? 1.0f / own.invHalfDistance : 5000.0f;
-            fog.halfHeight = own.invHalfHeight > 0.0f ? 1.0f / own.invHalfHeight : 0.0f;
+            fog.start = own.baseDist;
+            fog.halfDistance = own.halfDist;
             fog.baseHeight = own.baseHeight;
-            fog.brightness = own.colorScale;
+            fog.halfHeight = own.halfHeight;
+            fog.sunPitch = own.sunPitch;
+            fog.sunYaw = own.sunYaw;
+            fog.sunInnerAngle = own.sunInner;
+            fog.sunOuterAngle = own.sunOuter;
+            fog.color = {own.color[0], own.color[1], own.color[2]};
+            fog.opacity = own.opacity;
             fog.sunColor = {own.sunColor[0], own.sunColor[1], own.sunColor[2]};
-            const glm::vec3 direction(own.sunDirection[0], own.sunDirection[1], own.sunDirection[2]);
-            if (glm::length(direction) > 0.001f)
-            {
-                const auto way = glm::normalize(direction);
-                fog.sunPitch = glm::degrees(std::asin(std::clamp(way.z, -1.0f, 1.0f)));
-                fog.sunYaw = glm::degrees(std::atan2(way.y, way.x));
-            }
-            fog.sunInnerAngle = own.sunStartAngle;
-            fog.sunOuterAngle = own.sunEndAngle;
-            fog.opacity = own.maxOpacity;
+            fog.sunOpacity = own.sunOpacity;
             return fog;
         }
 
         void SetFog(const std::optional<Types::Fog>& fog) override
         {
-            const auto cg = GetCg();
-            if (!cg || (!fog && !fogSet))
+            const auto world = GetWorld();
+            if (!world || GetGameState() != Types::GameState::InDemo)
                 return;
-            FogFloats floats{};
-            if (fog)
+            // (another map: the last one's kept fog went with it)
+            if (keptFog && keptFog->world != world)
+                keptFog.reset();
+            const auto own = reinterpret_cast<WorldFog*>(world + WORLD_FOG);
+            const auto volumes = GetFogVolumes(world);
+            if (!fog)
             {
-                floats.start = std::max(fog->start, 0.0f);
-                for (int i = 0; i < 3; ++i)
-                {
-                    floats.color[i] = fog->color[i];
-                    floats.sunColor[i] = fog->sunColor[i];
-                }
-                floats.invHalfDistance = 1.0f / std::max(fog->halfDistance, 1.0f);
-                floats.invHalfHeight = fog->halfHeight >= 1.0f ? 1.0f / fog->halfHeight : 0.0f;
-                floats.baseHeight = fog->baseHeight;
-                floats.colorScale = fog->brightness;
-                const float pitch = glm::radians(fog->sunPitch), yaw = glm::radians(fog->sunYaw);
-                floats.sunDirection[0] = std::cos(pitch) * std::cos(yaw);
-                floats.sunDirection[1] = std::cos(pitch) * std::sin(yaw);
-                floats.sunDirection[2] = std::sin(pitch);
-                floats.sunStartAngle = fog->sunInnerAngle;
-                floats.sunEndAngle = fog->sunOuterAngle;
-                floats.maxOpacity = std::clamp(fog->opacity, 0.0f, 1.0f);
+                if (!keptFog)
+                    return;
+                *own = keptFog->own;
+                for (std::size_t i = 0; i < volumes.size() && i < keptFog->volumes.size(); ++i)
+                    *volumes[i] = keptFog->volumes[i];
+                keptFog.reset();
+                LOG_DEBUG("T6: the fog is the map's own again");
+                return;
             }
-            else
+            if (!keptFog)
             {
-                // (the film's own back, as switchToServerVolumetricFog does)
-                floats = *reinterpret_cast<const FogFloats*>(cg + CG_SERVER_FOG);
+                keptFog = KeptFog{world, *own, {}};
+                for (const auto volume : volumes)
+                    keptFog->volumes.push_back(*volume);
+                LOG_DEBUG("T6: the fog is the editor's (the map's own: from {:.0f}, half at {:.0f}, opacity {:.2f}; {} "
+                          "fog volumes)",
+                          own->baseDist, own->halfDist, own->opacity, volumes.size());
             }
-            if (std::exchange(fogSet, fog.has_value()) != fog.has_value())
-                LOG_DEBUG("T6: the fog is {}", fog ? "the editor's" : "the film's own again");
-            typedef void(__cdecl * R_SetFogBank_t)(int localClientNum, FogFloats fog);
-            typedef void(__cdecl * R_SwitchFog_t)(int localClientNum, int bank, int time, int duration);
-            reinterpret_cast<R_SetFogBank_t>(GetGameAddresses().R_SetFogBank())(0, floats);
-            reinterpret_cast<R_SwitchFog_t>(GetGameAddresses().R_SwitchFog())(
-                0, 1, *reinterpret_cast<const std::int32_t*>(cg + CG_TIME), 0);
+            WorldFog set{};
+            set.baseDist = std::max(fog->start, 0.0f);
+            set.halfDist = std::max(fog->halfDistance, 1.0f);
+            set.baseHeight = fog->baseHeight;
+            set.halfHeight = std::max(fog->halfHeight, 1.0f);
+            set.sunPitch = fog->sunPitch;
+            set.sunYaw = fog->sunYaw;
+            set.sunInner = fog->sunInnerAngle;
+            set.sunOuter = fog->sunOuterAngle;
+            for (int i = 0; i < 3; ++i)
+            {
+                set.color[i] = fog->color[i];
+                set.sunColor[i] = fog->sunColor[i];
+            }
+            set.opacity = std::clamp(fog->opacity, 0.0f, 1.0f);
+            set.sunOpacity = std::clamp(fog->sunOpacity, 0.0f, 1.0f);
+            *own = set;
+            for (const auto volume : volumes)
+                *volume = set;
         }
 
         // Where the game keeps the shader resource view of a render target image (at its +0), checked by the image's
