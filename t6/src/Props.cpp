@@ -153,7 +153,7 @@ namespace IWXMVM::T6::Props
         // ground) on the ground below where it walks, wherever that goes up or down between the path's points:
         // stairs, ramps, a kerb. The ground is what the map has under the path there (looked for from a step above
         // it, so a floor the line dips under is still found, down to well below it); its height is taken over a
-        // fifth of a second of the walk around the tick, so a flight of stairs is a slope under the feet and a kerb
+        // stretch of the walk around the tick, so a flight of stairs is a slope under the feet and a kerb
         // is stepped up, not jumped. Where the map has nothing below, the path's own height.
         Types::ActorPlacement PlaceActor(const Types::Actor& actor, std::uint32_t tick)
         {
@@ -196,16 +196,30 @@ namespace IWXMVM::T6::Props
                 placement.position.z = found->second.height;
                 return placement;
             }
-            constexpr std::array<std::int32_t, 5> AROUND{-100, -50, 0, 50, 100};
-            float sum = 0.0f;
-            for (const auto offset : AROUND)
-            {
+            // (the height is the ground's over a stretch of the walk around the tick, weighted to its middle: long
+            // enough to span a few stairs at any pace, so the steps are a slope under the feet and the actor
+            // doesn't bob on each one; a slow walk takes its stretch over more time than a sprint)
+            constexpr float REACH = 40.0f;
+            constexpr std::int32_t PROBE = 100, SHORTEST = 100, LONGEST = 800, SAMPLES = 6;
+            const auto placedAt = [&](std::int32_t offset) {
                 const auto when = static_cast<std::uint32_t>(
                     std::max<std::int64_t>(static_cast<std::int64_t>(tick) + offset, 0));
-                sum += groundAt(offset == 0 ? placement.position
-                                            : Components::Actors::EvaluatePlacement(actor, when).position);
+                return Components::Actors::EvaluatePlacement(actor, when).position;
+            };
+            const auto pace = glm::distance(glm::vec2(placedAt(-PROBE)), glm::vec2(placedAt(PROBE))) /
+                              (static_cast<float>(PROBE) * 2.0f);
+            const auto span = pace > 0.0f ? static_cast<std::int32_t>(std::clamp(
+                                                REACH / pace, static_cast<float>(SHORTEST), static_cast<float>(LONGEST)))
+                                          : SHORTEST;
+            float sum = 0.0f, weights = 0.0f;
+            for (std::int32_t i = -SAMPLES; i <= SAMPLES; ++i)
+            {
+                const auto part = static_cast<float>(i) / static_cast<float>(SAMPLES + 1);
+                const auto weight = 0.5f + 0.5f * std::cos(part * glm::pi<float>());
+                sum += weight * groundAt(i == 0 ? placement.position : placedAt(span * i / SAMPLES));
+                weights += weight;
             }
-            placement.position.z = sum / static_cast<float>(AROUND.size());
+            placement.position.z = sum / weights;
             if (kept.size() > 512)
                 kept.clear();
             kept[actor.id] = {generation, tick, placement.position.z};
