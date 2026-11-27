@@ -88,7 +88,6 @@ namespace IWXMVM::T6::Props
             std::uint8_t* anims = nullptr;
             void* tree = nullptr;
             std::vector<float> lastWeights;
-            std::uint32_t boneCount = 0;  // the DObj's bones, its models' one after another
             // its guns' camos: a WeaponCamo, its set, and the DObj's models (bits) it's on
             struct Camo
             {
@@ -154,30 +153,6 @@ namespace IWXMVM::T6::Props
         // the ground at places around actors that keep to it (actor and place: the height looked from, the ground
         // found; PlaceActor)
         std::unordered_map<std::uint64_t, std::pair<float, float>> groundCells;
-        // the feet of the people who stand on the steps they tread (StandOnSteps, below): by handle, the DObj they are
-        // of, each foot's ankle and ball bones and how high those are with the foot flat on the ground
-        struct TreadFoot
-        {
-            std::uint8_t ankle = 0, ball = 0;
-            float ankleRest = 5.0f, ballRest = 1.5f;
-        };
-        struct TreadFeet
-        {
-            const void* obj = nullptr;
-            std::vector<TreadFoot> feet;
-        };
-        std::map<std::int32_t, TreadFeet> treadFeet;
-        // the ground at places around their feet (actor and place: the height looked from, the ground found)
-        std::unordered_map<std::uint64_t, std::pair<float, float>> footCells;
-
-        // Whether an actor is as high as the steps its feet tread put it (StandOnSteps): a person that keeps to the ground
-        bool TreadsSteps(const Types::Actor& actor)
-        {
-            return actor.followGround &&
-                   (actor.movement == Types::ActorMovement::Path || actor.movement == Types::ActorMovement::Still) &&
-                   Components::Actors::GetActorKind(actor) == Types::ActorKind::Human;
-        }
-
         // the ground heights last worked out, by actor (for the editor's ring, drawn from another thread)
         std::mutex groundHeightsMutex;
         std::map<std::uint32_t, std::pair<std::uint32_t, float>> groundHeights;
@@ -1266,8 +1241,7 @@ namespace IWXMVM::T6::Props
         // (and again once the game has freed it, as it frees the client's DObjs with a map)
         void Draw(std::uint32_t key, const std::vector<std::string>& names, glm::vec3 origin, glm::vec3 angles,
                   float scale, glm::vec3 lightingOffset = glm::vec3(0.0f, 0.0f, 32.0f),
-                  const ActorLogic::TreeWeights* shown = nullptr, const std::vector<std::string>* upcoming = nullptr,
-                  const std::function<void(Drawn&)>* posed = nullptr)
+                  const ActorLogic::TreeWeights* shown = nullptr, const std::vector<std::string>* upcoming = nullptr)
         {
             // the animations it shows: those its tree has, else the tree made again with them too
             std::vector<std::string> animations;
@@ -1550,7 +1524,6 @@ namespace IWXMVM::T6::Props
                         Components::Actors::SetAnimationRootMotion(
                             animations[i], MeasureRootMotion(anims, EntryOf(i, CountNormal(animations)), parts));
                 }
-                found->second.boneCount = bones;
                 LOG_DEBUG("T6: made {} ({} bones in all) on handle {:#x}, {} animations", names.front(), bones,
                           *handle, animations.size());
             }
@@ -1563,9 +1536,6 @@ namespace IWXMVM::T6::Props
             std::memcpy(entity->pose.angles, &angles.x, sizeof(float) * 3);
             if (shown && drawn.tree)
                 Animate(drawn, *shown);
-            // (its bones changed, once its animations have posed it and before it is drawn)
-            if (posed)
-                (*posed)(drawn);
 
             // as the client's general entities are (0x7A1DD0): lit from a little above where it stands
             typedef void(__cdecl * R_AddDObjToScene_t)(void* obj, void* pose, int entnum, std::uint32_t renderFlags,
@@ -2133,8 +2103,6 @@ namespace IWXMVM::T6::Props
         // (another map's floors)
         walkedHeights.clear();
         groundCells.clear();
-        footCells.clear();
-        treadFeet.clear();
         ForgetSceneEffects();
         // (the effects went with the film before)
         ForgetKillstreakEffects();
@@ -3861,145 +3829,6 @@ namespace IWXMVM::T6::Props
         {
             const auto entity = GetEntity(drawn.handle);
             return entity && drawn.obj && Bones::GetWorldBone(entity, drawn.obj, ScriptString(tag), axis, origin);
-        }
-
-        // ---- On the steps it treads ----------------------------------------------------------------------------------
-        //
-        // A person that keeps to the ground (Snap to ground) is as high as the ground around it, a slope where there
-        // are stairs, and its animation walks a flat floor at that height: on stairs its feet were over a step or in
-        // it by turns. Its whole body, the animation as it is, is put as high as takes the foot it stands on to the
-        // step that foot is on: up as the foot ahead comes down on the next step, down as the one behind leaves the
-        // last. Where its feet are comes from its bones once the game has worked them out for the frame (DObjAnimMat,
-        // 0x20 bytes each at the DObj's +0x54, in the world: a quaternion, and where the bone is at +0x10, as
-        // CG_DObjGetWorldBoneMatrix reads them, 0x5E8AC0); all of them are then moved up or down by as much (the game
-        // works out a bone when it is asked for, and leaves those it has as it draws).
-        const TreadFeet& TreadFeetOf(const Drawn& drawn)
-        {
-            auto& feet = treadFeet[drawn.handle];
-            if (feet.obj == drawn.obj)
-                return feet;
-            feet = TreadFeet{.obj = drawn.obj};
-            const auto pointer = drawn.models.empty() ? modelPointers.end() : modelPointers.find(drawn.models.front());
-            const auto view = pointer != modelPointers.end() ? ViewModel(pointer->second) : std::nullopt;
-            Types::AnimationPose pose{};
-            if (view)
-                PoseLogic::Compose(GetRestBones(*view), pose);
-            for (const std::string side : {"le", "ri"})
-            {
-                const auto ankleName = ScriptString(("j_ankle_" + side).c_str()),
-                           ballName = ScriptString(("j_ball_" + side).c_str());
-                const auto ankle = Bones::GetBoneIndex(drawn.obj, ankleName, 0);
-                if (!ankle)
-                    continue;
-                TreadFoot foot{.ankle = *ankle, .ball = Bones::GetBoneIndex(drawn.obj, ballName, 0).value_or(*ankle)};
-                const auto restOf = [&](std::uint32_t name, float fallback) {
-                    for (std::uint32_t b = 0; view && b < view->numBones && b < pose.positions.size(); ++b)
-                        if (view->boneNames[b] == static_cast<std::uint16_t>(name))
-                        {
-                            const auto height = pose.positions[b].z;
-                            return std::isfinite(height) && height > 0.5f && height < 12.0f ? height : fallback;
-                        }
-                    return fallback;
-                };
-                foot.ankleRest = restOf(ankleName, foot.ankleRest);
-                foot.ballRest = foot.ball != foot.ankle ? restOf(ballName, foot.ballRest) : foot.ankleRest;
-                feet.feet.push_back(foot);
-            }
-            LOG_DEBUG("T6: {}'s feet for standing on steps: {}{}", drawn.models.empty() ? "?" : drawn.models.front(),
-                      feet.feet.size(),
-                      feet.feet.empty() ? std::string()
-                                        : std::format(" (ankle {:.1f} and ball {:.1f} up at rest)",
-                                                      feet.feet.front().ankleRest, feet.feet.front().ballRest));
-            return feet;
-        }
-
-        void StandOnSteps(std::uint32_t actorId, Drawn& drawn, float floor)
-        {
-            const auto entity = GetEntity(drawn.handle);
-            if (!entity || !drawn.obj || drawn.boneCount == 0 || drawn.boneCount > MAX_DOBJ_BONES)
-                return;
-            const auto& feet = TreadFeetOf(drawn);
-            if (feet.feet.empty())
-                return;
-            struct SkelBone
-            {
-                float quat[4];
-                float trans[3];
-                float transWeight;
-            };
-            const auto worked = [&](std::uint32_t bone) {
-                float axis[3][3]{}, origin[3]{};
-                return Bones::GetWorldBoneByIndex(entity, drawn.obj, static_cast<std::uint8_t>(bone), axis, origin);
-            };
-            for (const auto& foot : feet.feet)
-                if (!worked(foot.ankle) || !worked(foot.ball))
-                    return;
-            const auto skel = *reinterpret_cast<SkelBone* const*>(static_cast<const std::uint8_t*>(drawn.obj) + 0x54);
-            if (!skel)
-                return;
-
-            // the ground at places a couple of units apart that stay where they are, each looked at once and kept;
-            // the floor it is on where there is a wall, or nothing near that floor
-            constexpr float CELL = 2.0f, ABOVE = 26.0f, BELOW = 40.0f, KEPT_WITHIN = 8.0f;
-            if (footCells.size() > 300000)
-                footCells.clear();
-            const auto cellAt = [&](std::int32_t x, std::int32_t y) {
-                const auto key = (static_cast<std::uint64_t>(actorId & 0xFFFF) << 48) |
-                                 (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x) & 0xFFFFFF) << 24) |
-                                 static_cast<std::uint64_t>(static_cast<std::uint32_t>(y) & 0xFFFFFF);
-                if (const auto found = footCells.find(key);
-                    found != footCells.end() && std::abs(found->second.first - floor) < KEPT_WITHIN)
-                    return found->second.second;
-                const auto spot = glm::vec2(static_cast<float>(x), static_cast<float>(y)) * CELL;
-                const auto hit =
-                    Functions::TraceMapSurface(glm::vec3(spot, floor + ABOVE), glm::vec3(spot, floor - BELOW));
-                const auto height = hit && hit->point.z < floor + ABOVE - 1.0f ? hit->point.z : floor;
-                footCells[key] = {floor, height};
-                return height;
-            };
-            // (near a step's edge, the step's height from a little before it: a foot coming to a step is over it
-            // before it is at it)
-            const auto raised = [&](std::int32_t x, std::int32_t y) {
-                auto highest = cellAt(x, y);
-                for (std::int32_t dy = -2; dy <= 2; ++dy)
-                    for (std::int32_t dx = -2; dx <= 2; ++dx)
-                        highest = std::max(highest, cellAt(x + dx, y + dy));
-                return highest;
-            };
-            const auto weighed = [&](glm::vec2 at, bool edges) {
-                const auto base = glm::floor(at / CELL);
-                const auto part = at / CELL - base;
-                const auto x = static_cast<std::int32_t>(base.x), y = static_cast<std::int32_t>(base.y);
-                const auto value = [&](std::int32_t cx, std::int32_t cy) {
-                    return edges ? raised(cx, cy) : cellAt(cx, cy);
-                };
-                return glm::mix(glm::mix(value(x, y), value(x + 1, y), part.x),
-                                glm::mix(value(x, y + 1), value(x + 1, y + 1), part.x), part.y);
-            };
-            // how high the body is for each foot to be on its ground (as far off it as the animation has the foot
-            // off the floor): the highest of them, against the same on the flat floor the animation walks
-            auto onSteps = std::numeric_limits<float>::lowest(), nearest = std::numeric_limits<float>::max();
-            for (const auto& foot : feet.feet)
-            {
-                const auto ankle = glm::make_vec3(skel[foot.ankle].trans), ball = glm::make_vec3(skel[foot.ball].trans);
-                if (!std::isfinite(ankle.x + ankle.y + ankle.z + ball.x + ball.y + ball.z))
-                    return;
-                const auto clear = std::max(std::min(ankle.z - foot.ankleRest, ball.z - foot.ballRest) - floor, 0.0f);
-                const auto under = std::max(weighed(glm::vec2(ankle), false), weighed(glm::vec2(ball), false));
-                const auto ground =
-                    glm::mix(under, std::max(under, weighed((glm::vec2(ankle) + glm::vec2(ball)) * 0.5f, true)),
-                             glm::smoothstep(0.5f, 3.0f, clear));
-                onSteps = std::max(onSteps, ground - clear);
-                nearest = std::min(nearest, clear);
-            }
-            constexpr float FURTHEST = 16.0f;
-            const auto rise = std::clamp(onSteps + nearest - floor, -FURTHEST, FURTHEST);
-            if (std::abs(rise) < 0.02f)
-                return;
-            for (std::uint32_t bone = 0; bone < drawn.boneCount; ++bone)
-                if (worked(bone))
-                    skel[bone].trans[2] += rise;
-            entity->pose.origin[2] += rise;
         }
 
         void PlayEffect(const void* def, const float (&origin)[3], const float (&axis)[3][3])
@@ -6903,13 +6732,7 @@ namespace IWXMVM::T6::Props
                 PoseKillstreak(actor, info, tick, position, angles.y, body, shown);
             }
             drawing = Drawing::Person;
-            // (a person that keeps to the ground, where it walks: as high as the steps its feet tread put it)
-            const std::function<void(Drawn&)> tread = [&](Drawn& posed) { StandOnSteps(actor.id, posed, position.z); };
-            const bool treads = TreadsSteps(actor) &&
-                                (actor.movement == Types::ActorMovement::Path ||
-                                 glm::distance(glm::vec2(position), glm::vec2(actor.position)) > 0.01f);
-            Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming,
-                 treads ? &tread : nullptr);
+            Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
             drawing = Drawing::Game;
             // (its gun held in its dead hand, where the hand is now)
             if (!own.heldModels.empty())
