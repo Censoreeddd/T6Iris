@@ -651,6 +651,151 @@ namespace IWXMVM::T6
             Functions::SetDvarNumber("r_skyRotation", sun.skyRotation);
         }
 
+        // A dvar as a control shows it: its value, the game's own (its reset value) and its range (the dvar's
+        // domain, 0x48: two floats, two ints, or an enum's count and names)
+        std::optional<Types::DvarInfo> GetDvarInfo(std::string_view name) override
+        {
+            const auto dvar = Functions::FindDvar(name);
+            if (!dvar)
+                return std::nullopt;
+            using Kind = Types::DvarInfo::Kind;
+            Types::DvarInfo info;
+            const auto domain = reinterpret_cast<const std::uint8_t*>(dvar) + 0x48;
+            const auto floats = [&](int count) {
+                info.count = count;
+                for (int i = 0; i < count; ++i)
+                {
+                    info.value[i] = dvar->current.vector[i];
+                    info.reset[i] = dvar->reset.vector[i];
+                }
+                info.min = *reinterpret_cast<const float*>(domain);
+                info.max = *reinterpret_cast<const float*>(domain + 4);
+            };
+            switch (dvar->type)
+            {
+                case Structures::DVAR_TYPE_BOOL:
+                    info.kind = Kind::Bool;
+                    info.value[0] = dvar->current.enabled ? 1.0f : 0.0f;
+                    info.reset[0] = dvar->reset.enabled ? 1.0f : 0.0f;
+                    break;
+                case Structures::DVAR_TYPE_FLOAT:
+                    info.kind = Kind::Float;
+                    floats(1);
+                    break;
+                case Structures::DVAR_TYPE_FLOAT_2:
+                case Structures::DVAR_TYPE_FLOAT_3:
+                case Structures::DVAR_TYPE_FLOAT_4:
+                    info.kind = Kind::Vector;
+                    floats(dvar->type - Structures::DVAR_TYPE_FLOAT_2 + 2);
+                    break;
+                case Structures::DVAR_TYPE_INT:
+                    info.kind = Kind::Int;
+                    info.value[0] = static_cast<float>(dvar->current.integer);
+                    info.reset[0] = static_cast<float>(dvar->reset.integer);
+                    info.min = static_cast<float>(*reinterpret_cast<const std::int32_t*>(domain));
+                    info.max = static_cast<float>(*reinterpret_cast<const std::int32_t*>(domain + 4));
+                    break;
+                case Structures::DVAR_TYPE_ENUM:
+                {
+                    info.kind = Kind::Enum;
+                    info.value[0] = static_cast<float>(dvar->current.integer);
+                    info.reset[0] = static_cast<float>(dvar->reset.integer);
+                    const auto count = *reinterpret_cast<const std::int32_t*>(domain);
+                    const auto names = *reinterpret_cast<const char* const* const*>(domain + 4);
+                    if (count <= 0 || count > 64 || !names || IsBadReadPtr(names, count * sizeof(char*)))
+                        return std::nullopt;
+                    for (std::int32_t i = 0; i < count; ++i)
+                        info.options.emplace_back(names[i] && !IsBadReadPtr(names[i], 1) ? names[i] : "?");
+                    info.max = static_cast<float>(count - 1);
+                    break;
+                }
+                case Structures::DVAR_TYPE_COLOR:
+                    info.kind = Kind::Color;
+                    info.count = 4;
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        info.value[i] = dvar->current.color[i] / 255.0f;
+                        info.reset[i] = dvar->reset.color[i] / 255.0f;
+                    }
+                    break;
+                case Structures::DVAR_TYPE_LINEAR_COLOR_RGB:
+                {
+                    info.kind = Kind::Color;
+                    info.count = 3;
+                    const auto now = Functions::GetDvarVec3(name).value_or(glm::vec3(0.0f));
+                    const auto own = Functions::GetDvarVec3(name, true).value_or(glm::vec3(0.0f));
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        info.value[i] = now[i];
+                        info.reset[i] = own[i];
+                    }
+                    break;
+                }
+                default:
+                    return std::nullopt;
+            }
+            // (a range that isn't one: a slider of its own)
+            if (!(info.max > info.min) || !std::isfinite(info.min) || !std::isfinite(info.max))
+            {
+                info.min = 0.0f;
+                info.max = 1.0f;
+            }
+            return info;
+        }
+
+        bool SetDvarValue(std::string_view name, const std::array<float, 4>& value) override
+        {
+            const auto dvar = Functions::FindDvar(name);
+            if (!dvar)
+                return false;
+            switch (dvar->type)
+            {
+                case Structures::DVAR_TYPE_BOOL:
+                case Structures::DVAR_TYPE_FLOAT:
+                case Structures::DVAR_TYPE_INT:
+                case Structures::DVAR_TYPE_ENUM:
+                    return Functions::SetDvarNumber(name, value[0]);
+                case Structures::DVAR_TYPE_FLOAT_2:
+                {
+                    bool changed = false;
+                    for (int i = 0; i < 2; ++i)
+                    {
+                        changed |= dvar->current.vector[i] != value[i];
+                        dvar->current.vector[i] = value[i];
+                    }
+                    if (changed)
+                        dvar->modified = true;
+                    return true;
+                }
+                case Structures::DVAR_TYPE_FLOAT_3:
+                case Structures::DVAR_TYPE_LINEAR_COLOR_RGB:
+                    return Functions::SetDvarVec3(name, glm::vec3(value[0], value[1], value[2]));
+                case Structures::DVAR_TYPE_FLOAT_4:
+                    return Functions::SetDvarVec4(name, glm::vec4(value[0], value[1], value[2], value[3]));
+                case Structures::DVAR_TYPE_COLOR:
+                {
+                    bool changed = false;
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        const auto byte = static_cast<std::uint8_t>(std::clamp(value[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+                        changed |= dvar->current.color[i] != byte;
+                        dvar->current.color[i] = byte;
+                    }
+                    if (changed)
+                        dvar->modified = true;
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        }
+
+        // (r_fogTweak and the dvars it takes the fog from: DvarControls' FOG rows)
+        bool HasFogControls() override
+        {
+            return true;
+        }
+
         // Where the game keeps the shader resource view of a render target image (at its +0), checked by the image's
         // name: $floatz (2), its linear depth, which it fills only for its own effects that need it, and $scene_depth
         // (11), the depth buffer as a texture (0x75D880 makes its view)

@@ -24,6 +24,7 @@
 #include "Components/KeyframeSerializer.hpp"
 #include "Components/DemoFile.hpp"
 #include "Components/ReShadeKeys.hpp"
+#include "Components/DvarControls.hpp"
 
 namespace IWXMVM
 {
@@ -70,6 +71,7 @@ namespace IWXMVM
             Components::CampathManager::Get().Initialize();
             Components::KeyframeManager::Get().Initialize();
             Components::ReShadeKeys::Initialize();
+            Components::DvarControls::Initialize();
             Components::CameraShake::Initialize();
             Components::LensFlare::Initialize();
             Components::Rewinding::Initialize();

@@ -1,6 +1,7 @@
 #include "StdInclude.hpp"
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "VisualsMenu.hpp"
+#include "Components/DvarControls.hpp"
 #include "Mod.hpp"
 #include "D3D11.hpp"
 #include "UI/TrackTarget.hpp"
@@ -228,6 +229,8 @@ namespace IWXMVM::UI
             RenderDOF();
             RenderBlur();
             RenderSky();
+            RenderFog();
+            RenderDvars();
 
             TrackEdit(frameStart, presetBefore);
             EndEditWhenIdle();
@@ -1134,6 +1137,194 @@ namespace IWXMVM::UI
         }
 
         return modified || midStartChanged || midEndChanged;
+    }
+
+    // One dvar's row: a switch, a number to drag, a list or a color by what the dvar is, the game's own value until
+    // one is set here (then held: Components::DvarControls). Right-click puts the game's own back. Returns whether
+    // its remove button (a dvar the user added) was pressed.
+    bool VisualsMenu::DrawDvarRow(std::string_view dvar, const char* label, const char* tooltip, bool removable)
+    {
+        namespace DvarControls = Components::DvarControls;
+        const auto info = Mod::GetGameInterface()->GetDvarInfo(dvar);
+        const auto id = std::string(dvar);
+        ImGui::PushID(id.c_str());
+        ImGui::AlignTextToFramePadding();
+        if (!info)
+            ImGui::TextDisabled("%s", label);
+        else
+            ImGui::TextUnformatted(label);
+        if (tooltip)
+            ImGui::SetItemTooltip("%s (%s)", tooltip, id.c_str());
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetWindowWidth() * LOOK_COLUMN);
+        const auto remove = removable ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x : 0.0f;
+        const auto width =
+            ImGui::GetWindowWidth() * (1.0f - LOOK_COLUMN) - ImGui::GetStyle().WindowPadding.x - remove;
+        bool removed = false;
+        if (!info)
+        {
+            ImGui::TextDisabled("not in this game");
+        }
+        else
+        {
+            using Kind = Types::DvarInfo::Kind;
+            const auto heldValue = DvarControls::GetHeld(dvar);
+            auto value = heldValue.value_or(info->value);
+            bool changed = false;
+            ImGui::SetNextItemWidth(width);
+            switch (info->kind)
+            {
+                case Kind::Bool:
+                {
+                    bool on = value[0] != 0.0f;
+                    if (ImGui::Checkbox("##value", &on))
+                    {
+                        value[0] = on ? 1.0f : 0.0f;
+                        changed = true;
+                    }
+                    break;
+                }
+                case Kind::Enum:
+                {
+                    int index = std::clamp(static_cast<int>(value[0]), 0, static_cast<int>(info->options.size()) - 1);
+                    if (ImGui::BeginCombo("##value", info->options[index].c_str()))
+                    {
+                        for (int option = 0; option < static_cast<int>(info->options.size()); ++option)
+                            if (ImGui::Selectable(info->options[option].c_str(), option == index) && option != index)
+                            {
+                                value[0] = static_cast<float>(option);
+                                changed = true;
+                            }
+                        ImGui::EndCombo();
+                    }
+                    break;
+                }
+                case Kind::Int:
+                {
+                    int number = static_cast<int>(value[0]);
+                    const auto range = info->max - info->min;
+                    const auto speed = range < 400.0f ? 0.1f : std::max(1.0f, std::abs(value[0]) * 0.01f);
+                    if (ImGui::DragInt("##value", &number, speed, static_cast<int>(info->min),
+                                       static_cast<int>(info->max), "%d", ImGuiSliderFlags_AlwaysClamp))
+                    {
+                        value[0] = static_cast<float>(number);
+                        changed = true;
+                    }
+                    break;
+                }
+                case Kind::Float:
+                case Kind::Vector:
+                {
+                    // (a range of thousands or without end: a drag by the value's own size; a small one by the range)
+                    const auto range = info->max - info->min;
+                    float biggest = 0.0f;
+                    for (int i = 0; i < info->count; ++i)
+                        biggest = std::max(biggest, std::abs(value[i]));
+                    const auto speed = range <= 1000.0f ? range / 400.0f : std::max(0.05f, biggest * 0.01f);
+                    const char* format = range <= 20.0f ? "%.3f" : "%.2f";
+                    changed = ImGui::DragScalarN("##value", ImGuiDataType_Float, value.data(), info->count, speed,
+                                                 &info->min, &info->max, format, ImGuiSliderFlags_AlwaysClamp);
+                    break;
+                }
+                case Kind::Color:
+                    changed = info->count == 4
+                                  ? ImGui::ColorEdit4("##value", value.data(), ImGuiColorEditFlags_Float)
+                                  : ImGui::ColorEdit3("##value", value.data(), ImGuiColorEditFlags_Float);
+                    break;
+            }
+            if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && heldValue)
+                DvarControls::Release(dvar);
+            else if (changed)
+                DvarControls::Hold(dvar, value);
+            // (a value held here, not the game's own: marked, as a changed row is)
+            if (heldValue)
+            {
+                const auto min = ImGui::GetItemRectMin();
+                ImGui::GetWindowDrawList()->AddCircleFilled(
+                    ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth() * LOOK_COLUMN - ImGui::GetFontSize() * 0.6f,
+                           (min.y + ImGui::GetItemRectMax().y) * 0.5f),
+                    ImGui::GetFontSize() * 0.18f, ImGui::GetColorU32(ImGuiCol_ButtonActive));
+            }
+        }
+        if (removable)
+        {
+            ImGui::SameLine();
+            removed = ImGui::Button(ICON_FA_XMARK "##remove", ImVec2(ImGui::GetFrameHeight(), 0));
+            ImGui::SetItemTooltip("Take %s out of the list (its value back to the game's)", id.c_str());
+        }
+        ImGui::PopID();
+        return removed;
+    }
+
+    // The game's fog, by the dvars it takes it from once its switch is on (Components::DvarControls' FOG rows)
+    void VisualsMenu::RenderFog()
+    {
+        namespace DvarControls = Components::DvarControls;
+        using Components::VisualsLogic::Section;
+        if (!Mod::GetGameInterface()->HasFogControls())
+            return;
+        bool reset = false;
+        const bool open = DrawSection(Section::Fog, ICON_FA_SMOG "  Fog", "Back to the map's fog", &reset);
+        if (reset)
+            DvarControls::ReleaseFog();
+        if (open)
+        {
+            const auto info = Mod::GetGameInterface()->GetDvarInfo(DvarControls::FOG_SWITCH);
+            bool custom = DvarControls::GetHeld(DvarControls::FOG_SWITCH).value_or(std::array<float, 4>{})[0] != 0.0f;
+            ImGui::BeginDisabled(!info);
+            if (ImGui::Checkbox("Set the Fog##fog", &custom))
+            {
+                if (custom)
+                    DvarControls::Hold(DvarControls::FOG_SWITCH, {1.0f, 0.0f, 0.0f, 0.0f});
+                else
+                    DvarControls::ReleaseFog();
+            }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("The fog from the values below instead of the map's own. They start from the "
+                                  "game's, which needn't be this map's fog");
+            if (custom)
+                for (const auto& row : DvarControls::FOG_ROWS)
+                    DrawDvarRow(row.dvar, row.label, row.tooltip, false);
+        }
+        EndSection(Section::Fog);
+    }
+
+    // Dvars of the game's the user adds by name, each with a control by what it is
+    void VisualsMenu::RenderDvars()
+    {
+        namespace DvarControls = Components::DvarControls;
+        using Components::VisualsLogic::Section;
+        // (a game without them: GetDvarInfo has none for a dvar every game has)
+        if (!Mod::GetGameInterface()->GetDvarInfo("timescale"))
+            return;
+        const bool open = DrawSection(Section::Dvars, ICON_FA_TERMINAL "  Dvars", nullptr, nullptr);
+        if (open)
+        {
+            static char name[96] = "";
+            static std::string why;
+            const auto add = ImGui::CalcTextSize(ICON_FA_PLUS " Add").x + ImGui::GetStyle().FramePadding.x * 2;
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - add - ImGui::GetStyle().ItemSpacing.x);
+            const bool entered = ImGui::InputTextWithHint("##dvarName", "a dvar's name, as r_specularColorScale", name,
+                                                          sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::SameLine();
+            if ((ImGui::Button(ICON_FA_PLUS " Add##dvar") || entered) && name[0])
+            {
+                why.clear();
+                if (DvarControls::Add(name, why))
+                    name[0] = 0;
+            }
+            ImGui::SetItemTooltip("Adds the dvar with a control of its own. What is set here is kept and set again "
+                                  "each time; right-click a value for the game's own");
+            if (!why.empty())
+                ImGui::TextDisabled("%s", why.c_str());
+            std::optional<std::string> removed;
+            for (const auto& dvar : DvarControls::GetAdded())
+                if (DrawDvarRow(dvar, dvar.c_str(), nullptr, true))
+                    removed = dvar;
+            if (removed)
+                DvarControls::Remove(*removed);
+        }
+        EndSection(Section::Dvars);
     }
 
     // The pin over the game view while the Lens rows are shown, and a pick there while Pick Focus waits for one

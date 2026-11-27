@@ -3,6 +3,7 @@
 
 #include "D3D9.hpp"
 #include "Components/Camera.hpp"
+#include "Types/DvarInfo.hpp"
 #include "Types/GameState.hpp"
 #include "Types/Game.hpp"
 #include "Types/GraphicsApi.hpp"
@@ -428,6 +429,22 @@ namespace IWXMVM
         // Some games have demo file footers/headers (see IW5)
         virtual uint32_t GetDemoFooterSize() { return 0; }
 
+        // A dvar of the game's by its name, for a control of its own (the Look tab's Fog and Dvars sections): none
+        // for a name the game doesn't have, a dvar of text, or a game that doesn't offer them
+        virtual std::optional<Types::DvarInfo> GetDvarInfo(std::string_view name)
+        {
+            return std::nullopt;
+        }
+        // sets a dvar's value (as many numbers as its DvarInfo's count); false when it couldn't be
+        virtual bool SetDvarValue(std::string_view name, const std::array<float, 4>& value)
+        {
+            return false;
+        }
+        // whether the game's fog can be set by its dvars (GetFogDvars' names)
+        virtual bool HasFogControls()
+        {
+            return false;
+        }
         // Runs a .cfg's text in the game's console, as its exec would (its commands and dvars, line by line); false
         // for a game that can't
         virtual bool RunConfig(std::string_view text)
