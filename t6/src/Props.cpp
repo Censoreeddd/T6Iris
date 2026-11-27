@@ -158,7 +158,14 @@ namespace IWXMVM::T6::Props
         Types::ActorPlacement PlaceActor(const Types::Actor& actor, std::uint32_t tick)
         {
             auto placement = Components::Actors::EvaluatePlacement(actor, tick);
-            if (actor.movement != Types::ActorMovement::Path || !actor.followGround)
+            // (one that stands where it was put is moved only by its clips, those whose animation carries it along:
+            // it keeps the height it was given over the ground it was put on, and goes up and down with the ground
+            // from there)
+            const bool carried = actor.movement == Types::ActorMovement::Still;
+            if ((actor.movement != Types::ActorMovement::Path && !carried) || !actor.followGround)
+                return placement;
+            const auto given = placement.position;
+            if (carried && glm::distance(glm::vec2(given), glm::vec2(actor.position)) < 0.01f)
                 return placement;
             constexpr float STEP_UP = 40.0f, REACH_DOWN = 1024.0f;
             // (a path's line between two points runs straight, so on a flight of stairs it is well under the steps
@@ -282,6 +289,14 @@ namespace IWXMVM::T6::Props
                     std::min(glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) - AROUND))),
                              glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) + AROUND))));
                 placement.position.z = here + lift * glm::smoothstep(0.0f, WALKED_IN, walked);
+            }
+            if (carried)
+            {
+                constexpr float CARRIED_IN = 8.0f;
+                const auto from = glm::vec3(glm::vec2(actor.position), given.z);
+                const auto gone = glm::distance(glm::vec2(given), glm::vec2(actor.position));
+                placement.position.z =
+                    given.z + (placement.position.z - groundAt(from)) * glm::smoothstep(0.0f, CARRIED_IN, gone);
             }
             if (kept.size() > 512)
                 kept.clear();

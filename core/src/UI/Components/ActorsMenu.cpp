@@ -5749,12 +5749,17 @@ namespace IWXMVM::UI
                 RenderStance(actor);
             }
         }
-        if (actor.movement == Movement::Path)
+        // (Black Ops II also keeps one that stands, and is carried along by an animation, on the ground it crosses)
+        const bool carriedOnGround =
+            actor.movement == Movement::Still && Mod::GetGameInterface()->GetGame() == Types::Game::T6;
+        if (actor.movement == Movement::Path || carriedOnGround)
         {
             Label("");
             ImGui::Checkbox("Snap to ground##actorGround", &actor.followGround);
             ImGuiEx::Keyframeable::Record("actors.movement.ground");
-            ImGui::SetItemTooltip("Keeps it on the ground below where it walks, between the points too");
+            ImGui::SetItemTooltip(carriedOnGround
+                                      ? "Keeps it on the ground an animation carries it over: up stairs, down a ramp"
+                                      : "Keeps it on the ground below where it walks, between the points too");
         }
         if (body.kind == Types::ActorKind::Human || body.kind == Types::ActorKind::Dog)
         {
