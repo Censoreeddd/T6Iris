@@ -5196,11 +5196,17 @@ namespace IWXMVM::T6::Props
             auto turn = glm::normalize(glm::quat_cast(drop.axes));
             bool landed = false;
             const auto until = std::min(seconds, SETTLE_SECONDS);
-            for (float t = 0.0f; t < until; t += DROP_STEP)
+            // (whole steps, the same ones each time, then what is left of the last: so it moves every frame however
+            // slowly the film plays, not once a step)
+            const auto whole = static_cast<int>(until / DROP_STEP);
+            for (int stepped = 0; stepped <= whole; ++stepped)
             {
-                velocity.z -= DROP_GRAVITY * DROP_STEP;
-                position += velocity * DROP_STEP;
-                if (const auto angle = glm::length(spin) * DROP_STEP; angle > 1e-5f)
+                const auto step = stepped < whole ? DROP_STEP : until - static_cast<float>(whole) * DROP_STEP;
+                if (step <= 1e-6f)
+                    break;
+                velocity.z -= DROP_GRAVITY * step;
+                position += velocity * step;
+                if (const auto angle = glm::length(spin) * step; angle > 1e-5f)
                     turn = glm::normalize(glm::angleAxis(angle, glm::normalize(spin)) * turn);
                 auto axes = glm::mat3_cast(turn);
                 if (const auto under = lift(axes, position); under > 0.0f)
@@ -5284,7 +5290,7 @@ namespace IWXMVM::T6::Props
                 if (landed)
                 {
                     // (on the ground: it slides to a stop, stops turning and lies on its side, the nearer one)
-                    const auto slow = std::max(0.0f, 1.0f - GROUND_FRICTION * DROP_STEP);
+                    const auto slow = std::max(0.0f, 1.0f - GROUND_FRICTION * step);
                     velocity.x *= slow;
                     velocity.y *= slow;
                     spin *= slow;
@@ -5293,7 +5299,7 @@ namespace IWXMVM::T6::Props
                     const auto side = axes[1].z >= 0.0f ? 1.0f : -1.0f;  // (its left up or down, the nearer roll)
                     const auto lying = glm::angleAxis(yaw, glm::vec3(0.0f, 0.0f, 1.0f)) *
                                        glm::angleAxis(side * glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
-                    turn = glm::normalize(glm::slerp(turn, lying, std::min(1.0f, 6.0f * DROP_STEP)));
+                    turn = glm::normalize(glm::slerp(turn, lying, std::min(1.0f, 6.0f * step)));
                 }
             }
             auto axes = glm::mat3_cast(turn);
