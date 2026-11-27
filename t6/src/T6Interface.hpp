@@ -253,7 +253,6 @@ namespace IWXMVM::T6
         {
             // (actors are the Actors tab's lights alone: see Lights.hpp)
             return static_cast<Types::Features>(Types::Features_SkyRotation | Types::Features_Actors |
-                                                Types::Features_ChangeLoadouts |
                                                 Types::Features_FilmtweakRanges |
                                                 Types::Features_FilmtweakBrightness | Types::Features_ScreenBlur |
                                                 Types::Features_LensBlur | Types::Features_Shutter |

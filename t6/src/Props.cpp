@@ -1625,8 +1625,9 @@ namespace IWXMVM::T6::Props
                                 reinterpret_cast<std::uintptr_t*>(&DB_LoadXAssets_Trampoline));
         HookManager::CreateHook(GetGameAddresses().DB_QueueZones(), reinterpret_cast<std::uintptr_t>(DB_QueueZones_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&DB_QueueZones_Trampoline));
-        HookManager::CreateHook(GetGameAddresses().CG_SetNextSnap(), reinterpret_cast<std::uintptr_t>(CG_SetNextSnap_Hook),
-                                reinterpret_cast<std::uintptr_t*>(&CG_SetNextSnap_Trampoline));
+        // (the film's players' guns, CG_SetNextSnap_Hook: left out for now, with the Players page's Loadout; not yet
+        // seen working in the game)
+        (void)&CG_SetNextSnap_Hook;
     }
 
     void LoadPack(const std::string& zone)
