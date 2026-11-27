@@ -101,6 +101,17 @@ namespace IWXMVM::T6::Signatures
         // Lua HUD is drawn by. The bits by name are the script's (0x8544A0): 12 ammocounterhide, 13 hud_hardcore.
         Sig("?? ?? ?? ?? ?? F9 40 77 3B 56 8B 74 24 08 B8 01 00 00 00 33 D2 E8 ?? ?? ?? ?? 83 7C 24 10 00", GAType::Code, 0)
             > UI_SetVisibilityBit;
+        // CG_SetNextSnap(localClientNum, snapshot) (0x706500): the snapshot the game goes on to next, its entities'
+        // states (the count at +0x2A18, the states from +0x2A24, 0xF8 bytes each) copied into the entities; null as
+        // a film starts. A player's weapon and camo are its state's (the weapon at +0xE4 and the one it has out at
+        // +0x60; the render options at +0x8C, the camo their low 6 bits), so what a player holds is changed here.
+        Sig("?? ?? ?? ?? ?? ?? 53 55 56 57 68 80 00 00 00 8D 44 24 38 6A 00 50 C6 44 24 30 00 C6 44 24 3B 00",
+            GAType::Code, 0) > CG_SetNextSnap;
+        // the weapons by their number (0x324CD88: 256 WeaponVariantDef pointers), as BG_GetWeaponVariantDef
+        // (0x5C35B0) reads them: a Weapon's low 8 bits; its next three sixes are attachments, each the place of
+        // the attachment in the variant's list
+        Sig("8B 44 24 04 25 FF 00 00 00 8B 04 85 ?? ?? ?? ?? C3", GAType::Data, 12, Lambda::DereferenceAddress)
+            > bgWeaponVariantDefs;
         // the dvars' hash table (0x2A1EC48): 1,024 chains by a dvar's hash, each linked by its hashNext, as
         // Dvar_FindMalleableVar (0x8C88E0) walks them
         Sig("8B CE 81 E1 FF 03 00 00 8B 04 8D ?? ?? ?? ?? 85 C0 74", GAType::Data, 11, Lambda::DereferenceAddress)

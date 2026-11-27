@@ -1596,6 +1596,14 @@ namespace IWXMVM::T6::Props
         }
     }  // namespace
 
+    namespace
+    {
+        // (the film's players' guns: see CG_SetNextSnap_Hook, below the guns it reads)
+        typedef void(__cdecl * CG_SetNextSnap_t)(int localClientNum, std::uint8_t* snapshot);
+        CG_SetNextSnap_t CG_SetNextSnap_Trampoline = nullptr;
+        void __cdecl CG_SetNextSnap_Hook(int localClientNum, std::uint8_t* snapshot);
+    }  // namespace
+
     void Install()
     {
         // (the killstreaks are Black Ops 2's: their models, speeds and looks)
@@ -1617,6 +1625,8 @@ namespace IWXMVM::T6::Props
                                 reinterpret_cast<std::uintptr_t*>(&DB_LoadXAssets_Trampoline));
         HookManager::CreateHook(GetGameAddresses().DB_QueueZones(), reinterpret_cast<std::uintptr_t>(DB_QueueZones_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&DB_QueueZones_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().CG_SetNextSnap(), reinterpret_cast<std::uintptr_t>(CG_SetNextSnap_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CG_SetNextSnap_Trampoline));
     }
 
     void LoadPack(const std::string& zone)
@@ -2141,6 +2151,7 @@ namespace IWXMVM::T6::Props
             std::string name;  // acog
             std::int32_t point = 0;
             const std::uint8_t* unique = nullptr;  // the gun's own of it
+            std::uint32_t type = 0;                // its place in the gun's list: what a Weapon's bits name it by
         };
         // a model of its own a gun has on it, as a sniper's scope or a magazine
         struct WeaponPart
@@ -2156,6 +2167,7 @@ namespace IWXMVM::T6::Props
             std::vector<WeaponPart> parts;
             const std::uint8_t* camo = nullptr;  // its WeaponCamo
             const std::uint8_t* def = nullptr;   // its WeaponDef
+            const std::uint8_t* variant = nullptr;  // the variant it's read from
             int rank = INT_MAX;                  // of the variant it's read from (see VariantRank)
         };
         std::map<std::string, WeaponInfo, std::less<>> weaponInfo;  // by world model, on the game's thread
@@ -2464,6 +2476,7 @@ namespace IWXMVM::T6::Props
                 info.rank = rank;
                 info.hideTags = ReadTags(variant + VARIANT_HIDE_TAGS);
                 info.def = def;
+                info.variant = variant;
                 // (and what it hides with no attachment, as a SCAR-H its sights when off)
                 if (const auto none = uniques[0])
                 {
@@ -2501,7 +2514,8 @@ namespace IWXMVM::T6::Props
                         continue;
                     info.attachments.push_back({.name = attachmentName,
                                                 .point = *reinterpret_cast<const std::int32_t*>(attachment + ATTACHMENT_POINT),
-                                                .unique = unique});
+                                                .unique = unique,
+                                                .type = static_cast<std::uint32_t>(type)});
                 }
             });
             std::erase_if(weaponInfo, [](const auto& entry) { return entry.second.attachments.empty(); });
@@ -2790,6 +2804,185 @@ namespace IWXMVM::T6::Props
                 return std::pair(order(a), a.displayName) < std::pair(order(b), b.displayName);
             });
             return catalog;
+        }
+    }  // namespace
+
+    // ---- The film's players' guns -----------------------------------------------------------------------------------
+    //
+    // A player is drawn from its entity's state, which each snapshot of the film brings: the weapon (its number, and
+    // up to three attachments by their places in the gun's list) and the render options (the camo). As a snapshot
+    // goes to the game (CG_SetNextSnap), each player's are changed to what the Players page's loadout gives them
+    // (Components::Loadouts::ResolveWeapon, by the catalog's names: the gun's world model, +attachment...), so the
+    // game builds the player with that gun as it would any other. The gun a player has in first person is the
+    // player state's, which this doesn't change.
+    namespace
+    {
+        constexpr std::uintptr_t SNAPSHOT_ENTITY_COUNT = 0x2A18, SNAPSHOT_ENTITIES = 0x2A24, ENTITY_STATE_SIZE = 0xF8;
+        constexpr std::uintptr_t STATE_PRIMARY_WEAPON = 0x60, STATE_RENDER_OPTIONS = 0x8C, STATE_TYPE = 0xD8,
+                                 STATE_WEAPON = 0xE4;
+        constexpr std::int16_t ENTITY_TYPE_PLAYER = 1;
+        constexpr std::uint32_t CAMO_BITS = 0x3F;
+
+        // the guns by their numbers, read again when the guns are (weaponInfo's size and the catalog's generation)
+        struct GunNumbers
+        {
+            std::array<std::string, 256> modelOf;                     // a number's gun, by its world model
+            std::map<std::string, std::uint32_t, std::less<>> numberOf;  // a gun's own number (its multiplayer variant)
+            std::size_t guns = 0;
+            const void* first = nullptr;
+        };
+        GunNumbers gunNumbers;
+
+        void ReadGunNumbers()
+        {
+            const auto table = reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().bgWeaponVariantDefs());
+            const auto first = table && !IsBadReadPtr(table, 256 * sizeof(void*)) ? table[1] : nullptr;
+            if (gunNumbers.guns == weaponInfo.size() && gunNumbers.first == first)
+                return;
+            gunNumbers = {};
+            gunNumbers.guns = weaponInfo.size();
+            gunNumbers.first = first;
+            if (!first)
+                return;
+            for (std::uint32_t number = 1; number < 256; ++number)
+            {
+                const auto variant = table[number];
+                if (!variant || IsBadReadPtr(variant, VARIANT_UNIQUES + sizeof(void*)))
+                    continue;
+                const auto def = *reinterpret_cast<const std::uint8_t* const*>(variant + VARIANT_WEAPDEF);
+                if (!def || IsBadReadPtr(def, WEAPDEF_WORLD_MODEL + sizeof(void*)))
+                    continue;
+                const auto worldModels = *reinterpret_cast<const std::uint8_t* const* const*>(def + WEAPDEF_WORLD_MODEL);
+                const auto worldModel = worldModels && !IsBadReadPtr(worldModels, sizeof(void*)) ? worldModels[0] : nullptr;
+                const auto modelName =
+                    worldModel && !IsBadReadPtr(worldModel, sizeof(void*)) ? *reinterpret_cast<const char* const*>(worldModel)
+                                                                          : nullptr;
+                if (!modelName || IsBadReadPtr(modelName, 1))
+                    continue;
+                const auto info = weaponInfo.find(std::string_view(modelName));
+                if (info == weaponInfo.end())
+                    continue;
+                gunNumbers.modelOf[number] = modelName;
+                // (the variant the gun's attachments were read from is the gun's own)
+                if (info->second.variant == variant || !gunNumbers.numberOf.contains(modelName))
+                    gunNumbers.numberOf[modelName] = number;
+            }
+            LOG_DEBUG("T6: {} of the game's weapon numbers are guns of the catalog's ({} guns)",
+                      std::ranges::count_if(gunNumbers.modelOf, [](const std::string& m) { return !m.empty(); }),
+                      gunNumbers.numberOf.size());
+        }
+
+        // what a weapon and camo of a player's turn into, kept until the choices change
+        struct ChangedGun
+        {
+            std::uint32_t weapon = 0;
+            std::uint32_t camo = 0;
+            bool changed = false;
+        };
+        std::map<std::tuple<std::int32_t, std::uint32_t, std::uint32_t>, ChangedGun> changedGuns;
+        std::uint32_t changedGunsGeneration = 0;
+        std::size_t changedGunsOf = 0;
+
+        ChangedGun ChangeGun(std::int32_t client, std::uint32_t weapon, std::uint32_t camo)
+        {
+            namespace Loadouts = Components::Loadouts;
+            ChangedGun result{weapon, camo, false};
+            const auto& model = gunNumbers.modelOf[weapon & 0xFF];
+            const auto info = model.empty() ? weaponInfo.end() : weaponInfo.find(model);
+            const auto catalog = Loadouts::GetCatalog();
+            if (info == weaponInfo.end() || !catalog)
+                return result;
+            // (its name as the catalog has it: the gun, then its attachments' names in order)
+            std::vector<std::string> names;
+            for (const auto shift : {8, 14, 20})
+                if (const auto type = (weapon >> shift) & 0x3F)
+                    if (const auto attachment = std::ranges::find(info->second.attachments, type, &WeaponAttachmentInfo::type);
+                        attachment != info->second.attachments.end())
+                        names.push_back(attachment->name);
+            std::ranges::sort(names);
+            std::string variant = model;
+            for (const auto& name : names)
+                variant += "+" + name;
+            if (!catalog->FindVariant(variant))
+                variant = model;
+            // (the catalog's camo of the game's: the one whose set it is)
+            std::int32_t catalogCamo = 0;
+            for (std::size_t i = 1; i < camoSetIndex.size(); ++i)
+                if (camoSetIndex[i] == static_cast<std::int32_t>(camo))
+                    catalogCamo = static_cast<std::int32_t>(i);
+            const auto resolved = Loadouts::ResolveWeapon(client, variant, catalogCamo);
+            if (!resolved)
+                return result;
+            // (the gun and its attachments back into a Weapon's bits)
+            std::vector<std::string> parts;
+            for (std::size_t from = 0; from <= resolved->variant.size();)
+            {
+                auto plus = resolved->variant.find('+', from);
+                if (plus == std::string::npos)
+                    plus = resolved->variant.size();
+                parts.push_back(resolved->variant.substr(from, plus - from));
+                from = plus + 1;
+            }
+            const auto number = parts.empty() ? gunNumbers.numberOf.end() : gunNumbers.numberOf.find(parts.front());
+            const auto gun = parts.empty() ? weaponInfo.end() : weaponInfo.find(parts.front());
+            if (number == gunNumbers.numberOf.end() || gun == weaponInfo.end())
+                return result;
+            std::uint32_t changed = (weapon & 0xFC000000u) | number->second;
+            int shift = 8;
+            for (std::size_t i = 1; i < parts.size() && shift <= 20; ++i)
+                if (const auto attachment = std::ranges::find(gun->second.attachments, parts[i], &WeaponAttachmentInfo::name);
+                    attachment != gun->second.attachments.end())
+                {
+                    changed |= (attachment->type & 0x3F) << shift;
+                    shift += 6;
+                }
+            std::uint32_t changedCamo = camo;
+            if (resolved->camo != catalogCamo)
+                changedCamo = resolved->camo > 0 && static_cast<std::size_t>(resolved->camo) < camoSetIndex.size()
+                                  ? static_cast<std::uint32_t>(std::max(camoSetIndex[resolved->camo], 0))
+                                  : 0;
+            result = {changed, changedCamo & CAMO_BITS, changed != weapon || (changedCamo & CAMO_BITS) != camo};
+            if (result.changed)
+                LOG_DEBUG("T6: player {}'s {} (weapon {:#x}, camo {}) is {} (weapon {:#x}, camo {})", client, variant,
+                          weapon, camo, resolved->variant, result.weapon, result.camo);
+            return result;
+        }
+
+        void __cdecl CG_SetNextSnap_Hook(int localClientNum, std::uint8_t* snapshot)
+        {
+            if (snapshot && !IsBadWritePtr(snapshot + SNAPSHOT_ENTITY_COUNT, sizeof(std::int32_t)))
+            {
+                ReadGunNumbers();
+                const auto generation = Components::Loadouts::GetGeneration();
+                if (changedGunsGeneration != generation || changedGunsOf != gunNumbers.guns)
+                {
+                    changedGuns.clear();
+                    changedGunsGeneration = generation;
+                    changedGunsOf = gunNumbers.guns;
+                }
+                const auto count = *reinterpret_cast<const std::int32_t*>(snapshot + SNAPSHOT_ENTITY_COUNT);
+                for (std::int32_t i = 0; i < count && i < 2048 && !gunNumbers.numberOf.empty(); ++i)
+                {
+                    const auto state = snapshot + SNAPSHOT_ENTITIES + i * ENTITY_STATE_SIZE;
+                    if (*reinterpret_cast<const std::int16_t*>(state + STATE_TYPE) != ENTITY_TYPE_PLAYER)
+                        continue;
+                    const auto client = *reinterpret_cast<const std::int32_t*>(state);
+                    auto& weapon = *reinterpret_cast<std::uint32_t*>(state + STATE_WEAPON);
+                    auto& options = *reinterpret_cast<std::uint32_t*>(state + STATE_RENDER_OPTIONS);
+                    const auto key = std::tuple(client, weapon, options & CAMO_BITS);
+                    auto known = changedGuns.find(key);
+                    if (known == changedGuns.end())
+                        known = changedGuns.emplace(key, ChangeGun(client, weapon, options & CAMO_BITS)).first;
+                    if (!known->second.changed)
+                        continue;
+                    auto& primary = *reinterpret_cast<std::uint32_t*>(state + STATE_PRIMARY_WEAPON);
+                    if (primary == weapon)
+                        primary = known->second.weapon;
+                    weapon = known->second.weapon;
+                    options = (options & ~CAMO_BITS) | known->second.camo;
+                }
+            }
+            CG_SetNextSnap_Trampoline(localClientNum, snapshot);
         }
     }  // namespace
 
