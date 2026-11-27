@@ -4839,6 +4839,7 @@ namespace IWXMVM::UI
             float color[3] = {static_cast<float>((actor.laserColor >> 16) & 0xFF) / 255.0f,
                               static_cast<float>((actor.laserColor >> 8) & 0xFF) / 255.0f,
                               static_cast<float>(actor.laserColor & 0xFF) / 255.0f};
+            ImGui::SetNextItemWidth(-FLT_MIN);
             if (ImGui::ColorEdit3("##actorLaserColor", color, ImGuiColorEditFlags_NoInputs))
             {
                 const auto byte = [](float value) {
@@ -4849,17 +4850,6 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip("The color of the Laser Sight's beam. Right-click for the game's red");
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
                 actor.laserColor = 0xFF0000;
-            // (what a beam of another colour is drawn with: the game's own red beam has no other colour)
-            if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 && (actor.laserColor & 0xFFFFFF) != 0xFF0000)
-            {
-                constexpr std::array BEAMS{"Laser", "Streak", "Glow"};
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                int beam = static_cast<int>(std::min<std::uint32_t>(actor.laserBeam, BEAMS.size() - 1));
-                if (ImGui::Combo("##actorLaserBeam", &beam, BEAMS.data(), static_cast<int>(BEAMS.size())))
-                    actor.laserBeam = static_cast<std::uint32_t>(beam);
-                ImGui::SetItemTooltip("What the colored beam is drawn with: the game's own laser's look, a plain streak or a glow");
-            }
         }
     }
 

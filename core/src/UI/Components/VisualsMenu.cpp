@@ -625,9 +625,13 @@ namespace IWXMVM::UI
                 check("Player HUD", "##showPlayerHUDCheckbox", &visuals.hudInfo.showPlayerHUD);
                 check("Shellshock/Flashbang", "##showFlashbangCheckbox", &visuals.hudInfo.showShellshock);
                 check("Crosshair", "##showCrosshairCheckbox", &visuals.hudInfo.showCrosshair);
-                check("Score", "##showScoreCheckbox", &visuals.hudInfo.showScore);
+                // (BO2 has no switch for the score or the blood: not shown there)
+                const bool t6 = Mod::GetGameInterface()->GetGame() == Types::Game::T6;
+                if (!t6)
+                    check("Score", "##showScoreCheckbox", &visuals.hudInfo.showScore);
                 check("Icons and Text", "##showOtherTextCheckbox", &visuals.hudInfo.showIconsAndText);
-                check("Blood Overlay", "##showBloodOverlayCheckbox", &visuals.hudInfo.showBloodOverlay);
+                if (!t6)
+                    check("Blood Overlay", "##showBloodOverlayCheckbox", &visuals.hudInfo.showBloodOverlay);
 
                 ImGui::Dummy(ImVec2(0.0f, 8.0f));
 

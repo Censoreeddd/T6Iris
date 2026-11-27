@@ -6264,7 +6264,7 @@ namespace IWXMVM::T6::Props
             if (!gunless && std::ranges::any_of(actor.attachments,
                                                 [](const std::string& name) { return name.starts_with("steadyaim"); }))
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
-                    DrawLaser(drawn->second, actor.laserColor, actor.laserBeam);
+                    DrawLaser(drawn->second, actor.laserColor, 0);
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
                 {
