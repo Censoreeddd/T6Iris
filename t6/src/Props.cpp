@@ -203,6 +203,28 @@ namespace IWXMVM::T6::Props
                 placement.position.z = found->second.height;
                 return placement;
             }
+            // (one carried by an animation has no line to say which floor it is on where one is over another, the
+            // stairs or the floor under them: the one it comes to on foot from where it stood, each step of the
+            // way no higher than a step up from the last)
+            auto origin = placement.position;
+            float stoodOn = 0.0f;
+            if (carried)
+            {
+                constexpr float PACE = 8.0f;
+                const auto below = [&](glm::vec2 at, float from) -> std::optional<float> {
+                    const auto hit = Functions::TraceMapSurface(glm::vec3(at, from + STEP_UP),
+                                                                glm::vec3(at, from - REACH_DOWN));
+                    return hit && hit->point.z < from + STEP_UP - 0.5f ? std::optional(hit->point.z) : std::nullopt;
+                };
+                const auto start = glm::vec2(actor.position), end = glm::vec2(given);
+                stoodOn = below(start, actor.position.z).value_or(actor.position.z);
+                auto height = stoodOn;
+                const auto paces = std::clamp(static_cast<int>(std::ceil(glm::distance(start, end) / PACE)), 1, 256);
+                for (int pace = 1; pace <= paces; ++pace)
+                    height = below(glm::mix(start, end, static_cast<float>(pace) / static_cast<float>(paces)), height)
+                                 .value_or(height);
+                origin.z = height;
+            }
             // (the height is the ground's over a stretch of the way the actor is going, weighted to where it is:
             // a few stairs long, so the steps are a slope under the feet and the actor doesn't bob on each one.
             // The stretch is one of ground, not of time: an actor waiting to set off, or stopped, is over the
@@ -233,7 +255,7 @@ namespace IWXMVM::T6::Props
             }
             if (way == glm::vec2(0.0f))
             {
-                placement.position.z = groundAt(placement.position);
+                placement.position.z = groundAt(origin);
             }
             else
             {
@@ -243,7 +265,7 @@ namespace IWXMVM::T6::Props
                 for (std::int32_t i = -SAMPLED; i <= SAMPLED; ++i)
                 {
                     const auto ahead = base + static_cast<float>(i) * APART;
-                    ground[i + SAMPLED] = groundAt(placement.position + glm::vec3(way * ahead, climb * ahead));
+                    ground[i + SAMPLED] = groundAt(origin + glm::vec3(way * ahead, carried ? 0.0f : climb * ahead));
                 }
                 std::array<float, 2 * SMOOTHED + 1> closed{};
                 for (std::int32_t i = -SMOOTHED; i <= SMOOTHED; ++i)
@@ -293,10 +315,9 @@ namespace IWXMVM::T6::Props
             if (carried)
             {
                 constexpr float CARRIED_IN = 8.0f;
-                const auto from = glm::vec3(glm::vec2(actor.position), given.z);
                 const auto gone = glm::distance(glm::vec2(given), glm::vec2(actor.position));
                 placement.position.z =
-                    given.z + (placement.position.z - groundAt(from)) * glm::smoothstep(0.0f, CARRIED_IN, gone);
+                    given.z + (placement.position.z - stoodOn) * glm::smoothstep(0.0f, CARRIED_IN, gone);
             }
             if (kept.size() > 512)
                 kept.clear();
