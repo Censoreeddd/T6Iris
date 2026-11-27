@@ -1267,22 +1267,44 @@ namespace IWXMVM::UI
         const bool open = DrawSection(Section::Fog, ICON_FA_SMOG "  Fog", "Back to the map's fog", &reset);
         auto state = DvarControls::GetFog();
         bool changed = false;
-        if (reset && state.on)
+        // (Reset: the map's fog back, and the values here forgotten: the next time starts over)
+        if (reset && (state.on || state.set))
         {
             state.on = false;
+            state.set = false;
             changed = true;
         }
         if (open)
         {
             if (ImGui::Checkbox("Set the Fog##fog", &state.on))
             {
-                // (from the fog the film has, so turning it on changes nothing until a value is)
-                if (state.on)
+                // (the first time: a fog that shows, a light haze from the camera on at every height, lying where the
+                // map's does; after that the values set here, kept while it is off)
+                if (state.on && !state.set)
+                {
+                    Types::Fog first;
+                    first.start = 0.0f;
+                    first.halfDistance = 1200.0f;
+                    first.halfHeight = 20000.0f;
+                    first.color = {0.55f, 0.6f, 0.66f};
+                    first.opacity = 0.85f;
+                    first.sunColor = first.color;
+                    first.sunOpacity = 0.0f;
                     if (const auto own = Mod::GetGameInterface()->GetFog())
-                        state.fog = *own;
+                    {
+                        first.baseHeight = own->baseHeight;
+                        first.sunPitch = own->sunPitch;
+                        first.sunYaw = own->sunYaw;
+                        first.sunInnerAngle = own->sunInnerAngle;
+                        first.sunOuterAngle = own->sunOuterAngle;
+                    }
+                    state.fog = first;
+                    state.set = true;
+                }
                 changed = true;
             }
-            ImGui::SetItemTooltip("The fog from the values below instead of the map's own; they start from the map's");
+            ImGui::SetItemTooltip("The fog from the values below instead of the map's own. Turned off and on again it "
+                                  "keeps them; Reset starts over");
             if (state.on)
             {
                 auto& fog = state.fog;

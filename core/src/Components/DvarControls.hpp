@@ -11,6 +11,8 @@ namespace IWXMVM::Components::DvarControls
     struct FogState
     {
         bool on = false;
+        // whether the values are ones set here (kept as the fog is turned off and on again), not yet the first ones
+        bool set = false;
         Types::Fog fog;
     };
     const FogState& GetFog();

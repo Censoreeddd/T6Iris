@@ -32,6 +32,7 @@ namespace IWXMVM::Components::DvarControls
             root["held"] = values;
             const auto& fog = fogState.fog;
             root["fog"] = {{"on", fogState.on},
+                           {"set", fogState.set},
                            {"start", fog.start},
                            {"halfDistance", fog.halfDistance},
                            {"baseHeight", fog.baseHeight},
@@ -100,6 +101,7 @@ namespace IWXMVM::Components::DvarControls
                                 value[i] = node[name][i].is_number() ? node[name][i].get<float>() : value[i];
                     };
                     fogState.on = node.value("on", false);
+                    fogState.set = node.value("set", fogState.on);
                     fog.start = node.value("start", fog.start);
                     fog.halfDistance = node.value("halfDistance", fog.halfDistance);
                     fog.baseHeight = node.value("baseHeight", fog.baseHeight);
