@@ -159,7 +159,7 @@ namespace IWXMVM::T6::Props
         // it, so a floor the line dips under is still found, down to well below it); its height is taken over a
         // stretch of the walk around the tick, so a flight of stairs is a slope under the feet and a kerb
         // is stepped up, not jumped. Where the map has nothing below, the path's own height.
-        Types::ActorPlacement PlaceActor(const Types::Actor& actor, std::uint32_t tick)
+        Types::ActorPlacement PlaceActor(const Types::Actor& actor, std::uint32_t tick, bool rests = true)
         {
             auto placement = Components::Actors::EvaluatePlacement(actor, tick);
             // (one that stands where it was put is moved only by its clips, those whose animation carries it along:
@@ -206,6 +206,95 @@ namespace IWXMVM::T6::Props
             {
                 placement.position.z = found->second.height;
                 return placement;
+            }
+            const auto finish = [&](float height) {
+                placement.position.z = height;
+                if (kept.size() > 512)
+                    kept.clear();
+                kept[actor.id] = {generation, tick, height};
+                // (the tick being shown: other ticks are asked about too, for what was dropped or thrown)
+                if (tick == Components::Playback::GetActorTick())
+                {
+                    const std::scoped_lock lock(groundHeightsMutex);
+                    if (groundHeights.size() > 512)
+                        groundHeights.clear();
+                    groundHeights[actor.id] = {tick, height};
+                }
+                return placement;
+            };
+            // (one that has stopped stays as high as it was the moment it came to rest, however long it stands:
+            // the ground is weighed along the way it was going, and that is looked for in the moments around
+            // now, which go by. Before it sets off again it eases to the height it leaves at; one that has yet to
+            // move at all stands at that)
+            if (rests && tick > 0)
+            {
+                constexpr std::int64_t MOMENT = 20, FURTHEST = 5000, EASED = 500;
+                const auto flatAt = [&](std::int64_t when) {
+                    return glm::vec2(Components::Actors::EvaluatePlacement(
+                                         actor, static_cast<std::uint32_t>(std::max<std::int64_t>(when, 0)))
+                                         .position);
+                };
+                const auto here = glm::vec2(given);
+                const auto isHere = [&](std::int64_t when) { return glm::distance(flatAt(when), here) < 0.001f; };
+                const auto now = static_cast<std::int64_t>(tick);
+                if (isHere(now - 1))
+                {
+                    struct Rest
+                    {
+                        std::uint32_t generation = 0;
+                        glm::vec2 at{};
+                        std::optional<float> height;  // as it came to rest; none when that was too long ago to find
+                        std::int64_t hereUntil = 0;   // a moment it is known to stand here through
+                    };
+                    static std::map<std::uint32_t, Rest> restsKept;
+                    auto rest = restsKept.find(actor.id);
+                    if (rest == restsKept.end() || rest->second.generation != generation ||
+                        glm::distance(rest->second.at, here) >= 0.001f)
+                    {
+                        std::optional<float> height;
+                        for (auto when = now - MOMENT; when > now - FURTHEST && when > 0; when -= MOMENT)
+                        {
+                            if (isHere(when))
+                                continue;
+                            auto arrived = when + 1;
+                            while (!isHere(arrived))
+                                ++arrived;
+                            height = PlaceActor(actor, static_cast<std::uint32_t>(arrived), false).position.z;
+                            break;
+                        }
+                        if (restsKept.size() > 512)
+                            restsKept.clear();
+                        rest = restsKept.insert_or_assign(actor.id, Rest{generation, here, height, now}).first;
+                    }
+                    // when it leaves, if soon
+                    std::optional<std::int64_t> leaves;
+                    for (auto when = std::max(now, rest->second.hereUntil) + MOMENT;
+                         when <= now + (rest->second.height ? EASED : FURTHEST); when += MOMENT)
+                    {
+                        if (isHere(when))
+                        {
+                            rest->second.hereUntil = when;
+                            continue;
+                        }
+                        auto left = when - MOMENT + 1;
+                        while (isHere(left))
+                            ++left;
+                        leaves = left;
+                        break;
+                    }
+                    const auto leaving = leaves ? std::optional(PlaceActor(actor, static_cast<std::uint32_t>(*leaves),
+                                                                           false)
+                                                                    .position.z)
+                                                : std::nullopt;
+                    if (rest->second.height && leaving)
+                        return finish(glm::mix(*leaving, *rest->second.height,
+                                               glm::smoothstep(0.0f, static_cast<float>(EASED),
+                                                               static_cast<float>(*leaves - now))));
+                    if (rest->second.height)
+                        return finish(*rest->second.height);
+                    if (leaving)
+                        return finish(*leaving);
+                }
             }
             // (one carried by an animation has no line to say which floor it is on where one is over another, the
             // stairs or the floor under them: the one it comes to on foot from where it stood, each step of the
@@ -350,18 +439,7 @@ namespace IWXMVM::T6::Props
                 placement.position.z =
                     given.z + (placement.position.z - stoodOn) * glm::smoothstep(0.0f, CARRIED_IN, gone);
             }
-            if (kept.size() > 512)
-                kept.clear();
-            kept[actor.id] = {generation, tick, placement.position.z};
-            // (the tick being shown: other ticks are asked about too, for what was dropped or thrown)
-            if (tick == Components::Playback::GetActorTick())
-            {
-                const std::scoped_lock lock(groundHeightsMutex);
-                if (groundHeights.size() > 512)
-                    groundHeights.clear();
-                groundHeights[actor.id] = {tick, placement.position.z};
-            }
-            return placement;
+            return finish(placement.position.z);
         }
         // the animation browser's preview, and when it started
         std::optional<std::string> previewedAnimation;
