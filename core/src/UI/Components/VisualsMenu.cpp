@@ -1256,7 +1256,7 @@ namespace IWXMVM::UI
         return removed;
     }
 
-    // The game's fog, by the dvars it takes it from once its switch is on (Components::DvarControls' FOG rows)
+    // The game's fog, set as its scripts set it (Components::DvarControls keeps it and puts it in each frame)
     void VisualsMenu::RenderFog()
     {
         namespace DvarControls = Components::DvarControls;
@@ -1265,27 +1265,72 @@ namespace IWXMVM::UI
             return;
         bool reset = false;
         const bool open = DrawSection(Section::Fog, ICON_FA_SMOG "  Fog", "Back to the map's fog", &reset);
-        if (reset)
-            DvarControls::ReleaseFog();
+        auto state = DvarControls::GetFog();
+        bool changed = false;
+        if (reset && state.on)
+        {
+            state.on = false;
+            changed = true;
+        }
         if (open)
         {
-            const auto info = Mod::GetGameInterface()->GetDvarInfo(DvarControls::FOG_SWITCH);
-            bool custom = DvarControls::GetHeld(DvarControls::FOG_SWITCH).value_or(std::array<float, 4>{})[0] != 0.0f;
-            ImGui::BeginDisabled(!info);
-            if (ImGui::Checkbox("Set the Fog##fog", &custom))
+            if (ImGui::Checkbox("Set the Fog##fog", &state.on))
             {
-                if (custom)
-                    DvarControls::Hold(DvarControls::FOG_SWITCH, {1.0f, 0.0f, 0.0f, 0.0f});
-                else
-                    DvarControls::ReleaseFog();
+                // (from the fog the film has, so turning it on changes nothing until a value is)
+                if (state.on)
+                    if (const auto own = Mod::GetGameInterface()->GetFog())
+                        state.fog = *own;
+                changed = true;
             }
-            ImGui::EndDisabled();
-            ImGui::SetItemTooltip("The fog from the values below instead of the map's own. They start from the "
-                                  "game's, which needn't be this map's fog");
-            if (custom)
-                for (const auto& row : DvarControls::FOG_ROWS)
-                    DrawDvarRow(row.dvar, row.label, row.tooltip, false);
+            ImGui::SetItemTooltip("The fog from the values below instead of the map's own; they start from the map's");
+            if (state.on)
+            {
+                auto& fog = state.fog;
+                const auto x = ImGui::GetWindowWidth() * LOOK_COLUMN;
+                const auto width = ImGui::GetWindowWidth() * (1.0f - LOOK_COLUMN) - ImGui::GetStyle().WindowPadding.x;
+                const auto label = [&](const char* text, const char* tooltip) {
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(text);
+                    ImGui::SetItemTooltip("%s", tooltip);
+                    ImGui::SameLine();
+                    ImGui::SetCursorPosX(x);
+                    ImGui::SetNextItemWidth(width);
+                };
+                const auto number = [&](const char* text, const char* id, float* value, float min, float max,
+                                        float speed, const char* format, const char* tooltip) {
+                    label(text, tooltip);
+                    changed |= ImGui::DragFloat(id, value, speed, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+                };
+                number("Start", "##fogStart", &fog.start, 0.0f, 100000.0f, std::max(1.0f, fog.start * 0.01f), "%.0f",
+                       "How far from the camera the fog begins");
+                number("Half Distance", "##fogHalf", &fog.halfDistance, 1.0f, 1000000.0f,
+                       std::max(1.0f, fog.halfDistance * 0.01f), "%.0f",
+                       "How far past its start the fog hides half of what is behind it: smaller is thicker");
+                number("Height", "##fogBase", &fog.baseHeight, -100000.0f, 100000.0f, 5.0f, "%.0f",
+                       "The height the fog lies at: under it the fog is whole");
+                number("Height Falloff", "##fogHalfHeight", &fog.halfHeight, 0.0f, 100000.0f,
+                       std::max(1.0f, fog.halfHeight * 0.01f), "%.0f",
+                       "How far above its height the fog is half as thick; 0 for fog at every height");
+                label("Color", "The fog's color");
+                changed |= ImGui::ColorEdit3("##fogColor", glm::value_ptr(fog.color), ImGuiColorEditFlags_Float);
+                number("Brightness", "##fogBrightness", &fog.brightness, 0.0f, 20.0f, 0.01f, "%.2f",
+                       "How bright the fog's color is");
+                number("Opacity", "##fogOpacity", &fog.opacity, 0.0f, 1.0f, 0.005f, "%.2f",
+                       "How much the fog hides at its thickest");
+                label("Sun Color", "The fog's color towards its sun (between the two angles below)");
+                changed |= ImGui::ColorEdit3("##fogSunColor", glm::value_ptr(fog.sunColor), ImGuiColorEditFlags_Float);
+                number("Sun Inner Angle", "##fogSunInner", &fog.sunInnerAngle, 0.0f, 180.0f, 0.5f, "%.0f\xC2\xB0",
+                       "Within this angle of its sun the fog is all the sun's color");
+                number("Sun Outer Angle", "##fogSunOuter", &fog.sunOuterAngle, 0.0f, 180.0f, 0.5f, "%.0f\xC2\xB0",
+                       "Past this angle of its sun the fog is all its own color");
+                number("Sun Elevation", "##fogSunPitch", &fog.sunPitch, -90.0f, 90.0f, 0.5f, "%.0f\xC2\xB0",
+                       "The fog's sun: how high it is");
+                number("Sun Rotation", "##fogSunYaw", &fog.sunYaw, -180.0f, 180.0f, 0.5f, "%.0f\xC2\xB0",
+                       "The fog's sun: which way it is, round the horizon");
+            }
         }
+        if (changed)
+            DvarControls::SetFog(state);
         EndSection(Section::Fog);
     }
 
@@ -1304,7 +1349,7 @@ namespace IWXMVM::UI
             static std::string why;
             const auto add = ImGui::CalcTextSize(ICON_FA_PLUS " Add").x + ImGui::GetStyle().FramePadding.x * 2;
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - add - ImGui::GetStyle().ItemSpacing.x);
-            const bool entered = ImGui::InputTextWithHint("##dvarName", "a dvar's name, as r_specularColorScale", name,
+            const bool entered = ImGui::InputTextWithHint("##dvarName", "a dvar's name, or a name and a value: cg_fov 90", name,
                                                           sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
             ImGui::SameLine();
             if ((ImGui::Button(ICON_FA_PLUS " Add##dvar") || entered) && name[0])

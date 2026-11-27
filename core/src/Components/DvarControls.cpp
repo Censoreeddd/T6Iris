@@ -13,6 +13,8 @@ namespace IWXMVM::Components::DvarControls
         std::vector<std::string> added;
         std::map<std::string, std::array<float, 4>, std::less<>> held;
         bool loaded = false;
+        FogState fogState;
+        bool fogApplied = false;
 
         std::filesystem::path File()
         {
@@ -27,6 +29,20 @@ namespace IWXMVM::Components::DvarControls
             for (const auto& [name, value] : held)
                 values[name] = std::vector<float>(value.begin(), value.end());
             root["held"] = values;
+            const auto& fog = fogState.fog;
+            root["fog"] = {{"on", fogState.on},
+                           {"start", fog.start},
+                           {"halfDistance", fog.halfDistance},
+                           {"baseHeight", fog.baseHeight},
+                           {"halfHeight", fog.halfHeight},
+                           {"color", {fog.color.x, fog.color.y, fog.color.z}},
+                           {"brightness", fog.brightness},
+                           {"sunColor", {fog.sunColor.x, fog.sunColor.y, fog.sunColor.z}},
+                           {"sunPitch", fog.sunPitch},
+                           {"sunYaw", fog.sunYaw},
+                           {"sunInnerAngle", fog.sunInnerAngle},
+                           {"sunOuterAngle", fog.sunOuterAngle},
+                           {"opacity", fog.opacity}};
             try
             {
                 std::ofstream file(File());
@@ -62,6 +78,29 @@ namespace IWXMVM::Components::DvarControls
                             value[i] = values[i].is_number() ? values[i].get<float>() : 0.0f;
                         held[name] = value;
                     }
+                if (root.contains("fog") && root["fog"].is_object())
+                {
+                    const auto& node = root["fog"];
+                    auto& fog = fogState.fog;
+                    const auto colour = [&](const char* name, glm::vec3& value) {
+                        if (node.contains(name) && node[name].is_array() && node[name].size() == 3)
+                            for (int i = 0; i < 3; ++i)
+                                value[i] = node[name][i].is_number() ? node[name][i].get<float>() : value[i];
+                    };
+                    fogState.on = node.value("on", false);
+                    fog.start = node.value("start", fog.start);
+                    fog.halfDistance = node.value("halfDistance", fog.halfDistance);
+                    fog.baseHeight = node.value("baseHeight", fog.baseHeight);
+                    fog.halfHeight = node.value("halfHeight", fog.halfHeight);
+                    colour("color", fog.color);
+                    fog.brightness = node.value("brightness", fog.brightness);
+                    colour("sunColor", fog.sunColor);
+                    fog.sunPitch = node.value("sunPitch", fog.sunPitch);
+                    fog.sunYaw = node.value("sunYaw", fog.sunYaw);
+                    fog.sunInnerAngle = node.value("sunInnerAngle", fog.sunInnerAngle);
+                    fog.sunOuterAngle = node.value("sunOuterAngle", fog.sunOuterAngle);
+                    fog.opacity = node.value("opacity", fog.opacity);
+                }
             }
             catch (const std::exception& error)
             {
@@ -75,11 +114,18 @@ namespace IWXMVM::Components::DvarControls
         Load();
         // (each frame: the game's script sets its fog again as a film starts, and a dvar's own code can too)
         Events::RegisterListener(EventType::OnFrame, [] {
-            if (held.empty())
-                return;
             const auto game = Mod::GetGameInterface();
             if (!game || game->GetGameState() == Types::GameState::MainMenu)
+            {
+                fogApplied = false;
                 return;
+            }
+            // (the fog: the editor's each frame while it is on, the film's own back once as it goes off)
+            if (fogState.on)
+                game->SetFog(fogState.fog);
+            else if (fogApplied)
+                game->SetFog(std::nullopt);
+            fogApplied = fogState.on;
             for (const auto& [name, value] : held)
                 game->SetDvarValue(name, value);
         });
@@ -100,17 +146,38 @@ namespace IWXMVM::Components::DvarControls
             name.erase(name.begin());
         if (name.empty())
             return false;
-        if (std::ranges::find(added, name) != added.end())
+        // (a value after the name, as the console takes it: set and held)
+        std::vector<float> numbers;
+        if (const auto space = name.find_first_of(" \t"); space != std::string::npos)
+        {
+            std::istringstream rest(name.substr(space));
+            name.erase(space);
+            for (float number = 0.0f; rest >> number;)
+                numbers.push_back(number);
+        }
+        const auto info = Mod::GetGameInterface()->GetDvarInfo(name);
+        if (!info)
+        {
+            why = std::format("The game has no dvar \"{}\" with a number, switch or color (text dvars: use a Game .cfg)",
+                              name);
+            return false;
+        }
+        const bool listed = std::ranges::find(added, name) != added.end();
+        if (listed && numbers.empty())
         {
             why = "Already in the list";
             return false;
         }
-        if (!Mod::GetGameInterface()->GetDvarInfo(name))
+        if (!numbers.empty())
         {
-            why = "The game has no dvar of that name with a number, switch or color (text dvars: use a Game .cfg)";
-            return false;
+            auto value = info->value;
+            for (std::size_t i = 0; i < numbers.size() && i < static_cast<std::size_t>(info->count); ++i)
+                value[i] = numbers[i];
+            held[name] = value;
+            Mod::GetGameInterface()->SetDvarValue(name, value);
         }
-        added.push_back(std::move(name));
+        if (!listed)
+            added.push_back(std::move(name));
         Save();
         return true;
     }
@@ -158,13 +225,16 @@ namespace IWXMVM::Components::DvarControls
             Save();
     }
 
-    void ReleaseFog()
+    const FogState& GetFog()
     {
         Load();
-        bool any = LetGo(FOG_SWITCH);
-        for (const auto& row : FOG_ROWS)
-            any |= LetGo(row.dvar);
-        if (any)
-            Save();
+        return fogState;
+    }
+
+    void SetFog(const FogState& state)
+    {
+        Load();
+        fogState = state;
+        Save();
     }
 }  // namespace IWXMVM::Components::DvarControls

@@ -790,10 +790,101 @@ namespace IWXMVM::T6
             }
         }
 
-        // (r_fogTweak and the dvars it takes the fog from: DvarControls' FOG rows)
+        // The fog: the renderer's, set as the game's scripts set it (R_SetFogBank, R_SwitchFog); the film's own is
+        // cg's (0x81FD4), which is what is read, and put back when the editor's is let go
+        struct FogFloats
+        {
+            float start;
+            float color[3];
+            float invHalfDistance;
+            float invHalfHeight;
+            float baseHeight;
+            float colorScale;
+            float sunColor[3];
+            float sunDirection[3];
+            float sunStartAngle;
+            float sunEndAngle;
+            float maxOpacity;
+        };
+        static_assert(sizeof(FogFloats) == 0x44);
+        static constexpr std::uintptr_t CG_SERVER_FOG = 0x81FD4, CG_TIME = 0x4808C;
+        bool fogSet = false;
+
         bool HasFogControls() override
         {
             return true;
+        }
+
+        static const std::uint8_t* GetCg()
+        {
+            return *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+        }
+
+        std::optional<Types::Fog> GetFog() override
+        {
+            const auto cg = GetCg();
+            if (!cg)
+                return std::nullopt;
+            const auto& own = *reinterpret_cast<const FogFloats*>(cg + CG_SERVER_FOG);
+            Types::Fog fog;
+            fog.start = own.start;
+            fog.color = {own.color[0], own.color[1], own.color[2]};
+            fog.halfDistance = own.invHalfDistance > 0.0f ? 1.0f / own.invHalfDistance : 5000.0f;
+            fog.halfHeight = own.invHalfHeight > 0.0f ? 1.0f / own.invHalfHeight : 0.0f;
+            fog.baseHeight = own.baseHeight;
+            fog.brightness = own.colorScale;
+            fog.sunColor = {own.sunColor[0], own.sunColor[1], own.sunColor[2]};
+            const glm::vec3 direction(own.sunDirection[0], own.sunDirection[1], own.sunDirection[2]);
+            if (glm::length(direction) > 0.001f)
+            {
+                const auto way = glm::normalize(direction);
+                fog.sunPitch = glm::degrees(std::asin(std::clamp(way.z, -1.0f, 1.0f)));
+                fog.sunYaw = glm::degrees(std::atan2(way.y, way.x));
+            }
+            fog.sunInnerAngle = own.sunStartAngle;
+            fog.sunOuterAngle = own.sunEndAngle;
+            fog.opacity = own.maxOpacity;
+            return fog;
+        }
+
+        void SetFog(const std::optional<Types::Fog>& fog) override
+        {
+            const auto cg = GetCg();
+            if (!cg || (!fog && !fogSet))
+                return;
+            FogFloats floats{};
+            if (fog)
+            {
+                floats.start = std::max(fog->start, 0.0f);
+                for (int i = 0; i < 3; ++i)
+                {
+                    floats.color[i] = fog->color[i];
+                    floats.sunColor[i] = fog->sunColor[i];
+                }
+                floats.invHalfDistance = 1.0f / std::max(fog->halfDistance, 1.0f);
+                floats.invHalfHeight = fog->halfHeight >= 1.0f ? 1.0f / fog->halfHeight : 0.0f;
+                floats.baseHeight = fog->baseHeight;
+                floats.colorScale = fog->brightness;
+                const float pitch = glm::radians(fog->sunPitch), yaw = glm::radians(fog->sunYaw);
+                floats.sunDirection[0] = std::cos(pitch) * std::cos(yaw);
+                floats.sunDirection[1] = std::cos(pitch) * std::sin(yaw);
+                floats.sunDirection[2] = std::sin(pitch);
+                floats.sunStartAngle = fog->sunInnerAngle;
+                floats.sunEndAngle = fog->sunOuterAngle;
+                floats.maxOpacity = std::clamp(fog->opacity, 0.0f, 1.0f);
+            }
+            else
+            {
+                // (the film's own back, as switchToServerVolumetricFog does)
+                floats = *reinterpret_cast<const FogFloats*>(cg + CG_SERVER_FOG);
+            }
+            if (std::exchange(fogSet, fog.has_value()) != fog.has_value())
+                LOG_DEBUG("T6: the fog is {}", fog ? "the editor's" : "the film's own again");
+            typedef void(__cdecl * R_SetFogBank_t)(int localClientNum, FogFloats fog);
+            typedef void(__cdecl * R_SwitchFog_t)(int localClientNum, int bank, int time, int duration);
+            reinterpret_cast<R_SetFogBank_t>(GetGameAddresses().R_SetFogBank())(0, floats);
+            reinterpret_cast<R_SwitchFog_t>(GetGameAddresses().R_SwitchFog())(
+                0, 1, *reinterpret_cast<const std::int32_t*>(cg + CG_TIME), 0);
         }
 
         // Where the game keeps the shader resource view of a render target image (at its +0), checked by the image's

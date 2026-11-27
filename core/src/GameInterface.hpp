@@ -4,6 +4,7 @@
 #include "D3D9.hpp"
 #include "Components/Camera.hpp"
 #include "Types/DvarInfo.hpp"
+#include "Types/Fog.hpp"
 #include "Types/GameState.hpp"
 #include "Types/Game.hpp"
 #include "Types/GraphicsApi.hpp"
@@ -440,10 +441,18 @@ namespace IWXMVM
         {
             return false;
         }
-        // whether the game's fog can be set by its dvars (GetFogDvars' names)
+        // The fog the film has now (the map's, as its scripts set it), and one of the editor's put in its place:
+        // none for the film's own back. HasFogControls: whether the game offers them (the Look tab's Fog section).
         virtual bool HasFogControls()
         {
             return false;
+        }
+        virtual std::optional<Types::Fog> GetFog()
+        {
+            return std::nullopt;
+        }
+        virtual void SetFog(const std::optional<Types::Fog>& fog)
+        {
         }
         // Runs a .cfg's text in the game's console, as its exec would (its commands and dvars, line by line); false
         // for a game that can't
