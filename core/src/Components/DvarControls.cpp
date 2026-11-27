@@ -295,6 +295,52 @@ namespace IWXMVM::Components::DvarControls
         }
     }  // namespace
 
+    std::size_t ApplyConfig(std::string_view text)
+    {
+        std::size_t set = 0;
+        for (std::size_t from = 0; from < text.size();)
+        {
+            auto end = text.find('\n', from);
+            if (end == std::string_view::npos)
+                end = text.size();
+            std::string line(text.substr(from, end - from));
+            from = end + 1;
+            if (const auto comment = line.find("//"); comment != std::string::npos)
+                line.erase(comment);
+            // (several commands on a line, each to its semicolon)
+            for (std::size_t at = 0; at < line.size();)
+            {
+                auto stop = line.find(';', at);
+                if (stop == std::string::npos)
+                    stop = line.size();
+                std::istringstream words(line.substr(at, stop - at));
+                at = stop + 1;
+                std::string name;
+                if (!(words >> name))
+                    continue;
+                std::string lower(name);
+                std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return std::tolower(c); });
+                if (lower == "set" || lower == "seta" || lower == "sets" || lower == "setu" || lower == "setdvar")
+                    if (!(words >> name))
+                        continue;
+                std::string value;
+                std::getline(words, value);
+                std::erase(value, '"');
+                while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())))
+                    value.erase(value.begin());
+                while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back())))
+                    value.pop_back();
+                if (value.empty())
+                    continue;
+                const auto info = Mod::GetGameInterface()->GetDvarInfo(name);
+                const auto parsed = info ? ParseValue(*info, value) : std::nullopt;
+                if (parsed && Mod::GetGameInterface()->SetDvarValue(name, *parsed))
+                    ++set;
+            }
+        }
+        return set;
+    }
+
     std::size_t ApplyBasic()
     {
         Load();

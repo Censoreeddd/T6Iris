@@ -25,9 +25,9 @@ namespace IWXMVM::Components::DvarControls
     struct BasicDvar
     {
         std::string_view name;
-        std::string_view value;
+        std::string_view value;  // empty for one such a config leaves alone (the sky's, the ambient light's: to taste)
     };
-    inline constexpr std::array<BasicDvar, 49> BASIC{{
+    inline constexpr std::array<BasicDvar, 57> BASIC{{
         {"cg_chatHeight", "0"},
         {"cg_drawCrosshair", "0"},
         {"cg_drawGun", "1"},
@@ -46,6 +46,14 @@ namespace IWXMVM::Components::DvarControls
         {"g_TeamColor_Allies", "0.52 0.28 0.28 1"},
         {"phys_gravity", "-800"},
         {"r_skytransition", "0"},
+        {"r_skyColorTemp", ""},
+        {"r_sky_intensity_factor0", ""},
+        {"r_sky_intensity_factor1", ""},
+        {"r_lightTweakAmbient", ""},
+        {"r_lightTweakAmbientColor", ""},
+        {"r_lightTweakSunDiffuseColor", ""},
+        {"r_exposureTweak", ""},
+        {"r_exposureValue", ""},
         {"r_heroLightScale", "1 1 1"},
         {"r_modellimit", "1024"},
         {"r_dobjLimit", "512"},
@@ -78,6 +86,10 @@ namespace IWXMVM::Components::DvarControls
         {"hud_healthOverlay_pulseStart", "0"},
         {"hud_healthOverlay_regenPauseTime", "0"},
     }};
+    // A .cfg's dvars written straight into the game (each line's name and value, with or without set, seta...):
+    // the console refuses the ones the game protects (most of the renderer's: the sky's, the ambient light's),
+    // so a .cfg run through it alone left those as they were. How many were set. Not held: a .cfg is run once.
+    std::size_t ApplyConfig(std::string_view text);
     // every basic dvar the game has, held at its value above; how many were
     std::size_t ApplyBasic();
     // every basic dvar let go: back to the game's own

@@ -528,7 +528,10 @@ namespace IWXMVM::UI
                 text += std::format("set {} \"{}\"\n", dvar, quoted);
             }
             if (!text.empty())
+            {
                 Mod::GetGameInterface()->RunConfig(text);
+                Components::DvarControls::ApplyConfig(text);
+            }
             LOG_INFO("Game .cfg: {} dvars back to their values before", gameConfigs.before.size());
             gameConfigs.before.clear();
             gameConfigs.running.reset();
@@ -555,6 +558,9 @@ namespace IWXMVM::UI
                 Toasts::Show("This game can't run a .cfg from here");
                 return;
             }
+            // (and written straight in: the console refuses the dvars the game protects, as the sky's)
+            const auto written = Components::DvarControls::ApplyConfig(text);
+            LOG_INFO("Game .cfg: {} of its dvars written straight into the game", written);
             gameConfigs.running = path;
             std::erase(gameConfigs.recent, path);
             gameConfigs.recent.insert(gameConfigs.recent.begin(), path);
