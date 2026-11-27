@@ -251,11 +251,11 @@ namespace IWXMVM::T6::Props
                     }
                     closed[i + SMOOTHED] = lowest;
                 }
-                const auto smoothAt = [&](float ahead) {
+                const auto smoothAt = [&](float ahead, float reach) {
                     float sum = 0.0f, weights = 0.0f;
                     for (std::int32_t i = -SMOOTHED; i <= SMOOTHED; ++i)
                     {
-                        const auto apart = (base + static_cast<float>(i) * APART - ahead) / REACH;
+                        const auto apart = (base + static_cast<float>(i) * APART - ahead) / reach;
                         if (std::abs(apart) >= 1.0f)
                             continue;
                         const auto weight = 0.5f + 0.5f * std::cos(apart * glm::pi<float>());
@@ -264,21 +264,24 @@ namespace IWXMVM::T6::Props
                     }
                     return weights > 0.0f ? sum / weights : closed[SMOOTHED];
                 };
-                const auto here = smoothAt(0.0f);
+                const auto here = smoothAt(0.0f, REACH);
                 // (a foot lands a stride ahead of the body, and the other leaves the ground one behind it: on a
                 // slope one of those is on higher ground than the body is over, and went into it. While it
                 // walks the body is as high as the higher of the two, so the foot comes down on the step it
                 // reaches, not through it; standing, its feet are under it)
-                // (most of the way there, not all: the other foot is off its ground by as much again. And it comes
-                // over the first strides of a walk and goes over its last, not all at once as the actor sets off)
-                constexpr float SHARE = 0.6f, WALKED_IN = 48.0f;
+                // (the ground where a foot comes down is weighed over less of the way than the ground under the
+                // body: at the top of a flight the foot lands on the floor there, which the steps behind it
+                // would pull down. And the lift comes over the first strides of a walk and goes over its last, not
+                // all at once as the actor sets off)
+                constexpr float FOOT_REACH = 12.0f, WALKED_IN = 48.0f;
                 constexpr std::int64_t AROUND = 1000;
-                const auto lift = std::clamp(std::max(smoothAt(STRIDE), smoothAt(-STRIDE)) - here, 0.0f, HIGHEST_LIFT);
+                const auto lift = std::clamp(
+                    std::max(smoothAt(STRIDE, FOOT_REACH), smoothAt(-STRIDE, FOOT_REACH)) - here, 0.0f, HIGHEST_LIFT);
                 const auto flat = glm::vec2(placement.position);
                 const auto walked =
                     std::min(glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) - AROUND))),
                              glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) + AROUND))));
-                placement.position.z = here + lift * SHARE * glm::smoothstep(0.0f, WALKED_IN, walked);
+                placement.position.z = here + lift * glm::smoothstep(0.0f, WALKED_IN, walked);
             }
             if (kept.size() > 512)
                 kept.clear();
