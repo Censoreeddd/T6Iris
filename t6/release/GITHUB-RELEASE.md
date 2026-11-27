@@ -59,6 +59,9 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 - **Laser Sight in any colour.** A coloured beam has the same dusty look as the game's red one.
 - **HUD switches that work.** *Player HUD* hides the game's HUD as a hardcore match does, and *Icons and Text* hides the medals and score lines, the names over players and the objective icons. The switches Black Ops II has nothing for are gone.
 - **Camera rolls right round.** A campath node's angles are used as you set them: set a roll of 180 and then 360 on the next node and the camera turns all the way over. Before, it turned back the short way.
+- **Exposure for shadows, midtones and highlights.** Filmtweaks has an *Exposure* row with a value for each range, in stops, so the dark parts can be lifted or the bright parts pulled down without moving the rest. It can be keyframed.
+- **Night and Day.** Two buttons in the Look tab's *Sun* section. *Night* turns the sun to dim moonlight, darkens the sky and the ambient light and grades the picture cool; *Day* gives the map's own back.
+- **Actors follow the ground.** An actor on a path with *Snap to ground* on walks up and down what is under its path: stairs, ramps and kerbs, where before it went straight from point to point. Its ring stays under it.
 
 ## New in 1.3.9
 
