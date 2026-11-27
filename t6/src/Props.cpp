@@ -146,6 +146,10 @@ namespace IWXMVM::T6::Props
 
         std::map<std::uint32_t, std::string> lastShown;  // what each actor showed, for the log
 
+        // the ground found under actors' paths at moments of their walks (actor, tick), while the actors are as they
+        // were (PlaceActor)
+        std::map<std::pair<std::uint32_t, std::int64_t>, float> groundSamples;
+        std::uint32_t groundSamplesGeneration = 0;
         // the ground heights last worked out, by actor (for the editor's ring, drawn from another thread)
         std::mutex groundHeightsMutex;
         std::map<std::uint32_t, std::pair<std::uint32_t, float>> groundHeights;
@@ -198,28 +202,60 @@ namespace IWXMVM::T6::Props
             }
             // (the height is the ground's over a stretch of the walk around the tick, weighted to its middle: long
             // enough to span a few stairs at any pace, so the steps are a slope under the feet and the actor
-            // doesn't bob on each one; a slow walk takes its stretch over more time than a sprint)
-            constexpr float REACH = 40.0f;
-            constexpr std::int32_t PROBE = 100, SHORTEST = 100, LONGEST = 800, SAMPLES = 6;
-            const auto placedAt = [&](std::int32_t offset) {
-                const auto when = static_cast<std::uint32_t>(
-                    std::max<std::int64_t>(static_cast<std::int64_t>(tick) + offset, 0));
-                return Components::Actors::EvaluatePlacement(actor, when).position;
+            // doesn't bob on each one. The ground is taken at moments of the walk that stay the same from frame to
+            // frame, a few units apart at the actor's pace, and kept: so the height moves smoothly however slowly
+            // the film plays. Stairs with open risers let a look straight down through between two steps, to the
+            // step below or the floor under the flight: such a dip, narrower than a couple of steps, is filled to
+            // the ground either side of it before the heights are weighed)
+            constexpr float APART = 4.0f;
+            constexpr std::int32_t PROBE = 100, CLOSE = 3, HALF = 10;
+            const auto placedAt = [&](std::int64_t when) {
+                return Components::Actors::EvaluatePlacement(actor, static_cast<std::uint32_t>(std::max<std::int64_t>(when, 0)))
+                    .position;
             };
-            const auto pace = glm::distance(glm::vec2(placedAt(-PROBE)), glm::vec2(placedAt(PROBE))) /
+            const auto pace = glm::distance(glm::vec2(placedAt(static_cast<std::int64_t>(tick) - PROBE)),
+                                            glm::vec2(placedAt(static_cast<std::int64_t>(tick) + PROBE))) /
                               (static_cast<float>(PROBE) * 2.0f);
-            const auto span = pace > 0.0f ? static_cast<std::int32_t>(std::clamp(
-                                                REACH / pace, static_cast<float>(SHORTEST), static_cast<float>(LONGEST)))
-                                          : SHORTEST;
-            float sum = 0.0f, weights = 0.0f;
-            for (std::int32_t i = -SAMPLES; i <= SAMPLES; ++i)
+            // (a power of two, so a pace that drifts keeps to the same moments)
+            const auto step = static_cast<std::int64_t>(std::bit_floor(
+                static_cast<std::uint32_t>(pace > 0.0f ? std::clamp(APART / pace, 4.0f, 64.0f) : 64.0f)));
+            if (groundSamplesGeneration != generation || groundSamples.size() > 16384)
             {
-                const auto part = static_cast<float>(i) / static_cast<float>(SAMPLES + 1);
-                const auto weight = 0.5f + 0.5f * std::cos(part * glm::pi<float>());
-                sum += weight * groundAt(i == 0 ? placement.position : placedAt(span * i / SAMPLES));
+                groundSamples.clear();
+                groundSamplesGeneration = generation;
+            }
+            const auto sampleAt = [&](std::int64_t when) {
+                const auto key = std::pair(actor.id, std::max<std::int64_t>(when, 0));
+                if (const auto found = groundSamples.find(key); found != groundSamples.end())
+                    return found->second;
+                const auto height = groundAt(placedAt(when));
+                groundSamples.emplace(key, height);
+                return height;
+            };
+            const auto closedAt = [&](std::int64_t when) {
+                auto lowest = std::numeric_limits<float>::max();
+                for (std::int32_t i = -CLOSE; i <= CLOSE; ++i)
+                {
+                    auto highest = std::numeric_limits<float>::lowest();
+                    for (std::int32_t j = -CLOSE; j <= CLOSE; ++j)
+                        highest = std::max(highest, sampleAt(when + (i + j) * step));
+                    lowest = std::min(lowest, highest);
+                }
+                return lowest;
+            };
+            const auto reach = static_cast<float>(HALF * step);
+            const auto first = (static_cast<std::int64_t>(tick) - HALF * step) / step;
+            float sum = 0.0f, weights = 0.0f;
+            for (auto index = first - 1; index <= first + 2 * HALF + 2; ++index)
+            {
+                const auto apart = static_cast<float>(index * step - static_cast<std::int64_t>(tick)) / reach;
+                if (std::abs(apart) >= 1.0f)
+                    continue;
+                const auto weight = 0.5f + 0.5f * std::cos(apart * glm::pi<float>());
+                sum += weight * closedAt(index * step);
                 weights += weight;
             }
-            placement.position.z = sum / weights;
+            placement.position.z = weights > 0.0f ? sum / weights : groundAt(placement.position);
             if (kept.size() > 512)
                 kept.clear();
             kept[actor.id] = {generation, tick, placement.position.z};
@@ -1837,6 +1873,8 @@ namespace IWXMVM::T6::Props
 
     void OnFilmStarted()
     {
+        // (another map's ground)
+        groundSamples.clear();
         ForgetSceneEffects();
         // (the effects went with the film before)
         ForgetKillstreakEffects();
