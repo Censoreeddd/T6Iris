@@ -16,6 +16,75 @@ namespace IWXMVM::Components::DvarControls
     const FogState& GetFog();
     void SetFog(const FogState& state);
 
+    // The dvars a movie's config most often sets, shown in the Dvars section without being added, each with the
+    // value such a config gives it (ApplyBasic holds them all at those)
+    struct BasicDvar
+    {
+        std::string_view name;
+        std::string_view value;
+    };
+    inline constexpr std::array<BasicDvar, 55> BASIC{{
+        {"cg_chatHeight", "0"},
+        {"cg_drawCrosshair", "0"},
+        {"cg_drawGun", "1"},
+        {"cg_fov", "80"},
+        {"cg_fovscale", "1.125"},
+        {"cg_gun_x", "0"},
+        {"cg_gun_y", "0"},
+        {"cg_gun_z", "0"},
+        {"cg_overheadIconSize", "0"},
+        {"cg_overheadNamesSize", "0"},
+        {"cg_overheadRankSize", "0"},
+        {"cg_centertime", "0"},
+        {"con_gameMsgWindow0LineCount", "4"},
+        {"con_gameMsgWindow0MsgTime", "5"},
+        {"g_TeamColor_Axis", "0.65 0.57 0.41 1"},
+        {"g_TeamColor_Allies", "0.52 0.28 0.28 1"},
+        {"phys_gravity", "-800"},
+        {"r_skytransition", "0"},
+        {"r_heroLightScale", "1 1 1"},
+        {"r_modellimit", "1024"},
+        {"r_dobjLimit", "512"},
+        {"r_skipPvs", "0"},
+        {"r_clearColor", "0 0 0 0"},
+        {"r_clearColor2", "0 0 0 0"},
+        {"r_bloomTweaks", "0"},
+        {"r_bloomHiQuality", "1"},
+        {"r_ssao", "3_HBAO"},
+        {"r_aaalpha", "2"},
+        {"r_aasamples", "16"},
+        {"r_texFilterMipMode", "Force Trilinear"},
+        {"r_texFilterAnisoMin", "16"},
+        {"r_texFilterAnisoMax", "16"},
+        {"r_autoLodScale", "0"},
+        {"r_lodBiasRigid", "-1000"},
+        {"r_lodBiasSkinned", "-1000"},
+        {"r_lodScaleRigid", "1"},
+        {"r_lodScaleSkinned", "1"},
+        {"waypointIconWidth", "0"},
+        {"waypointIconHeight", "0"},
+        {"waypointOffscreenPointerHeight", "0"},
+        {"waypointOffscreenPointerWidth", "0"},
+        {"hud_health_pulserate_critical", "0"},
+        {"hud_health_pulserate_injured", "0"},
+        {"hud_health_startpulse_critical", "0"},
+        {"hud_health_startpulse_injured", "0"},
+        {"hud_healthOverlay_phaseEnd_pulseDuration", "0"},
+        {"hud_healthOverlay_phaseEnd_toAlpha", "0"},
+        {"hud_healthOverlay_phaseOne_pulseDuration", "0"},
+        {"hud_healthOverlay_phaseOne_toAlphaAdd", "0"},
+        {"hud_healthOverlay_phaseThree_pulseDuration", "0"},
+        {"hud_healthOverlay_phaseThree_toAlphaMultiplier", "0"},
+        {"hud_healthOverlay_phaseTwo_pulseDuration", "0"},
+        {"hud_healthOverlay_phaseTwo_toAlphaMultiplier", "0"},
+        {"hud_healthOverlay_pulseStart", "0"},
+        {"hud_healthOverlay_regenPauseTime", "0"},
+    }};
+    // every basic dvar the game has, held at its value above; how many were
+    std::size_t ApplyBasic();
+    // every basic dvar let go: back to the game's own
+    void ReleaseBasic();
+
     void Initialize();
 
     // the dvars added by name, in the order they were

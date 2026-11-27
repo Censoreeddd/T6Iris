@@ -1407,6 +1407,28 @@ namespace IWXMVM::UI
                         ImGui::Separator();
                 }
             }
+            // the basic ones (those this game has), folded away until asked for
+            if (ImGui::TreeNodeEx("Basic##dvarsBasic", ImGuiTreeNodeFlags_SpanAvailWidth))
+            {
+                const auto half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0f;
+                if (ImGui::Button("Set movie values##dvarsBasic", ImVec2(half, 0)))
+                {
+                    const auto set = DvarControls::ApplyBasic();
+                    Toasts::Show(std::format("{} of {} basic dvars set", set, DvarControls::BASIC.size()), true);
+                }
+                ImGui::SetItemTooltip("Sets every one of these to a movie config's usual value (no HUD icons or names, "
+                                      "best texture filtering and detail, and so on) and keeps them there");
+                ImGui::SameLine();
+                if (ImGui::Button("Back to the game's##dvarsBasic", ImVec2(half, 0)))
+                    DvarControls::ReleaseBasic();
+                ImGui::SetItemTooltip("Lets go of all of these: each back to the game's own value");
+                const auto& added = DvarControls::GetAdded();
+                for (const auto& basic : DvarControls::BASIC)
+                    if (std::ranges::find(added, basic.name) == added.end() &&
+                        Mod::GetGameInterface()->GetDvarInfo(basic.name))
+                        DrawDvarRow(basic.name, std::string(basic.name).c_str(), nullptr, false);
+                ImGui::TreePop();
+            }
             std::optional<std::string> removed;
             for (const auto& dvar : DvarControls::GetAdded())
                 if (DrawDvarRow(dvar, dvar.c_str(), nullptr, true))

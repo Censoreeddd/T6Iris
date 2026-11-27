@@ -225,6 +225,85 @@ namespace IWXMVM::Components::DvarControls
             Save();
     }
 
+    namespace
+    {
+        // a value as a config writes it, for a dvar of this kind: numbers, or one of a list's names (or its number,
+        // as "3_HBAO" has it before the name)
+        std::optional<std::array<float, 4>> ParseValue(const Types::DvarInfo& info, std::string_view text)
+        {
+            auto value = info.value;
+            if (info.kind == Types::DvarInfo::Kind::Enum)
+            {
+                const auto lower = [](std::string_view from) {
+                    std::string to(from);
+                    std::ranges::transform(to, to.begin(), [](unsigned char c) { return std::tolower(c); });
+                    return to;
+                };
+                const auto wanted = lower(text);
+                for (std::size_t i = 0; i < info.options.size(); ++i)
+                    if (lower(info.options[i]) == wanted)
+                    {
+                        value[0] = static_cast<float>(i);
+                        return value;
+                    }
+                if (!text.empty() && std::isdigit(static_cast<unsigned char>(text.front())))
+                {
+                    const auto index = static_cast<std::size_t>(std::atoi(std::string(text).c_str()));
+                    if (index < info.options.size())
+                    {
+                        value[0] = static_cast<float>(index);
+                        return value;
+                    }
+                }
+                // (a part of a name, as "HBAO" of "3_HBAO")
+                for (std::size_t i = 0; i < info.options.size(); ++i)
+                    if (!info.options[i].empty() && wanted.find(lower(info.options[i])) != std::string::npos)
+                    {
+                        value[0] = static_cast<float>(i);
+                        return value;
+                    }
+                return std::nullopt;
+            }
+            std::istringstream numbers{std::string(text)};
+            int read = 0;
+            for (float number = 0.0f; read < info.count && numbers >> number; ++read)
+                value[read] = number;
+            return read > 0 ? std::optional(value) : std::nullopt;
+        }
+    }  // namespace
+
+    std::size_t ApplyBasic()
+    {
+        Load();
+        std::size_t set = 0;
+        for (const auto& basic : BASIC)
+        {
+            const auto info = Mod::GetGameInterface()->GetDvarInfo(basic.name);
+            const auto value = info ? ParseValue(*info, basic.value) : std::nullopt;
+            if (!value)
+            {
+                LOG_DEBUG("Basic dvar {} \"{}\": {}", basic.name, basic.value,
+                          info ? "its value isn't one the dvar takes" : "not a dvar of this game with a control");
+                continue;
+            }
+            held[std::string(basic.name)] = *value;
+            Mod::GetGameInterface()->SetDvarValue(basic.name, *value);
+            ++set;
+        }
+        Save();
+        return set;
+    }
+
+    void ReleaseBasic()
+    {
+        Load();
+        bool any = false;
+        for (const auto& basic : BASIC)
+            any |= LetGo(basic.name);
+        if (any)
+            Save();
+    }
+
     const FogState& GetFog()
     {
         Load();
