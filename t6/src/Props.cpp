@@ -430,7 +430,44 @@ namespace IWXMVM::T6::Props
                 const auto walked =
                     std::min(glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) - AROUND))),
                              glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) + AROUND))));
-                placement.position.z = here + lift * glm::smoothstep(0.0f, WALKED_IN, walked);
+                const auto walking = glm::smoothstep(0.0f, WALKED_IN, walked);
+                placement.position.z = here + lift * walking;
+                // (and standing, where it stops or before it sets off, its feet are side by side: on a slope, or
+                // across a flight of stairs, one of them is on higher ground than the middle of it, and that leg
+                // went into the step. It stands as high as the ground under the higher foot, and comes to that
+                // over its last strides)
+                if (walking < 1.0f)
+                {
+                    constexpr float FEET_APART = 7.0f, HEEL = 4.0f, TOE = 6.0f, SETTLES = 4.0f;
+                    constexpr std::int64_t BEYOND = 300;
+                    const auto sign =
+                        glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) + AROUND))) <
+                                glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) - AROUND)))
+                            ? 1
+                            : -1;
+                    const auto stands = Components::Actors::EvaluatePlacement(
+                        actor, static_cast<std::uint32_t>(
+                                   std::max<std::int64_t>(static_cast<std::int64_t>(tick) + sign * AROUND, 0)));
+                    const auto settled =
+                        1.0f - glm::smoothstep(0.0f, SETTLES,
+                                               glm::distance(glm::vec2(stands.position),
+                                                             glm::vec2(placedAt(static_cast<std::int64_t>(tick) +
+                                                                                sign * (AROUND + BEYOND)))));
+                    if (settled > 0.0f)
+                    {
+                        const auto facing = glm::vec2(std::cos(glm::radians(stands.yaw)), std::sin(glm::radians(stands.yaw)));
+                        const auto side = glm::vec2(-facing.y, facing.x);
+                        const auto middle = glm::vec3(glm::vec2(stands.position), origin.z);
+                        const auto under = groundAt(middle);
+                        auto highest = under;
+                        for (const auto across : {-FEET_APART, FEET_APART})
+                            for (const auto along : {-HEEL, 0.0f, TOE})
+                                highest = std::max(
+                                    highest, groundAt(middle + glm::vec3(side * across + facing * along, 0.0f)));
+                        placement.position.z +=
+                            std::clamp(highest - under, 0.0f, HIGHEST_LIFT) * (1.0f - walking) * settled;
+                    }
+                }
             }
             if (carried)
             {
