@@ -244,18 +244,34 @@ namespace IWXMVM::T6::Props
                 return lowest;
             };
             const auto reach = static_cast<float>(HALF * step);
-            const auto first = (static_cast<std::int64_t>(tick) - HALF * step) / step;
-            float sum = 0.0f, weights = 0.0f;
-            for (auto index = first - 1; index <= first + 2 * HALF + 2; ++index)
+            const auto smoothAt = [&](std::int64_t at) -> std::optional<float> {
+                const auto first = (at - HALF * step) / step;
+                float sum = 0.0f, weights = 0.0f;
+                for (auto index = first - 1; index <= first + 2 * HALF + 2; ++index)
+                {
+                    const auto apart = static_cast<float>(index * step - at) / reach;
+                    if (std::abs(apart) >= 1.0f)
+                        continue;
+                    const auto weight = 0.5f + 0.5f * std::cos(apart * glm::pi<float>());
+                    sum += weight * closedAt(index * step);
+                    weights += weight;
+                }
+                return weights > 0.0f ? std::optional(sum / weights) : std::nullopt;
+            };
+            const auto here = smoothAt(tick).value_or(groundAt(placement.position));
+            placement.position.z = here;
+            // (a foot lands a stride ahead of the body, and the other leaves the ground one behind it: on a slope
+            // one of those is on higher ground than the body is over, and went into it. The body is as high as
+            // the higher of the two, so the foot comes down on the step it reaches, not through it)
+            constexpr float STRIDE = 16.0f, HIGHEST_LIFT = 20.0f;
+            if (pace > 0.0f)
             {
-                const auto apart = static_cast<float>(index * step - static_cast<std::int64_t>(tick)) / reach;
-                if (std::abs(apart) >= 1.0f)
-                    continue;
-                const auto weight = 0.5f + 0.5f * std::cos(apart * glm::pi<float>());
-                sum += weight * closedAt(index * step);
-                weights += weight;
+                const auto stride = static_cast<std::int64_t>(std::clamp(STRIDE / pace, 1.0f, 2000.0f));
+                const auto ahead = smoothAt(static_cast<std::int64_t>(tick) + stride).value_or(here);
+                const auto behind = smoothAt(std::max<std::int64_t>(static_cast<std::int64_t>(tick) - stride, 0))
+                                        .value_or(here);
+                placement.position.z += std::clamp(std::max(ahead, behind) - here, 0.0f, HIGHEST_LIFT);
             }
-            placement.position.z = weights > 0.0f ? sum / weights : groundAt(placement.position);
             if (kept.size() > 512)
                 kept.clear();
             kept[actor.id] = {generation, tick, placement.position.z};
