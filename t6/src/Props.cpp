@@ -204,7 +204,7 @@ namespace IWXMVM::T6::Props
             // however slowly the film plays. Stairs with open risers let a look straight down through between two
             // steps, to the step below or the floor under the flight: such a dip, narrower than a couple of steps,
             // is filled to the ground either side of it before the heights are weighed)
-            constexpr float APART = 3.0f, REACH = 24.0f, STRIDE = 16.0f, HIGHEST_LIFT = 20.0f, FULL_PACE = 0.05f;
+            constexpr float APART = 3.0f, REACH = 24.0f, STRIDE = 16.0f, HIGHEST_LIFT = 20.0f;
             constexpr std::int32_t CLOSE = 3, SMOOTHED = 14, SAMPLED = SMOOTHED + 2 * CLOSE;
             const auto placedAt = [&](std::int64_t when) {
                 return Components::Actors::EvaluatePlacement(actor, static_cast<std::uint32_t>(std::max<std::int64_t>(when, 0)))
@@ -212,14 +212,12 @@ namespace IWXMVM::T6::Props
             };
             // which way it goes: from where it was to where it will be, looked for further off while it stands
             glm::vec2 way(0.0f);
-            float climb = 0.0f, pace = 0.0f;
+            float climb = 0.0f;
             for (const std::int64_t probe : {100, 400, 1600})
             {
                 const auto before = placedAt(static_cast<std::int64_t>(tick) - probe);
                 const auto after = placedAt(static_cast<std::int64_t>(tick) + probe);
                 const auto gone = glm::distance(glm::vec2(before), glm::vec2(after));
-                if (probe == 100)
-                    pace = gone / 200.0f;
                 if (gone < 1.0f)
                     continue;
                 way = (glm::vec2(after) - glm::vec2(before)) / gone;
@@ -271,8 +269,16 @@ namespace IWXMVM::T6::Props
                 // slope one of those is on higher ground than the body is over, and went into it. While it
                 // walks the body is as high as the higher of the two, so the foot comes down on the step it
                 // reaches, not through it; standing, its feet are under it)
+                // (most of the way there, not all: the other foot is off its ground by as much again. And it comes
+                // over the first strides of a walk and goes over its last, not all at once as the actor sets off)
+                constexpr float SHARE = 0.6f, WALKED_IN = 48.0f;
+                constexpr std::int64_t AROUND = 1000;
                 const auto lift = std::clamp(std::max(smoothAt(STRIDE), smoothAt(-STRIDE)) - here, 0.0f, HIGHEST_LIFT);
-                placement.position.z = here + lift * glm::smoothstep(0.0f, FULL_PACE, pace);
+                const auto flat = glm::vec2(placement.position);
+                const auto walked =
+                    std::min(glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) - AROUND))),
+                             glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) + AROUND))));
+                placement.position.z = here + lift * SHARE * glm::smoothstep(0.0f, WALKED_IN, walked);
             }
             if (kept.size() > 512)
                 kept.clear();
