@@ -606,7 +606,8 @@ namespace IWXMVM::T6
         // default while the editor is up or records (Theater::SetHudShown). The player's HUD is the game's Lua one,
         // drawn by its visibility bits: off, it is the hardcore HUD's (the bit a hardcore match sets, set in the mask
         // the game ors into them each frame, UI_SetVisibilityBit; ui_hud_hardcore is a name no code of BO2's reads).
-        // Icons and Text are the names, ranks and icons over players and the objectives' icons (ui_hud_showobjicons);
+        // Icons and Text are the medals and score lines that pop up (Theater::SetPopupsShown), the names, ranks and
+        // icons over players and the objectives' icons (ui_hud_showobjicons);
         // cg_drawCrosshair, cg_drawShellshock and ui_hud_obituaries (the killfeed). The score and blood have no
         // switch of their own here, so they stay shown.
         static constexpr int VISIBILITY_BIT_HUD_HARDCORE = 13;
@@ -866,6 +867,7 @@ namespace IWXMVM::T6
                     Functions::SetDvarNumber(name, hud.showIconsAndText ? *standard : 0.0f);
             }
             Functions::SetDvarNumber("ui_hud_showobjicons", hud.showIconsAndText ? 1.0f : 0.0f);
+            Theater::SetPopupsShown(hud.showIconsAndText);
             Functions::SetDvarNumber("cg_drawShellshock", hud.showShellshock ? 1.0f : 0.0f);
             Functions::SetDvarNumber("cg_drawCrosshair", hud.showCrosshair ? 1.0f : 0.0f);
             Functions::SetDvarNumber("ui_hud_obituaries", hud.showKillfeed ? 1.0f : 0.0f);

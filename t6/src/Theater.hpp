@@ -51,6 +51,9 @@ namespace IWXMVM::T6::Theater
     // shown or a recording runs, OnFrame keeps the controls hidden and the HUD as the Look tab's 2D Elements says;
     // otherwise (F1) the theater's own settings are back, so F2 and F4 work as in the game.
     void SetHudShown(bool shown);
+    // whether the HUD's popups are shown: the medals and score lines in the middle of the picture (the match's
+    // enable_popups bit, taken out as the game works out the HUD's visibility bits)
+    void SetPopupsShown(bool shown);
 
     // Once a frame: tells core when a film starts and stops (PreDemoLoad, PostDemoLoad) and keeps its pause and the
     // theater's demo_pause the same, whichever of them changed. While core records (CaptureManager), the film plays

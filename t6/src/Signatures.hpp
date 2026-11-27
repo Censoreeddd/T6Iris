@@ -101,6 +101,11 @@ namespace IWXMVM::T6::Signatures
         // Lua HUD is drawn by. The bits by name are the script's (0x8544A0): 12 ammocounterhide, 13 hud_hardcore.
         Sig("?? ?? ?? ?? ?? F9 40 77 3B 56 8B 74 24 08 B8 01 00 00 00 33 D2 E8 ?? ?? ?? ?? 83 7C 24 10 00", GAType::Code, 0)
             > UI_SetVisibilityBit;
+        // CG_UpdateVisibilityBits(localClientNum) (0x5DE4A0): the HUD's visibility bits made anew each frame, from
+        // the match's flags (cg + 0x68958, shifted up 4: the script's by name, 8 enable_popups), the client's and
+        // the mask above; then the Lua HUD is told what changed, so what should be hidden is taken out before it runs
+        Sig("?? ?? ?? ?? ?? 8B 74 24 1C 8B 04 F5 ?? ?? ?? ?? 8B 0C F5 ?? ?? ?? ?? 33 DB BA 0A 00 00 00", GAType::Code, 0)
+            > CG_UpdateVisibilityBits;
         // R_GetWindowSettings(wndParms) (0x736BB0): the size the renderer starts at, as it starts (and vid_restart):
         // fullscreen (a byte at +8) by r_fullscreen 1, the desktop's with 2, r_customMode's windowed if it has one,
         // else r_mode's; the size at +0x1C/+0x20, copied to +0x14/+0x18

@@ -963,6 +963,35 @@ namespace IWXMVM::T6::Theater
         }
     }  // namespace
 
+    namespace
+    {
+        std::atomic<bool> popupsShown = true;
+        typedef void(__cdecl* CG_UpdateVisibilityBits_t)(int localClientNum);
+        CG_UpdateVisibilityBits_t CG_UpdateVisibilityBits_Trampoline = nullptr;
+
+        // The match's flags without enable_popups while the popups are hidden, for as long as the game reads them
+        // here (they are the film's own: put back after)
+        void __cdecl CG_UpdateVisibilityBits_Hook(int localClientNum)
+        {
+            constexpr std::uintptr_t CG_MATCH_FLAGS = 0x68958;
+            constexpr std::uint32_t ENABLE_POPUPS = 1u << (8 - 4);
+            const auto cg = ReadGlobal<std::uintptr_t>(GetGameAddresses().cgArray());
+            const auto flags = cg && !popupsShown ? reinterpret_cast<std::uint32_t*>(cg + CG_MATCH_FLAGS) : nullptr;
+            const auto kept = flags ? *flags : 0;
+            if (flags)
+                *flags &= ~ENABLE_POPUPS;
+            CG_UpdateVisibilityBits_Trampoline(localClientNum);
+            if (flags)
+                *flags = kept;
+        }
+    }  // namespace
+
+    void SetPopupsShown(bool shown)
+    {
+        if (popupsShown.exchange(shown) != shown)
+            LOG_DEBUG("T6: the HUD's popups {}", shown ? "shown" : "hidden");
+    }
+
     void WatchForCrashes(std::uint32_t milliseconds)
     {
         WatchForCrash(milliseconds);
@@ -983,6 +1012,9 @@ namespace IWXMVM::T6::Theater
             t6irisFreeNodeListsReturn = loops + 0x60;
             HookManager::WriteJump(loops + 1, reinterpret_cast<std::uintptr_t>(&FreeNodeLists_Hook));
         }
+        HookManager::CreateHook(GetGameAddresses().CG_UpdateVisibilityBits(),
+                                reinterpret_cast<std::uintptr_t>(CG_UpdateVisibilityBits_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CG_UpdateVisibilityBits_Trampoline));
         HookManager::CreateHook(GetGameAddresses().xpartyGo(), reinterpret_cast<std::uintptr_t>(XPartyGo_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&XPartyGo_Trampoline));
         HookManager::CreateHook(GetGameAddresses().partyAutoStart(),
