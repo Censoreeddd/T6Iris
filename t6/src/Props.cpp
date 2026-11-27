@@ -146,6 +146,10 @@ namespace IWXMVM::T6::Props
 
         std::map<std::uint32_t, std::string> lastShown;  // what each actor showed, for the log
 
+        // the floor an actor an animation carries was on at moments of its way (actor, tick), while the actors are as
+        // they were (PlaceActor)
+        std::map<std::pair<std::uint32_t, std::int64_t>, float> walkedHeights;
+        std::uint32_t walkedGeneration = 0;
         // the ground heights last worked out, by actor (for the editor's ring, drawn from another thread)
         std::mutex groundHeightsMutex;
         std::map<std::uint32_t, std::pair<std::uint32_t, float>> groundHeights;
@@ -210,20 +214,45 @@ namespace IWXMVM::T6::Props
             float stoodOn = 0.0f;
             if (carried)
             {
-                constexpr float PACE = 8.0f;
                 const auto below = [&](glm::vec2 at, float from) -> std::optional<float> {
                     const auto hit = Functions::TraceMapSurface(glm::vec3(at, from + STEP_UP),
                                                                 glm::vec3(at, from - REACH_DOWN));
                     return hit && hit->point.z < from + STEP_UP - 0.5f ? std::optional(hit->point.z) : std::nullopt;
                 };
-                const auto start = glm::vec2(actor.position), end = glm::vec2(given);
+                const auto start = glm::vec2(actor.position);
                 stoodOn = below(start, actor.position.z).value_or(actor.position.z);
+                // (the way it came: where the animation had it every few moments back to when it stood where it
+                // was put, the floor at each from the floor at the one before. Kept, so a frame adds a moment)
+                constexpr std::int64_t MOMENT = 20;
+                constexpr int FURTHEST = 3000;
+                if (walkedGeneration != generation || walkedHeights.size() > 32768)
+                {
+                    walkedHeights.clear();
+                    walkedGeneration = generation;
+                }
+                const auto flatAt = [&](std::int64_t when) {
+                    return glm::vec2(Components::Actors::EvaluatePlacement(actor, static_cast<std::uint32_t>(when)).position);
+                };
+                std::vector<std::int64_t> ahead;
+                auto moment = static_cast<std::int64_t>(tick) / MOMENT * MOMENT;
                 auto height = stoodOn;
-                const auto paces = std::clamp(static_cast<int>(std::ceil(glm::distance(start, end) / PACE)), 1, 256);
-                for (int pace = 1; pace <= paces; ++pace)
-                    height = below(glm::mix(start, end, static_cast<float>(pace) / static_cast<float>(paces)), height)
-                                 .value_or(height);
-                origin.z = height;
+                for (int back = 0; back < FURTHEST && moment >= 0; ++back, moment -= MOMENT)
+                {
+                    if (const auto found = walkedHeights.find({actor.id, moment}); found != walkedHeights.end())
+                    {
+                        height = found->second;
+                        break;
+                    }
+                    if (glm::distance(flatAt(moment), start) < 0.01f)
+                        break;
+                    ahead.push_back(moment);
+                }
+                for (const auto when : ahead | std::views::reverse)
+                {
+                    height = below(flatAt(when), height).value_or(height);
+                    walkedHeights[{actor.id, when}] = height;
+                }
+                origin.z = below(glm::vec2(given), height).value_or(height);
             }
             // (the height is the ground's over a stretch of the way the actor is going, weighted to where it is:
             // a few stairs long, so the steps are a slope under the feet and the actor doesn't bob on each one.
@@ -233,8 +262,8 @@ namespace IWXMVM::T6::Props
             // however slowly the film plays. Stairs with open risers let a look straight down through between two
             // steps, to the step below or the floor under the flight: such a dip, narrower than a couple of steps,
             // is filled to the ground either side of it before the heights are weighed)
-            constexpr float APART = 3.0f, REACH = 24.0f, STRIDE = 16.0f, HIGHEST_LIFT = 20.0f;
-            constexpr std::int32_t CLOSE = 3, SMOOTHED = 14, SAMPLED = SMOOTHED + 2 * CLOSE;
+            constexpr float APART = 2.0f, REACH = 24.0f, STRIDE = 16.0f, HIGHEST_LIFT = 20.0f;
+            constexpr std::int32_t CLOSE = 4, SMOOTHED = 15, SAMPLED = SMOOTHED + 2 * CLOSE;
             const auto placedAt = [&](std::int64_t when) {
                 return Components::Actors::EvaluatePlacement(actor, static_cast<std::uint32_t>(std::max<std::int64_t>(when, 0)))
                     .position;
@@ -242,7 +271,9 @@ namespace IWXMVM::T6::Props
             // which way it goes: from where it was to where it will be, looked for further off while it stands
             glm::vec2 way(0.0f);
             float climb = 0.0f;
-            for (const std::int64_t probe : {100, 400, 1600})
+            // (one an animation carries wanders as it goes: the way its whole move goes, which stays the same)
+            for (const std::int64_t probe :
+                 carried ? std::array<std::int64_t, 3>{1600, 400, 100} : std::array<std::int64_t, 3>{100, 400, 1600})
             {
                 const auto before = placedAt(static_cast<std::int64_t>(tick) - probe);
                 const auto after = placedAt(static_cast<std::int64_t>(tick) + probe);
@@ -1936,6 +1967,8 @@ namespace IWXMVM::T6::Props
 
     void OnFilmStarted()
     {
+        // (another map's floors)
+        walkedHeights.clear();
         ForgetSceneEffects();
         // (the effects went with the film before)
         ForgetKillstreakEffects();
