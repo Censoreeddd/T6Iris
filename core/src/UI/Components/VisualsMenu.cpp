@@ -874,6 +874,9 @@ namespace IWXMVM::UI
 
     // the limits are the ones the game registers the dvars with
     const std::array FILMTWEAK_RANGE_PROPERTIES = {
+        // (T6 alone: the others' grades are the game's dvars, which have no exposure)
+        FilmtweakRangeProperty{"Exposure", &Types::Filmtweaks::exposureRanges, Property::FilmtweakExposureRanges, -4, 4,
+                               "%+.2f EV", 0},
         FilmtweakRangeProperty{"Contrast", &Types::Filmtweaks::contrastRanges, Property::FilmtweakContrastRanges, 0, 2,
                                "%.2f", 1},
         FilmtweakRangeProperty{"Saturation", &Types::Filmtweaks::saturationRanges, Property::FilmtweakSaturationRanges,
@@ -996,6 +999,9 @@ namespace IWXMVM::UI
         // each row keys all three ranges of its property, whichever tab it is in
         for (const auto& property : FILMTWEAK_RANGE_PROPERTIES)
         {
+            if (property.property == Property::FilmtweakExposureRanges &&
+                Mod::GetGameInterface()->GetGame() != Types::Game::T6)
+                continue;
             auto& values = filmtweaks.*property.value;
             const auto& defaultValues = defaults.*property.value;
 
@@ -2229,6 +2235,67 @@ namespace IWXMVM::UI
         }
 
         sunRowsShownAt = ImGui::GetFrameCount();
+        // Night and Day (T6): one press for a night's look out of what the editor already sets, every value of
+        // which stays its row's to change. The sun a dim blue moon (this section's Color and Strength); the sky and
+        // the light that isn't the sun's turned down and cooled (their dvars, held in the Dvars section's Basic
+        // group); the grade darker, less coloured and bluer (the Filmtweaks' Exposure, Saturation and tints).
+        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+        {
+            namespace DvarControls = Components::DvarControls;
+            constexpr std::array<std::string_view, 5> NIGHT_DVARS{"r_sky_intensity_factor0", "r_sky_intensity_factor1",
+                                                                  "r_skyColorTemp", "r_lightTweakAmbient",
+                                                                  "r_lightTweakAmbientColor"};
+            const auto half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0f;
+            if (ImGui::Button(ICON_FA_MOON "  Night##sunNight", ImVec2(half, 0)))
+            {
+                const auto game = Mod::GetGameInterface();
+                // (a dvar at a share of the game's own value, or at a value; one the game hasn't is passed over)
+                const auto scaled = [&](std::string_view name, float share) {
+                    if (const auto info = game->GetDvarInfo(name); info && info->kind == Types::DvarInfo::Kind::Float)
+                        DvarControls::Hold(name, {std::clamp(info->reset[0] * share, info->min, info->max), 0, 0, 0});
+                };
+                scaled("r_sky_intensity_factor0", 0.12f);
+                scaled("r_sky_intensity_factor1", 0.12f);
+                scaled("r_lightTweakAmbient", 0.35f);
+                if (const auto info = game->GetDvarInfo("r_skyColorTemp");
+                    info && info->kind == Types::DvarInfo::Kind::Float)
+                    DvarControls::Hold("r_skyColorTemp", {std::clamp(11000.0f, info->min, info->max), 0, 0, 0});
+                if (const auto info = game->GetDvarInfo("r_lightTweakAmbientColor"); info && info->count >= 3)
+                    DvarControls::Hold("r_lightTweakAmbientColor", {0.55f, 0.7f, 1.0f, info->value[3]});
+                visuals.sunColor = {0.5f, 0.64f, 1.0f};
+                visuals.sunBrightness = defaultVisuals.sunBrightness * 0.3f;
+                auto& film = visuals.filmtweaks;
+                film.enabled = true;
+                film.exposureRanges = {-1.3f, -1.0f, -0.5f};
+                film.saturationRanges = defaultVisuals.filmtweaks.saturationRanges * 0.7f;
+                film.tintDark = {0.8f, 0.95f, 1.15f};
+                film.tintMid = {0.88f, 0.97f, 1.1f};
+                UpdateFilmtweaks();
+                modified = true;
+                NameChange("night", "A night's look");
+            }
+            ImGui::SetItemTooltip("A night's look in one press: the sun a dim blue moon, the sky and the other light "
+                                  "turned down, the picture darker and bluer. Every value it sets is still yours to "
+                                  "change: here, in Filmtweaks (Exposure, Saturation, tints) and in Dvars > Basic");
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_SUN "  Day##sunDay", ImVec2(half, 0)))
+            {
+                for (const auto name : NIGHT_DVARS)
+                    DvarControls::Release(name);
+                visuals.sunColor = defaultVisuals.sunColor;
+                visuals.sunBrightness = defaultVisuals.sunBrightness;
+                auto& film = visuals.filmtweaks;
+                film.exposureRanges = defaultVisuals.filmtweaks.exposureRanges;
+                film.saturationRanges = defaultVisuals.filmtweaks.saturationRanges;
+                film.tintDark = defaultVisuals.filmtweaks.tintDark;
+                film.tintMid = defaultVisuals.filmtweaks.tintMid;
+                UpdateFilmtweaks();
+                modified = true;
+                NameChange("day", "Back to the map's daylight");
+            }
+            ImGui::SetItemTooltip("Undoes Night: the sun's color and strength, the sky's and the other light's dvars "
+                                  "and the Filmtweaks' Exposure, Saturation and dark and mid tints back to the map's");
+        }
         modified = ImGuiEx::Keyframeable::ColorEdit3("Color", glm::value_ptr(visuals.sunColor),
                                                      Types::KeyframeablePropertyType::SunLightColor,
                                                      defaultVisuals.sunColor, "Sun Color") ||

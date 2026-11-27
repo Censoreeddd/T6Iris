@@ -20,6 +20,8 @@ namespace IWXMVM::Types
         glm::vec3 hueRanges{0.0f};
         glm::vec3 colorTemperatureRanges{6500.0f};
         glm::vec3 bleachRanges{0.0f};
+        // each range's exposure, in stops (T6: the range made 2^stops as bright; 0 as it is)
+        glm::vec3 exposureRanges{0.0f};
         glm::vec3 tintMid{1.0f};
         float midStart = 0.25f;
         float midEnd = 0.75f;

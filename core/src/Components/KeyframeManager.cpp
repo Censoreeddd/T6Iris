@@ -146,6 +146,9 @@ namespace IWXMVM::Components
     Types::KeyframeableProperty filmtweakBleachRangesProperty(Types::KeyframeablePropertyType::FilmtweakBleachRanges,
                                                               ICON_FA_IMAGE " Filmtweak Bleach Ranges",
                                                               Types::KeyframeValueType::Vector3, 0, 1, RANGES);
+    Types::KeyframeableProperty filmtweakExposureRangesProperty(
+        Types::KeyframeablePropertyType::FilmtweakExposureRanges, ICON_FA_IMAGE " Filmtweak Exposure Ranges",
+        Types::KeyframeValueType::Vector3, -4, 4, RANGES);
     Types::KeyframeableProperty filmtweakTintMidProperty(Types::KeyframeablePropertyType::FilmtweakTintMid,
                                                          ICON_FA_IMAGE " Filmtweak Tint Mid",
                                                          Types::KeyframeValueType::Vector3, 0, 6, COLOR);
@@ -298,6 +301,7 @@ namespace IWXMVM::Components
         InitializeProperty(filmtweakHueRangesProperty);
         InitializeProperty(filmtweakTemperatureRangesProperty);
         InitializeProperty(filmtweakBleachRangesProperty);
+        InitializeProperty(filmtweakExposureRangesProperty);
         InitializeProperty(filmtweakTintMidProperty);
         InitializeProperty(filmtweakMidStartProperty);
         InitializeProperty(filmtweakMidEndProperty);

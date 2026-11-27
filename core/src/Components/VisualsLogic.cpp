@@ -171,6 +171,8 @@ namespace IWXMVM::Components::VisualsLogic
                         [](Settings& s) -> glm::vec3& { return s.filmtweaks.colorTemperatureRanges; }),
             MakeSetting("r_filmtweakbleach", "Bleach", Kind::Values, Property::FilmtweakBleachRanges,
                         [](Settings& s) -> glm::vec3& { return s.filmtweaks.bleachRanges; }),
+            MakeSetting("r_filmtweakexposure", "Exposure", Kind::Values, Property::FilmtweakExposureRanges,
+                        [](Settings& s) -> glm::vec3& { return s.filmtweaks.exposureRanges; }),
             MakeSetting("r_filmtweakmidtint", "Tint Mid", Kind::Values, Property::FilmtweakTintMid,
                         [](Settings& s) -> glm::vec3& { return s.filmtweaks.tintMid; }),
             MakeSetting("r_filmtweakmidstart", "Mid Start", Kind::Number, Property::FilmtweakMidStart,
@@ -454,6 +456,9 @@ namespace IWXMVM::Components::VisualsLogic
             case Property::FilmtweakBleachRanges:
             case Property::FilmtweakTintMid:
                 return filmtweakRanges;
+            case Property::FilmtweakExposureRanges:
+                // (T6's: the game that grades by ranges without its own dvars' edges)
+                return filmtweakRanges && !(features & Types::Features_FilmtweakRangeEdges);
             case Property::FilmtweakMidStart:
             case Property::FilmtweakMidEnd:
             case Property::FilmtweakDarkFeather:

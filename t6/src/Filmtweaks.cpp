@@ -131,7 +131,7 @@ namespace IWXMVM::T6::Filmtweaks
         }
 
         // the editor's grade of a range (0 shadows, 1 midtones, 2 highlights): saturation (with the bleach's, a bleach
-        // bypass: less colour, more contrast), hue, temperature, contrast, the range's tint, then the brightness and
+        // bypass: less colour, more contrast), hue, temperature, contrast, the range's tint and exposure, then the brightness and
         // invert of all ranges
         Rows EditorMatrix(const Types::Filmtweaks& f, int range)
         {
@@ -142,6 +142,8 @@ namespace IWXMVM::T6::Filmtweaks
             rows = Then(rows, Temperature(f.colorTemperatureRanges[range]));
             rows = Then(rows, Contrast(f.contrastRanges[range] * (1.0f + 0.5f * bleach)));
             rows = Then(rows, Gain(tints[range]));
+            // (the range's exposure: 2^stops as bright)
+            rows = Then(rows, Gain(glm::vec3(std::exp2(std::clamp(f.exposureRanges[range], -8.0f, 8.0f)))));
             for (auto& row : rows)
                 row.w += f.brightness;
             if (f.invert)
