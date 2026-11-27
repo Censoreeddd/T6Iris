@@ -3899,12 +3899,15 @@ namespace IWXMVM::UI
                     "##clipDeathGun",
                     {{ICON_FA_FILM, "Auto",
                       "The gun goes as the death animation has it (many let it fall). Call of Duty 4's and Modern "
-                      "Warfare 2's have nowhere for it to go: the hand keeps it",
+                      "Warfare 2's have nowhere for it to go: theirs drop it",
                       false,
                       clip->deathGun == 0, "actors.clip.gun.auto"},
                      {ICON_FA_HAND, "Holdgun", "The hand keeps hold of the gun all through the death, where the dead hand is "
                                                 "each frame", false,
-                      clip->deathGun == 1, "actors.clip.gun.hold"}});
+                      clip->deathGun == 1, "actors.clip.gun.hold"},
+                     {ICON_FA_ARROW_DOWN, "Drop", "The gun falls out of the hand as the death begins, and lies where it "
+                                                  "lands", false,
+                      clip->deathGun == 2, "actors.clip.gun.drop"}});
                 if (gunChoice)
                     clip->deathGun = static_cast<std::uint8_t>(*gunChoice);
             }

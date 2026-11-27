@@ -6231,7 +6231,7 @@ namespace IWXMVM::ActorLogic
             // (scenes from before root motion get it too: their deaths slid to stay where they started)
             clip.rootMotion = node.value("rootMotion", true);
             // (a Drop of before, gone, as Auto)
-            clip.deathGun = node.value("deathGun", 0) == 1 ? 1 : 0;
+            clip.deathGun = static_cast<std::uint8_t>(std::clamp(node.value("deathGun", 0), 0, 2));
             clip.chain = static_cast<Types::ActorChain>(
                 std::clamp(node.value("chain", 0), 0, static_cast<int>(Types::ActorChain::Walk)));
             if (const auto turn = node.find("turn"); turn != node.end() && turn->is_number())

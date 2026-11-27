@@ -898,6 +898,7 @@ namespace IWXMVM::T6::Props
             bool gunless = false;  // left without its guns (a Green screen's without them)
             bool magazineOut = false;  // its gun's magazine out (in a reload, see Drops)
             bool gunHeld = false;      // its gun held in its dead hand, drawn on its own (in a death)
+            bool gunDropped = false;   // its gun dropped (in a death), drawn as it falls and lies
             std::vector<std::string> models;
             std::vector<std::string> heldModels;  // its gun as drawn on its own, held
         };
@@ -4255,6 +4256,7 @@ namespace IWXMVM::T6::Props
         {
             bool magazineOut = false;
             bool gunHeld = false;  // a death's gun in the dead hand, drawn on its own (see HeldPlace)
+            bool gunDropped = false;  // a death's gun out of the hand: fallen, drawn as a drop
             std::optional<HandMagazine> handMagazine;     // (a reload without a profile: by its fixed moments)
             std::optional<HeldMagazineDraw> heldMagazine;  // (a measured one)
             std::optional<float> handShell;  // a shotgun shell in the left hand's fingers: its scale as it's taken
@@ -4277,6 +4279,7 @@ namespace IWXMVM::T6::Props
             float rest = 0.0f;    // how high it lies off the ground, for a model without bounds
             std::uint32_t tick = 0;  // when it left
             bool settled = false;    // seen only once it had landed (the playhead went past it): lying there already
+            std::uint32_t generation = 0;  // a death's gun: the scene's generation it was worked out for
             std::vector<Capsule> legs;  // its actor's, as they were when it left
         };
         // by actor, clip and kind (0, a magazine)
@@ -5050,16 +5053,105 @@ namespace IWXMVM::T6::Props
                     }
                     continue;
                 }
-                // a death's gun held in the dead hand (Hold); not once a clip after it has started (the actor up again)
-                // (and all through a death of Call of Duty 4's or Modern Warfare 2's: those games took the gun out
-                // of the hand as the death began, and their animations leave its bone adrift, the gun shaking in
-                // the air beside the body)
-                const bool adrift = clip.animation.starts_with("cod4_") || clip.animation.starts_with("mw2_");
-                if (IsDeath(clip, animation) && (clip.deathGun == 1 || adrift) &&
-                    std::ranges::none_of(actor.clips, [&](const auto& other) {
+                // a death's gun: held in the dead hand (Hold) or dropped as the death begins (Drop), else as the
+                // animation has it; not once a clip after it has started (the actor up again). A death of Call of
+                // Duty 4's or Modern Warfare 2's has nowhere for it to go (those games took the gun out of the hand
+                // as the death began, and their animations leave its bone adrift, the gun shaking in the air beside
+                // the body): theirs drop it, as those games did
+                if (!IsDeath(clip, animation) || std::ranges::any_of(actor.clips, [&](const auto& other) {
                         return other.start > clip.start && other.start <= tick;
                     }))
+                    continue;
+                const bool adrift = clip.animation.starts_with("cod4_") || clip.animation.starts_with("mw2_");
+                if (clip.deathGun == 1)
+                {
                     state.gunHeld = true;
+                    continue;
+                }
+                if (clip.deathGun != 2 && !adrift)
+                    continue;
+                // (when: where the animation says the gun is let go, its dropgun notetrack; else as it starts)
+                auto release = clip.start;
+                for (const auto& note : GetAnimationNotetracks(clip.animation))
+                    if (note.name.find("dropgun") != std::string::npos || note.name.find("drop_gun") != std::string::npos)
+                    {
+                        release = ClipTick(clip, duration, note.time);
+                        break;
+                    }
+                if (tick < release)
+                {
+                    state.gunHeld = adrift;
+                    continue;
+                }
+                state.gunDropped = true;
+                const std::tuple<std::uint32_t, std::uint32_t, int> key{actor.id, clip.id, 1};
+                live.insert(key);
+                const auto generation = Components::Actors::GetGeneration();
+                if (const auto found = drops.find(key); found != drops.end() && found->second.generation == generation)
+                    continue;
+                // (from where the animation has the gun's bone as it is let go, where the actor stood then: the same
+                // wherever the playhead comes from)
+                const auto poseAt = [&](std::uint32_t when) -> std::optional<std::pair<glm::mat4, glm::vec3>> {
+                    const auto seconds = static_cast<float>(when - clip.start) / 1000.0f * clip.speed + clip.offset;
+                    const auto pose = GetAnimationPose(clip.animation, actor.models.front(),
+                                                       std::clamp(seconds / duration, 0.0f, 1.0f));
+                    if (!pose)
+                        return std::nullopt;
+                    std::optional<std::size_t> gun, wrist;
+                    for (std::size_t b = 0; b < pose->names.size(); ++b)
+                        if (pose->names[b] == "tag_weapon_right")
+                            gun = b;
+                        else if (pose->names[b] == "j_wrist_ri")
+                            wrist = b;
+                    if (!gun)
+                        return std::nullopt;
+                    const auto stood = PlaceActor(actor, when);
+                    const auto world = glm::translate(glm::mat4(1.0f), stood.position) *
+                                       glm::mat4(MathUtils::AnglesToAxis(glm::vec3(0.0f, stood.yaw, 0.0f)));
+                    return std::pair(world * PoseLogic::GetTransform(*pose, *gun),
+                                     glm::vec3(world * glm::vec4(pose->positions[wrist.value_or(*gun)], 1.0f)));
+                };
+                const auto left = poseAt(release);
+                if (!left)
+                    continue;
+                Drop drop;
+                AddWeapon(drop.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
+                if (drop.models.empty())
+                    continue;
+                drop.origin = glm::vec3(left->first[3]);
+                drop.axes = glm::mat3(glm::normalize(glm::vec3(left->first[0])), glm::normalize(glm::vec3(left->first[1])),
+                                      glm::normalize(glm::vec3(left->first[2])));
+                float axis[3][3]{};
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                        axis[i][j] = drop.axes[i][j];
+                drop.angles = AxisToAngles(axis);
+                // (it goes on the way the hand was going, kept to a hand's speed, with a tumble that is the same each
+                // time for the same death)
+                constexpr std::uint32_t MOMENT = 50;
+                glm::vec3 velocity{0.0f};
+                if (const auto after = poseAt(release + MOMENT))
+                    velocity = (after->second - left->second) * (1000.0f / static_cast<float>(MOMENT));
+                if (glm::length(velocity) > 150.0f)
+                    velocity = glm::normalize(velocity) * 150.0f;
+                const auto seed = actor.id * 131u + clip.id + 977u;
+                drop.velocity = velocity * 0.6f + glm::vec3(0.0f, 0.0f, 25.0f) +
+                                drop.axes[1] * ((Hash01(seed, 1) - 0.5f) * 50.0f) +
+                                drop.axes[0] * ((Hash01(seed, 2) - 0.5f) * 30.0f);
+                const auto spinAxis = glm::normalize(drop.axes[1] + drop.axes[0] * ((Hash01(seed, 3) - 0.5f) * 0.8f) +
+                                                     drop.axes[2] * ((Hash01(seed, 4) - 0.5f) * 0.6f));
+                drop.spin = spinAxis * glm::radians(120.0f + Hash01(seed, 5) * 240.0f) *
+                            (Hash01(seed, 6) < 0.5f ? -1.0f : 1.0f);
+                const auto hit = Functions::TraceMapSurface(drop.origin + glm::vec3(0.0f, 0.0f, 4.0f),
+                                                            drop.origin - glm::vec3(0.0f, 0.0f, 400.0f));
+                drop.ground = hit ? hit->point.z : PlaceActor(actor, release).position.z;
+                drop.rest = RestHeight(drop.models.front(), 1.5f);
+                drop.tick = release;
+                drop.generation = generation;
+                // (its legs as they are, when that is as it lets go)
+                if (tick - release <= 100 && drawn != drawnModels.end() && drawn->second.obj)
+                    drop.legs = LegCapsules(drawn->second);
+                drops[key] = std::move(drop);
             }
             // (those of this actor whose clip has gone, or the playhead went back before, go; and its oldest magazines
             // past the latest few)
@@ -6704,9 +6796,10 @@ namespace IWXMVM::T6::Props
             const auto drops = UpdateDrops(actor, tick);
             if (own.generation != sceneGeneration || own.catalog != catalogNow.get() || own.gunless != gunless ||
                 own.magazineOut != drops.magazineOut ||
-                own.gunHeld != drops.gunHeld)
+                own.gunHeld != drops.gunHeld || own.gunDropped != drops.gunDropped)
             {
                 own.gunHeld = drops.gunHeld;
+                own.gunDropped = drops.gunDropped;
                 own.generation = sceneGeneration;
                 own.catalog = catalogNow.get();
                 own.gunless = gunless;
@@ -6721,7 +6814,7 @@ namespace IWXMVM::T6::Props
                 own.heldModels.clear();
                 if (!gunless && !actor.weapon.empty() && drops.gunHeld)
                     AddWeapon(own.heldModels, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right");
-                else if (!gunless && !actor.weapon.empty())
+                else if (!gunless && !actor.weapon.empty() && !drops.gunDropped)
                     AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right",
                               !drops.magazineOut, actor.gunOffset, actor.gunAngles);
                 if (!gunless && !actor.stowedWeapon.empty())
