@@ -338,6 +338,12 @@ namespace IWXMVM::T6::Signatures
             GAType::Code, 31, Lambda::FollowCall)
             > FX_SpawnEffect;
         Sig("?? ?? ?? ?? ?? 80 B8 D4 02 00 00 00 56 8B F0 74 21 8B 4C 24 0C 51 50 E8", GAType::Code, 0) > FX_KillEffect;
+        // FX_GetBoneOrientation(localClientNum, dobjHandle, boneIndex, orientation, 0) (0x5C7480): where the bone an
+        // effect is bolted to is, each frame (FX_UpdateEffectBolt, 0x819970); false, and the effect is stopped and
+        // left where it was, unless the entity of the handle is valid (cg_entities +0x378 & 2, 0x819820)
+        Sig("?? ?? ?? ?? ?? 57 8B 7C 24 0C 57 8B C3 E8 ?? ?? ?? ?? 83 C4 04 84 C0 75 03 5F 5B C3 55 8B 6C 24 18 85 ED 78",
+            GAType::Code, 0)
+            > FX_GetBoneOrientation;
         Sig("8B 44 24 1C 6A FF 8B 3D ?? ?? ?? ?? 6A 00 6A 00 68", GAType::Data, 8,
             Lambda::DereferenceAddress)
             > fx_system;

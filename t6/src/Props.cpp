@@ -72,6 +72,19 @@ namespace IWXMVM::T6::Props
         // person gun's, which has no entity.
         constexpr std::int32_t TOP_HANDLE = Structures::MAX_CLIENT_ENTITIES - 1;
         constexpr std::int32_t MAX_HANDLES = 64;
+        static_assert(MAX_HANDLES <= 64);
+        // which of those handles have a DObj of ours (bit TOP_HANDLE - handle), for the effects' thread
+        std::atomic<std::uint64_t> ownHandles = 0;
+        bool IsOwnHandle(std::int32_t handle)
+        {
+            return handle <= TOP_HANDLE && handle > TOP_HANDLE - MAX_HANDLES &&
+                   (ownHandles.load(std::memory_order_relaxed) >> (TOP_HANDLE - handle) & 1);
+        }
+        void MarkOwnHandle(std::int32_t handle)
+        {
+            if (handle <= TOP_HANDLE && handle > TOP_HANDLE - MAX_HANDLES)
+                ownHandles.fetch_or(std::uint64_t(1) << (TOP_HANDLE - handle), std::memory_order_relaxed);
+        }
 
         // a prop's place on the ground when it's put in the scene: in front of the camera, without a trace of the map
         constexpr float PLACE_AHEAD = 120.0f;
@@ -101,6 +114,15 @@ namespace IWXMVM::T6::Props
             std::vector<Camo> camos;
         };
         std::map<std::uint32_t, Drawn> drawnModels;  // by actor id
+        // (ownHandles as drawnModels has them now, after some went)
+        void RefreshOwnHandles()
+        {
+            std::uint64_t mask = 0;
+            for (const auto& [key, drawn] : drawnModels)
+                if (drawn.handle <= TOP_HANDLE && drawn.handle > TOP_HANDLE - MAX_HANDLES)
+                    mask |= std::uint64_t(1) << (TOP_HANDLE - drawn.handle);
+            ownHandles.store(mask, std::memory_order_relaxed);
+        }
         std::map<std::uint32_t, std::vector<std::string>> failedModels;  // by actor id: what wasn't found
 
         // the animations loaded (XAnimParts: numframes at +0xE, loop at +0x10, framerate at +0x30, as T5's), by name
@@ -1366,6 +1388,7 @@ namespace IWXMVM::T6::Props
             {
                 Retire(found->second);
                 drawnModels.erase(found);
+                RefreshOwnHandles();
                 found = drawnModels.end();
             }
             if (found == drawnModels.end())
@@ -1551,6 +1574,7 @@ namespace IWXMVM::T6::Props
                     }
                 }
                 found = drawnModels.emplace(key, Drawn{names, *handle, obj}).first;
+                MarkOwnHandle(*handle);
                 // (the camos, a mask of the DObj's models each)
                 for (const auto& camo : camos)
                 {
@@ -2148,6 +2172,32 @@ namespace IWXMVM::T6::Props
         // farther away, and its simplest from where that would be too far to draw it at all up to where the game
         // itself stops drawing it (so nothing goes out of the picture sooner). 1: as the game picks.
         std::atomic<float> modelSimplicity = 1.0f;
+        // The effects bolted to our models' bones (a killstreak's lights, exhaust and trails): the game finds where the
+        // bone is each frame only for a valid entity's DObj, and stops and drops an effect whose bone it can't find,
+        // the first frame after it began (an exhaust stops smoking, a trail ends, a light stays behind). Our entities
+        // aren't the snapshot's, so they're never valid: for the time of the look, ours are.
+        typedef bool(__cdecl * FX_GetBoneOrientation_t)(std::int32_t localClientNum, std::int32_t dobjHandle,
+                                                        std::int32_t boneIndex, void* orientation, std::int32_t extra);
+        FX_GetBoneOrientation_t FX_GetBoneOrientation_Trampoline = nullptr;
+        constexpr std::size_t CENTITY_FLAGS = 0x378;
+        constexpr std::uint32_t CENTITY_VALID = 2;
+        bool __cdecl FX_GetBoneOrientation_Hook(std::int32_t localClientNum, std::int32_t dobjHandle,
+                                                std::int32_t boneIndex, void* orientation, std::int32_t extra)
+        {
+            if (!IsOwnHandle(dobjHandle))
+                return FX_GetBoneOrientation_Trampoline(localClientNum, dobjHandle, boneIndex, orientation, extra);
+            const auto entity = GetEntity(dobjHandle);
+            if (!entity)
+                return false;
+            std::atomic_ref<std::uint32_t> flags(
+                *reinterpret_cast<std::uint32_t*>(reinterpret_cast<std::uint8_t*>(entity) + CENTITY_FLAGS));
+            const bool was = flags.fetch_or(CENTITY_VALID) & CENTITY_VALID;
+            const bool found = FX_GetBoneOrientation_Trampoline(localClientNum, dobjHandle, boneIndex, orientation, extra);
+            if (!was)
+                flags.fetch_and(~CENTITY_VALID);
+            return found;
+        }
+
         typedef int(__cdecl * XModelGetLodForDist_t)(const std::uint8_t* model, float dist, float otherDist, int flag);
         XModelGetLodForDist_t XModelGetLodForDist_Trampoline = nullptr;
         int __cdecl XModelGetLodForDist_Hook(const std::uint8_t* model, float dist, float otherDist, int flag)
@@ -2279,6 +2329,9 @@ namespace IWXMVM::T6::Props
         HookManager::CreateHook(GetGameAddresses().R_AddBrushModelToScene(),
                                 reinterpret_cast<std::uintptr_t>(R_AddBrushModelToScene_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&R_AddBrushModelToScene_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().FX_GetBoneOrientation(),
+                                reinterpret_cast<std::uintptr_t>(FX_GetBoneOrientation_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&FX_GetBoneOrientation_Trampoline));
         HookManager::CreateHook(GetGameAddresses().XModelGetLodForDist(),
                                 reinterpret_cast<std::uintptr_t>(XModelGetLodForDist_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&XModelGetLodForDist_Trampoline));
@@ -2439,6 +2492,7 @@ namespace IWXMVM::T6::Props
         ForgetKillstreakEffects();
         // (the game freed the DObjs with the last map)
         drawnModels.clear();
+        RefreshOwnHandles();
         retired.clear();
         failedModels.clear();
         sceneGeneration.reset();
@@ -7654,6 +7708,7 @@ namespace IWXMVM::T6::Props
                 Retire(drawn);
             return gone;
         });
+        RefreshOwnHandles();
         LookUpRequestedActorBones();
     }
 
@@ -7663,6 +7718,7 @@ namespace IWXMVM::T6::Props
         for (const auto& [key, drawn] : drawnModels)
             Release(drawn);
         drawnModels.clear();
+        RefreshOwnHandles();
         FreeRetired(true);
     }
 
