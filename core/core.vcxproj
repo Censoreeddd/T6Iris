@@ -391,6 +391,7 @@
     <ClInclude Include="src\Input.hpp" />
     <ClInclude Include="src\Types\AnimationPose.hpp" />
     <ClInclude Include="src\Types\BoneData.hpp" />
+    <ClInclude Include="src\Types\ModelMesh.hpp" />
     <ClInclude Include="src\Types\BoneCamera.hpp" />
     <ClInclude Include="src\Types\DemoInfo.hpp" />
     <ClInclude Include="src\Types\Dof.hpp" />

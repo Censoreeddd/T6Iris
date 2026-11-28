@@ -2,6 +2,7 @@
 #include "ActorsMenu.hpp"
 #include "imgui_internal.h"
 #include "Renderer.hpp"
+#include "D3D11.hpp"
 
 #include "UI/Theme.hpp"
 
@@ -1926,6 +1927,7 @@ namespace IWXMVM::UI
         namespace PropLogic = Components::PropLogic;
         bool chosen = false;
         const auto fontSize = ImGui::GetFontSize();
+        const auto& style = ImGui::GetStyle();
         // (beside where the model shows, not over it)
         const auto viewport = ImGui::GetMainViewport();
         const bool right = keepClear.x < viewport->GetCenter().x;
@@ -1938,16 +1940,22 @@ namespace IWXMVM::UI
         static std::string highlighted;
         if (ImGui::IsWindowAppearing())
             highlighted = choice;
-        const auto height = fontSize * 22;
+        // tiles (a picture of each, where the game's drawing can make them) or a list
+        static bool tiles = true;
+        const bool canPicture = Renderer::GetApi() == Types::GraphicsApi::D3D11;
+        const bool asTiles = tiles && canPicture;
+        const auto height = fontSize * (asTiles ? 24 : 22);
         const auto groupWidth = fontSize * 10;
-        const auto listWidth = fontSize * 22;
+        const auto listWidth = fontSize * (asTiles ? 32 : 22);
         const auto current = [&] {
             const auto found = std::ranges::find_if(
                 PropLogic::ALL_GROUPS, [&](PropLogic::Group each) { return PropLogic::GetGroupKey(each) == group; });
             return found != PropLogic::ALL_GROUPS.end() ? *found : PropLogic::Group::Map;
         }();
 
-        ImGui::SetNextItemWidth(groupWidth + listWidth + ImGui::GetStyle().ItemSpacing.x);
+        const auto toggleWidth = ImGui::GetFrameHeight();
+        ImGui::SetNextItemWidth(groupWidth + listWidth + style.ItemSpacing.x -
+                                (canPicture ? 2 * (toggleWidth + style.ItemSpacing.x) : 0.0f));
         {
             char buffer[128];
             strncpy_s(buffer, filter.c_str(), _TRUNCATE);
@@ -1957,6 +1965,21 @@ namespace IWXMVM::UI
                 filter = buffer;
             ImGuiEx::Keyframeable::Record("props.search");
         }
+        if (canPicture)
+            for (const bool each : {true, false})
+            {
+                ImGui::SameLine();
+                const bool on = tiles == each;
+                if (on)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+                if (ImGui::Button(each ? ICON_FA_TABLE_CELLS_LARGE "##propTiles" : ICON_FA_LIST "##propRows",
+                                  ImVec2(toggleWidth, 0)))
+                    tiles = each;
+                if (on)
+                    ImGui::PopStyleColor();
+                ImGuiEx::Keyframeable::Record(each ? "props.view.tiles" : "props.view.list");
+                ImGui::SetItemTooltip(each ? "Tiles: a picture of each model" : "A list");
+            }
         const bool searching = filter.find_first_not_of(' ') != std::string::npos;
         const auto counts = PropLogic::CountGroups(catalog.props, catalog.mapProps);
         if (ImGui::BeginChild("##propGroups", ImVec2(groupWidth, height), true))
@@ -1984,27 +2007,98 @@ namespace IWXMVM::UI
         std::optional<std::string> hovered;
         if (ImGui::BeginChild("##propList", ImVec2(listWidth, height), true))
         {
-            ImGuiListClipper clipper;
-            clipper.Begin(static_cast<int>(shown.size()));
-            while (clipper.Step())
-            {
-                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+            const auto pick = [&](const std::string& name) {
+                highlighted = name;
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                 {
-                    const auto& name = shown[i];
-                    if (ImGui::Selectable(std::format("{}##prop", name).c_str(), highlighted == name,
-                                          ImGuiSelectableFlags_AllowDoubleClick))
+                    choice = name;
+                    chosen = true;
+                }
+            };
+            if (asTiles)
+            {
+                // Each a tile: a picture of it, drawn from its shape (a few a frame, so they come in as the list
+                // is looked over), its name under it
+                const float tile = fontSize * 5.0f;
+                const float labelHeight = ImGui::GetTextLineHeight();
+                const ImVec2 tileSize(tile, tile + style.ItemInnerSpacing.y + labelHeight);
+                const float gap = style.ItemSpacing.x;
+                const int columns = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + gap) / (tile + gap)));
+                const int rows = (static_cast<int>(shown.size()) + columns - 1) / columns;
+                auto* draw = ImGui::GetWindowDrawList();
+                ImGuiListClipper clipper;
+                clipper.Begin(rows, tileSize.y + style.ItemSpacing.y);
+                while (clipper.Step())
+                {
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
                     {
-                        highlighted = name;
-                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                        for (int column = 0; column < columns; ++column)
                         {
-                            choice = name;
-                            chosen = true;
+                            const auto index = static_cast<std::size_t>(row * columns + column);
+                            if (index >= shown.size())
+                                break;
+                            if (column > 0)
+                                ImGui::SameLine();
+                            const auto& name = shown[index];
+                            ImGui::PushID(name.c_str());
+                            const auto min = ImGui::GetCursorScreenPos();
+                            const ImVec2 iconMax(min.x + tile, min.y + tile);
+                            ImGui::InvisibleButton("##tile", tileSize);
+                            DragFromBrowser(name, false);
+                            const bool over = ImGui::IsItemHovered();
+                            if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+                                pick(name);
+                            ImGuiEx::Keyframeable::Record("props." + name);
+                            if (over)
+                            {
+                                hovered = name;
+                                ImGui::SetTooltip("%s", name.c_str());
+                            }
+                            const auto rounding = style.FrameRounding;
+                            draw->AddRectFilled(min, iconMax, IM_COL32(22, 24, 28, 255), rounding);
+                            if (const auto picture = D3D11::GetModelThumbnail(name))
+                                draw->AddImage(reinterpret_cast<ImTextureID>(picture), min, iconMax);
+                            else
+                            {
+                                const auto glyphSize = fontSize * 1.6f;
+                                const auto measured =
+                                    ImGui::GetFont()->CalcTextSizeA(glyphSize, FLT_MAX, 0.0f, ICON_FA_CUBE);
+                                draw->AddText(ImGui::GetFont(), glyphSize,
+                                              ImVec2(min.x + (tile - measured.x) * 0.5f,
+                                                     min.y + (tile - measured.y) * 0.5f),
+                                              ImGui::GetColorU32(ImGuiCol_TextDisabled), ICON_FA_CUBE);
+                            }
+                            if (highlighted == name || over)
+                                draw->AddRect(min, iconMax,
+                                              ImGui::GetColorU32(highlighted == name ? ImGuiCol_ButtonActive
+                                                                                     : ImGuiCol_ButtonHovered),
+                                              rounding, 0, highlighted == name ? 2.0f : 1.0f);
+                            const ImVec2 labelMin(min.x, iconMax.y + style.ItemInnerSpacing.y);
+                            const ImVec2 labelMax(iconMax.x, labelMin.y + labelHeight);
+                            ImGui::RenderTextEllipsis(draw, labelMin, labelMax, labelMax.x, labelMax.x, name.c_str(),
+                                                      nullptr, nullptr);
+                            ImGui::PopID();
                         }
                     }
-                    DragFromBrowser(name, false);
-                    ImGuiEx::Keyframeable::Record("props." + name);
-                    if (ImGui::IsItemHovered())
-                        hovered = name;
+                }
+            }
+            else
+            {
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(shown.size()));
+                while (clipper.Step())
+                {
+                    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                    {
+                        const auto& name = shown[i];
+                        if (ImGui::Selectable(std::format("{}##prop", name).c_str(), highlighted == name,
+                                              ImGuiSelectableFlags_AllowDoubleClick))
+                            pick(name);
+                        DragFromBrowser(name, false);
+                        ImGuiEx::Keyframeable::Record("props." + name);
+                        if (ImGui::IsItemHovered())
+                            hovered = name;
+                    }
                 }
             }
             if (shown.empty())

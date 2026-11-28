@@ -4,6 +4,7 @@
 #include "StdInclude.hpp"
 #include "Types/AnimationPose.hpp"
 #include "Types/BoneCamera.hpp"
+#include "Types/ModelMesh.hpp"
 
 // The Actors tab's props (models of the map on their own, Types::ActorPlacedProp) and its catalog of the models loaded.
 //
@@ -48,4 +49,7 @@ namespace IWXMVM::T6::Props
     std::optional<Types::TargetBone> GetActorBone(std::uint32_t actorId, const std::string& bone);
     // The names of the bones of a prop in the scene, as it's drawn (none while it isn't). Any thread.
     std::vector<std::string> GetPropBoneNames(std::uint32_t actorId);
+    // A loaded model's shape (its first level of detail's surfaces, posed as it stands at rest), for the prop browser's
+    // pictures; none for one the game hasn't, or whose data can't be read. Any thread.
+    std::optional<Types::ModelMesh> GetModelMesh(const std::string& model);
 }  // namespace IWXMVM::T6::Props

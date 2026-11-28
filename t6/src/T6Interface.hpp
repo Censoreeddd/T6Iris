@@ -1302,6 +1302,11 @@ namespace IWXMVM::T6
             return GameInterface::GetTargetBone(target, name);
         }
 
+        std::optional<Types::ModelMesh> GetModelMesh(const std::string& model) override
+        {
+            return Props::GetModelMesh(model);
+        }
+
         std::vector<std::string> GetTargetBones(const Types::BoneCameraTarget& target) override
         {
             // (a prop's own, as its model has them)

@@ -29,6 +29,7 @@ namespace IWXMVM::D3D11
     namespace
     {
         void ForgetPlaneImages();
+        void ForgetThumbnails();
         // IDXGISwapChain's vtable: IUnknown (3), IDXGIObject (4), IDXGIDeviceSubObject (1), then Present and on
         constexpr std::size_t PRESENT_INDEX = 8;
         constexpr std::size_t RESIZE_BUFFERS_INDEX = 13;
@@ -327,6 +328,7 @@ namespace IWXMVM::D3D11
             SafeRelease(planeBlend);
             planeTried = false;
             ForgetPlaneImages();
+            ForgetThumbnails();
             retroShaderTried = false;
             passShadersTried = false;
             SafeRelease(probeTexture);
@@ -2122,6 +2124,392 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 LOG_ERROR("D3D11: couldn't hook the contexts' draws, the Retro look's textures stay as they are: {}",
                           e.what());
             }
+        }
+
+        // ---- Pictures of models -----------------------------------------------------------------------------------
+        //
+        // The prop browser's tiles: each model drawn on its own into a small picture of ours (with four samples a
+        // pixel, then made one), from in front, a little to its side and above, its triangles lit by a light from
+        // over the camera's shoulder, both sides, with its colour map where the game has it loaded (else grey). Its
+        // shape is the game's (GetModelMesh); a few are drawn a frame, the rest asked for again the next. Kept by
+        // name, the least lately shown let go past MAX_THUMBNAILS.
+        constexpr UINT THUMBNAIL_SIZE = 160;
+        constexpr std::size_t MAX_THUMBNAILS = 600;
+        constexpr int THUMBNAILS_PER_FRAME = 3;
+        constexpr char THUMBNAIL_SHADER[] = R"(
+cbuffer Thumbnail : register(b0)
+{
+    float4x4 viewProjection;
+    float4 light;   // towards the light
+    float4 look;    // x: whether it has its texture
+};
+struct VS_IN { float3 pos : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; };
+struct VS_OUT { float4 pos : SV_POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; };
+VS_OUT vs(VS_IN input)
+{
+    VS_OUT output;
+    output.pos = mul(viewProjection, float4(input.pos, 1.0f));
+    output.normal = input.normal;
+    output.uv = input.uv;
+    return output;
+}
+Texture2D colorMap : register(t0);
+SamplerState wrapSampler : register(s0);
+float4 ps(VS_OUT input) : SV_Target
+{
+    float4 color = look.x > 0.5f ? colorMap.Sample(wrapSampler, input.uv) : float4(0.62f, 0.62f, 0.62f, 1.0f);
+    clip(color.a - 0.25f);
+    float facing = abs(dot(normalize(input.normal), light.xyz));
+    return float4(color.rgb * (0.38f + 0.72f * facing), 1.0f);
+}
+)";
+        struct Thumbnail
+        {
+            ID3D11Texture2D* texture = nullptr;
+            ID3D11ShaderResourceView* view = nullptr;
+            ULONGLONG shown = 0;
+        };
+        std::unordered_map<std::string, Thumbnail> thumbnails;
+        std::set<std::string> thumbnailsFailed;  // (no shape: not asked again)
+        ID3D11VertexShader* thumbnailVertexShader = nullptr;
+        ID3D11PixelShader* thumbnailPixelShader = nullptr;
+        ID3D11InputLayout* thumbnailLayout = nullptr;
+        ID3D11Buffer* thumbnailConstants = nullptr;
+        ID3D11SamplerState* thumbnailSampler = nullptr;
+        ID3D11RasterizerState* thumbnailRasterizer = nullptr;
+        ID3D11DepthStencilState* thumbnailDepthState = nullptr;
+        ID3D11BlendState* thumbnailBlend = nullptr;
+        ID3D11Texture2D* thumbnailTarget = nullptr;  // four samples a pixel
+        ID3D11RenderTargetView* thumbnailTargetView = nullptr;
+        ID3D11Texture2D* thumbnailDepth = nullptr;
+        ID3D11DepthStencilView* thumbnailDepthView = nullptr;
+        bool thumbnailTried = false;
+        int thumbnailFrame = -1, thumbnailsThisFrame = 0;
+
+        void ForgetThumbnails()
+        {
+            for (auto& [name, thumbnail] : thumbnails)
+            {
+                SafeRelease(thumbnail.view);
+                SafeRelease(thumbnail.texture);
+            }
+            thumbnails.clear();
+            thumbnailsFailed.clear();
+            SafeRelease(thumbnailVertexShader);
+            SafeRelease(thumbnailPixelShader);
+            SafeRelease(thumbnailLayout);
+            SafeRelease(thumbnailConstants);
+            SafeRelease(thumbnailSampler);
+            SafeRelease(thumbnailRasterizer);
+            SafeRelease(thumbnailDepthState);
+            SafeRelease(thumbnailBlend);
+            SafeRelease(thumbnailTargetView);
+            SafeRelease(thumbnailTarget);
+            SafeRelease(thumbnailDepthView);
+            SafeRelease(thumbnailDepth);
+            thumbnailTried = false;
+        }
+
+        bool MakeThumbnailRenderer()
+        {
+            if (std::exchange(thumbnailTried, true))
+                return thumbnailPixelShader != nullptr;
+            const auto compile = [](const char* entry, const char* target, ID3DBlob*& code) {
+                ID3DBlob* errors = nullptr;
+                const auto result = D3DCompile(THUMBNAIL_SHADER, sizeof(THUMBNAIL_SHADER) - 1, "Thumbnail", nullptr,
+                                               nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                if (FAILED(result))
+                    LOG_ERROR("Couldn't compile the models' pictures' {} ({})", entry,
+                              errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+                SafeRelease(errors);
+                return SUCCEEDED(result);
+            };
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* pixelCode = nullptr;
+            bool made = compile("vs", "vs_4_0", vertexCode) && compile("ps", "ps_4_0", pixelCode);
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &thumbnailVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(),
+                                                               nullptr, &thumbnailPixelShader));
+            const D3D11_INPUT_ELEMENT_DESC elements[] = {
+                {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
+            };
+            made = made && SUCCEEDED(device->CreateInputLayout(elements, 3, vertexCode->GetBufferPointer(),
+                                                               vertexCode->GetBufferSize(), &thumbnailLayout));
+            SafeRelease(vertexCode);
+            SafeRelease(pixelCode);
+            D3D11_BUFFER_DESC constantsDesc{};
+            constantsDesc.ByteWidth = sizeof(float) * 24;
+            constantsDesc.Usage = D3D11_USAGE_DYNAMIC;
+            constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            constantsDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &thumbnailConstants));
+            D3D11_SAMPLER_DESC samplerDesc{};
+            samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+            samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+            samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+            made = made && SUCCEEDED(device->CreateSamplerState(&samplerDesc, &thumbnailSampler));
+            D3D11_RASTERIZER_DESC rasterizerDesc{};
+            rasterizerDesc.FillMode = D3D11_FILL_SOLID;
+            rasterizerDesc.CullMode = D3D11_CULL_NONE;
+            rasterizerDesc.DepthClipEnable = TRUE;
+            rasterizerDesc.MultisampleEnable = TRUE;
+            made = made && SUCCEEDED(device->CreateRasterizerState(&rasterizerDesc, &thumbnailRasterizer));
+            D3D11_DEPTH_STENCIL_DESC depthDesc{};
+            depthDesc.DepthEnable = TRUE;
+            depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+            depthDesc.DepthFunc = D3D11_COMPARISON_LESS;
+            made = made && SUCCEEDED(device->CreateDepthStencilState(&depthDesc, &thumbnailDepthState));
+            D3D11_BLEND_DESC blendDesc{};
+            blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+            made = made && SUCCEEDED(device->CreateBlendState(&blendDesc, &thumbnailBlend));
+            D3D11_TEXTURE2D_DESC targetDesc{};
+            targetDesc.Width = targetDesc.Height = THUMBNAIL_SIZE;
+            targetDesc.MipLevels = 1;
+            targetDesc.ArraySize = 1;
+            targetDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            targetDesc.SampleDesc.Count = 4;
+            targetDesc.Usage = D3D11_USAGE_DEFAULT;
+            targetDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+            made = made && SUCCEEDED(device->CreateTexture2D(&targetDesc, nullptr, &thumbnailTarget)) &&
+                   SUCCEEDED(device->CreateRenderTargetView(thumbnailTarget, nullptr, &thumbnailTargetView));
+            targetDesc.Format = DXGI_FORMAT_D32_FLOAT;
+            targetDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+            made = made && SUCCEEDED(device->CreateTexture2D(&targetDesc, nullptr, &thumbnailDepth)) &&
+                   SUCCEEDED(device->CreateDepthStencilView(thumbnailDepth, nullptr, &thumbnailDepthView));
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make what the models' pictures are drawn with: the prop browser has none");
+                ForgetThumbnails();
+                thumbnailTried = true;
+                return false;
+            }
+            return true;
+        }
+
+        // the game's texture as one to draw with (a reference of our own): none while it isn't one, or is going
+        // (its streaming swaps textures on its own thread)
+        ID3D11ShaderResourceView* TakeGameTexture(void* const* where)
+        {
+            __try
+            {
+                if (!where || IsBadReadPtr(where, sizeof(void*)))
+                    return nullptr;
+                const auto unknown = static_cast<IUnknown*>(*where);
+                if (!unknown || IsBadReadPtr(unknown, sizeof(void*)))
+                    return nullptr;
+                ID3D11ShaderResourceView* view = nullptr;
+                if (FAILED(unknown->QueryInterface(__uuidof(ID3D11ShaderResourceView), reinterpret_cast<void**>(&view))) ||
+                    !view)
+                    return nullptr;
+                D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+                view->GetDesc(&desc);
+                if (desc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
+                {
+                    view->Release();
+                    return nullptr;
+                }
+                return view;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                return nullptr;
+            }
+        }
+
+        // draws a model's picture; false if it can't be
+        bool DrawThumbnail(const Types::ModelMesh& mesh, Thumbnail& made)
+        {
+            // its triangles, each corner with the triangle's facing
+            struct Vertex
+            {
+                glm::vec3 position, normal;
+                glm::vec2 uv;
+            };
+            std::vector<Vertex> vertices;
+            std::vector<std::pair<UINT, UINT>> ranges;  // each surface's: first, count
+            glm::vec3 mins(FLT_MAX), maxs(-FLT_MAX);
+            for (const auto& surface : mesh.surfaces)
+            {
+                const auto first = static_cast<UINT>(vertices.size());
+                for (std::size_t i = 0; i + 2 < surface.positions.size(); i += 3)
+                {
+                    const auto& a = surface.positions[i];
+                    const auto& b = surface.positions[i + 1];
+                    const auto& c = surface.positions[i + 2];
+                    auto normal = glm::cross(b - a, c - a);
+                    const auto length = glm::length(normal);
+                    normal = length > 1e-8f ? normal / length : glm::vec3(0.0f, 0.0f, 1.0f);
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const auto& p = surface.positions[i + k];
+                        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+                            return false;
+                        auto uv = surface.uvs[i + k];
+                        if (!std::isfinite(uv.x) || !std::isfinite(uv.y))
+                            uv = glm::vec2(0.0f);
+                        vertices.push_back({p, normal, uv});
+                        mins = glm::min(mins, p);
+                        maxs = glm::max(maxs, p);
+                    }
+                }
+                ranges.emplace_back(first, static_cast<UINT>(vertices.size()) - first);
+            }
+            if (vertices.empty() || !std::isfinite(mins.x))
+                return false;
+
+            D3D11_BUFFER_DESC bufferDesc{};
+            bufferDesc.ByteWidth = static_cast<UINT>(vertices.size() * sizeof(Vertex));
+            bufferDesc.Usage = D3D11_USAGE_IMMUTABLE;
+            bufferDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+            D3D11_SUBRESOURCE_DATA data{vertices.data(), 0, 0};
+            ID3D11Buffer* buffer = nullptr;
+            if (FAILED(device->CreateBuffer(&bufferDesc, &data, &buffer)))
+                return false;
+
+            // from in front of it (its +x), a little to its side and above, all of it in the picture
+            const auto centre = (mins + maxs) * 0.5f;
+            float radius = 0.0f;
+            for (const auto& vertex : vertices)
+                radius = std::max(radius, glm::distance(vertex.position, centre));
+            radius = std::max(radius, 0.5f);
+            const float yaw = glm::radians(35.0f), pitch = glm::radians(22.0f);
+            const glm::vec3 toward(std::cos(yaw) * std::cos(pitch), std::sin(yaw) * std::cos(pitch), std::sin(pitch));
+            const float fov = glm::radians(30.0f);
+            const float distance = radius / std::sin(fov * 0.5f) * 1.02f;
+            const auto eye = centre + toward * distance;
+            const auto viewMatrix = glm::lookAtRH(eye, centre, glm::vec3(0.0f, 0.0f, 1.0f));
+            const auto projection = glm::perspectiveRH_ZO(fov, 1.0f, std::max(distance - radius * 1.5f, 0.1f),
+                                                          distance + radius * 1.5f);
+            const auto viewProjection = projection * viewMatrix;
+            const auto light = glm::normalize(toward + glm::vec3(0.0f, 0.0f, 0.8f) +
+                                              glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), toward) * 0.5f);
+
+            // the picture it's kept in
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = desc.Height = THUMBNAIL_SIZE;
+            desc.MipLevels = 1;
+            desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            if (FAILED(device->CreateTexture2D(&desc, nullptr, &made.texture)) ||
+                FAILED(device->CreateShaderResourceView(made.texture, nullptr, &made.view)))
+            {
+                SafeRelease(made.view);
+                SafeRelease(made.texture);
+                buffer->Release();
+                return false;
+            }
+
+            ContextState state;
+            state.Save();
+            ID3D11Buffer* savedVertexConstants = nullptr;
+            context->VSGetConstantBuffers(0, 1, &savedVertexConstants);
+            ID3D11Buffer* savedVertexBuffer = nullptr;
+            UINT savedStride = 0, savedOffset = 0;
+            context->IAGetVertexBuffers(0, 1, &savedVertexBuffer, &savedStride, &savedOffset);
+
+            const float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            context->ClearRenderTargetView(thumbnailTargetView, clear);
+            context->ClearDepthStencilView(thumbnailDepthView, D3D11_CLEAR_DEPTH, 1.0f, 0);
+            context->OMSetRenderTargets(1, &thumbnailTargetView, thumbnailDepthView);
+            const float blendFactor[4]{};
+            context->OMSetBlendState(thumbnailBlend, blendFactor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(thumbnailDepthState, 0);
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(THUMBNAIL_SIZE), static_cast<float>(THUMBNAIL_SIZE),
+                                    0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(thumbnailRasterizer);
+            context->IASetInputLayout(thumbnailLayout);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            const UINT stride = sizeof(Vertex), offset = 0;
+            context->IASetVertexBuffers(0, 1, &buffer, &stride, &offset);
+            context->VSSetShader(thumbnailVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetShader(thumbnailPixelShader, nullptr, 0);
+            context->VSSetConstantBuffers(0, 1, &thumbnailConstants);
+            context->PSSetConstantBuffers(0, 1, &thumbnailConstants);
+            context->PSSetSamplers(0, 1, &thumbnailSampler);
+            for (std::size_t s = 0; s < mesh.surfaces.size() && s < ranges.size(); ++s)
+            {
+                if (ranges[s].second == 0)
+                    continue;
+                auto texture = TakeGameTexture(mesh.surfaces[s].texture);
+                float values[24]{};
+                std::memcpy(values, &viewProjection[0][0], sizeof(float) * 16);
+                values[16] = light.x;
+                values[17] = light.y;
+                values[18] = light.z;
+                values[20] = texture ? 1.0f : 0.0f;
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (SUCCEEDED(context->Map(thumbnailConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                {
+                    std::memcpy(mapped.pData, values, sizeof(values));
+                    context->Unmap(thumbnailConstants, 0);
+                    ID3D11ShaderResourceView* views[1] = {texture};
+                    context->PSSetShaderResources(0, 1, views);
+                    context->Draw(ranges[s].second, ranges[s].first);
+                }
+                SafeRelease(texture);
+            }
+            ID3D11ShaderResourceView* none[1] = {};
+            context->PSSetShaderResources(0, 1, none);
+            context->ResolveSubresource(made.texture, 0, thumbnailTarget, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+
+            context->VSSetConstantBuffers(0, 1, &savedVertexConstants);
+            SafeRelease(savedVertexConstants);
+            context->IASetVertexBuffers(0, 1, &savedVertexBuffer, &savedStride, &savedOffset);
+            SafeRelease(savedVertexBuffer);
+            state.Restore();
+            buffer->Release();
+            return true;
+        }
+
+        void* ModelThumbnail(const std::string& model)
+        {
+            if (!device || !context)
+                return nullptr;
+            if (const auto found = thumbnails.find(model); found != thumbnails.end())
+            {
+                found->second.shown = GetTickCount64();
+                return found->second.view;
+            }
+            if (thumbnailsFailed.contains(model))
+                return nullptr;
+            // (a few a frame)
+            if (const auto frame = ImGui::GetFrameCount(); frame != thumbnailFrame)
+            {
+                thumbnailFrame = frame;
+                thumbnailsThisFrame = 0;
+            }
+            if (thumbnailsThisFrame >= THUMBNAILS_PER_FRAME || !MakeThumbnailRenderer())
+                return nullptr;
+            ++thumbnailsThisFrame;
+            const auto mesh = Mod::GetGameInterface()->GetModelMesh(model);
+            Thumbnail made;
+            if (!mesh || !DrawThumbnail(*mesh, made))
+            {
+                thumbnailsFailed.insert(model);
+                return nullptr;
+            }
+            // (past the most kept, the one shown least lately goes)
+            if (thumbnails.size() >= MAX_THUMBNAILS)
+            {
+                const auto oldest = std::ranges::min_element(
+                    thumbnails, [](const auto& a, const auto& b) { return a.second.shown < b.second.shown; });
+                SafeRelease(oldest->second.view);
+                SafeRelease(oldest->second.texture);
+                thumbnails.erase(oldest);
+            }
+            made.shown = GetTickCount64();
+            return thumbnails.emplace(model, made).first->second.view;
         }
 
         // ---- Image planes ------------------------------------------------------------------------------------------
@@ -5332,6 +5720,11 @@ float4 main(PS_INPUT input) : SV_Target
     ID3D11Device* GetDevice()
     {
         return device;
+    }
+
+    void* GetModelThumbnail(const std::string& model)
+    {
+        return ModelThumbnail(model);
     }
 
     void SetImagePlanes(std::vector<ImagePlane> list)

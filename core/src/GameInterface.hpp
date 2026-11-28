@@ -17,6 +17,7 @@
 #include "Types/Filmtweaks.hpp"
 #include "Types/AnimationPose.hpp"
 #include "Types/BoneData.hpp"
+#include "Types/ModelMesh.hpp"
 #include "Types/BoneCamera.hpp"
 #include "Types/Entity.hpp"
 #include "Types/PlaybackData.hpp"
@@ -340,6 +341,13 @@ namespace IWXMVM
         // Render thread: where the frame being drawn was drawn from, which the camera has moved on from by then. None
         // for a game that can't tell, or with no view drawn of late.
         virtual std::optional<Types::DrawnView> GetDrawnView()
+        {
+            return std::nullopt;
+        }
+
+        // A loaded model's shape, for a picture of it in the prop browser; none for a game that can't tell, or a
+        // model it hasn't. Any thread.
+        virtual std::optional<Types::ModelMesh> GetModelMesh(const std::string& model)
         {
             return std::nullopt;
         }

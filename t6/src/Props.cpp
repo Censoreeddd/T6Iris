@@ -171,6 +171,9 @@ namespace IWXMVM::T6::Props
         // the models loaded, by name; with animationParts, what the browser's previews read on the render thread:
         // changed under catalogMutex alone (and not read while a pack loads)
         std::map<std::string, const std::uint8_t*, std::less<>> modelPointers;
+        // (the same for any thread: the prop browser's pictures, see GetModelMesh)
+        std::shared_mutex meshModelsMutex;
+        std::map<std::string, const std::uint8_t*, std::less<>> meshModels;
         std::shared_mutex catalogMutex;
         std::atomic<bool> packBusy = false;
 
@@ -4027,6 +4030,12 @@ namespace IWXMVM::T6::Props
                 mapNames.emplace(name);
         });
         catalog->props.assign(names.begin(), names.end());
+        {
+            std::unique_lock lock(meshModelsMutex);
+            meshModels.clear();
+            for (const auto& [name, pointer] : modelPointers)
+                meshModels.emplace(name, pointer);
+        }
         // the effects, for actors' events
         effectDefs.clear();
         impactEffects.clear();
@@ -4793,6 +4802,142 @@ namespace IWXMVM::T6::Props
         };
         // a model's bounds (XModel's radius, mins and maxs, after its collision surfaces and bone info), by its name
         // (a Draw name: "model@..."); none for one not loaded or without them
+        // ---- The prop browser's pictures of models -----------------------------------------------------------------
+        //
+        // A model's shape, read from the game's XModel as OpenAssetTools lays BO2's out at 32 bits: its bones' base
+        // pose (DObjAnimMat, 32 bytes each: a quaternion, then where it is) at +0x1C, its surfaces (XSurface, 0x44
+        // each) at +0x20 and their materials at +0x24, its first level of detail's surfaces' count and first at +0x2C
+        // and +0x2E (XModelLodInfo at +0x28). A surface's rigid parts (XRigidVertList, 12 bytes: the bone's offset (64
+        // a bone), how many vertices and triangles, from which triangle) at +0x28, as many as +1 says; its vertices'
+        // and triangles' counts at +4 and +6, its triangles (three u16s each) at +0xC and its vertices (GfxPackedVertex,
+        // 32 bytes: where it is, then at +20 its place on the texture, two half floats) at +0x20. A rigid part's
+        // vertices are the bone's, moved by its base pose. Kept by name for any thread (meshModels, as the catalog
+        // is made); read under a guard, as a map may be going meanwhile.
+        constexpr std::size_t XMODEL_BASE_MATS = 0x1C, XMODEL_SURFS = 0x20, XMODEL_MATERIALS = 0x24,
+                              XMODEL_LOD0_SURF_COUNT = 0x2C, XMODEL_LOD0_SURF_INDEX = 0x2E;
+        constexpr std::size_t XSURFACE_SIZE = 0x44, XSURFACE_VERT_LIST_COUNT = 1, XSURFACE_VERT_COUNT = 4,
+                              XSURFACE_TRI_COUNT = 6, XSURFACE_TRI_INDICES = 0xC, XSURFACE_VERTS = 0x20,
+                              XSURFACE_VERT_LIST = 0x28;
+        constexpr std::size_t RIGID_LIST_SIZE = 12, PACKED_VERTEX_SIZE = 32, PACKED_VERTEX_UV = 20;
+
+        float HalfToFloat(std::uint16_t half)
+        {
+            const std::uint32_t sign = (half & 0x8000u) << 16;
+            std::uint32_t exponent = (half >> 10) & 0x1Fu;
+            std::uint32_t mantissa = half & 0x3FFu;
+            std::uint32_t bits;
+            if (exponent == 0)
+            {
+                if (mantissa == 0)
+                    bits = sign;
+                else
+                {
+                    // (a subnormal: made normal)
+                    exponent = 127 - 15 + 1;
+                    while (!(mantissa & 0x400u))
+                    {
+                        mantissa <<= 1;
+                        --exponent;
+                    }
+                    mantissa &= 0x3FFu;
+                    bits = sign | (exponent << 23) | (mantissa << 13);
+                }
+            }
+            else if (exponent == 0x1F)
+                bits = sign | 0x7F800000u | (mantissa << 13);
+            else
+                bits = sign | ((exponent + 127 - 15) << 23) | (mantissa << 13);
+            return std::bit_cast<float>(bits);
+        }
+
+        bool ReadMeshUnguarded(const std::uint8_t* model, Types::ModelMesh& mesh)
+        {
+            const std::uint32_t bones = model[XMODEL_NUM_BONES];
+            const auto baseMats = *reinterpret_cast<const float* const*>(model + XMODEL_BASE_MATS);
+            const auto surfs = *reinterpret_cast<const std::uint8_t* const*>(model + XMODEL_SURFS);
+            const auto materials = *reinterpret_cast<const std::uint8_t* const* const*>(model + XMODEL_MATERIALS);
+            const auto count = *reinterpret_cast<const std::uint16_t*>(model + XMODEL_LOD0_SURF_COUNT);
+            const auto first = *reinterpret_cast<const std::uint16_t*>(model + XMODEL_LOD0_SURF_INDEX);
+            if (!surfs || count == 0 || count > 64)
+                return false;
+            std::size_t triangles = 0;
+            for (std::uint32_t s = 0; s < count; ++s)
+            {
+                const auto surf = surfs + (first + s) * XSURFACE_SIZE;
+                const auto vertCount = *reinterpret_cast<const std::uint16_t*>(surf + XSURFACE_VERT_COUNT);
+                const auto triCount = *reinterpret_cast<const std::uint16_t*>(surf + XSURFACE_TRI_COUNT);
+                const auto indices = *reinterpret_cast<const std::uint16_t* const*>(surf + XSURFACE_TRI_INDICES);
+                const auto verts = *reinterpret_cast<const std::uint8_t* const*>(surf + XSURFACE_VERTS);
+                if (!indices || !verts || vertCount == 0 || triCount == 0)
+                    continue;
+                triangles += triCount;
+                if (triangles > 200000)
+                    return false;
+                // each vertex where it is in the model, by its rigid part's bone
+                std::vector<glm::vec3> positions(vertCount);
+                std::vector<glm::vec2> uvs(vertCount);
+                for (std::uint32_t v = 0; v < vertCount; ++v)
+                {
+                    const auto vertex = verts + v * PACKED_VERTEX_SIZE;
+                    positions[v] = *reinterpret_cast<const glm::vec3*>(vertex);
+                    const auto uv = reinterpret_cast<const std::uint16_t*>(vertex + PACKED_VERTEX_UV);
+                    uvs[v] = glm::vec2(HalfToFloat(uv[0]), HalfToFloat(uv[1]));
+                }
+                const std::uint32_t lists = surf[XSURFACE_VERT_LIST_COUNT];
+                const auto vertList = *reinterpret_cast<const std::uint8_t* const*>(surf + XSURFACE_VERT_LIST);
+                if (vertList && baseMats && lists > 0 && lists <= 128)
+                {
+                    std::uint32_t at = 0;
+                    for (std::uint32_t l = 0; l < lists; ++l)
+                    {
+                        const auto list = vertList + l * RIGID_LIST_SIZE;
+                        const auto boneOffset = *reinterpret_cast<const std::uint16_t*>(list);
+                        const auto listVerts = *reinterpret_cast<const std::uint16_t*>(list + 2);
+                        std::uint32_t bone = boneOffset / 64u;
+                        if (bone >= bones)
+                            bone = boneOffset / 32u < bones ? boneOffset / 32u : 0u;
+                        const auto mat = baseMats + bone * 8;
+                        auto turn = glm::quat(mat[3], mat[0], mat[1], mat[2]);
+                        const bool usable = glm::length(turn) > 0.001f && std::isfinite(mat[4]);
+                        turn = usable ? glm::normalize(turn) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                        const glm::vec3 offset = usable ? glm::vec3(mat[4], mat[5], mat[6]) : glm::vec3(0.0f);
+                        for (std::uint32_t v = at; v < at + listVerts && v < vertCount; ++v)
+                            positions[v] = turn * positions[v] + offset;
+                        at += listVerts;
+                    }
+                }
+                Types::ModelMesh::Surface surface;
+                surface.positions.reserve(triCount * 3u);
+                surface.uvs.reserve(triCount * 3u);
+                for (std::uint32_t t = 0; t < triCount; ++t)
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        const auto index = indices[t * 3 + c];
+                        if (index >= vertCount)
+                            return false;
+                        surface.positions.push_back(positions[index]);
+                        surface.uvs.push_back(uvs[index]);
+                    }
+                if (materials)
+                    if (const auto material = materials[first + s])
+                        surface.texture = ColorMapOf(material);
+                mesh.surfaces.push_back(std::move(surface));
+            }
+            return !mesh.surfaces.empty();
+        }
+
+        bool ReadMeshGuarded(const std::uint8_t* model, Types::ModelMesh* mesh)
+        {
+            __try
+            {
+                return ReadMeshUnguarded(model, *mesh);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                return false;
+            }
+        }
+
         std::optional<Bounds> ModelBounds(const std::string& name)
         {
             static std::map<std::string, std::optional<Bounds>, std::less<>> made;
@@ -7436,6 +7581,38 @@ namespace IWXMVM::T6::Props
             actorBones.merge(found);
         }
     }  // namespace
+
+    std::optional<Types::ModelMesh> GetModelMesh(const std::string& model)
+    {
+        const std::uint8_t* pointer = nullptr;
+        {
+            std::shared_lock lock(meshModelsMutex);
+            const auto found = meshModels.find(model);
+            if (found == meshModels.end())
+                return std::nullopt;
+            pointer = found->second;
+        }
+        Types::ModelMesh mesh;
+        if (!ReadMeshGuarded(pointer, &mesh))
+        {
+            LOG_DEBUG("T6: {}'s shape couldn't be read", model);
+            return std::nullopt;
+        }
+        // (the first few read, for checking how they're read)
+        static std::atomic<int> logged = 0;
+        if (logged.fetch_add(1) < 5)
+        {
+            std::size_t triangles = 0;
+            for (const auto& surface : mesh.surfaces)
+                triangles += surface.positions.size() / 3;
+            const auto& first = mesh.surfaces.front();
+            LOG_DEBUG("T6: {}'s shape: {} surfaces, {} triangles; its first corner at {:.1f} {:.1f} {:.1f}, on its "
+                      "texture at {:.3f} {:.3f}",
+                      model, mesh.surfaces.size(), triangles, first.positions[0].x, first.positions[0].y,
+                      first.positions[0].z, first.uvs[0].x, first.uvs[0].y);
+        }
+        return mesh;
+    }
 
     std::vector<std::string> GetPropBoneNames(std::uint32_t actorId)
     {
