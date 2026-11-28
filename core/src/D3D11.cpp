@@ -28,6 +28,7 @@ namespace IWXMVM::D3D11
 {
     namespace
     {
+        void ForgetPlaneImages();
         // IDXGISwapChain's vtable: IUnknown (3), IDXGIObject (4), IDXGIDeviceSubObject (1), then Present and on
         constexpr std::size_t PRESENT_INDEX = 8;
         constexpr std::size_t RESIZE_BUFFERS_INDEX = 13;
@@ -81,6 +82,10 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* normalPassShader = nullptr;
         ID3D11PixelShader* wirePassShader = nullptr;
         ID3D11PixelShader* retroPassShader = nullptr;
+        ID3D11PixelShader* planePassShader = nullptr;
+        ID3D11Buffer* planeConstants = nullptr;
+        ID3D11BlendState* planeBlend = nullptr;
+        bool planeTried = false;
         bool retroShaderTried = false;
         bool passShadersTried = false;
         ID3D11PixelShader* lensPrepareShader = nullptr;
@@ -317,6 +322,11 @@ namespace IWXMVM::D3D11
             SafeRelease(normalPassShader);
             SafeRelease(wirePassShader);
             SafeRelease(retroPassShader);
+            SafeRelease(planePassShader);
+            SafeRelease(planeConstants);
+            SafeRelease(planeBlend);
+            planeTried = false;
+            ForgetPlaneImages();
             retroShaderTried = false;
             passShadersTried = false;
             SafeRelease(probeTexture);
@@ -1009,6 +1019,40 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
     // (the screen's colour: in pin and followPoint, which this pass has no other use for)
     return nothing ? float4(pin, followPoint, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
 }
+// An image plane (a picture of the user's own standing in the world): for each pixel, where the line of sight
+// through it meets the plane; the picture there if that is within it and nothing of the scene is in front
+cbuffer Plane : register(b1)
+{
+    float4 planeEye;      // the camera's place
+    float4 planeForward;  // and its axes
+    float4 planeRight;
+    float4 planeUp;
+    float4 planeLens;     // tan of half the view's width and height; z: whether the scene's depth is known
+    float4 planeCentre;
+    float4 planeU;        // from its centre to its right edge, and to its top
+    float4 planeV;
+    float4 planeLook;     // how much of it shows, how bright
+};
+Texture2D planeImage : register(t7);
+float4 planePass(VS_OUTPUT input) : SV_Target
+{
+    float2 across = float2(input.uv.x * 2.0f - 1.0f, 1.0f - input.uv.y * 2.0f);
+    // (one unit along the view: how far along the line is then how deep it is)
+    float3 ray = planeForward.xyz + planeRight.xyz * across.x * planeLens.x + planeUp.xyz * across.y * planeLens.y;
+    float3 normal = cross(planeU.xyz, planeV.xyz);
+    float facing = dot(ray, normal);
+    float along = dot(planeCentre.xyz - planeEye.xyz, normal) / (abs(facing) < 0.0000001f ? 0.0000001f : facing);
+    float3 at = planeEye.xyz + ray * along - planeCentre.xyz;
+    float u = dot(at, planeU.xyz) / max(dot(planeU.xyz, planeU.xyz), 0.000001f);
+    float v = dot(at, planeV.xyz) / max(dot(planeV.xyz, planeV.xyz), 0.000001f);
+    float4 color = planeImage.Sample(clampSampler, float2(u * 0.5f + 0.5f, 0.5f - v * 0.5f));
+    clip(along - 1.0f);
+    clip(1.0f - abs(u));
+    clip(1.0f - abs(v));
+    if (planeLens.z > 0.5f)
+        clip(sceneDepth(input.uv) * 1.003f + 0.75f - along);
+    return float4(color.rgb * planeLook.y, color.a * planeLook.x);
+}
 // The Retro look's picture: in squares focus of the screen's pixels wide, each the frame at its middle
 float4 retroPass(VS_OUTPUT input) : SV_Target
 {
@@ -1354,7 +1398,7 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             ID3D11ClassInstance* vertexInstances[256]{};
             ID3D11ClassInstance* geometryInstances[256]{};
             UINT pixelInstanceCount = 256, vertexInstanceCount = 256, geometryInstanceCount = 256;
-            ID3D11Buffer* pixelConstants = nullptr;
+            ID3D11Buffer* pixelConstants[2]{};
             D3D11_PRIMITIVE_TOPOLOGY topology{};
             ID3D11InputLayout* layout = nullptr;
 
@@ -1373,7 +1417,7 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 context->GSGetShader(&geometryShader, geometryInstances, &geometryInstanceCount);
                 context->HSGetShader(&hullShader, nullptr, nullptr);
                 context->DSGetShader(&domainShader, nullptr, nullptr);
-                context->PSGetConstantBuffers(0, 1, &pixelConstants);
+                context->PSGetConstantBuffers(0, 2, pixelConstants);
                 context->IAGetPrimitiveTopology(&topology);
                 context->IAGetInputLayout(&layout);
             }
@@ -1393,7 +1437,7 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 context->GSSetShader(geometryShader, geometryInstances, geometryInstanceCount);
                 context->HSSetShader(hullShader, nullptr, 0);
                 context->DSSetShader(domainShader, nullptr, 0);
-                context->PSSetConstantBuffers(0, 1, &pixelConstants);
+                context->PSSetConstantBuffers(0, 2, pixelConstants);
                 context->IASetPrimitiveTopology(topology);
                 context->IASetInputLayout(layout);
 
@@ -1418,7 +1462,8 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                     SafeRelease(vertexInstances[i]);
                 for (UINT i = 0; i < geometryInstanceCount; ++i)
                     SafeRelease(geometryInstances[i]);
-                SafeRelease(pixelConstants);
+                for (auto& buffer : pixelConstants)
+                    SafeRelease(buffer);
                 SafeRelease(layout);
             }
         };
@@ -2051,6 +2096,233 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 LOG_ERROR("D3D11: couldn't hook the contexts' draws, the Retro look's textures stay as they are: {}",
                           e.what());
             }
+        }
+
+        // ---- Image planes ------------------------------------------------------------------------------------------
+        //
+        // Pictures of the user's own standing in the world (Types::ActorPlacedProp::image): the game hands over where
+        // each is this frame (SetImagePlanes), and each is drawn over the frame from the view the frame was drawn
+        // from, behind what the depth buffer has in front of it. Their files are read once each, kept by path.
+        std::mutex planesMutex;
+        std::vector<ImagePlane> planes;
+        std::uint64_t planesAt = 0;
+        struct PlaneImage
+        {
+            ID3D11ShaderResourceView* view = nullptr;  // none: it couldn't be read
+            float shape = 1.0f;                        // its height over its width
+        };
+        std::unordered_map<std::string, PlaneImage> planeImages;
+
+        void ForgetPlaneImages()
+        {
+            for (auto& [path, image] : planeImages)
+                SafeRelease(image.view);
+            planeImages.clear();
+        }
+
+        const PlaneImage& GetPlaneImage(const std::string& path)
+        {
+            if (const auto found = planeImages.find(path); found != planeImages.end())
+                return found->second;
+            // (the least used aren't told apart: all go, and those still drawn are read again)
+            if (planeImages.size() >= 64)
+                ForgetPlaneImages();
+            auto& image = planeImages[path];
+            std::ifstream file(std::filesystem::path(path), std::ios::binary);
+            const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            HRESULT result = S_OK;
+            if (bytes.empty() ||
+                FAILED(D3DX11CreateShaderResourceViewFromMemory(device, bytes.data(), bytes.size(), nullptr, nullptr,
+                                                                &image.view, &result)) ||
+                !image.view)
+            {
+                LOG_ERROR("Couldn't read the image {} ({:#x}): it isn't drawn", path,
+                          static_cast<std::uint32_t>(result));
+                SafeRelease(image.view);
+                return image;
+            }
+            ID3D11Resource* resource = nullptr;
+            image.view->GetResource(&resource);
+            ID3D11Texture2D* texture = nullptr;
+            if (resource)
+                resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&texture));
+            SafeRelease(resource);
+            if (texture)
+            {
+                D3D11_TEXTURE2D_DESC desc{};
+                texture->GetDesc(&desc);
+                image.shape = desc.Width ? static_cast<float>(desc.Height) / static_cast<float>(desc.Width) : 1.0f;
+                LOG_INFO("Read the image {} ({}x{})", path, desc.Width, desc.Height);
+                texture->Release();
+            }
+            return image;
+        }
+
+        void DrawImagePlanes(IDXGISwapChain* swapChain)
+        {
+            std::vector<ImagePlane> drawn;
+            {
+                std::lock_guard lock(planesMutex);
+                // (the game stopped handing them over: out of a film)
+                if (planes.empty() || GetTickCount64() - planesAt > 1000)
+                    return;
+                drawn = planes;
+            }
+            if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            // (not in a stream that is a picture of its own: the depth, the players on green, the lines)
+            if (Components::Rendering::GetRenderingFlags() != Types::RenderingFlags_DrawEverything ||
+                Components::Rendering::IsWireframe())
+                return;
+            {
+                auto& capture = Components::CaptureManager::Get();
+                if (capture.IsCapturing() && capture.MultiPassEnabled() &&
+                    capture.GetCurrentPass().type != Components::PassType::Default)
+                    return;
+                if (!capture.IsCapturing())
+                {
+                    const auto menu =
+                        UI::UIManager::Get().GetUIComponent<UI::CaptureMenu>(UI::Component::Component::CaptureMenu);
+                    const auto& settings = capture.GetCaptureSettings();
+                    if (const auto index = menu ? menu->GetDisplayPassIndex() : std::nullopt;
+                        index && *index >= 0 && static_cast<std::size_t>(*index) < settings.passes.size() &&
+                        settings.passes[*index].type != Components::PassType::Default)
+                        return;
+                }
+            }
+            const auto view = Mod::GetGameInterface()->GetDrawnView();
+            if (!view)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur())
+                return;
+            if (!std::exchange(planeTried, true))
+            {
+                ID3DBlob* code = nullptr;
+                bool made = CompileBlurShader("planePass", "ps_4_0", code) &&
+                            SUCCEEDED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(),
+                                                                nullptr, &planePassShader));
+                SafeRelease(code);
+                D3D11_BUFFER_DESC constantsDesc{};
+                constantsDesc.ByteWidth = sizeof(float) * 4 * 9;
+                constantsDesc.Usage = D3D11_USAGE_DYNAMIC;
+                constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+                constantsDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+                made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &planeConstants));
+                D3D11_BLEND_DESC blendDesc{};
+                blendDesc.RenderTarget[0].BlendEnable = TRUE;
+                blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+                blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+                blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+                blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+                blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+                blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+                blendDesc.RenderTarget[0].RenderTargetWriteMask =
+                    D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+                made = made && SUCCEEDED(device->CreateBlendState(&blendDesc, &planeBlend));
+                if (!made)
+                {
+                    LOG_ERROR("Couldn't make what image planes are drawn with; they aren't drawn");
+                    SafeRelease(planePassShader);
+                    SafeRelease(planeConstants);
+                    SafeRelease(planeBlend);
+                }
+            }
+            if (!planePassShader || !planeConstants || !planeBlend)
+                return;
+
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            D3D11_TEXTURE2D_DESC backDesc{};
+            backBuffer->GetDesc(&backDesc);
+            backBuffer->Release();
+            const float width = static_cast<float>(backDesc.Width);
+            const float height = static_cast<float>(backDesc.Height);
+            if (width < 1.0f || height < 1.0f)
+                return;
+
+            // the view the frame was drawn from: forward, to the right and up, and how wide it sees
+            const auto forward = glm::normalize(view->forward);
+            const auto up = glm::normalize(view->up);
+            const auto right = glm::normalize(glm::cross(forward, up));
+            const float tanX = std::tan(glm::radians(std::clamp(view->fov, 1.0f, 179.0f)) * 0.5f);
+            const float tanY = view->tanHalfFovY > 0.0f ? view->tanHalfFovY : tanX * height / width;
+
+            // the scene's depth, for what is in front of a plane (none: drawn over everything)
+            const auto [where, zNear] = Components::LensFlare::GetDepthBuffer();
+            const auto hardwareView = (depthMode == 1 || depthMode == 2) ? UsableDepth(where, "depth buffer") : nullptr;
+            BlurConstants constants{};
+            constants.pixel[0] = 1.0f / width;
+            constants.pixel[1] = 1.0f / height;
+            constants.depthMode = depthMode == 1 ? 1.0f : 2.0f;
+            constants.zNear = std::max(zNear, 0.001f);
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(blurConstants, 0);
+
+            // the farthest first, so a nearer one is drawn over it
+            std::ranges::sort(drawn, [&](const ImagePlane& a, const ImagePlane& b) {
+                return glm::distance2(a.centre, view->position) > glm::distance2(b.centre, view->position);
+            });
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            const float blendFactor[4]{};
+            context->OMSetBlendState(planeBlend, blendFactor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(blurVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            ID3D11SamplerState* samplers[2] = {blurSampler, pointSampler};
+            context->PSSetSamplers(0, 2, samplers);
+            ID3D11Buffer* buffers[2] = {blurConstants, planeConstants};
+            context->PSSetConstantBuffers(0, 2, buffers);
+            context->PSSetShader(planePassShader, nullptr, 0);
+            for (const auto& plane : drawn)
+            {
+                const auto& image = GetPlaneImage(plane.file);
+                if (!image.view || plane.width <= 0.0f || plane.opacity <= 0.0f)
+                    continue;
+                // its two edges from the centre: as it stands, or turned to the camera
+                auto across = plane.facesCamera ? right : glm::normalize(plane.right);
+                auto upward = plane.facesCamera ? up : glm::normalize(plane.up);
+                if (!std::isfinite(across.x) || !std::isfinite(upward.x))
+                    continue;
+                across *= plane.width * 0.5f;
+                upward *= plane.width * 0.5f * image.shape;
+                const auto four = [](const glm::vec3& v, float w = 0.0f) { return glm::vec4(v, w); };
+                const glm::vec4 values[9] = {four(view->position),
+                                             four(forward),
+                                             four(right),
+                                             four(up),
+                                             glm::vec4(tanX, tanY, hardwareView ? 1.0f : 0.0f, 0.0f),
+                                             four(plane.centre),
+                                             four(across),
+                                             four(upward),
+                                             glm::vec4(std::clamp(plane.opacity, 0.0f, 1.0f),
+                                                       std::max(plane.brightness, 0.0f), 0.0f, 0.0f)};
+                if (FAILED(context->Map(planeConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                    continue;
+                std::memcpy(mapped.pData, values, sizeof(values));
+                context->Unmap(planeConstants, 0);
+                ID3D11ShaderResourceView* views[5] = {nullptr, nullptr, nullptr, hardwareView, image.view};
+                context->PSSetShaderResources(0, 5, views);
+                context->Draw(3, 0);
+            }
+            ID3D11ShaderResourceView* none[5] = {};
+            context->PSSetShaderResources(0, 5, none);
+            state.Restore();
         }
 
         // the picture in big pixels, into the frame's back buffer
@@ -4476,7 +4748,9 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             effectsPending = false;
             try
             {
-                // (the Retro look's big pixels first: the lens and the rest work on that picture)
+                // (the image planes first, as parts of the scene: the lens and the rest work on the picture with them)
+                DrawImagePlanes(swapChain);
+                // (the Retro look's big pixels: the lens and the rest work on that picture)
                 DrawRetro(swapChain);
                 // (the flare first when the depth of field blurs it too)
                 const bool flareBlurred = Components::LensFlare::GetSettings().blurredByDepthOfField;
@@ -5015,6 +5289,13 @@ float4 main(PS_INPUT input) : SV_Target
     ID3D11Device* GetDevice()
     {
         return device;
+    }
+
+    void SetImagePlanes(std::vector<ImagePlane> list)
+    {
+        std::lock_guard lock(planesMutex);
+        planes = std::move(list);
+        planesAt = GetTickCount64();
     }
 
     void SetRetro(const Retro& retro)

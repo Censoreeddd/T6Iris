@@ -2324,7 +2324,10 @@ namespace IWXMVM::UI
         }
         drawList->PushClipRect(bar.Min, bar.Max, true);
         drawList->AddText(ImVec2(bar.Min.x + 6, row.Min.y + style.FramePadding.y), GetColorU32(ImGuiCol_Text),
-                          std::format(ICON_FA_CUBE " {}", ActorLogic::GetPropBaseName(prop.model)).c_str());
+                          (prop.IsImage() ? std::format(ICON_FA_IMAGE " {}",
+                                                        std::filesystem::path(prop.image).stem().string())
+                                          : std::format(ICON_FA_CUBE " {}", ActorLogic::GetPropBaseName(prop.model)))
+                              .c_str());
         drawList->PopClipRect();
         // (before its keys, which are found first under the mouse)
         if (bar.Max.x >= row.Min.x && bar.Min.x <= row.Max.x)

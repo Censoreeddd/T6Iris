@@ -1,5 +1,6 @@
 #pragma once
 #include "Types/BoneCamera.hpp"
+#include "Types/ScreenTrack.hpp"
 #include "Types/Character.hpp"
 
 namespace IWXMVM::Types
@@ -669,6 +670,23 @@ namespace IWXMVM::Types
         float scale = 1.0f;
         std::uint32_t start = 0;  // its bar on the timeline, ticks
         std::uint32_t end = 0;
+        // A picture of the user's own in place of a model (a logo on a wall): the file's path, empty for a model. It
+        // is drawn flat where the prop stands, facing the way the prop faces, as wide as IMAGE_WIDTH times the scale
+        // and as high as the picture's shape makes it, behind what is in front of it. How much of it shows and how
+        // bright it is; turned to the camera wherever it is seen from; and what it follows (a bone of a player or
+        // an actor, as a lens flare can): its place then, moved by imageOffset.
+        static constexpr float IMAGE_WIDTH = 64.0f;
+        std::string image;
+        float imageOpacity = 1.0f;
+        float imageBrightness = 1.0f;
+        bool imageFacesCamera = false;
+        ScreenTrack imageTrack;
+        glm::vec3 imageOffset{0.0f};
+
+        bool IsImage() const
+        {
+            return !image.empty();
+        }
 
         bool operator==(const ActorPlacedProp&) const = default;
     };

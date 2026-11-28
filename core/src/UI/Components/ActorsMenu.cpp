@@ -7,6 +7,7 @@
 
 #include "Mod.hpp"
 #include "Components/GrenadeLogic.hpp"
+#include "UI/TrackTarget.hpp"
 #include "Utilities/PathUtils.hpp"
 #include "Components/ForeignAnimations.hpp"
 #include "Resources.hpp"
@@ -2048,6 +2049,20 @@ namespace IWXMVM::UI
                 AddProp();
             ImGuiEx::Keyframeable::Record("actors.add.prop");
             ImGui::SetItemTooltip("One of the map's models, on what the camera looks at, from the playhead");
+            // (a picture of the user's own, flat in the world)
+            if (ImGui::MenuItem(ICON_FA_IMAGE " Add Image..."))
+            {
+                if (const auto path = PathUtils::OpenFileDialog(
+                        false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                        "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
+                {
+                    const auto& camera = Components::CameraManager::Get().GetActiveCamera();
+                    ActorActions::AddImage(path->string(), camera->GetPosition(), camera->GetForwardVector());
+                }
+            }
+            ImGuiEx::Keyframeable::Record("actors.add.image");
+            ImGui::SetItemTooltip("A picture of your own (a logo, a poster; a PNG keeps its see-through parts), flat "
+                                  "on what the camera looks at, from the playhead");
             if (ImGui::BeginMenu(ICON_FA_LIGHTBULB " Add Light"))
             {
                 lightMenu();
@@ -2169,7 +2184,8 @@ namespace IWXMVM::UI
                 // (an effect the map hasn't: it doesn't play)
                 const bool missing = actor.effect ? !catalog->effectInfo.contains(actor.effect->name)
                                      : actor.placedProp
-                                         ? !std::ranges::binary_search(catalog->props, actor.placedProp->model)
+                                         ? !actor.placedProp->IsImage() &&
+                                               !std::ranges::binary_search(catalog->props, actor.placedProp->model)
                                          : std::ranges::any_of(actor.models, [&](const std::string& model) {
                                                return !catalog->FindModel(model);
                                            });
@@ -2181,7 +2197,7 @@ namespace IWXMVM::UI
                         ? ICON_FA_HOURGLASS_HALF " "
                     : missing || leftOut ? ICON_FA_TRIANGLE_EXCLAMATION " "
                     : actor.effect       ? ICON_FA_WAND_MAGIC_SPARKLES " "
-                    : actor.placedProp   ? ICON_FA_CUBE " "
+                    : actor.placedProp   ? (actor.placedProp->IsImage() ? ICON_FA_IMAGE " " : ICON_FA_CUBE " ")
                     : actor.mortar       ? ICON_FA_BOMB " "
                                          : "";
                 const auto width = ImGui::GetContentRegionAvail().x - eyeWidth - spacing;
@@ -7822,7 +7838,7 @@ namespace IWXMVM::UI
         using Channel = PropLogic::Channel;
         auto& prop = *actor.placedProp;
         auto& graphics = GFX::GraphicsManager::Get();
-        const bool known = std::ranges::binary_search(catalog.props, prop.model);
+        const bool known = prop.IsImage() || std::ranges::binary_search(catalog.props, prop.model);
         const auto header = [](const char* label, const char* name) {
             ImGui::Dummy(ImVec2(0, 1));
             const bool open = ImGuiEx::CollapsingHeader(std::format("{}##propSection{}", label, name).c_str(),
@@ -7837,7 +7853,54 @@ namespace IWXMVM::UI
                         .empty();
         };
 
-        if (header(ICON_FA_CUBE " Prop", "prop"))
+        if (prop.IsImage())
+        {
+            if (header(ICON_FA_IMAGE " Image", "image"))
+            {
+                BeginLightRow("File");
+                if (ImGui::Button(
+                        std::format("{}##propImage", std::filesystem::path(prop.image).filename().string()).c_str(),
+                        ImVec2(-FLT_MIN, 0)))
+                {
+                    if (const auto path = PathUtils::OpenFileDialog(
+                            false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                            "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
+                        prop.image = path->string();
+                }
+                ImGuiEx::Keyframeable::Record("actors.prop.image.file");
+                ImGui::SetItemTooltip("%s\nAnother picture, in its place", prop.image.c_str());
+                BeginLightRow("Opacity");
+                ImGuiEx::DragSlider("##propImageOpacity", &prop.imageOpacity, 0.0f, 1.0f, "%.2f",
+                                    {.flags = ImGuiSliderFlags_AlwaysClamp});
+                ImGuiEx::Keyframeable::Record("actors.prop.image.opacity");
+                ImGui::SetItemTooltip("How much of it shows");
+                BeginLightRow("Brightness");
+                ImGuiEx::DragSlider("##propImageBrightness", &prop.imageBrightness, 0.0f, 4.0f, "%.2f",
+                                    {.flags = ImGuiSliderFlags_AlwaysClamp});
+                ImGuiEx::Keyframeable::Record("actors.prop.image.brightness");
+                ImGui::SetItemTooltip("Darker to sit in a dim place, brighter to glow (the map's light doesn't fall on it)");
+                BeginLightRow("Face camera");
+                ImGui::Checkbox("##propImageFaces", &prop.imageFacesCamera);
+                ImGuiEx::Keyframeable::Record("actors.prop.image.faces");
+                ImGui::SetItemTooltip("Turns to the camera wherever it is seen from, as a flare does");
+            }
+            if (header(ICON_FA_LINK " Follow", "imageFollow"))
+            {
+                BeginLightRow("Follows");
+                DrawTrackTarget("propImageTrack", prop.imageTrack);
+                ImGui::SetItemTooltip("A player or an actor it stays on (a bone of theirs), instead of its own place");
+                if (prop.imageTrack.kind != Types::TrackKind::None)
+                {
+                    BeginLightRow("Offset");
+                    ImGui::DragFloat3("##propImageOffset", &prop.imageOffset.x, 0.5f, 0.0f, 0.0f, "%.1f");
+                    ImGuiEx::Keyframeable::Record("actors.prop.image.offset");
+                    ImGui::SetItemTooltip("Moved from what it follows by this much (forward, left, up in the world)");
+                    BeginLightRow("");
+                    ImGui::TextDisabled("Its Turn below still turns it");
+                }
+            }
+        }
+        else if (header(ICON_FA_CUBE " Prop", "prop"))
         {
             BeginLightRow("Model");
             if (ImGui::Button(std::format("{}  " ICON_FA_CARET_DOWN "##propModel", prop.model).c_str(),

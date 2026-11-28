@@ -94,6 +94,29 @@ namespace IWXMVM::T6::Lights
         {
             const auto actor = Components::Actors::GetActor(request.id);
             const bool light = actor && actor->light;
+            // (a picture lies flat on what the line hits: which way that faces, from two more lines just beside it;
+            // where those land on something else, an edge, it faces back along the line)
+            if (actor && actor->placedProp && actor->placedProp->IsImage())
+            {
+                const auto along = glm::length(request.direction) > 0.0f ? glm::normalize(request.direction)
+                                                                         : glm::vec3(1.0f, 0.0f, 0.0f);
+                auto side = glm::cross(along, glm::vec3(0.0f, 0.0f, 1.0f));
+                side = glm::length(side) < 0.001f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::normalize(side);
+                const auto above = glm::cross(side, along);
+                const auto hit = Functions::FindPlace(request.origin, along, PLACE_AHEAD);
+                const auto beside = Functions::FindPlace(request.origin, along + side * 0.004f, PLACE_AHEAD);
+                const auto over = Functions::FindPlace(request.origin, along + above * 0.004f, PLACE_AHEAD);
+                auto normal = glm::cross(beside - hit, over - hit);
+                const auto reach = glm::distance(hit, request.origin);
+                const bool sameSurface = glm::length(normal) > 1e-8f &&
+                                         std::abs(glm::distance(beside, request.origin) - reach) < reach * 0.05f + 1.0f &&
+                                         std::abs(glm::distance(over, request.origin) - reach) < reach * 0.05f + 1.0f;
+                normal = sameSurface ? glm::normalize(normal) : -along;
+                if (glm::dot(normal, along) > 0.0f)
+                    normal = -normal;
+                Components::Actors::Place(request, hit, normal);
+                continue;
+            }
             Components::Actors::Place(request, light ? request.origin + glm::normalize(request.direction) * PLACE_AHEAD
                                                      : Functions::FindPlace(request.origin, request.direction,
                                                                             PLACE_AHEAD));

@@ -107,6 +107,22 @@ namespace IWXMVM::D3D11
         float zNear = 4.0f;
     };
     void SetScreenBlur(const ScreenBlur& blur);
+    // Pictures of the user's own standing in the world this frame (a prop that is an image): each one's file, where
+    // its centre is, the way its right edge and its top are from there, how wide it is (as high as the picture's
+    // shape makes it), how much of it shows and how bright, and whether it turns to the camera. Handed over each
+    // frame by the game while a film plays; drawn over the frame, behind what is in front of them. Any thread.
+    struct ImagePlane
+    {
+        std::string file;
+        glm::vec3 centre{0.0f};
+        glm::vec3 right{0.0f, -1.0f, 0.0f};
+        glm::vec3 up{0.0f, 0.0f, 1.0f};
+        float width = 64.0f;
+        float opacity = 1.0f;
+        float brightness = 1.0f;
+        bool facesCamera = false;
+    };
+    void SetImagePlanes(std::vector<ImagePlane> planes);
     // An old console's look (the Look tab's Retro): the picture in pixels this many of the screen's wide (1 as it
     // is), and the scene's textures unfiltered (each texel a square) and halved textureDetail times. Any thread.
     struct Retro

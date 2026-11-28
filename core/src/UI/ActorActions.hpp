@@ -42,6 +42,8 @@ namespace IWXMVM::UI::ActorActions
     // facing the camera, its bar from the playhead to the end of the demo (DG1), selected; it becomes the
     // latest of the recent props
     void AddProp(const std::string& model, glm::vec3 origin, glm::vec3 direction);
+    // a picture of the user's own (a file's path) flat on what the line hits, as a prop with no model
+    void AddImage(const std::string& file, glm::vec3 origin, glm::vec3 direction);
     // A prop's place keyed at the playhead, as a change of its row keys it: its position, its turn (each
     // angle the one nearest the key before it), the edit one step named step
     void KeyPropPlace(std::uint32_t id, std::optional<glm::vec3> position, std::optional<glm::vec3> turn,

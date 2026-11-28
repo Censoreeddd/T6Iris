@@ -11,6 +11,53 @@
 
 namespace IWXMVM::ActorLogic
 {
+    namespace
+    {
+        // what a picture follows, as a project keeps it (as Components::Tracking's, which this file's tests don't
+        // build with)
+        nlohmann::json ImageTrackToJson(const Types::ScreenTrack& track)
+        {
+            switch (track.kind)
+            {
+                case Types::TrackKind::Target:
+                    return {{"kind", "target"},
+                            {"target", track.target.kind == Types::BoneCameraTargetKind::Actor ? "actor" : "player"},
+                            {"id", track.target.id},
+                            {"bone", track.bone}};
+                case Types::TrackKind::Point:
+                    return {{"kind", "point"}, {"point", {track.point.x, track.point.y, track.point.z}}};
+                default:
+                    return {{"kind", "none"}};
+            }
+        }
+
+        Types::ScreenTrack ImageTrackFromJson(const nlohmann::json& node)
+        {
+            Types::ScreenTrack track;
+            if (!node.is_object())
+                return track;
+            const auto kind = node.value("kind", std::string());
+            if (kind == "target")
+            {
+                track.kind = Types::TrackKind::Target;
+                track.target.kind = node.value("target", std::string()) == "actor"
+                                        ? Types::BoneCameraTargetKind::Actor
+                                        : Types::BoneCameraTargetKind::Player;
+                track.target.id = node.value("id", 0);
+                track.bone = node.value("bone", track.bone);
+            }
+            else if (kind == "point")
+            {
+                const auto point = node.value("point", std::vector<float>{});
+                if (point.size() == 3)
+                {
+                    track.kind = Types::TrackKind::Point;
+                    track.point = glm::vec3(point[0], point[1], point[2]);
+                }
+            }
+            return track;
+        }
+    }  // namespace
     void Normalize(Types::Actor& actor)
     {
         // (a scene effect's bar is a tenth of a second at least)
@@ -6621,9 +6668,17 @@ namespace IWXMVM::ActorLogic
                 list.back()["mortar"] = {{"points", points}};
             }
             if (const auto& prop = actor.placedProp)
-                list.back()["placedProp"] = {{"id", prop->id},     {"model", prop->model}, {"pitch", prop->pitch},
-                                             {"roll", prop->roll}, {"scale", prop->scale}, {"start", prop->start},
-                                             {"end", prop->end}};
+
+            if (const auto& prop = actor.placedProp; prop && prop->IsImage())
+            {
+                auto& node = list.back()["placedProp"];
+                node["image"] = prop->image;
+                node["imageOpacity"] = prop->imageOpacity;
+                node["imageBrightness"] = prop->imageBrightness;
+                node["imageFacesCamera"] = prop->imageFacesCamera;
+                node["imageTrack"] = ImageTrackToJson(prop->imageTrack);
+                node["imageOffset"] = {prop->imageOffset.x, prop->imageOffset.y, prop->imageOffset.z};
+            }
             if (actor.damage != Types::ActorDamage::None)
                 list.back()["damage"] = {{"level", static_cast<int>(actor.damage)}, {"from", actor.damagedFrom}};
             // (paths with gaits alone, the same)
@@ -6784,6 +6839,21 @@ namespace IWXMVM::ActorLogic
                                                           .scale = prop->value("scale", 1.0f),
                                                           .start = prop->value("start", 0u),
                                                           .end = prop->value("end", 0u)};
+            if (const auto prop = node.find("placedProp");
+                prop != node.end() && prop->is_object() && actor.placedProp && prop->contains("image"))
+            {
+                auto& placed = *actor.placedProp;
+                placed.image = prop->value("image", "");
+                placed.imageOpacity = std::clamp(prop->value("imageOpacity", 1.0f), 0.0f, 1.0f);
+                placed.imageBrightness = std::clamp(prop->value("imageBrightness", 1.0f), 0.0f, 20.0f);
+                placed.imageFacesCamera = prop->value("imageFacesCamera", false);
+                if (const auto track = prop->find("imageTrack"); track != prop->end())
+                    placed.imageTrack = ImageTrackFromJson(*track);
+                if (const auto offset = prop->find("imageOffset");
+                    offset != prop->end() && offset->is_array() && offset->size() == 3)
+                    placed.imageOffset = {(*offset)[0].get<float>(), (*offset)[1].get<float>(),
+                                          (*offset)[2].get<float>()};
+            }
             if (const auto damage = node.find("damage"); damage != node.end() && damage->is_object())
             {
                 actor.damage = static_cast<Types::ActorDamage>(

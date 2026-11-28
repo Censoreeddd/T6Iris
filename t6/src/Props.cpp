@@ -25,6 +25,7 @@
 #include "Components/CameraManager.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Mod.hpp"
+#include "Components/Tracking.hpp"
 #include "D3D11.hpp"
 #include "Utilities/HookManager.hpp"
 
@@ -7272,16 +7273,42 @@ namespace IWXMVM::T6::Props
         const bool playEvents = eventTick && tick > *eventTick && tick - *eventTick <= MAX_EVENT_STEP;
         const auto eventsFrom = eventTick.value_or(tick);
         eventTick = tick;
+        std::vector<D3D11::ImagePlane> imagePlanes;
         for (const auto& actor : scene)
         {
             if (!actor.placedProp || actor.hidden || tick < actor.placedProp->start || tick >= actor.placedProp->end)
                 continue;
             const auto keyed = Components::Props::WithKeyedPlacement(actor, keysTick);
             const auto& prop = *keyed.placedProp;
+            if (prop.IsImage())
+            {
+                // a picture of the user's own: no model, drawn over the frame where it stands (or where what it
+                // follows is now; not while that isn't there)
+                D3D11::ImagePlane plane;
+                plane.centre = keyed.position;
+                if (prop.imageTrack.kind != Types::TrackKind::None)
+                {
+                    const auto followed = Components::Tracking::WorldPosition(prop.imageTrack);
+                    if (!followed)
+                        continue;
+                    plane.centre = *followed + prop.imageOffset;
+                }
+                const auto axis = MathUtils::AnglesToAxis(glm::vec3(prop.pitch, keyed.yaw, prop.roll));
+                plane.file = prop.image;
+                plane.right = axis[1];  // (seen from in front, its right is the prop's left)
+                plane.up = axis[2];
+                plane.width = Types::ActorPlacedProp::IMAGE_WIDTH * prop.scale;
+                plane.opacity = prop.imageOpacity;
+                plane.brightness = prop.imageBrightness;
+                plane.facesCamera = prop.imageFacesCamera;
+                imagePlanes.push_back(std::move(plane));
+                continue;
+            }
             drawing = Drawing::Prop;
             Draw(actor.id, {prop.model}, keyed.position, glm::vec3(prop.pitch, keyed.yaw, prop.roll), prop.scale);
             drawing = Drawing::Game;
         }
+        D3D11::SetImagePlanes(std::move(imagePlanes));
 
         // the people (and the others with models): at their place, playing what their clips and legs show now
         const auto previewing = Components::Props::GetAnimationPreview();

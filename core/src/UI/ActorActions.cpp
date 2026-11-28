@@ -344,6 +344,22 @@ namespace IWXMVM::UI::ActorActions
         UIManager::Get().ShowPicked(PanelLogic::Kind::Actor);
     }
 
+    void AddImage(const std::string& file, glm::vec3 origin, glm::vec3 direction)
+    {
+        if (file.empty())
+            return;
+        const auto yaw = GetYawFacingCamera();
+        // at the camera until the game finds the surface (see Components::Actors::Place)
+        auto actor = ActorLogic::MakeProp("", origin, yaw, GetTick(), Mod::GetGameInterface()->GetDemoInfo().endTick);
+        actor.placedProp->image = file;
+        auto name = std::filesystem::path(file).stem().string();
+        actor.name = Components::Actors::MakeName(name.empty() ? "Image" : name);
+        actor.id = Components::Actors::Add(actor);
+        Components::Actors::RequestPlacement(actor.id, origin, direction, std::nullopt, yaw);
+        Components::Actors::Select(actor.id);
+        UIManager::Get().ShowPicked(PanelLogic::Kind::Actor);
+    }
+
     float GetYawFacingCamera()
     {
         return std::remainder(Components::CameraManager::Get().GetActiveCamera()->GetRotation().y + 180.0f, 360.0f);

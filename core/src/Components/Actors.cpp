@@ -2099,6 +2099,17 @@ namespace IWXMVM::Components::Actors
             placed.position = ground;
             if (request.yaw)
                 placed.yaw = *request.yaw;
+            // (a picture flat on the surface, a little off it, facing out of it: on a wall upright, on the ground
+            // its top away from the camera)
+            if (placed.placedProp->IsImage())
+            {
+                const auto out = glm::length(normal) > 1e-4f ? glm::normalize(normal) : glm::vec3(0, 0, 1);
+                placed.position = ground + out * 0.5f;
+                placed.placedProp->pitch = -glm::degrees(std::asin(std::clamp(out.z, -1.0f, 1.0f)));
+                placed.placedProp->roll = 0.0f;
+                if (std::abs(out.z) < 0.999f)
+                    placed.yaw = glm::degrees(std::atan2(out.y, out.x));
+            }
             if (Props::MoveTo(*actor, placed, "move " + actor->name))
                 Update(*actor, true);
             return;
