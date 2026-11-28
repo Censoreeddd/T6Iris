@@ -4511,6 +4511,7 @@ namespace IWXMVM::T6::Props
             std::uint32_t tick = 0;  // when it left
             bool settled = false;    // seen only once it had landed (the playhead went past it): lying there already
             std::uint32_t generation = 0;  // a death's gun: the scene's generation it was worked out for
+            bool body = false;  // falls as a solid thing does (SimulateBody): a gun
             std::vector<Capsule> legs;  // its actor's, as they were when it left
         };
         // by actor, clip and kind (0, a magazine)
@@ -5284,11 +5285,11 @@ namespace IWXMVM::T6::Props
                     }
                     continue;
                 }
-                // a death's gun: held in the dead hand (Hold) or dropped as the death begins (Drop), else as the
+                // a death's gun: dropped as the death begins (the rule), held in the dead hand (Hold), or as the
                 // animation has it; not once a clip after it has started (the actor up again). A death of Call of
-                // Duty 4's or Modern Warfare 2's has nowhere for it to go (those games took the gun out of the hand
-                // as the death began, and their animations leave its bone adrift, the gun shaking in the air beside
-                // the body): theirs drop it, as those games did
+                // Duty 4's or Modern Warfare 2's has nowhere for it to go until it is dropped (those games took the
+                // gun out of the hand as the death began, and their animations leave its bone adrift, the gun
+                // shaking in the air beside the body): held until then
                 if (!IsDeath(clip, animation) || std::ranges::any_of(actor.clips, [&](const auto& other) {
                         return other.start > clip.start && other.start <= tick;
                     }))
@@ -5299,7 +5300,9 @@ namespace IWXMVM::T6::Props
                     state.gunHeld = true;
                     continue;
                 }
-                if (clip.deathGun != 2 && !adrift)
+                // (3: as the animation has it. The game takes the gun from a player as it dies, and the animations
+                // weren't made with it: it hangs by the body, twitching, then lies somewhere)
+                if (clip.deathGun == 3)
                     continue;
                 // (when: where the animation says the gun is let go, its dropgun notetrack; else as it starts)
                 auto release = clip.start;
@@ -5366,13 +5369,20 @@ namespace IWXMVM::T6::Props
                 if (glm::length(velocity) > 150.0f)
                     velocity = glm::normalize(velocity) * 150.0f;
                 const auto seed = actor.id * 131u + clip.id + 977u;
-                drop.velocity = velocity * 0.6f + glm::vec3(0.0f, 0.0f, 25.0f) +
-                                drop.axes[1] * ((Hash01(seed, 1) - 0.5f) * 50.0f) +
-                                drop.axes[0] * ((Hash01(seed, 2) - 0.5f) * 30.0f);
-                const auto spinAxis = glm::normalize(drop.axes[1] + drop.axes[0] * ((Hash01(seed, 3) - 0.5f) * 0.8f) +
-                                                     drop.axes[2] * ((Hash01(seed, 4) - 0.5f) * 0.6f));
-                drop.spin = spinAxis * glm::radians(120.0f + Hash01(seed, 5) * 240.0f) *
-                            (Hash01(seed, 6) < 0.5f ? -1.0f : 1.0f);
+                // (let go, not thrown: mostly the way the hand was going, a little up and out from the body so it
+                // clears the legs, and to one side or the other; it turns over slowly, more about its length's
+                // sides than along it, until the ground takes over)
+                const auto stoodAt = PlaceActor(actor, release).position;
+                auto out = glm::vec3(glm::vec2(drop.origin - stoodAt), 0.0f);
+                out = glm::length(out) > 1.0f ? glm::normalize(out) : drop.axes[0];
+                drop.velocity = velocity * 0.7f + glm::vec3(0.0f, 0.0f, 30.0f + Hash01(seed, 7) * 30.0f) +
+                                out * (35.0f + Hash01(seed, 8) * 30.0f) +
+                                glm::cross(out, glm::vec3(0.0f, 0.0f, 1.0f)) * ((Hash01(seed, 1) - 0.5f) * 60.0f);
+                const auto spinAxis =
+                    glm::normalize(drop.axes[1] * (Hash01(seed, 3) - 0.5f) * 2.0f + drop.axes[2] * (Hash01(seed, 4) - 0.5f) * 2.0f +
+                                   drop.axes[0] * ((Hash01(seed, 2) - 0.5f) * 0.6f) + glm::vec3(0.0f, 0.0f, 0.05f));
+                drop.spin = spinAxis * glm::radians(140.0f + Hash01(seed, 5) * 260.0f);
+                drop.body = true;
                 const auto hit = Functions::TraceMapSurface(drop.origin + glm::vec3(0.0f, 0.0f, 4.0f),
                                                             drop.origin - glm::vec3(0.0f, 0.0f, 400.0f));
                 drop.ground = hit ? hit->point.z : PlaceActor(actor, release).position.z;
@@ -5407,9 +5417,152 @@ namespace IWXMVM::T6::Props
         constexpr float BOUNCE = 0.3f, BOUNCE_MIN = 30.0f, IMPACT_FRICTION = 0.55f, GROUND_FRICTION = 5.0f;
         constexpr float IMPACT_FLIP = 0.12f;  // radians a second it turns for each unit a second it was going along
         constexpr float LEG_BOUNCE = 0.25f, LEG_FRICTION = 0.8f;
+        // A dropped gun falls as a solid thing: a box as large as the model, with the weight spread through it. It
+        // goes on the way it was thrown and turning as it was; where a corner of it meets the ground (or one of its
+        // actor's legs) it is knocked back from there, which is what tips and tumbles it: landing on its muzzle
+        // it falls over onto its side, landing flat it stays. The ground holds what slides over it, and once it is
+        // still for a moment it is left there. Stepped from when it left, as SimulateDrop is.
+        constexpr float BODY_SETTLE_SECONDS = 5.0f;
+        std::pair<glm::vec3, glm::mat3> SimulateBody(const Drop& drop, const Bounds& bounds, float seconds)
+        {
+            constexpr float STEP = 1.0f / 240.0f;
+            constexpr float RESTITUTION = 0.32f, BOUNCE_SPEED = 45.0f, FRICTION = 0.55f;
+            constexpr float AIR_TURN_DRAG = 0.15f, GROUND_TURN_DRAG = 2.5f, GROUND_DRAG = 1.2f;
+            constexpr float STILL_SPEED = 6.0f, STILL_TURN = 0.8f, STILL_FOR = 0.3f, FLAT = 0.6f;
+            constexpr float LEG_RESTITUTION = 0.2f, LEG_FRICTION = 0.3f;
+            const auto centre = (bounds.mins + bounds.maxs) * 0.5f;
+            const auto half = glm::max((bounds.maxs - bounds.mins) * 0.5f, glm::vec3(0.3f));
+            const auto size = half * 2.0f;
+            // (of a box of one unit of mass; none of it so thin that it spins like a needle)
+            auto inertia = glm::vec3(size.y * size.y + size.z * size.z, size.x * size.x + size.z * size.z,
+                                     size.x * size.x + size.y * size.y) /
+                           12.0f;
+            inertia = glm::max(inertia, glm::vec3(std::max({inertia.x, inertia.y, inertia.z}) * 0.08f));
+            const auto inverseInertia = 1.0f / inertia;
+            std::array<glm::vec3, 8> corners{};
+            for (int corner = 0; corner < 8; ++corner)
+                corners[corner] = glm::vec3((corner & 1) ? half.x : -half.x, (corner & 2) ? half.y : -half.y,
+                                            (corner & 4) ? half.z : -half.z);
+            auto turn = glm::normalize(glm::quat_cast(drop.axes));
+            auto position = drop.origin + turn * centre;  // its middle
+            auto velocity = drop.velocity;
+            auto spin = drop.spin;
+            float still = 0.0f;
+            bool asleep = false;
+            const auto until = std::min(seconds, BODY_SETTLE_SECONDS);
+            const auto whole = static_cast<int>(until / STEP);
+            for (int stepped = 0; stepped <= whole && !asleep; ++stepped)
+            {
+                const auto step = stepped < whole ? STEP : until - static_cast<float>(whole) * STEP;
+                if (step <= 1e-6f)
+                    break;
+                velocity.z -= DROP_GRAVITY * step;
+                position += velocity * step;
+                if (const auto angle = glm::length(spin) * step; angle > 1e-6f)
+                    turn = glm::normalize(glm::angleAxis(angle, glm::normalize(spin)) * turn);
+                const auto axes = glm::mat3_cast(turn);
+                const auto turned = [&](const glm::vec3& torque) {
+                    return axes * (inverseInertia * (glm::transpose(axes) * torque));
+                };
+                // knocked back where a point of it meets something, along that thing's way out, and held by it
+                // across that way
+                const auto meet = [&](const glm::vec3& arm, const glm::vec3& out, float restitution, float friction) {
+                    const auto at = velocity + glm::cross(spin, arm);
+                    const auto into = glm::dot(at, out);
+                    if (into >= 0.0f)
+                        return;
+                    const auto give = 1.0f + glm::dot(out, glm::cross(turned(glm::cross(arm, out)), arm));
+                    const auto push = -(1.0f + restitution) * into / give;
+                    velocity += out * push;
+                    spin += turned(glm::cross(arm, out * push));
+                    const auto after = velocity + glm::cross(spin, arm);
+                    const auto across = after - out * glm::dot(after, out);
+                    const auto speed = glm::length(across);
+                    if (speed < 1e-4f)
+                        return;
+                    const auto along = across / speed;
+                    const auto slip = 1.0f + glm::dot(along, glm::cross(turned(glm::cross(arm, along)), arm));
+                    const auto hold = std::min(speed / slip, friction * push);
+                    velocity -= along * hold;
+                    spin -= turned(glm::cross(arm, along * hold));
+                };
+                const glm::vec3 up(0.0f, 0.0f, 1.0f);
+                bool touching = false;
+                int resting = 0;
+                for (int pass = 0; pass < 4; ++pass)
+                    for (const auto& corner : corners)
+                    {
+                        const auto arm = axes * corner;
+                        if (position.z + arm.z >= drop.ground)
+                            continue;
+                        touching = true;
+                        const auto falling = -(velocity + glm::cross(spin, arm)).z;
+                        meet(arm, up, pass == 0 && falling > BOUNCE_SPEED ? RESTITUTION : 0.0f, FRICTION);
+                    }
+                float deepest = 0.0f;
+                for (const auto& corner : corners)
+                {
+                    const auto low = position.z + (axes * corner).z;
+                    deepest = std::max(deepest, drop.ground - low);
+                    resting += low < drop.ground + FLAT;
+                }
+                position.z += deepest;
+                // (off its actor's legs, where they were as it left)
+                for (const auto& leg : drop.legs)
+                {
+                    const auto segment = leg.to - leg.from;
+                    const auto length2 = glm::dot(segment, segment);
+                    for (const auto& corner : corners)
+                    {
+                        const auto arm = axes * corner;
+                        const auto point = position + arm;
+                        const auto along = length2 > 1e-6f
+                                               ? std::clamp(glm::dot(point - leg.from, segment) / length2, 0.0f, 1.0f)
+                                               : 0.0f;
+                        auto out = point - (leg.from + segment * along);
+                        const auto distance = glm::length(out);
+                        if (distance >= leg.radius || distance < 1e-4f)
+                            continue;
+                        out /= distance;
+                        // (lying on the ground, only sideways: the ground and a boot don't push it back and forth)
+                        if (touching)
+                        {
+                            out.z = 0.0f;
+                            if (glm::length(out) < 0.2f)
+                                continue;
+                            out = glm::normalize(out);
+                        }
+                        meet(arm, out, LEG_RESTITUTION, LEG_FRICTION);
+                        position += out * (leg.radius - distance);
+                    }
+                }
+                if (touching)
+                {
+                    const auto slow = std::max(0.0f, 1.0f - GROUND_DRAG * step);
+                    velocity.x *= slow;
+                    velocity.y *= slow;
+                    spin *= std::max(0.0f, 1.0f - GROUND_TURN_DRAG * step);
+                    // (still, and lying on three of its corners or more: left there)
+                    still = glm::length(velocity) < STILL_SPEED && glm::length(spin) < STILL_TURN && resting >= 3
+                                ? still + step
+                                : 0.0f;
+                    asleep = still >= STILL_FOR;
+                }
+                else
+                {
+                    spin *= std::max(0.0f, 1.0f - AIR_TURN_DRAG * step);
+                    still = 0.0f;
+                }
+            }
+            const auto axes = glm::mat3_cast(turn);
+            return {position - axes * centre, axes};
+        }
+
         std::pair<glm::vec3, glm::mat3> SimulateDrop(const Drop& drop, float seconds)
         {
             const auto bounds = ModelBounds(drop.models.front());
+            if (drop.body && bounds)
+                return SimulateBody(drop, *bounds, seconds);
             const auto lift = [&](const glm::mat3& axes, const glm::vec3& at) {
                 return bounds ? LiftAbove(*bounds, axes, at, drop.ground)
                               : std::max(drop.ground + drop.rest - at.z, 0.0f);
@@ -5544,7 +5697,7 @@ namespace IWXMVM::T6::Props
             std::erase_if(drops, [&](const auto& entry) { return !shownActors.contains(std::get<0>(entry.first)); });
             for (const auto& [key, drop] : drops)
             {
-                const auto seconds = drop.settled ? SETTLE_SECONDS
+                const auto seconds = drop.settled ? std::max(SETTLE_SECONDS, BODY_SETTLE_SECONDS)
                                      : tick > drop.tick ? static_cast<float>(tick - drop.tick) / 1000.0f
                                                         : 0.0f;
                 const auto [position, axes] = SimulateDrop(drop, seconds);

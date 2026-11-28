@@ -3897,19 +3897,19 @@ namespace IWXMVM::UI
                 Label("Gun");
                 const auto gunChoice = ButtonRow(
                     "##clipDeathGun",
-                    {{ICON_FA_FILM, "Auto",
-                      "The gun goes as the death animation has it (many let it fall). Call of Duty 4's and Modern "
-                      "Warfare 2's have nowhere for it to go: theirs drop it",
-                      false,
-                      clip->deathGun == 0, "actors.clip.gun.auto"},
+                    {{ICON_FA_ARROW_DOWN, "Drop",
+                      "The gun falls out of the hand as the death begins (or where the animation lets go of it), "
+                      "tumbles and lies where it lands",
+                      false, clip->deathGun == 0 || clip->deathGun == 2, "actors.clip.gun.auto"},
                      {ICON_FA_HAND, "Holdgun", "The hand keeps hold of the gun all through the death, where the dead hand is "
                                                 "each frame", false,
                       clip->deathGun == 1, "actors.clip.gun.hold"},
-                     {ICON_FA_ARROW_DOWN, "Drop", "The gun falls out of the hand as the death begins, and lies where it "
-                                                  "lands", false,
-                      clip->deathGun == 2, "actors.clip.gun.drop"}});
+                     {ICON_FA_FILM, "Animation",
+                      "The gun goes as the death animation has it. The game takes a dying player's gun away, so the "
+                      "animations weren't made with it: it may hang by the body and twitch",
+                      false, clip->deathGun == 3, "actors.clip.gun.animation"}});
                 if (gunChoice)
-                    clip->deathGun = static_cast<std::uint8_t>(*gunChoice);
+                    clip->deathGun = static_cast<std::uint8_t>(*gunChoice == 2 ? 3 : *gunChoice);
             }
 
             if (walks && clip->moves)
