@@ -107,6 +107,15 @@ namespace IWXMVM::D3D11
         float zNear = 4.0f;
     };
     void SetScreenBlur(const ScreenBlur& blur);
+    // An old console's look (the Look tab's Retro): the picture in pixels this many of the screen's wide (1 as it
+    // is), and the scene's textures unfiltered (each texel a square) and halved textureDetail times. Any thread.
+    struct Retro
+    {
+        int pixelSize = 1;
+        bool blockyTextures = false;
+        int textureDetail = 0;
+    };
+    void SetRetro(const Retro& retro);
     // The Blur section's directional or radial blur (its type NONE, DIRECTIONAL or RADIAL), drawn after the screen
     // blur (the depth of field's Lens) and the flare, so it smears both
     void SetPictureBlur(const ScreenBlur& blur);

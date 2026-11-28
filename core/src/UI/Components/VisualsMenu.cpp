@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include <random>
+#include "Renderer.hpp"
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "VisualsMenu.hpp"
 #include "Components/DvarControls.hpp"
@@ -231,6 +232,7 @@ namespace IWXMVM::UI
             RenderBlur();
             RenderSky();
             RenderFog();
+            RenderRetro();
             RenderDvars();
 
             TrackEdit(frameStart, presetBefore);
@@ -1453,6 +1455,58 @@ namespace IWXMVM::UI
         if (changed)
             DvarControls::SetFog(state);
         EndSection(Section::Fog);
+    }
+
+    // An old console's look: the textures in squares, the picture in big pixels, the models at their simplest
+    void VisualsMenu::RenderRetro()
+    {
+        namespace DvarControls = Components::DvarControls;
+        using Components::VisualsLogic::Section;
+        if (!Renderer::IsD3D11())
+            return;
+        bool reset = false;
+        const bool open = DrawSection(Section::Retro, ICON_FA_GAMEPAD "  Retro", "The picture as the game draws it", &reset);
+        auto state = DvarControls::GetRetro();
+        bool changed = false;
+        if (reset && state.on)
+        {
+            state = DvarControls::RetroState{};
+            changed = true;
+        }
+        if (open)
+        {
+            changed |= ImGui::Checkbox("Retro Look##retro", &state.on);
+            ImGui::SetItemTooltip("An old console's look: blocky textures, big pixels and simple models, as set below");
+            if (state.on)
+            {
+                const auto x = ImGui::GetWindowWidth() * LOOK_COLUMN;
+                const auto width = ImGui::GetWindowWidth() * (1.0f - LOOK_COLUMN) - ImGui::GetStyle().WindowPadding.x;
+                const auto label = [&](const char* text, const char* tooltip) {
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(text);
+                    ImGui::SetItemTooltip("%s", tooltip);
+                    ImGui::SameLine();
+                    ImGui::SetCursorPosX(x);
+                    ImGui::SetNextItemWidth(width);
+                };
+                label("Blocky Textures", "The textures unfiltered: each of their pixels a square");
+                changed |= ImGui::Checkbox("##retroBlocky", &state.blockyTextures);
+                ImGui::BeginDisabled(!state.blockyTextures);
+                label("Texture Size", "How small the textures are: each step halves them");
+                const auto size = state.textureDetail == 0 ? std::string("full")
+                                                           : std::format("1/{}", 1 << state.textureDetail);
+                changed |= ImGui::SliderInt("##retroDetail", &state.textureDetail, 0, 6, size.c_str(),
+                                            ImGuiSliderFlags_AlwaysClamp);
+                ImGui::EndDisabled();
+                label("Pixel Size", "How big the picture's pixels are (1: as it is)");
+                changed |= ImGui::SliderInt("##retroPixel", &state.pixelSize, 1, 16, "%d", ImGuiSliderFlags_AlwaysClamp);
+                label("Simple Models", "The models at their simplest: the ones the game draws far away");
+                changed |= ImGui::Checkbox("##retroModels", &state.simpleModels);
+            }
+        }
+        if (changed)
+            DvarControls::SetRetro(state);
+        EndSection(Section::Retro);
     }
 
     // Dvars of the game's the user adds by name, each with a control by what it is

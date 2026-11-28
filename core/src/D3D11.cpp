@@ -1,4 +1,6 @@
 #include "StdInclude.hpp"
+#include <shared_mutex>
+#include <unordered_map>
 #include "UI/Toasts.hpp"
 #include "D3D11.hpp"
 
@@ -78,6 +80,8 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* greenPassShader = nullptr;
         ID3D11PixelShader* normalPassShader = nullptr;
         ID3D11PixelShader* wirePassShader = nullptr;
+        ID3D11PixelShader* retroPassShader = nullptr;
+        bool retroShaderTried = false;
         bool passShadersTried = false;
         ID3D11PixelShader* lensPrepareShader = nullptr;
         ID3D11PixelShader* lensGatherShader = nullptr;
@@ -312,6 +316,8 @@ namespace IWXMVM::D3D11
             SafeRelease(greenPassShader);
             SafeRelease(normalPassShader);
             SafeRelease(wirePassShader);
+            SafeRelease(retroPassShader);
+            retroShaderTried = false;
             passShadersTried = false;
             SafeRelease(probeTexture);
             SafeRelease(probeTarget);
@@ -418,8 +424,12 @@ namespace IWXMVM::D3D11
             flareTried = false;
         }
 
+        void HookRetro();
+        void RetroForget();
+
         void ReleaseDevice()
         {
+            RetroForget();
             ReleaseBackBufferView();
             ReleaseScreenBlur();
             ReleaseShutter();
@@ -477,6 +487,7 @@ namespace IWXMVM::D3D11
             {
                 device = swapChainDevice;  // keeps GetDevice's reference
                 device->GetImmediateContext(&context);
+                HookRetro();
             }
             else
             {
@@ -997,6 +1008,13 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
     bool nothing = depthMode < 1.5f ? z >= 1.0f : z <= 0.0f;
     // (the screen's colour: in pin and followPoint, which this pass has no other use for)
     return nothing ? float4(pin, followPoint, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
+}
+// The Retro look's picture: in squares focus of the screen's pixels wide, each the frame at its middle
+float4 retroPass(VS_OUTPUT input) : SV_Target
+{
+    float2 block = pixel * max(focus, 1.0f);
+    float2 uv = (floor(input.uv / block) + 0.5f) * block;
+    return float4(frame.SampleLevel(pointSampler, uv, 0).rgb, 1.0f);
 }
 // Its Wireframe pass: the game's lines (white on black) in a colour of their own on another (in pin and followPoint,
 // and in focus, focalLength and fNumber), by how bright the frame is
@@ -1751,6 +1769,251 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             context->Draw(3, 0);
             ID3D11ShaderResourceView* none[4] = {};
             context->PSSetShaderResources(0, 4, none);
+            state.Restore();
+        }
+
+        // ---- Retro -------------------------------------------------------------------------------------------------
+        //
+        // An old console's look. The picture is drawn again in big pixels (retroPass). The scene's textures are
+        // drawn unfiltered, each texel a square, and from a smaller copy of themselves (a mip further down): the
+        // sampler a draw reads a texture with says both, so while the look is on each sampler the game sets that
+        // tiles its texture (the scene's materials do; the game's full-screen steps clamp theirs) is swapped for a
+        // copy that doesn't filter and reads further down. The contexts' PSSetSamplers is hooked for it: the
+        // device's own context's and the deferred ones' (a thread's, to record drawing with), which are different
+        // functions, each hooked with a hook of its own that calls only what it replaced. Not for what the editor
+        // and ReShade draw, on the thread that presents the frame while it does (retroOwnDrawing).
+        std::atomic<int> retroPixelSize = 1;
+        std::atomic<int> retroTextures = 0;  // 0 as they are; else 1 + the times halved, unfiltered
+        thread_local bool retroOwnDrawing = false;
+        std::shared_mutex retroMutex;
+        int retroSamplersFor = 0;  // the retroTextures the copies were made for
+        std::unordered_map<ID3D11SamplerState*, ID3D11SamplerState*> retroSamplers;    // (both held)
+        std::unordered_map<ID3D11SamplerState*, ID3D11SamplerState*> retroSamplersOf;  // a copy's own
+
+        void RetroForget()
+        {
+            std::unique_lock lock(retroMutex);
+            for (const auto& [sampler, copy] : retroSamplers)
+            {
+                if (copy != sampler)
+                    copy->Release();
+                sampler->Release();
+            }
+            retroSamplers.clear();
+            retroSamplersOf.clear();
+        }
+
+        // the sampler a draw reads with in place of one the game set, for the look as it is now
+        ID3D11SamplerState* RetroSampler(ID3D11DeviceContext* of, ID3D11SamplerState* sampler, int textures)
+        {
+            if (!sampler)
+                return sampler;
+            {
+                std::shared_lock lock(retroMutex);
+                if (retroSamplersFor == textures)
+                {
+                    // (one of the copies, read back from the context and set again: as it is)
+                    if (retroSamplersOf.contains(sampler))
+                        return sampler;
+                    if (const auto found = retroSamplers.find(sampler); found != retroSamplers.end())
+                        return found->second;
+                }
+            }
+            D3D11_SAMPLER_DESC desc{};
+            sampler->GetDesc(&desc);
+            ID3D11SamplerState* made = nullptr;
+            const bool tiles = desc.AddressU == D3D11_TEXTURE_ADDRESS_WRAP || desc.AddressU == D3D11_TEXTURE_ADDRESS_MIRROR;
+            // (not one that compares, a shadow map's)
+            if (tiles && desc.Filter < D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT)
+            {
+                desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+                desc.MaxAnisotropy = 1;
+                desc.MipLODBias = std::clamp(desc.MipLODBias + static_cast<float>(textures - 1), -15.0f, 15.0f);
+                ID3D11Device* owner = nullptr;
+                of->GetDevice(&owner);
+                if (!owner || FAILED(owner->CreateSamplerState(&desc, &made)))
+                    made = nullptr;
+                SafeRelease(owner);
+            }
+            std::unique_lock lock(retroMutex);
+            if (retroSamplersFor != textures)
+            {
+                // (the look changed: the copies made for it as it was are let go once nothing reads with them, which
+                // isn't known here, so they are kept; few are made)
+                retroSamplers.clear();
+                retroSamplersOf.clear();
+                retroSamplersFor = textures;
+            }
+            if (const auto found = retroSamplers.find(sampler); found != retroSamplers.end())
+            {
+                SafeRelease(made);
+                return found->second;
+            }
+            sampler->AddRef();
+            if (made)
+                retroSamplersOf[made] = sampler;
+            return retroSamplers[sampler] = made ? made : sampler;
+        }
+
+        typedef void(__stdcall * PSSetSamplers_t)(ID3D11DeviceContext* context, UINT start, UINT count,
+                                                  ID3D11SamplerState* const* samplers);
+        template <std::size_t N> struct RetroHook
+        {
+            static inline PSSetSamplers_t original = nullptr;
+            static void __stdcall Hook(ID3D11DeviceContext* of, UINT start, UINT count,
+                                       ID3D11SamplerState* const* samplers)
+            {
+                const auto textures = retroTextures.load(std::memory_order_relaxed);
+                constexpr UINT MOST = D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT;
+                if (!textures || retroOwnDrawing || !samplers || count == 0 || count > MOST)
+                {
+                    original(of, start, count, samplers);
+                    return;
+                }
+                ID3D11SamplerState* swapped[MOST];
+                for (UINT i = 0; i < count; ++i)
+                    swapped[i] = RetroSampler(of, samplers[i], textures);
+                original(of, start, count, swapped);
+            }
+        };
+
+        // Hooks the game's context's and a deferred context's, once
+        void HookRetro()
+        {
+            static bool tried = false;
+            if (std::exchange(tried, true) || !context || !device)
+                return;
+            constexpr std::size_t PS_SET_SAMPLERS = 10;
+            try
+            {
+                const auto own = (*reinterpret_cast<void***>(context))[PS_SET_SAMPLERS];
+                HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(own),
+                                        reinterpret_cast<std::uintptr_t>(&RetroHook<0>::Hook),
+                                        reinterpret_cast<std::uintptr_t*>(&RetroHook<0>::original));
+                bool both = false;
+                ID3D11DeviceContext* deferred = nullptr;
+                if (SUCCEEDED(device->CreateDeferredContext(0, &deferred)) && deferred)
+                {
+                    const auto theirs = (*reinterpret_cast<void***>(deferred))[PS_SET_SAMPLERS];
+                    if (theirs != own)
+                    {
+                        HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(theirs),
+                                                reinterpret_cast<std::uintptr_t>(&RetroHook<1>::Hook),
+                                                reinterpret_cast<std::uintptr_t*>(&RetroHook<1>::original));
+                        both = true;
+                    }
+                    deferred->Release();
+                }
+                LOG_DEBUG("D3D11: the contexts' samplers are hooked, for the Retro look ({})",
+                          both ? "the device's and the deferred ones'" : "one kind");
+            }
+            catch (const std::exception& e)
+            {
+                LOG_ERROR("D3D11: couldn't hook the contexts' samplers, the Retro look's textures stay as they are: {}",
+                          e.what());
+            }
+        }
+
+        // (the thread that presents, in the present) The game's context's samplers set again when the look changed:
+        // the game sets a sampler only when it changes, so it would go on reading with the ones set before
+        void RetroSettle()
+        {
+            static int settled = 0;
+            const auto textures = retroTextures.load();
+            if (textures == settled || !context || !RetroHook<0>::original)
+                return;
+            settled = textures;
+            constexpr UINT MOST = D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT;
+            ID3D11SamplerState* has[MOST]{};
+            context->PSGetSamplers(0, MOST, has);
+            ID3D11SamplerState* own[MOST]{};
+            {
+                std::shared_lock lock(retroMutex);
+                for (UINT i = 0; i < MOST; ++i)
+                {
+                    const auto found = retroSamplersOf.find(has[i]);
+                    own[i] = found != retroSamplersOf.end() ? found->second : has[i];
+                }
+            }
+            // (through the hook, as the game's own: swapped for the look as it is now)
+            const bool was = std::exchange(retroOwnDrawing, false);
+            context->PSSetSamplers(0, MOST, own);
+            retroOwnDrawing = was;
+            for (auto& sampler : has)
+                SafeRelease(sampler);
+        }
+
+        // the picture in big pixels, into the frame's back buffer
+        void DrawRetro(IDXGISwapChain* swapChain)
+        {
+            const auto size = retroPixelSize.load();
+            if (size <= 1)
+                return;
+            if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur())
+                return;
+            if (!std::exchange(retroShaderTried, true))
+            {
+                ID3DBlob* code = nullptr;
+                if (!CompileBlurShader("retroPass", "ps_4_0", code) ||
+                    FAILED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
+                                                     &retroPassShader)))
+                {
+                    LOG_ERROR("Couldn't make the Retro look's shader");
+                    retroPassShader = nullptr;
+                }
+                SafeRelease(code);
+            }
+            if (!retroPassShader)
+                return;
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied)
+                return;
+            const float width = static_cast<float>(blurFrameDesc.Width);
+            const float height = static_cast<float>(blurFrameDesc.Height);
+            BlurConstants constants{};
+            // (as big on a larger picture: sized for one 1080 high)
+            constants.focus = std::max(static_cast<float>(size) * height / 1080.0f, 1.0f);
+            constants.pixel[0] = 1.0f / std::max(width, 1.0f);
+            constants.pixel[1] = 1.0f / std::max(height, 1.0f);
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(blurConstants, 0);
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            const float blendFactor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, blendFactor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(blurVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            ID3D11SamplerState* samplers[2] = {blurSampler, pointSampler};
+            context->PSSetSamplers(0, 2, samplers);
+            context->PSSetConstantBuffers(0, 1, &blurConstants);
+            ID3D11ShaderResourceView* views[1] = {blurFrameView};
+            context->PSSetShaderResources(0, 1, views);
+            context->PSSetShader(retroPassShader, nullptr, 0);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[1] = {};
+            context->PSSetShaderResources(0, 1, none);
             state.Restore();
         }
 
@@ -4103,6 +4366,8 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             effectsPending = false;
             try
             {
+                // (the Retro look's big pixels first: the lens and the rest work on that picture)
+                DrawRetro(swapChain);
                 // (the flare first when the depth of field blurs it too)
                 const bool flareBlurred = Components::LensFlare::GetSettings().blurredByDepthOfField;
                 if (flareBlurred)
@@ -4125,6 +4390,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         void BeginFrame(IDXGISwapChain* swapChain, bool beforeReShade = false)
         {
             frameSwapChain = swapChain;
+            RetroSettle();
             if (!UI::UIManager::Get().IsInitialized())
                 UI::UIManager::Get().Initialize(nullptr, gameWindow.load());
             capturedThisFrame = false;
@@ -4189,6 +4455,8 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 {
                     case ReShade::PresentStage::BeforeEffects:
                     {
+                        // (from here to the end of its present, what is drawn is the editor's and ReShade's)
+                        retroOwnDrawing = true;
                         const auto chain = static_cast<IDXGISwapChain*>(swapChain);
                         if (!chain || !Adopt(chain))
                         {
@@ -4231,6 +4499,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                         CaptureThisFrame();
                         DrawUI(frameSwapChain);
                         frameSwapChain = nullptr;
+                        retroOwnDrawing = false;
                         break;
                 }
             }
@@ -4245,6 +4514,18 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
 
         HRESULT __stdcall Present_Hook(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags)
         {
+            // (what is drawn in the present is the editor's and ReShade's, not the scene: its samplers as they are)
+            struct OwnDrawing
+            {
+                OwnDrawing()
+                {
+                    retroOwnDrawing = true;
+                }
+                ~OwnDrawing()
+                {
+                    retroOwnDrawing = false;
+                }
+            } ownDrawing;
             if (ReleaseIfUnloading() || (flags & DXGI_PRESENT_TEST))
                 return Present(swapChain, syncInterval, flags);
             // With ReShade its present does the frame's work (OnReShadeStage), always: the swap chain this sees is
@@ -4625,6 +4906,12 @@ float4 main(PS_INPUT input) : SV_Target
     ID3D11Device* GetDevice()
     {
         return device;
+    }
+
+    void SetRetro(const Retro& retro)
+    {
+        retroPixelSize = std::clamp(retro.pixelSize, 1, 16);
+        retroTextures = retro.blockyTextures ? 1 + std::clamp(retro.textureDetail, 0, 6) : 0;
     }
 
     void SetScreenBlur(const ScreenBlur& blur)

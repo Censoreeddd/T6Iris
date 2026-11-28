@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "DvarControls.hpp"
+#include "D3D11.hpp"
 
 #include "Events.hpp"
 #include "Mod.hpp"
@@ -22,6 +23,9 @@ namespace IWXMVM::Components::DvarControls
             return PathUtils::GetModPath() / "dvars.json";
         }
 
+        RetroState retroState;
+        bool retroApplied = false;
+        std::optional<std::int32_t> retroLodBefore;
         // the fogs kept by name (the Fog section's presets), with the dvars
         std::vector<std::pair<std::string, Types::Fog>> fogPresets;
 
@@ -85,6 +89,11 @@ namespace IWXMVM::Components::DvarControls
                 presets.push_back(node);
             }
             root["fogPresets"] = presets;
+            root["retro"] = {{"on", retroState.on},
+                             {"blockyTextures", retroState.blockyTextures},
+                             {"textureDetail", retroState.textureDetail},
+                             {"pixelSize", retroState.pixelSize},
+                             {"simpleModels", retroState.simpleModels}};
             try
             {
                 std::ofstream file(File());
@@ -138,6 +147,15 @@ namespace IWXMVM::Components::DvarControls
                     fogState.set = node.value("set", fogState.on);
                     FogFromJson(node, fogState.fog);
                 }
+                if (root.contains("retro") && root["retro"].is_object())
+                {
+                    const auto& node = root["retro"];
+                    retroState.on = node.value("on", false);
+                    retroState.blockyTextures = node.value("blockyTextures", true);
+                    retroState.textureDetail = std::clamp(node.value("textureDetail", 3), 0, 6);
+                    retroState.pixelSize = std::clamp(node.value("pixelSize", 3), 1, 16);
+                    retroState.simpleModels = node.value("simpleModels", true);
+                }
                 fogPresets.clear();
                 if (root.contains("fogPresets") && root["fogPresets"].is_array())
                     for (const auto& node : root["fogPresets"])
@@ -177,6 +195,30 @@ namespace IWXMVM::Components::DvarControls
             fogApplied = fogState.on;
             for (const auto& [name, value] : held)
                 game->SetDvarValue(name, value);
+            // the Retro look: the picture's and the textures' (D3D11's), and the models at their simplest, as they
+            // were before once it goes off
+            {
+                const bool on = retroState.on && game->GetGameState() == Types::GameState::InDemo;
+                D3D11::SetRetro({.pixelSize = on ? retroState.pixelSize : 1,
+                                 .blockyTextures = on && retroState.blockyTextures,
+                                 .textureDetail = on ? retroState.textureDetail : 0});
+                constexpr std::int32_t LOD_LOWEST = 3;
+                const auto lod = game->GetDvar("r_forceLod");
+                if (lod && lod->value)
+                {
+                    if (on && retroState.simpleModels)
+                    {
+                        if (!retroLodBefore)
+                            retroLodBefore = lod->value->int32;
+                        lod->value->int32 = LOD_LOWEST;
+                    }
+                    else if (retroLodBefore)
+                    {
+                        lod->value->int32 = *retroLodBefore;
+                        retroLodBefore.reset();
+                    }
+                }
+            }
         });
     }
 
@@ -415,6 +457,19 @@ namespace IWXMVM::Components::DvarControls
     {
         Load();
         fogState = state;
+        Save();
+    }
+
+    const RetroState& GetRetro()
+    {
+        Load();
+        return retroState;
+    }
+
+    void SetRetro(const RetroState& state)
+    {
+        Load();
+        retroState = state;
         Save();
     }
 

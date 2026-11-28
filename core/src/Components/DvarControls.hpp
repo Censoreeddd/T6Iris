@@ -17,6 +17,17 @@ namespace IWXMVM::Components::DvarControls
     };
     const FogState& GetFog();
     void SetFog(const FogState& state);
+    // The Look tab's Retro section: an old console's look, kept with the dvars and put in place each frame while on
+    struct RetroState
+    {
+        bool on = false;
+        bool blockyTextures = true;  // the textures unfiltered, each texel a square
+        int textureDetail = 3;       // how many times halved the textures are (0 as they are, to 6)
+        int pixelSize = 3;           // the picture's pixels, in the screen's (1 as it is, to 16)
+        bool simpleModels = true;    // the models at their simplest (r_forceLod)
+    };
+    const RetroState& GetRetro();
+    void SetRetro(const RetroState& state);
     // Fogs kept by name, to set again (the Fog section's presets): kept with the dvars. Saving under a name there
     // is replaces that one.
     const std::vector<std::pair<std::string, Types::Fog>>& GetFogPresets();

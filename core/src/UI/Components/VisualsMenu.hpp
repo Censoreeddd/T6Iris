@@ -79,6 +79,7 @@ namespace IWXMVM::UI
         bool RenderLens();
         void RenderSky();
         void RenderFog();
+        void RenderRetro();
         void RenderDvars();
         bool DrawDvarRow(std::string_view dvar, const char* label, const char* tooltip, bool removable);
         // the Lens's focus pin over the game view, and picking it there (OnRenderGameView)
