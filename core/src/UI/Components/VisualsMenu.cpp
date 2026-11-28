@@ -1502,6 +1502,8 @@ namespace IWXMVM::UI
                 changed |= ImGui::SliderInt("##retroPixel", &state.pixelSize, 1, 16, "%d", ImGuiSliderFlags_AlwaysClamp);
                 label("Simple Models", "The models at their simplest: the ones the game draws far away");
                 changed |= ImGui::Checkbox("##retroModels", &state.simpleModels);
+                label("Flat Surfaces", "The surfaces without their bumps and shine: only their color and the light");
+                changed |= ImGui::Checkbox("##retroFlat", &state.flatShading);
             }
         }
         if (changed)

@@ -25,7 +25,7 @@ namespace IWXMVM::Components::DvarControls
 
         RetroState retroState;
         bool retroApplied = false;
-        std::optional<std::int32_t> retroLodBefore;
+        std::map<std::string, std::optional<std::int32_t>> retroBefore;
         // the fogs kept by name (the Fog section's presets), with the dvars
         std::vector<std::pair<std::string, Types::Fog>> fogPresets;
 
@@ -93,7 +93,8 @@ namespace IWXMVM::Components::DvarControls
                              {"blockyTextures", retroState.blockyTextures},
                              {"textureDetail", retroState.textureDetail},
                              {"pixelSize", retroState.pixelSize},
-                             {"simpleModels", retroState.simpleModels}};
+                             {"simpleModels", retroState.simpleModels},
+                             {"flatShading", retroState.flatShading}};
             try
             {
                 std::ofstream file(File());
@@ -152,9 +153,10 @@ namespace IWXMVM::Components::DvarControls
                     const auto& node = root["retro"];
                     retroState.on = node.value("on", false);
                     retroState.blockyTextures = node.value("blockyTextures", true);
-                    retroState.textureDetail = std::clamp(node.value("textureDetail", 3), 0, 6);
-                    retroState.pixelSize = std::clamp(node.value("pixelSize", 3), 1, 16);
+                    retroState.textureDetail = std::clamp(node.value("textureDetail", 4), 0, 6);
+                    retroState.pixelSize = std::clamp(node.value("pixelSize", 1), 1, 16);
                     retroState.simpleModels = node.value("simpleModels", true);
+                    retroState.flatShading = node.value("flatShading", true);
                 }
                 fogPresets.clear();
                 if (root.contains("fogPresets") && root["fogPresets"].is_array())
@@ -202,20 +204,26 @@ namespace IWXMVM::Components::DvarControls
                 D3D11::SetRetro({.pixelSize = on ? retroState.pixelSize : 1,
                                  .blockyTextures = on && retroState.blockyTextures,
                                  .textureDetail = on ? retroState.textureDetail : 0});
-                constexpr std::int32_t LOD_LOWEST = 3;
-                const auto lod = game->GetDvar("r_forceLod");
-                if (lod && lod->value)
+                // (the models at their simplest are the game's own to set: see its Props, which holds r_forceLod)
+                // the surfaces without their bumps and shine: r_normalMap "Flat" and r_specularMap "Non metal" (0),
+                // as they were before once it goes off
+                const bool flat = on && retroState.flatShading;
+                for (const auto name : {"r_normalMap", "r_specularMap"})
                 {
-                    if (on && retroState.simpleModels)
+                    const auto dvar = game->GetDvar(name);
+                    if (!dvar || !dvar->value)
+                        continue;
+                    auto& before = retroBefore[name];
+                    if (flat)
                     {
-                        if (!retroLodBefore)
-                            retroLodBefore = lod->value->int32;
-                        lod->value->int32 = LOD_LOWEST;
+                        if (!before)
+                            before = dvar->value->int32;
+                        dvar->value->int32 = 0;
                     }
-                    else if (retroLodBefore)
+                    else if (before)
                     {
-                        lod->value->int32 = *retroLodBefore;
-                        retroLodBefore.reset();
+                        dvar->value->int32 = *before;
+                        before.reset();
                     }
                 }
             }

@@ -22,9 +22,10 @@ namespace IWXMVM::Components::DvarControls
     {
         bool on = false;
         bool blockyTextures = true;  // the textures unfiltered, each texel a square
-        int textureDetail = 3;       // how many times halved the textures are (0 as they are, to 6)
-        int pixelSize = 3;           // the picture's pixels, in the screen's (1 as it is, to 16)
+        int textureDetail = 4;       // how many times halved the textures are (0 as they are, to 6)
+        int pixelSize = 1;           // the picture's pixels, in the screen's (1 as it is, to 16)
         bool simpleModels = true;    // the models at their simplest (r_forceLod)
+        bool flatShading = true;     // the surfaces without their bumps and shine (r_normalMap, r_specularMap)
     };
     const RetroState& GetRetro();
     void SetRetro(const RetroState& state);

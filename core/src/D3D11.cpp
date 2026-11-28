@@ -1787,6 +1787,8 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
         thread_local bool retroOwnDrawing = false;
         std::shared_mutex retroMutex;
         int retroSamplersFor = 0;  // the retroTextures the copies were made for
+        // (for the log: samplers set, of them swapped, contexts settled at a draw)
+        std::atomic<std::uint32_t> retroCounts[3] = {};
         std::unordered_map<ID3D11SamplerState*, ID3D11SamplerState*> retroSamplers;    // (both held)
         std::unordered_map<ID3D11SamplerState*, ID3D11SamplerState*> retroSamplersOf;  // a copy's own
 
@@ -1872,10 +1874,95 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 }
                 ID3D11SamplerState* swapped[MOST];
                 for (UINT i = 0; i < count; ++i)
+                {
                     swapped[i] = RetroSampler(of, samplers[i], textures);
+                    ++retroCounts[0];
+                    if (swapped[i] != samplers[i])
+                        ++retroCounts[1];
+                }
                 original(of, start, count, swapped);
             }
         };
+
+        // A context's samplers set again when they aren't the look's as it is now: the game sets a sampler only when
+        // it changes (and its threads' contexts keep theirs from one frame to the next), so it would go on reading
+        // with the ones set before. Through the context's own PSSetSamplers, which is hooked and swaps them.
+        void RetroSettle(ID3D11DeviceContext* of)
+        {
+            const auto textures = retroTextures.load();
+            constexpr UINT MOST = D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT;
+            ID3D11SamplerState* has[MOST]{};
+            of->PSGetSamplers(0, MOST, has);
+            ID3D11SamplerState* own[MOST]{};
+            bool differs = false;
+            for (UINT i = 0; i < MOST; ++i)
+            {
+                {
+                    std::shared_lock lock(retroMutex);
+                    const auto found = retroSamplersOf.find(has[i]);
+                    own[i] = found != retroSamplersOf.end() ? found->second : has[i];
+                }
+                const auto wanted = textures ? RetroSampler(of, own[i], textures) : own[i];
+                differs = differs || wanted != has[i];
+            }
+            if (differs)
+            {
+                const bool was = std::exchange(retroOwnDrawing, false);
+                of->PSSetSamplers(0, MOST, own);
+                retroOwnDrawing = was;
+                ++retroCounts[2];
+            }
+            for (auto& sampler : has)
+                SafeRelease(sampler);
+        }
+
+        // A context about to draw: settled once by each thread after the look changed (and when the thread draws with
+        // another context than its last)
+        void RetroSettleDraw(ID3D11DeviceContext* of)
+        {
+            thread_local ID3D11DeviceContext* seen = nullptr;
+            thread_local int seenTextures = 0;
+            const auto textures = retroTextures.load(std::memory_order_relaxed);
+            if ((seen == of && seenTextures == textures) || retroOwnDrawing)
+                return;
+            seen = of;
+            seenTextures = textures;
+            RetroSettle(of);
+            static std::atomic<std::uint64_t> told = 0;
+            const auto now = GetTickCount64();
+            auto last = told.load();
+            if (textures && now - last > 3000 && told.compare_exchange_strong(last, now))
+                LOG_DEBUG("D3D11: the Retro look, since the last: {} samplers set, {} of them swapped, {} contexts "
+                          "settled at a draw",
+                          retroCounts[0].exchange(0), retroCounts[1].exchange(0), retroCounts[2].exchange(0));
+        }
+        // A draw of a context, hooked: Slot its place in the context's functions, N 0 the device's context's and 1 the
+        // deferred ones' (each calls only what it replaced)
+        template <std::size_t Slot, std::size_t N, typename... Args> struct RetroDraw
+        {
+            static inline void(__stdcall* original)(ID3D11DeviceContext*, Args...) = nullptr;
+            static void __stdcall Hook(ID3D11DeviceContext* of, Args... args)
+            {
+                RetroSettleDraw(of);
+                original(of, args...);
+            }
+            static void Install(void** vtable, void** other)
+            {
+                // (the same function as the other kind's: hooked already)
+                if (other && other[Slot] == vtable[Slot])
+                    return;
+                HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(vtable[Slot]),
+                                        reinterpret_cast<std::uintptr_t>(&Hook),
+                                        reinterpret_cast<std::uintptr_t*>(&original));
+            }
+        };
+        template <std::size_t N> void RetroDrawsInstall(void** vtable, void** other)
+        {
+            RetroDraw<12, N, UINT, UINT, INT>::Install(vtable, other);              // DrawIndexed
+            RetroDraw<13, N, UINT, UINT>::Install(vtable, other);                   // Draw
+            RetroDraw<20, N, UINT, UINT, UINT, INT, UINT>::Install(vtable, other);  // DrawIndexedInstanced
+            RetroDraw<21, N, UINT, UINT, UINT, UINT>::Install(vtable, other);       // DrawInstanced
+        }
 
         // Hooks the game's context's and a deferred context's, once
         void HookRetro()
@@ -1886,15 +1973,18 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             constexpr std::size_t PS_SET_SAMPLERS = 10;
             try
             {
-                const auto own = (*reinterpret_cast<void***>(context))[PS_SET_SAMPLERS];
+                const auto ownTable = *reinterpret_cast<void***>(context);
+                const auto own = ownTable[PS_SET_SAMPLERS];
                 HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(own),
                                         reinterpret_cast<std::uintptr_t>(&RetroHook<0>::Hook),
                                         reinterpret_cast<std::uintptr_t*>(&RetroHook<0>::original));
+                RetroDrawsInstall<0>(ownTable, nullptr);
                 bool both = false;
                 ID3D11DeviceContext* deferred = nullptr;
                 if (SUCCEEDED(device->CreateDeferredContext(0, &deferred)) && deferred)
                 {
-                    const auto theirs = (*reinterpret_cast<void***>(deferred))[PS_SET_SAMPLERS];
+                    const auto theirTable = *reinterpret_cast<void***>(deferred);
+                    const auto theirs = theirTable[PS_SET_SAMPLERS];
                     if (theirs != own)
                     {
                         HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(theirs),
@@ -1902,9 +1992,10 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                                                 reinterpret_cast<std::uintptr_t*>(&RetroHook<1>::original));
                         both = true;
                     }
+                    RetroDrawsInstall<1>(theirTable, ownTable);
                     deferred->Release();
                 }
-                LOG_DEBUG("D3D11: the contexts' samplers are hooked, for the Retro look ({})",
+                LOG_DEBUG("D3D11: the contexts' samplers and draws are hooked, for the Retro look ({})",
                           both ? "the device's and the deferred ones'" : "one kind");
             }
             catch (const std::exception& e)
@@ -1912,35 +2003,6 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 LOG_ERROR("D3D11: couldn't hook the contexts' samplers, the Retro look's textures stay as they are: {}",
                           e.what());
             }
-        }
-
-        // (the thread that presents, in the present) The game's context's samplers set again when the look changed:
-        // the game sets a sampler only when it changes, so it would go on reading with the ones set before
-        void RetroSettle()
-        {
-            static int settled = 0;
-            const auto textures = retroTextures.load();
-            if (textures == settled || !context || !RetroHook<0>::original)
-                return;
-            settled = textures;
-            constexpr UINT MOST = D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT;
-            ID3D11SamplerState* has[MOST]{};
-            context->PSGetSamplers(0, MOST, has);
-            ID3D11SamplerState* own[MOST]{};
-            {
-                std::shared_lock lock(retroMutex);
-                for (UINT i = 0; i < MOST; ++i)
-                {
-                    const auto found = retroSamplersOf.find(has[i]);
-                    own[i] = found != retroSamplersOf.end() ? found->second : has[i];
-                }
-            }
-            // (through the hook, as the game's own: swapped for the look as it is now)
-            const bool was = std::exchange(retroOwnDrawing, false);
-            context->PSSetSamplers(0, MOST, own);
-            retroOwnDrawing = was;
-            for (auto& sampler : has)
-                SafeRelease(sampler);
         }
 
         // the picture in big pixels, into the frame's back buffer
@@ -4390,7 +4452,6 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         void BeginFrame(IDXGISwapChain* swapChain, bool beforeReShade = false)
         {
             frameSwapChain = swapChain;
-            RetroSettle();
             if (!UI::UIManager::Get().IsInitialized())
                 UI::UIManager::Get().Initialize(nullptr, gameWindow.load());
             capturedThisFrame = false;
