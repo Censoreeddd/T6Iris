@@ -41,7 +41,9 @@ namespace IWXMVM::Components::Rendering
         renderingFlags = flags;
     }
 
-    void SetVisibleElements(VisibleElements elements)
+    // (gun: the first person gun, where the pass says itself whether it is drawn. Set once: the game reads the dvar
+    // from another thread, and a gun turned off and on again each frame was there in some frames and not others)
+    void SetVisibleElements(VisibleElements elements, std::optional<bool> gun)
     {
         if (elements == VisibleElements::Everything)
         {
@@ -78,7 +80,7 @@ namespace IWXMVM::Components::Rendering
         else if (elements == VisibleElements::OnlyPlayers)
         {
             SetRenderingFlags(Types::RenderingFlags_DrawPlayers);
-            SetDrawGun(0);
+            SetDrawGun(gun.value_or(false));
         }
         else
         {
@@ -113,7 +115,8 @@ namespace IWXMVM::Components::Rendering
             LOG_INFO("A pass's elements: {} (keeps players {}, actors {}, props {})",
                      magic_enum::enum_name(pass.elements), pass.keepPlayers, pass.keepActors, pass.keepProps);
         }
-        SetVisibleElements(pass.elements);
+        // (a Green screen's first person gun: there with the guns, gone without)
+        SetVisibleElements(pass.elements, pass.keepGuns);
         // (after it: showing everything resets, the wires too)
         SetWireframe(pass.type == PassType::Wireframe);
         greenScreenKeeps = (pass.keepPlayers ? GreenScreen_Players : 0u) | (pass.keepActors ? GreenScreen_Actors : 0u) |
@@ -125,9 +128,6 @@ namespace IWXMVM::Components::Rendering
             };
             keyColor = (byte(pass.keyColor.r) << 16) | (byte(pass.keyColor.g) << 8) | byte(pass.keyColor.b);
         }
-        // (a Green screen's first person gun: there with the guns, gone without)
-        if (pass.elements == VisibleElements::OnlyPlayers)
-            SetDrawGun(pass.keepGuns);
     }
 
     glm::vec3 GetKeyColor()
@@ -141,9 +141,12 @@ namespace IWXMVM::Components::Rendering
         return greenScreenKeeps;
     }
 
-    void SetVisibleElementsOfScene(VisibleElements elements)
+    void SetVisibleElementsOfScene(const PassData& pass)
     {
-        SetDrawGun(elements == VisibleElements::Everything || elements == VisibleElements::OnlyGun);
+        const auto elements = pass.elements;
+        // (a Green screen's: there with the guns it keeps)
+        SetDrawGun(elements == VisibleElements::Everything || elements == VisibleElements::OnlyGun ||
+                   (elements == VisibleElements::OnlyPlayers && pass.keepGuns));
     }
 
     void ResetVisibleElements()

@@ -5,7 +5,7 @@ namespace IWXMVM::Components::Rendering
 {
     Types::RenderingFlags GetRenderingFlags();
 
-    void SetVisibleElements(VisibleElements elements);
+    void SetVisibleElements(VisibleElements elements, std::optional<bool> gun = std::nullopt);
     // whether the frames drawn now are a Wireframe pass's (set with a pass, SetVisiblePass). Any thread.
     bool IsWireframe();
     // a pass's: what it draws, and what of the people stays over a Green screen's green
@@ -22,7 +22,7 @@ namespace IWXMVM::Components::Rendering
     // the colour of a Green screen's screen, of the pass set last. Any thread.
     glm::vec3 GetKeyColor();
     // only what the game reads when it builds a frame (the first person gun), see CaptureManager::OnFrameHandedOver
-    void SetVisibleElementsOfScene(VisibleElements elements);
+    void SetVisibleElementsOfScene(const PassData& pass);
     void ResetVisibleElements();
 
     void Initialize();

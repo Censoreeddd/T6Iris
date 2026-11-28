@@ -702,7 +702,7 @@ namespace IWXMVM::Components
 
         // time moves on in the frame of the first pass, and the game reads whether to draw the gun while it builds
         const auto passIndex = static_cast<std::size_t>(builtFrame) % captureSettings.passes.size();
-        Rendering::SetVisibleElementsOfScene(captureSettings.passes[passIndex].elements);
+        Rendering::SetVisibleElementsOfScene(captureSettings.passes[passIndex]);
         return passIndex == 0 ? frameTime : 0;
     }
 

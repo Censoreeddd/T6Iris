@@ -2039,6 +2039,27 @@ namespace IWXMVM::T6::Props
             R_AddDObjToScene_Trampoline(obj, pose, entnum, renderFlags, lightingOrigin, a, b, c, d, e, f, scale, g);
         }
 
+        // whether a pass leaves the world out now (a Green screen that keeps it draws it)
+        bool PassLeavesWorldOut()
+        {
+            const auto flags = Components::Rendering::GetRenderingFlags();
+            return flags != Types::RenderingFlags_DrawEverything && !(flags & Types::RenderingFlags_DrawWorld) &&
+                   !(Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_World);
+        }
+
+        // The entities that are pieces of the map's own geometry (its doors, signs and platforms), left out with the
+        // world
+        typedef void(__cdecl * R_AddBrushModelToScene_t)(void* model, const float* origin, const float* angles,
+                                                         int entnum, int flags);
+        R_AddBrushModelToScene_t R_AddBrushModelToScene_Trampoline = nullptr;
+        void __cdecl R_AddBrushModelToScene_Hook(void* model, const float* origin, const float* angles, int entnum,
+                                                 int flags)
+        {
+            if (PassLeavesWorldOut())
+                return;
+            R_AddBrushModelToScene_Trampoline(model, origin, angles, entnum, flags);
+        }
+
         // A call (5 bytes, E8) skipped by a short jump over it (EB 03), or put back: written as one 16-bit store, so a
         // render worker running past it sees one or the other. Only where the bytes are the game's (t6mpv43).
         void SkipCall(std::uintptr_t at, const std::array<std::uint8_t, 5>& original, bool skip)
@@ -2078,10 +2099,8 @@ namespace IWXMVM::T6::Props
         {
             static bool worldOff = false;
             static std::map<std::string, float> saved;
-            const auto flags = Components::Rendering::GetRenderingFlags();
             // (a Green screen that keeps the world: drawn)
-            const bool off = flags != Types::RenderingFlags_DrawEverything && !(flags & Types::RenderingFlags_DrawWorld) &&
-                             !(Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_World);
+            const bool off = PassLeavesWorldOut();
             if (off == worldOff)
                 return;
             worldOff = off;
@@ -2130,6 +2149,9 @@ namespace IWXMVM::T6::Props
         Components::KillstreakLogic::UseBlackOps2();
         HookManager::CreateHook(GetGameAddresses().R_AddDObjToScene(), reinterpret_cast<std::uintptr_t>(R_AddDObjToScene_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&R_AddDObjToScene_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().R_AddBrushModelToScene(),
+                                reinterpret_cast<std::uintptr_t>(R_AddBrushModelToScene_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&R_AddBrushModelToScene_Trampoline));
         {
             std::lock_guard lock(filmPackMutex);
             const auto saved = ReadLines(FilmPackFile());

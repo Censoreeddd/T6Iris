@@ -37,6 +37,12 @@ namespace IWXMVM::T6::Signatures
             Lambda::DereferenceAddress)
             > drawMethodTechTypes;
 
+        // R_AddBrushModelToSceneFromAngles(bmodel, origin, angles, entnum, flags) (0x7268A0): an entity that is a
+        // piece of the map's own geometry (a door, a sign, a platform: a script_brushmodel) drawn this frame, into
+        // the scene's list of them (0x3593090 their count)
+        Sig("?? ?? ?? ?? ?? 83 7F 38 00 0F 84 90 00 00 00 56 BE 01 00 00 00 B8 ?? ?? ?? ?? F0 0F C1 30", GAType::Code, 0)
+            > R_AddBrushModelToScene;
+
         // theater (see RE-NOTES.md)
         // the demo state (0x30D3404, 2 while a film plays), as demo_forward and demo_back check it
         Sig("83 3D ?? ?? ?? ?? 02 75 ?? 83 3D ?? ?? ?? ?? 04 7C", GAType::Data, 2, Lambda::DereferenceAddress) > demoState;

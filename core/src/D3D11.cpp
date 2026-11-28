@@ -1430,7 +1430,14 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                     else
                         drawn.push_back(z);
                 }
-                if (!drawn.empty())
+                // (not while a pass draws a part of the scene alone, once it is known: with the first person gun and
+                // nothing behind it, what is drawn is all a few units away, and a Green screen's screen turned black)
+                const bool partial = (depthMode == 1 || depthMode == 2) &&
+                                     Components::Rendering::GetRenderingFlags() != Types::RenderingFlags_DrawEverything;
+                if (partial)
+                {
+                }
+                else if (!drawn.empty())
                 {
                     std::ranges::nth_element(drawn, drawn.begin() + drawn.size() / 2);
                     depthMode = drawn[drawn.size() / 2] > 0.5f ? 1 : 2;
