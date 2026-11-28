@@ -4224,13 +4224,17 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         typedef void(__stdcall * RSSetState_t)(ID3D11DeviceContext* context, ID3D11RasterizerState* state);
         typedef void(__stdcall * OMSetDepthStencilState_t)(ID3D11DeviceContext* context, ID3D11DepthStencilState* state,
                                                           UINT stencilRef);
-        RSSetState_t RSSetState_Original = nullptr;
-        OMSetDepthStencilState_t OMSetDepthStencilState_Original = nullptr;
+        // (the device's own context and the ones it hands a thread to record drawing with, deferred, are different
+        // functions in Direct3D: [0] the first's, [1] the others')
+        RSSetState_t RSSetState_Original[2] = {};
+        OMSetDepthStencilState_t OMSetDepthStencilState_Original[2] = {};
         struct WireContext
         {
             ID3D11RasterizerState* set = nullptr;  // what the game last set (not held: only handed back to Direct3D)
             bool depth = true;                     // the depth test of the depth state it last set
             ID3D11RasterizerState* applied = nullptr;  // what the context has: that, or its copy that draws edges
+            RSSetState_t setter = nullptr;             // its RSSetState
+            bool told = false;
         };
         std::mutex wireMutex;
         std::unordered_map<ID3D11DeviceContext*, WireContext> wireContexts;
@@ -4280,7 +4284,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             return Components::Rendering::IsWireframe() && kept.depth ? WireOf(of, kept.set) : kept.set;
         }
 
-        void __stdcall RSSetState_Hook(ID3D11DeviceContext* of, ID3D11RasterizerState* state)
+        void RSSetState_Body(std::size_t kind, ID3D11DeviceContext* of, ID3D11RasterizerState* state)
         {
             ID3D11RasterizerState* drawn = state;
             {
@@ -4290,14 +4294,25 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                     state = original->second;
                 auto& kept = wireContexts[of];
                 kept.set = state;
+                kept.setter = RSSetState_Original[kind];
                 drawn = kept.applied = WireWanted(of, kept);
+                if (drawn != state && !std::exchange(kept.told, true))
+                    LOG_DEBUG("D3D11: a {} context draws edges, for a Wireframe pass", kind ? "deferred" : "device's");
             }
-            RSSetState_Original(of, drawn);
+            RSSetState_Original[kind](of, drawn);
+        }
+        void __stdcall RSSetState_Hook(ID3D11DeviceContext* of, ID3D11RasterizerState* state)
+        {
+            RSSetState_Body(0, of, state);
+        }
+        void __stdcall RSSetState_DeferredHook(ID3D11DeviceContext* of, ID3D11RasterizerState* state)
+        {
+            RSSetState_Body(1, of, state);
         }
 
         // Sets a context's state again if it isn't what it is to draw with now: a Wireframe frame began or ended, or
         // the depth test changed. (The game sets a state only when it changes, so it wouldn't by itself.)
-        void WireSettle(ID3D11DeviceContext* of, const bool* depth = nullptr)
+        void WireSettle(std::size_t kind, ID3D11DeviceContext* of, const bool* depth = nullptr)
         {
             ID3D11RasterizerState* drawn = nullptr;
             {
@@ -4310,13 +4325,13 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                     return;
                 kept.applied = drawn;
             }
-            RSSetState_Original(of, drawn);
+            RSSetState_Original[kind](of, drawn);
         }
 
-        void __stdcall OMSetDepthStencilState_Hook(ID3D11DeviceContext* of, ID3D11DepthStencilState* state,
-                                                   UINT stencilRef)
+        void OMSetDepthStencilState_Body(std::size_t kind, ID3D11DeviceContext* of, ID3D11DepthStencilState* state,
+                                         UINT stencilRef)
         {
-            OMSetDepthStencilState_Original(of, state, stencilRef);
+            OMSetDepthStencilState_Original[kind](of, state, stencilRef);
             bool depth = true;  // (none set: Direct3D's own, which tests the depth)
             if (state)
             {
@@ -4333,7 +4348,17 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                     wireDepthTests[state] = depth;
                 }
             }
-            WireSettle(of, &depth);
+            WireSettle(kind, of, &depth);
+        }
+        void __stdcall OMSetDepthStencilState_Hook(ID3D11DeviceContext* of, ID3D11DepthStencilState* state,
+                                                   UINT stencilRef)
+        {
+            OMSetDepthStencilState_Body(0, of, state, stencilRef);
+        }
+        void __stdcall OMSetDepthStencilState_DeferredHook(ID3D11DeviceContext* of, ID3D11DepthStencilState* state,
+                                                           UINT stencilRef)
+        {
+            OMSetDepthStencilState_Body(1, of, state, stencilRef);
         }
 
         // Hooks the two, once, from the game's context
@@ -4343,20 +4368,41 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             if (std::exchange(tried, true) || !context)
                 return;
             constexpr std::size_t OM_SET_DEPTH_STENCIL_STATE = 36, RS_SET_STATE = 43;
-            const auto vtable = *reinterpret_cast<void***>(context);
+            const auto hook = [&](ID3D11DeviceContext* of, std::size_t kind, const void* avoid[2]) {
+                const auto vtable = *reinterpret_cast<void***>(of);
+                // (the same functions as the device's context's: hooked already)
+                if (avoid && (vtable[RS_SET_STATE] == avoid[0] || vtable[OM_SET_DEPTH_STENCIL_STATE] == avoid[1]))
+                    return false;
+                HookManager::CreateHook(
+                    reinterpret_cast<std::uintptr_t>(vtable[RS_SET_STATE]),
+                    reinterpret_cast<std::uintptr_t>(kind ? RSSetState_DeferredHook : RSSetState_Hook),
+                    reinterpret_cast<std::uintptr_t*>(&RSSetState_Original[kind]));
+                HookManager::CreateHook(
+                    reinterpret_cast<std::uintptr_t>(vtable[OM_SET_DEPTH_STENCIL_STATE]),
+                    reinterpret_cast<std::uintptr_t>(kind ? OMSetDepthStencilState_DeferredHook
+                                                          : OMSetDepthStencilState_Hook),
+                    reinterpret_cast<std::uintptr_t*>(&OMSetDepthStencilState_Original[kind]));
+                return true;
+            };
             try
             {
-                HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(vtable[RS_SET_STATE]),
-                                        reinterpret_cast<std::uintptr_t>(RSSetState_Hook),
-                                        reinterpret_cast<std::uintptr_t*>(&RSSetState_Original));
-                HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(vtable[OM_SET_DEPTH_STENCIL_STATE]),
-                                        reinterpret_cast<std::uintptr_t>(OMSetDepthStencilState_Hook),
-                                        reinterpret_cast<std::uintptr_t*>(&OMSetDepthStencilState_Original));
-                LOG_DEBUG("D3D11: the context's rasterizer and depth states are hooked, for a Wireframe pass");
+                const auto vtable = *reinterpret_cast<void***>(context);
+                const void* first[2] = {vtable[RS_SET_STATE], vtable[OM_SET_DEPTH_STENCIL_STATE]};
+                hook(context, 0, nullptr);
+                // the game draws its scene from several threads, each recording with a deferred context
+                bool deferredToo = false;
+                ID3D11DeviceContext* deferred = nullptr;
+                if (device && SUCCEEDED(device->CreateDeferredContext(0, &deferred)) && deferred)
+                {
+                    deferredToo = hook(deferred, 1, first);
+                    deferred->Release();
+                }
+                LOG_DEBUG("D3D11: the contexts' rasterizer and depth states are hooked, for a Wireframe pass ({})",
+                          deferredToo ? "the device's and the deferred ones'" : "one kind");
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("D3D11: couldn't hook the context's states, a Wireframe pass draws nothing as wires: {}",
+                LOG_ERROR("D3D11: couldn't hook the contexts' states, a Wireframe pass draws nothing as wires: {}",
                           e.what());
             }
         }
@@ -4383,8 +4429,8 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         // After a frame's Present: the game's context as the next frame is to be drawn
         void WireSettleGame()
         {
-            if (context && RSSetState_Original)
-                WireSettle(context);
+            if (context && RSSetState_Original[0])
+                WireSettle(0, context);
         }
 
         bool HookInnerPresent();
