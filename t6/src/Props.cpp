@@ -7183,14 +7183,14 @@ namespace IWXMVM::T6::Props
             return true;
         }
 
-        // An afterburner's particles go with the jet: the game's effect leaves them where they began in the world
-        // (made for something slow or hovering), so behind a jet at thousands of units a second the flame was a
-        // streak a jet's length back. Its elements (FxEffectDef: their counts at +8 and +0xA, the array at +0x1C,
-        // 0x124 each, flags first) are set to run relative to the effect (0x80 of 0x1C0) instead, once, in the
-        // game's own copy of the effect (till the map goes).
-        void RunWithEffect(const void* def)
+        // An afterburner's particles go with the plane: the game's effects (the U2's and the F-35's, made for their
+        // own planes) leave theirs where they began (run relative to their spawn, or to the world), so behind a
+        // plane going hundreds or thousands of units a second the glow hung back from its exhaust, a long way at a
+        // jet's speed. Their elements (FxEffectDef: the looping and one-shot counts at +8 and +0xA, the array at
+        // +0x1C, 0x124 each: flags first, their run 0x1C0 of them; elemType at +0xB8) are set to run relative to the
+        // effect (0x80) instead, each time one begins (in the game's own copy of the effect, till the map goes).
+        void RunWithEffect(const void* def, std::string_view name)
         {
-            // (each time one begins: a map loaded again has the effect as it was made)
             if (!def)
                 return;
             const auto base = static_cast<const std::uint8_t*>(def);
@@ -7199,20 +7199,32 @@ namespace IWXMVM::T6::Props
             const int count = *reinterpret_cast<const std::int16_t*>(base + 8) +
                               *reinterpret_cast<const std::int16_t*>(base + 0xA);
             const auto elems = *reinterpret_cast<std::uint8_t* const*>(base + 0x1C);
-            if (count <= 0 || count > 64 || !elems || IsBadWritePtr(elems, static_cast<UINT_PTR>(count) * 0x124))
+            if (count <= 0 || count > 64 || !elems || IsBadReadPtr(elems, static_cast<UINT_PTR>(count) * 0x124))
                 return;
-            int changed = 0;
+            static std::set<const void*> logged;
+            const bool log = logged.insert(def).second;
+            if (IsBadWritePtr(elems, static_cast<UINT_PTR>(count) * 0x124))
+            {
+                if (log)
+                    LOG_DEBUG("T6: {}'s elements can't be changed", name);
+                return;
+            }
             for (int i = 0; i < count; ++i)
             {
-                auto& flags = *reinterpret_cast<std::uint32_t*>(elems + i * 0x124);
-                if ((flags & 0x1C0) == 0)
+                const auto elem = elems + i * 0x124;
+                auto& flags = *reinterpret_cast<std::uint32_t*>(elem);
+                const auto run = flags & 0x1C0;
+                if (log)
                 {
-                    flags |= 0x80;
-                    ++changed;
+                    const auto origin = reinterpret_cast<const float*>(elem + 0x38);
+                    LOG_DEBUG("T6: {} element {}: flags {:#x}, type {}, spawned at {:.1f}+{:.1f} {:.1f}+{:.1f} "
+                              "{:.1f}+{:.1f}",
+                              name, i, flags, elem[0xB8], origin[0], origin[1], origin[2], origin[3], origin[4],
+                              origin[5]);
                 }
+                if (run == 0x00 || run == 0x40)
+                    flags = (flags & ~0x1C0u) | 0x80u;
             }
-            if (changed)
-                LOG_DEBUG("T6: {} of an afterburner's {} elements now go with the jet", changed, count);
         }
 
         void RunKillstreakEffects(const Types::Actor& actor, const Components::KillstreakLogic::Info& info,
@@ -7278,7 +7290,7 @@ namespace IWXMVM::T6::Props
                 float turn[3][3]{};
                 const bool turned = want.row == Killstreaks::EffectRow::Afterburners && TurnOutOfBack(drawn, tag, turn);
                 if (want.row == Killstreaks::EffectRow::Afterburners)
-                    RunWithEffect(def->second);
+                    RunWithEffect(def->second, want.effect);
                 // (between two other bones, as asked: on its bone, the way to there along the bone's axes)
                 float shift[3]{};
                 bool shifted = false;
