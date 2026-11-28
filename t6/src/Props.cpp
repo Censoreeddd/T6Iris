@@ -5972,6 +5972,30 @@ namespace IWXMVM::T6::Props
             }
         }
 
+        // Where an actor's gun is drawn now, for its laser: in its hands (its own DObj), in its dead hand (drawn on its
+        // own, HELD_KEY) or let go in a death (a drop of its own, the death's: drawn by DrawDrops' key)
+        const Drawn* GunDrawn(std::uint32_t actorId, bool held, bool dropped)
+        {
+            std::uint32_t key = actorId;
+            if (held)
+                key = HELD_KEY | actorId;
+            else if (dropped)
+            {
+                // (the latest death's gun: its drop has the highest clip)
+                std::optional<std::tuple<std::uint32_t, std::uint32_t, int>> latest;
+                for (const auto& [dropKey, drop] : drops)
+                    if (std::get<0>(dropKey) == actorId && std::get<2>(dropKey) == 1 &&
+                        (!latest || std::get<1>(dropKey) > std::get<1>(*latest)))
+                        latest = dropKey;
+                if (!latest)
+                    return nullptr;
+                key = 0x40000000u | ((std::get<0>(*latest) & 0xFFFFu) << 12) | ((std::get<1>(*latest) & 0x7FFu) << 1) |
+                      static_cast<std::uint32_t>(std::get<2>(*latest));
+            }
+            const auto found = drawnModels.find(key);
+            return found != drawnModels.end() && found->second.drawn ? &found->second : nullptr;
+        }
+
         // An actor's feet as it moves, for its footsteps: each foot's lowest height above where it stands seen so far
         // (its height on the ground), whether it's lifted from it, and where the actor was the frame before
         struct Feet
@@ -7560,6 +7584,7 @@ namespace IWXMVM::T6::Props
             previewStart = GetTickCount64();
         }
         std::set<std::uint32_t> lit;  // the killstreaks drawn, whose effects run on
+        std::vector<const Types::Actor*> droppedLasers;  // those whose gun with a laser lies let go
         for (const auto& actor : scene)
         {
             if (actor.placedProp || actor.light || actor.effect || actor.mortar || actor.models.empty() ||
@@ -7782,8 +7807,14 @@ namespace IWXMVM::T6::Props
             // (a Laser Sight's beam from the gun)
             if (!gunless && std::ranges::any_of(actor.attachments,
                                                 [](const std::string& name) { return name.starts_with("steadyaim"); }))
-                if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
-                    DrawLaser(drawn->second, actor.laserColor, 0, actor.laserRange);
+            {
+                // (from wherever the gun is: in its hands, in its dead hand, or let go in a death, which is drawn
+                // with the drops, after the actors)
+                if (drops.gunDropped)
+                    droppedLasers.push_back(&actor);
+                else if (const auto gun = GunDrawn(actor.id, drops.gunHeld, false))
+                    DrawLaser(*gun, actor.laserColor, 0, actor.laserRange);
+            }
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
                 {
@@ -7802,6 +7833,9 @@ namespace IWXMVM::T6::Props
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
                     shown.insert(actor.id);
             DrawDrops(tick, shown);
+            for (const auto* actor : droppedLasers)
+                if (const auto gun = GunDrawn(actor->id, false, true))
+                    DrawLaser(*gun, actor->laserColor, 0, actor->laserRange);
         }
 
         // the scene's effects, on their own, and the effect browser's preview
