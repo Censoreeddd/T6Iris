@@ -1,4 +1,4 @@
-# T6Iris 1.3.10
+# T6Iris 1.3.11
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,7 +6,7 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.3.10.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.3.11.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
@@ -49,6 +49,21 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ![The Normals pass: surfaces coloured by which way they face, with the list of streams](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/normals.webp)
 
 **Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **No gun**, **Depth** and **Normals**.
+
+## New in 1.3.11
+
+- **Deaths drop the gun.** A death lets go of its gun as it begins: it falls as a solid thing, tips and tumbles where a corner of it meets the ground, slides and lies where it comes to rest. A death clip's *Gun* row chooses *Drop*, *Holdgun* (it stays in the dead hand) or *Animation* (as the animation has it, the old way). Before, the gun hung by the body and twitched, most of all in Call of Duty 4's and Modern Warfare 2's deaths.
+- **Gold, Diamond, Dia de Muertos and the rest.** The camos that are a surface of their own are in the Camo row now, after the others: Gold, Diamond, Carbon Fiber, Dia de Muertos, Dragon, Bacon, Ghosts, Cyborg, Paladin, Pack-A-Punch, Weaponized 115, Afterlife. The camos go by their names in the game's menus.
+- **Actors on stairs and slopes.** An actor that keeps to the ground goes up and down stairs smoothly at any timescale, turns at a path's point on them without shaking, and stands on them without a leg in a step. One that an animation carries along with no path (Root motion: Moves) keeps to the ground it crosses too.
+- **Then... adds at the playhead.** Adding a clip after one that loops on to the film's end (an idle) starts it at the playhead, the loop cut short there, where before it went to the end of the film.
+
+Fixed:
+
+- Picking the Day of the Dead camo froze the game.
+- A Laser Sight of another colour than red was a thick bar; it is the thin line the red one is.
+- Going to the last moment of a film (where the match is over) left the camera locked; the film stops a second before its end now.
+- The editor could stop with an error as a gun's camo swatches first showed.
+- Animations made for a seat on a vehicle or to lie over another pose, which held the body lying in the air, are left out of the browser.
 
 ## New in 1.3.10
 
