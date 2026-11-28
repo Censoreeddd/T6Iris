@@ -221,6 +221,7 @@
     <ClCompile Include="src\Configuration\PreferencesConfiguration.cpp" />
     <ClCompile Include="src\D3D9.cpp" />
     <ClCompile Include="src\D3D11.cpp" />
+    <ClCompile Include="src\VideoReader.cpp" />
     <ClCompile Include="src\Renderer.cpp" />
     <ClCompile Include="src\ReShade.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
@@ -438,6 +439,7 @@
     <ClInclude Include="src\Components\Camera.hpp" />
     <ClInclude Include="src\D3D9.hpp" />
     <ClInclude Include="src\D3D11.hpp" />
+    <ClInclude Include="src\VideoReader.hpp" />
     <ClInclude Include="src\Renderer.hpp" />
     <ClInclude Include="src\ReShade.hpp" />
     <ClInclude Include="src\Resources.hpp" />

@@ -703,6 +703,7 @@ namespace IWXMVM::ActorLogic
     // from a tick to an end (at least PROP_LENGTH); as big as it was made, up to these
     inline constexpr std::uint32_t PROP_LENGTH = 8000;
     inline constexpr float MIN_PROP_SCALE = 0.1f, MAX_PROP_SCALE = 10.0f;
+    inline constexpr float MIN_IMAGE_SCALE = 0.02f, MAX_IMAGE_SCALE = 50.0f;
     Types::Actor MakeProp(std::string_view model, glm::vec3 point, float yaw, std::uint32_t tick, std::uint32_t end);
     // what a prop is called in the list: its model's name, without its prefixes ("Chair metal")
     std::string GetPropBaseName(std::string_view model);

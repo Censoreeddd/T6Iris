@@ -126,6 +126,11 @@ namespace IWXMVM::D3D11
         bool wraps = false;
         float reach = 16.0f;
         float sceneLight = 0.0f;
+        // its height against what the picture's shape makes it (1: its own shape)
+        float stretch = 1.0f;
+        // a video's: how far into it (seconds; it starts over at its end if it loops, else stays on its last frame)
+        double time = 0.0;
+        bool loops = true;
     };
     void SetImagePlanes(std::vector<ImagePlane> planes);
     // An old console's look (the Look tab's Retro): the picture in pixels this many of the screen's wide (1 as it

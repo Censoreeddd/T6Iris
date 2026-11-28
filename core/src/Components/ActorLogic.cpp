@@ -71,7 +71,11 @@ namespace IWXMVM::ActorLogic
         if (actor.placedProp)
         {
             actor.placedProp->end = std::max(actor.placedProp->end, actor.placedProp->start + 100);
-            actor.placedProp->scale = std::clamp(actor.placedProp->scale, MIN_PROP_SCALE, MAX_PROP_SCALE);
+            // (a picture from a sticker to a billboard)
+            if (actor.placedProp->IsImage())
+                actor.placedProp->scale = std::clamp(actor.placedProp->scale, MIN_IMAGE_SCALE, MAX_IMAGE_SCALE);
+            else
+                actor.placedProp->scale = std::clamp(actor.placedProp->scale, MIN_PROP_SCALE, MAX_PROP_SCALE);
         }
         // (the Face row's clips have ids of their own)
         for (auto* clips : {&actor.clips, &actor.faceClips})
@@ -6679,6 +6683,10 @@ namespace IWXMVM::ActorLogic
                 node["imageWraps"] = prop->imageWraps;
                 node["imageReach"] = prop->imageReach;
                 node["imageLight"] = prop->imageLight;
+                node["imageLockScale"] = prop->imageLockScale;
+                node["imageHeightScale"] = prop->imageHeightScale;
+                node["imageLoops"] = prop->imageLoops;
+                node["imageSpeed"] = prop->imageSpeed;
                 node["imageTrack"] = ImageTrackToJson(prop->imageTrack);
                 node["imageOffset"] = {prop->imageOffset.x, prop->imageOffset.y, prop->imageOffset.z};
             }
@@ -6853,6 +6861,10 @@ namespace IWXMVM::ActorLogic
                 placed.imageWraps = prop->value("imageWraps", true);
                 placed.imageReach = std::clamp(prop->value("imageReach", 16.0f), 0.5f, 500.0f);
                 placed.imageLight = std::clamp(prop->value("imageLight", 0.75f), 0.0f, 1.0f);
+                placed.imageLockScale = prop->value("imageLockScale", true);
+                placed.imageHeightScale = std::clamp(prop->value("imageHeightScale", 1.0f), 0.01f, 100.0f);
+                placed.imageLoops = prop->value("imageLoops", true);
+                placed.imageSpeed = std::clamp(prop->value("imageSpeed", 1.0f), 0.01f, 16.0f);
                 if (const auto track = prop->find("imageTrack"); track != prop->end())
                     placed.imageTrack = ImageTrackFromJson(*track);
                 if (const auto offset = prop->find("imageOffset");

@@ -8,6 +8,7 @@
 #include "Mod.hpp"
 #include "Components/GrenadeLogic.hpp"
 #include "Utilities/PathUtils.hpp"
+#include "VideoReader.hpp"
 #include "Components/ForeignAnimations.hpp"
 #include "Resources.hpp"
 #include "Events.hpp"
@@ -2049,19 +2050,26 @@ namespace IWXMVM::UI
             ImGuiEx::Keyframeable::Record("actors.add.prop");
             ImGui::SetItemTooltip("One of the map's models, on what the camera looks at, from the playhead");
             // (a picture of the user's own, flat in the world)
-            if (ImGui::MenuItem(ICON_FA_IMAGE " Add Image..."))
+            if (ImGui::MenuItem(ICON_FA_IMAGE " Add Image or Video..."))
             {
                 if (const auto path = PathUtils::OpenFileDialog(
                         false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
-                        "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
+                        "Images and videos\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds;*.mp4;*.mov;*.m4v;*.wmv;*.avi;*.mkv\0All Files\0*.*\0", "png"))
                 {
                     const auto& camera = Components::CameraManager::Get().GetActiveCamera();
-                    ActorActions::AddImage(path->string(), camera->GetPosition(), camera->GetForwardVector());
+                    // (a video too big isn't taken: why is in the log)
+                    const auto why =
+                        VideoReader::IsVideo(path->string()) ? VideoReader::WhyNot(path->string()) : std::nullopt;
+                    if (why)
+                        Toasts::Show(*why);
+                    else
+                        ActorActions::AddImage(path->string(), camera->GetPosition(), camera->GetForwardVector());
                 }
             }
             ImGuiEx::Keyframeable::Record("actors.add.image");
-            ImGui::SetItemTooltip("A picture of your own (a logo, a poster; a PNG keeps its see-through parts), flat "
-                                  "on what the camera looks at, from the playhead");
+            ImGui::SetItemTooltip("A picture of your own (a logo, a poster; a PNG keeps its see-through parts) or a "
+                                  "video (mp4, mov, wmv, avi, mkv up to 1 GB and 4K; its sound isn't played), on "
+                                  "what the camera looks at, from the playhead");
             if (ImGui::BeginMenu(ICON_FA_LIGHTBULB " Add Light"))
             {
                 lightMenu();
@@ -7863,11 +7871,56 @@ namespace IWXMVM::UI
                 {
                     if (const auto path = PathUtils::OpenFileDialog(
                             false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
-                            "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
-                        prop.image = path->string();
+                            "Images and videos\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds;*.mp4;*.mov;*.m4v;*.wmv;*.avi;*.mkv\0All Files\0*.*\0", "png"))
+                    {
+                        const auto why =
+                            VideoReader::IsVideo(path->string()) ? VideoReader::WhyNot(path->string()) : std::nullopt;
+                        if (why)
+                            Toasts::Show(*why);
+                        else
+                            prop.image = path->string();
+                    }
                 }
                 ImGuiEx::Keyframeable::Record("actors.prop.image.file");
-                ImGui::SetItemTooltip("%s\nAnother picture, in its place", prop.image.c_str());
+                ImGui::SetItemTooltip("%s\nAnother picture or video, in its place", prop.image.c_str());
+                if (VideoReader::IsVideo(prop.image))
+                {
+                    BeginLightRow("Loop");
+                    ImGui::Checkbox("##propImageLoops", &prop.imageLoops);
+                    ImGuiEx::Keyframeable::Record("actors.prop.image.loops");
+                    ImGui::SetItemTooltip("Starts over at its end; off, it stays on its last frame. It plays from the "
+                                          "start of its bar on the timeline, without its sound");
+                    BeginLightRow("Speed");
+                    ImGuiEx::DragSlider("##propImageSpeed", &prop.imageSpeed, 0.1f, 4.0f, "%.2fx",
+                                        {.flags = ImGuiSliderFlags_AlwaysClamp});
+                    ImGuiEx::Keyframeable::Record("actors.prop.image.speed");
+                    ImGui::SetItemTooltip("How fast it plays against the film");
+                }
+                // its size: its width, and its height with it (the picture's shape) unless the lock is off
+                BeginLightRow("Width");
+                ImGuiEx::DragSlider("##propImageWidth", &prop.scale, ActorLogic::MIN_IMAGE_SCALE,
+                                    ActorLogic::MAX_IMAGE_SCALE, "%.2fx",
+                                    {.flags = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic});
+                ImGuiEx::Keyframeable::Record("actors.prop.image.width");
+                ImGui::SetItemTooltip("How wide it is (1x: about as wide as a person is tall)");
+                BeginLightRow("Height");
+                ImGui::BeginDisabled(prop.imageLockScale);
+                auto heightScale = prop.imageLockScale ? prop.scale : prop.imageHeightScale;
+                if (ImGuiEx::DragSlider("##propImageHeight", &heightScale, ActorLogic::MIN_IMAGE_SCALE,
+                                        ActorLogic::MAX_IMAGE_SCALE, "%.2fx",
+                                        {.flags = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic}) &&
+                    !prop.imageLockScale)
+                    prop.imageHeightScale = heightScale;
+                ImGuiEx::Keyframeable::Record("actors.prop.image.height");
+                ImGui::EndDisabled();
+                ImGui::SetItemTooltip("How high it is, against the picture's own shape; with Lock scale it follows "
+                                      "the width");
+                BeginLightRow("Lock scale");
+                if (ImGui::Checkbox("##propImageLock", &prop.imageLockScale) && !prop.imageLockScale)
+                    prop.imageHeightScale = prop.scale;
+                ImGuiEx::Keyframeable::Record("actors.prop.image.lock");
+                ImGui::SetItemTooltip("Keeps the picture's shape: its height follows its width. Off, they are set "
+                                      "apart (stretched)");
                 BeginLightRow("Opacity");
                 ImGuiEx::DragSlider("##propImageOpacity", &prop.imageOpacity, 0.0f, 1.0f, "%.2f",
                                     {.flags = ImGuiSliderFlags_AlwaysClamp});
@@ -8038,7 +8091,9 @@ namespace IWXMVM::UI
                 !keyed(Channel::Turn))
                 PropLogic::SetValue(actor, Channel::Turn, turn);
 
-            // (1 is as it was made)
+            // (1 is as it was made; a picture's size is with its own rows)
+            if (!prop.IsImage())
+            {
             BeginLightRow("Scale");
             ImGui::SliderFloat("##propScale", &prop.scale, ActorLogic::MIN_PROP_SCALE, ActorLogic::MAX_PROP_SCALE,
                                "%.2f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
@@ -8049,6 +8104,7 @@ namespace IWXMVM::UI
                 if (ImGui::MenuItem("Default"))
                     prop.scale = 1.0f;
                 ImGui::EndPopup();
+            }
             }
 
             BeginLightRow("Gizmo");
