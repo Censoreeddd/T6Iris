@@ -77,7 +77,6 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* depthPassShader = nullptr;
         ID3D11PixelShader* greenPassShader = nullptr;
         ID3D11PixelShader* normalPassShader = nullptr;
-        ID3D11PixelShader* wirePassShader = nullptr;
         bool passShadersTried = false;
         ID3D11PixelShader* lensPrepareShader = nullptr;
         ID3D11PixelShader* lensGatherShader = nullptr;
@@ -311,7 +310,6 @@ namespace IWXMVM::D3D11
             SafeRelease(depthPassShader);
             SafeRelease(greenPassShader);
             SafeRelease(normalPassShader);
-            SafeRelease(wirePassShader);
             passShadersTried = false;
             SafeRelease(probeTexture);
             SafeRelease(probeTarget);
@@ -996,22 +994,6 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
     bool nothing = depthMode < 1.5f ? z >= 1.0f : z <= 0.0f;
     return nothing ? float4(0.0f, 1.0f, 0.0f, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
 }
-// Its Wireframe pass: white where a line of a triangle is drawn in the depth buffer (the game drew its triangles as
-// their outlines, see the wireframe hooks), black elsewhere; focus is how many pixels around count, for thicker lines
-float4 wirePass(VS_OUTPUT input) : SV_Target
-{
-    int reach = (int)focus;
-    bool drawn = false;
-    for (int y = -1; y <= 1; ++y)
-        for (int x = -1; x <= 1; ++x)
-        {
-            float z = hardwareDepth.SampleLevel(pointSampler, input.uv + float2(x, y) * pixel, 0);
-            bool here = depthMode < 1.5f ? z < 1.0f : z > 0.0f;
-            drawn = drawn || (here && abs(x) <= reach && abs(y) <= reach);
-        }
-    float g = drawn ? 1.0f : 0.0f;
-    return float4(g, g, g, 1.0f);
-}
 )"
                                                 R"(// Its Normal pass: which way what's drawn faces the camera, from the depth buffer (X right red, Y up green, towards
 // the camera blue, each -1 to 1 as 0 to 1), black where nothing is; direction holds the view's half angle tangents
@@ -1611,12 +1593,10 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             const bool normalPass = !depthPass &&
                                     ((passes && capture.GetCurrentPass().type == Components::PassType::Normal) ||
                                      previewed == Components::PassType::Normal);
-            const bool wirePass = !depthPass && !normalPass &&
-                                  ((passes && capture.GetCurrentPass().type == Components::PassType::Wireframe) ||
-                                   previewed == Components::PassType::Wireframe);
-            const bool greenPass = !depthPass && !normalPass && !wirePass &&
+            // (a Wireframe pass is the game's own picture, of its triangles drawn as edges: see the wireframe hooks)
+            const bool greenPass = !depthPass && !normalPass &&
                                    Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawPlayers;
-            if (!depthPass && !greenPass && !normalPass && !wirePass)
+            if (!depthPass && !greenPass && !normalPass)
                 return;
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
@@ -1634,12 +1614,6 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                                                      nullptr, &normalPassShader)))
                     normalPassShader = nullptr;
                 SafeRelease(normalCode);
-                ID3DBlob* wireCode = nullptr;
-                if (CompileBlurShader("wirePass", "ps_4_0", wireCode) &&
-                    FAILED(device->CreatePixelShader(wireCode->GetBufferPointer(), wireCode->GetBufferSize(), nullptr,
-                                                     &wirePassShader)))
-                    wirePassShader = nullptr;
-                SafeRelease(wireCode);
                 if (!CompileBlurShader("depthPass", "ps_4_0", depthCode) ||
                     !CompileBlurShader("greenPass", "ps_4_0", greenCode) ||
                     FAILED(device->CreatePixelShader(depthCode->GetBufferPointer(), depthCode->GetBufferSize(), nullptr,
@@ -1654,10 +1628,7 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 SafeRelease(depthCode);
                 SafeRelease(greenCode);
             }
-            const auto shader = depthPass    ? depthPassShader
-                                : normalPass ? normalPassShader
-                                : wirePass   ? wirePassShader
-                                             : greenPassShader;
+            const auto shader = depthPass ? depthPassShader : normalPass ? normalPassShader : greenPassShader;
             if (!shader)
                 return;
             // (the Normal pass's view: its half angles)
@@ -1691,9 +1662,6 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             const float height = static_cast<float>(blurFrameDesc.Height);
             BlurConstants constants{};
             constants.focus = std::max(capture.GetCaptureSettings().depthDistance, 1.0f);
-            // (a Wireframe's lines: a pixel wide, wider on a large picture where one would be lost)
-            if (wirePass)
-                constants.focus = height >= 2000.0f ? 1.0f : 0.0f;
             constants.pixel[0] = 1.0f / std::max(width, 1.0f);
             constants.pixel[1] = 1.0f / std::max(height, 1.0f);
             // (the depth buffer's way round as the lens found it; BO2's is reversed, 0 far)
@@ -4218,9 +4186,10 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         // (Components::Rendering::IsWireframe) each rasterizer state the game sets is swapped for a copy of it that
         // draws edges. Only for what is drawn with the depth test on: the scene's geometry. What is drawn without it
         // is the game's full-screen steps that carry the picture to the screen (and the editor's own drawing), and
-        // those as edges would leave the screen empty. The lines are then in the depth buffer, where the pass's
-        // shader finds them (wirePass). The context's RSSetState and OMSetDepthStencilState are hooked for it, the
-        // same functions for every context of the device, so what each has set is kept by context.
+        // those as edges would leave the screen empty. The pass is then the game's own picture, lit and with its
+        // glow. The contexts' RSSetState and OMSetDepthStencilState are hooked for it, and their draws: the game
+        // sets a state only when it changes, so a context is settled as it next draws when a Wireframe frame begins
+        // or ends.
         typedef void(__stdcall * RSSetState_t)(ID3D11DeviceContext* context, ID3D11RasterizerState* state);
         typedef void(__stdcall * OMSetDepthStencilState_t)(ID3D11DeviceContext* context, ID3D11DepthStencilState* state,
                                                           UINT stencilRef);
@@ -4350,6 +4319,44 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             }
             WireSettle(kind, of, &depth);
         }
+        // A context about to draw: settled, if this thread hasn't seen it so since Wireframe frames began or ended
+        void WireSettleDraw(std::size_t kind, ID3D11DeviceContext* of)
+        {
+            thread_local ID3D11DeviceContext* seen = nullptr;
+            thread_local bool seenWire = false;
+            const bool wire = Components::Rendering::IsWireframe();
+            if (seen == of && seenWire == wire)
+                return;
+            seen = of;
+            seenWire = wire;
+            WireSettle(kind, of);
+        }
+        // A draw of a context, hooked: Slot is its place in the context's functions, Kind 0 the device's context's
+        // and 1 the deferred ones'
+        template <std::size_t Slot, std::size_t Kind, typename... Args> struct WireDraw
+        {
+            static inline void(__stdcall* original)(ID3D11DeviceContext*, Args...) = nullptr;
+            static void __stdcall Hook(ID3D11DeviceContext* of, Args... args)
+            {
+                WireSettleDraw(Kind, of);
+                original(of, args...);
+            }
+            static void Install(ID3D11DeviceContext* of)
+            {
+                const auto vtable = *reinterpret_cast<void***>(of);
+                HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(vtable[Slot]),
+                                        reinterpret_cast<std::uintptr_t>(&Hook),
+                                        reinterpret_cast<std::uintptr_t*>(&original));
+            }
+        };
+        template <std::size_t Kind> void WireDrawsInstall(ID3D11DeviceContext* of)
+        {
+            WireDraw<12, Kind, UINT, UINT, INT>::Install(of);              // DrawIndexed
+            WireDraw<13, Kind, UINT, UINT>::Install(of);                   // Draw
+            WireDraw<20, Kind, UINT, UINT, UINT, INT, UINT>::Install(of);  // DrawIndexedInstanced
+            WireDraw<21, Kind, UINT, UINT, UINT, UINT>::Install(of);       // DrawInstanced
+        }
+
         void __stdcall OMSetDepthStencilState_Hook(ID3D11DeviceContext* of, ID3D11DepthStencilState* state,
                                                    UINT stencilRef)
         {
@@ -4389,12 +4396,15 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 const auto vtable = *reinterpret_cast<void***>(context);
                 const void* first[2] = {vtable[RS_SET_STATE], vtable[OM_SET_DEPTH_STENCIL_STATE]};
                 hook(context, 0, nullptr);
+                WireDrawsInstall<0>(context);
                 // the game draws its scene from several threads, each recording with a deferred context
                 bool deferredToo = false;
                 ID3D11DeviceContext* deferred = nullptr;
                 if (device && SUCCEEDED(device->CreateDeferredContext(0, &deferred)) && deferred)
                 {
                     deferredToo = hook(deferred, 1, first);
+                    if (deferredToo)
+                        WireDrawsInstall<1>(deferred);
                     deferred->Release();
                 }
                 LOG_DEBUG("D3D11: the contexts' rasterizer and depth states are hooked, for a Wireframe pass ({})",

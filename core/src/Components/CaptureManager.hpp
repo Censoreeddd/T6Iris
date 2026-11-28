@@ -67,7 +67,7 @@ namespace IWXMVM::Components
          VisibleElements::Everything},
         {"Normals", "Which way surfaces face, as colours: for relighting", PassType::Normal,
          VisibleElements::Everything},
-        {"Wireframe", "The triangles the game draws, as white lines on black", PassType::Wireframe,
+        {"Wireframe", "The game's picture with its triangles drawn as lines", PassType::Wireframe,
          VisibleElements::Everything},
     };
     // a pass's name: its stream's, or its kind's and what it draws for one that's none
