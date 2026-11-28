@@ -80,6 +80,16 @@ namespace IWXMVM::T6::Props
             return handle <= TOP_HANDLE && handle > TOP_HANDLE - MAX_HANDLES &&
                    (ownHandles.load(std::memory_order_relaxed) >> (TOP_HANDLE - handle) & 1);
         }
+        // how far each of those moved since the frame before (its pose's origin), for the effects bolted to it: the
+        // game finds where their bones are before we move our models for the frame, so they'd be a frame behind
+        // (at 7000 units a second, a jet's afterburner well behind its nozzles)
+        std::array<std::array<std::atomic<float>, 3>, MAX_HANDLES> handleLead{};
+        void SetHandleLead(std::int32_t handle, const float (&lead)[3])
+        {
+            if (handle <= TOP_HANDLE && handle > TOP_HANDLE - MAX_HANDLES)
+                for (int k = 0; k < 3; ++k)
+                    handleLead[TOP_HANDLE - handle][k].store(lead[k], std::memory_order_relaxed);
+        }
         void MarkOwnHandle(std::int32_t handle)
         {
             if (handle <= TOP_HANDLE && handle > TOP_HANDLE - MAX_HANDLES)
@@ -1637,6 +1647,14 @@ namespace IWXMVM::T6::Props
             const auto entity = GetEntity(drawn.handle);
             if (!entity)
                 return;
+            // (how far it moved since the frame before: none for a jump, as the film seeks or it's put elsewhere)
+            {
+                float lead[3] = {origin.x - entity->pose.origin[0], origin.y - entity->pose.origin[1],
+                                 origin.z - entity->pose.origin[2]};
+                if (lead[0] * lead[0] + lead[1] * lead[1] + lead[2] * lead[2] > 3000.0f * 3000.0f)
+                    lead[0] = lead[1] = lead[2] = 0.0f;
+                SetHandleLead(drawn.handle, lead);
+            }
             std::memcpy(entity->pose.origin, &origin.x, sizeof(float) * 3);
             std::memcpy(entity->pose.angles, &angles.x, sizeof(float) * 3);
             if (shown && drawn.tree)
@@ -2195,6 +2213,11 @@ namespace IWXMVM::T6::Props
             const bool found = FX_GetBoneOrientation_Trampoline(localClientNum, dobjHandle, boneIndex, orientation, extra);
             if (!was)
                 flags.fetch_and(~CENTITY_VALID);
+            // (where the bone will be as the frame is drawn: on by how far the model went the frame before)
+            if (found)
+                for (int k = 0; k < 3; ++k)
+                    static_cast<float*>(orientation)[k] +=
+                        handleLead[TOP_HANDLE - dobjHandle][k].load(std::memory_order_relaxed);
             return found;
         }
 
