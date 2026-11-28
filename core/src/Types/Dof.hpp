@@ -74,6 +74,9 @@ namespace IWXMVM::Types
         // blur round its middle (an old portrait lens's), and brighter at their rims (soap bubbles)
         float bokehSwirl = 0.0f;
         float bokehRing = 0.0f;
+        // the discs' width and height, 0.1 to 1 of their size: an oval bokeh (as an anamorphic lens's, tall)
+        float bokehScaleX = 1.0f;
+        float bokehScaleY = 1.0f;
         // the pin on the picture (0 to 1 across and down): with Follow Point the focus is whatever is under it each
         // frame, else a pick there sets the Focus Distance once
         enum FocusMode

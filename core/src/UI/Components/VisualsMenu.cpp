@@ -1958,6 +1958,16 @@ namespace IWXMVM::UI
                                                       "%.2f", {.resetValue = defaults.bokehRing}) ||
                    modified;
         ImGui::SetItemTooltip("Brighter rims on the discs, like soap bubbles");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Bokeh X Scale", &dof.bokehScaleX, 0.1f, 1,
+                                                      Property::DepthOfFieldBokehScaleX, "%.2f",
+                                                      {.resetValue = defaults.bokehScaleX}) ||
+                   modified;
+        ImGui::SetItemTooltip("How wide the discs are: under 1 they're ovals, tall and thin like an anamorphic lens's");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Bokeh Y Scale", &dof.bokehScaleY, 0.1f, 1,
+                                                      Property::DepthOfFieldBokehScaleY, "%.2f",
+                                                      {.resetValue = defaults.bokehScaleY}) ||
+                   modified;
+        ImGui::SetItemTooltip("How tall the discs are: under 1 they're ovals, wide and flat");
 
         ImGui::Dummy(ImVec2(0.0f, 5.0f));
         if (ImGui::Checkbox("Show Focus", &dof.showFocus))

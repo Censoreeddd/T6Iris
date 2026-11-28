@@ -79,6 +79,9 @@ namespace IWXMVM::Types
         // brighter at their rims
         DepthOfFieldBokehSwirl,
         DepthOfFieldBokehRing,
+        // and their width and height (an oval bokeh)
+        DepthOfFieldBokehScaleX,
+        DepthOfFieldBokehScaleY,
         // where the lens focuses: by distance or on the pin (held from key to key, 0 distance, 1 the pin), and the
         // pin, 0 to 1 across and down
         DepthOfFieldFocusMode,

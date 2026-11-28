@@ -629,6 +629,7 @@ cbuffer Blur : register(b0)
     float zNear;       // the near plane, for the depth buffer's
     float swirl;       // lens: 0 to 1, the discs squeezed to cat's eyes towards the picture's edges
     float ring;        // lens: 0 to 1, the discs brighter at their rims
+    float2 bokehScale; // lens: the discs' width and height, 0.1 to 1 of their size (an oval bokeh)
 };
 Texture2D frame : register(t0);
 Texture2D<float> depth : register(t1);          // linear: each pixel's distance from the camera
@@ -790,7 +791,7 @@ float highlightGain(float2 uv, float3 color)
         around = max(around, luma(frame.SampleLevel(pointSampler, uv + float2(cos(a), sin(a)) * 6.0f * pixel, 0).rgb));
     }
     float spot = saturate((l - around) / 0.3f);
-    return 1.0f + highlights * 6.0f * spot * bright * bright;
+    return 1.0f + highlights * 2.0f * spot * bright * bright;
 }
 
 // The blur is gathered as the scene's light was before the picture clipped it: each colour stretched out towards
@@ -799,7 +800,7 @@ float highlightGain(float2 uv, float3 color)
 // disc, not a faint smudge; a wide bright place comes back as it was. How far by Highlights.
 float hdrStretch()
 {
-    return 0.97f * (1.0f - exp(-highlights * 2.0f));
+    return 0.95f * (1.0f - exp(-highlights * 1.2f));
 }
 float3 toHdr(float3 c)
 {
@@ -927,15 +928,15 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
     float eyeShift = swirl * 1.7f * saturate(length(fromMiddle) / (0.4f * length(1.0f / pixel)));
     float2 eyeAxis = fromMiddle / max(length(fromMiddle), 0.001f) * eyeShift;
     float eyeArea = max(0.63661977f * (acos(eyeShift * 0.5f) - eyeShift * 0.5f * sqrt(1.0f - eyeShift * eyeShift * 0.25f)), 0.1f);
-    [loop] for (int ring = 1; ring <= rings; ++ring)
+    [loop] for (int ringIndex = 1; ringIndex <= rings; ++ringIndex)
     {
-        int count = ring * 8;
-        float ringRadius = search * (ring + shift * 0.5f) / rings;
+        int count = ringIndex * 8;
+        float ringRadius = search * (ringIndex + shift * 0.5f) / rings;
         [loop] for (int i = 0; i < count; ++i)
         {
-            float angle = (i + 0.5f * (ring & 1)) * 6.28318531f / count + jitter;
+            float angle = (i + 0.5f * (ringIndex & 1)) * 6.28318531f / count + jitter;
             float distance = ringRadius * apertureShape(angle);
-            float2 uv = input.uv + float2(cos(angle), sin(angle)) * distance * pixel;
+            float2 uv = input.uv + float2(cos(angle), sin(angle)) * distance * bokehScale * pixel;
             // (its colour blended between the pixels about it, so a small light isn't missed between taps; its blur
             // the one pixel's: a blend of two blurs is neither)
             float4 tap = float4(halfSize.SampleLevel(clampSampler, uv, 0).rgb, halfSize.SampleLevel(pointSampler, uv, 0).w);
@@ -1180,7 +1181,7 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             float zNear;
             float swirl;
             float ring;
-            float padding[2];
+            float bokehScale[2];
         };
 
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
@@ -2986,6 +2987,8 @@ float4 ps(VS_OUT input) : SV_Target
                 constants.blades = std::round(blur.blades);
                 constants.swirl = std::clamp(blur.swirl, 0.0f, 1.0f);
                 constants.ring = std::clamp(blur.ring, 0.0f, 1.0f);
+                constants.bokehScale[0] = std::clamp(blur.bokehScaleX, 0.1f, 1.0f);
+                constants.bokehScale[1] = std::clamp(blur.bokehScaleY, 0.1f, 1.0f);
                 constants.highlights = std::max(blur.highlights, 0.0f);
                 constants.showFocus = blur.showFocus ? 1.0f : 0.0f;
                 constants.pixel[0] = 1.0f / width;
