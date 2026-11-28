@@ -3320,6 +3320,21 @@ namespace IWXMVM::T6::Props
 
         // The entries Draw takes for a gun on a tag of the body (models[0]) with its attachments: "model@tag", its
         // attachments' "model@tag^parent^x^y^z^pitch^yaw^roll" on it, and "!tag^model" for each of its tags hidden
+        // Where a gun on the back sits on tag_stowed_back, as the game puts a player's: its variant's
+        // stowedModelOffsets (forward, right, up) and stowedModelRotations (pitch, yaw, roll), WeaponVariantDef's
+        // +0x1B8 and +0x1C4, put as they are into the DObjModel's offset and angles (0x5CABBA). Without them the gun
+        // sat on the bone itself, sunk into the back.
+        constexpr std::size_t VARIANT_STOWED_OFFSETS = 0x1B8, VARIANT_STOWED_ROTATIONS = 0x1C4;
+        std::pair<glm::vec3, glm::vec3> StowedPlacement(const std::string& gun)
+        {
+            const auto info = weaponInfo.find(gun);
+            if (info == weaponInfo.end() || !info->second.variant)
+                return {};
+            const auto offsets = reinterpret_cast<const float*>(info->second.variant + VARIANT_STOWED_OFFSETS);
+            const auto rotations = reinterpret_cast<const float*>(info->second.variant + VARIANT_STOWED_ROTATIONS);
+            return {glm::vec3(offsets[0], offsets[1], offsets[2]), glm::vec3(rotations[0], rotations[1], rotations[2])};
+        }
+
         void AddWeapon(std::vector<std::string>& models, const std::string& gun, const std::vector<std::string>& chosen,
                        std::int32_t camo, const char* tag, bool withMagazine = true, glm::vec3 offset = {},
                        glm::vec3 angles = {})
@@ -7629,8 +7644,11 @@ namespace IWXMVM::T6::Props
                     AddWeapon(own.models, actor.weapon, actor.attachments, actor.camo, "tag_weapon_right",
                               !drops.magazineOut, actor.gunOffset, actor.gunAngles);
                 if (!gunless && !actor.stowedWeapon.empty())
+                {
+                    const auto [stowOffset, stowAngles] = StowedPlacement(actor.stowedWeapon);
                     AddWeapon(own.models, actor.stowedWeapon, actor.stowedAttachments, actor.stowedCamo,
-                              "tag_stowed_back");
+                              "tag_stowed_back", true, stowOffset, stowAngles);
+                }
             }
             // (its clips' animations, those starting soonest first)
             std::vector<std::string> upcoming;
