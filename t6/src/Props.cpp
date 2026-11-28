@@ -7146,24 +7146,18 @@ namespace IWXMVM::T6::Props
             return rearmost;
         }
 
-        // the turn on a bone that faces an effect out of the back of the model (forward its back, up its up): the
-        // wanted axes in the bone's (each against each of the bone's)
+        // the turn on a bone that sends an afterburner's flame out of the back of the model: the effect's plume goes
+        // out of its back (along its -forward: on the Lightning Strike's tag_engine, which faces back, and on its
+        // nozzles it went out of the nose), so its axes are the model's own (in the bone's: each against each of
+        // the bone's)
         bool TurnOutOfBack(const Drawn& drawn, const std::string& tag, float (&turn)[3][3])
         {
             float model[3][3]{}, origin[3]{}, bone[3][3]{}, at[3]{};
             if (!ModelAxes(drawn, model, origin) || !GetTag(drawn, tag.c_str(), bone, at))
                 return false;
-            // (a bone made facing out of the back already, as the game's own afterburners have it: as it is)
-            const float facing = bone[0][0] * model[0][0] + bone[0][1] * model[0][1] + bone[0][2] * model[0][2];
-            LOG_DEBUG("T6: {} faces {:.2f} along the model's forward", tag, facing);
-            if (facing < 0.25f)
-                return false;
-            const float wanted[3][3] = {{-model[0][0], -model[0][1], -model[0][2]},
-                                        {-model[1][0], -model[1][1], -model[1][2]},
-                                        {model[2][0], model[2][1], model[2][2]}};
             for (int i = 0; i < 3; ++i)
                 for (int j = 0; j < 3; ++j)
-                    turn[i][j] = wanted[i][0] * bone[j][0] + wanted[i][1] * bone[j][1] + wanted[i][2] * bone[j][2];
+                    turn[i][j] = model[i][0] * bone[j][0] + model[i][1] * bone[j][1] + model[i][2] * bone[j][2];
             return true;
         }
 
