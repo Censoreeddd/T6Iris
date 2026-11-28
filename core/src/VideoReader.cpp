@@ -231,7 +231,7 @@ namespace IWXMVM
             PropVariantInit(&position);
             position.vt = VT_I8;
             position.hVal.QuadPart = static_cast<LONGLONG>(time * 10000000.0);
-            const auto result = static_cast<IMFSourceReader*>(reader)->SetCurrentPosition(GUID_NULL, position);
+            const auto result = static_cast<IMFSourceReader*>(reader)->SetCurrentPosition(GUID{}, position);
             PropVariantClear(&position);
             if (FAILED(result))
                 return false;
