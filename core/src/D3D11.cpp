@@ -793,6 +793,27 @@ float highlightGain(float2 uv, float3 color)
     return 1.0f + highlights * 6.0f * spot * bright * bright;
 }
 
+// The blur is gathered as the scene's light was before the picture clipped it: each colour stretched out towards
+// white (its brightest channel v as v / (1 - a v), so white is many times brighter than the rest, as a light is),
+// and squeezed back as it's put in the picture (v / (1 + a v)). A small light spread over a disc so stays a bright
+// disc, not a faint smudge; a wide bright place comes back as it was. How far by Highlights.
+float hdrStretch()
+{
+    return 0.97f * (1.0f - exp(-highlights * 2.0f));
+}
+float3 toHdr(float3 c)
+{
+    float v = max(max(c.r, c.g), c.b);
+    float stretched = v / max(1.0f - hdrStretch() * min(v, 1.0f), 0.03f);
+    return c * (stretched / max(v, 0.0001f));
+}
+float3 fromHdr(float3 c)
+{
+    float v = max(max(c.r, c.g), c.b);
+    float squeezed = v / (1.0f + hdrStretch() * v);
+    return c * (squeezed / max(v, 0.0001f));
+}
+
 float4 lensPrepare(VS_OUTPUT input) : SV_Target
 {
     float s = focusNow();
@@ -820,7 +841,7 @@ float4 lensPrepare(VS_OUTPUT input) : SV_Target
         total += w;
     }
     color /= max(total, 1.0f);
-    return float4(color * highlightGain(input.uv, color), nearest);
+    return float4(toHdr(color) * highlightGain(input.uv, color), nearest);
 }
 
 // the most blur (either way) of a tile's 8 x 8 half size pixels
@@ -885,8 +906,8 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
     if (search < 1.5f)
         return float4(centre.rgb, 0.0f);
 
-    // (rings about 2.5 half size pixels apart, at most 8: 288 taps, on a quarter of the pixels)
-    int rings = (int)clamp(ceil(search / 5.0f), 2.0f, 8.0f);
+    // (rings about 2 half size pixels apart, at most 10: 440 taps, on a quarter of the pixels)
+    int rings = (int)clamp(ceil(search / 4.0f), 2.0f, 10.0f);
     float jitter = noise(input.pos.xy) * 6.28318531f;
     float shift = noise(input.pos.yx + 17.0f) - 0.5f;
     bool nearCentre = centre.w < -1.0f;
@@ -974,36 +995,47 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
         float grey = dot(sharp, float3(0.2126f, 0.7152f, 0.0722f));
         return float4(lerp(grey.xxx, tint * (0.35f + grey), 0.65f), 1.0f);
     }
-    // the four half size pixels about this one, each as much as its blur is this pixel's (bilinear otherwise): the
-    // gathered colour, the colour it was gathered from, and how much of a nearer blur is over it
+    // The half size pixels about this one, each as much as its blur is this pixel's: the gathered colour, the colour
+    // it was gathered from, and how much of a nearer blur is over it. A blurred pixel takes a wider, softer spread
+    // of them (4 x 4, a tent), which smooths the gather's grain; a sharp one the nearest four. Those whose blur is
+    // unlike this pixel's count next to nothing (a sharp thing's edge doesn't leak into the blur round it as a halo).
     float signedRadius = signedCoc(centreDepth, s, lensScale(s));
     float width_, height_;
     halfSize.GetDimensions(width_, height_);
     float2 at = input.uv * float2(width_, height_) - 0.5f;
     int2 base = int2(floor(at));
     float2 f = at - base;
+    bool wide = radius > 3.0f;
     float3 color = 0.0f;
     float3 prepared = 0.0f;
     float nearer = 0.0f;
     float total = 0.0f;
-    [unroll] for (int i = 0; i < 4; ++i)
+    float tolerance = 1.0f + 0.2f * radius;
+    [unroll] for (int i = 0; i < 16; ++i)
     {
-        int2 o = int2(i & 1, i >> 1);
+        int2 o = int2(i & 3, i >> 2) - 1;
+        // (the tent: 1.5 half size pixels each way; the nearest four only, bilinear, for a sharp pixel)
+        float2 away = abs(float2(o) - f);
+        float spread = wide ? saturate(1.0f - away.x / 1.5f) * saturate(1.0f - away.y / 1.5f)
+                            : saturate(1.0f - away.x) * saturate(1.0f - away.y);
+        if (spread <= 0.0f)
+            continue;
         int2 texel = clamp(base + o, int2(0, 0), int2(width_, height_) - 1);
-        float bilinear = (o.x ? f.x : 1.0f - f.x) * (o.y ? f.y : 1.0f - f.y);
         float4 before = preparedHalf.Load(int3(texel, 0));
         float4 gathered = halfSize.Load(int3(texel, 0));
-        float w = bilinear / (1.0f + abs(before.w - signedRadius) * 0.5f) + 0.0001f;
+        float unlike = max(abs(before.w - signedRadius) - tolerance, 0.0f);
+        float w = spread * exp2(-unlike * 1.5f) + 0.00001f;
         color += gathered.rgb * w;
         prepared += before.rgb * w;
         nearer += gathered.a * w;
         total += w;
     }
-    color /= total;
+    color = fromHdr(color / total);
+    float3 preparedColor = fromHdr(prepared / total);
     // (a sharp pixel under a nearer blur: the gathered is its half size colour under that blur, so what the full
     // size has over the half size is put back under it; none of it as this pixel's own blur grows)
     float keep = (1.0f - saturate((radius - 0.5f) / 1.5f)) * (1.0f - nearer / total);
-    return float4(color + (sharp - prepared / total) * keep, 1.0f);
+    return float4(color + (sharp - preparedColor) * keep, 1.0f);
 }
 // A multi-pass capture's Depth pass: white near, black at focus (the pass's distance) and beyond, black where nothing is
 float4 depthPass(VS_OUTPUT input) : SV_Target
