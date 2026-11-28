@@ -221,6 +221,14 @@ namespace IWXMVM::D3D11
         ID3D11Texture2D* blurFrame = nullptr;
         ID3D11ShaderResourceView* blurFrameView = nullptr;
         D3D11_TEXTURE2D_DESC blurFrameDesc{};
+        // a multisampled depth buffer (the game with anti-aliasing on) resolved to a plain one, which what reads the depth
+        // takes as it takes any (UsableDepth): its nearest sample of each pixel
+        ID3D11PixelShader* depthResolveShader = nullptr;
+        bool depthResolveTried = false;
+        ID3D11Texture2D* depthResolved = nullptr;
+        ID3D11RenderTargetView* depthResolvedTarget = nullptr;
+        ID3D11ShaderResourceView* depthResolvedView = nullptr;
+        UINT depthResolvedWidth = 0, depthResolvedHeight = 0;
 
         std::atomic<bool> unloadRequested = false;
         std::atomic<bool> releasedForUnload = false;
@@ -344,6 +352,12 @@ namespace IWXMVM::D3D11
             SafeRelease(blurFrameView);
             SafeRelease(blurFrame);
             blurFrameDesc = {};
+            SafeRelease(depthResolveShader);
+            SafeRelease(depthResolvedView);
+            SafeRelease(depthResolvedTarget);
+            SafeRelease(depthResolved);
+            depthResolvedWidth = depthResolvedHeight = 0;
+            depthResolveTried = false;
             blurShadersTried = false;
         }
 
@@ -1155,6 +1169,22 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
     n = len > 0.0f ? n / len : float3(0.0f, 0.0f, -1.0f);
     return float4(n.x * 0.5f + 0.5f, n.y * 0.5f + 0.5f, -n.z * 0.5f + 0.5f, 1.0f);
 }
+// A multisampled depth buffer's nearest sample of each pixel (1 far, or 0 far in a reversed one: depthMode 2), written to
+// a single sample texture for what reads the depth buffer
+Texture2DMS<float> multisampledDepth : register(t6);
+float4 depthResolvePass(VS_OUTPUT input) : SV_Target
+{
+    uint width, height, samples;
+    multisampledDepth.GetDimensions(width, height, samples);
+    int2 texel = min(int2(input.uv * float2(width, height)), int2(width, height) - 1);
+    float z = multisampledDepth.Load(texel, 0);
+    for (uint i = 1; i < samples; ++i)
+    {
+        float other = multisampledDepth.Load(texel, i);
+        z = depthMode > 1.5f ? max(z, other) : min(z, other);
+    }
+    return float4(z, 0.0f, 0.0f, 1.0f);
+}
 )";
 
         struct BlurConstants
@@ -1616,8 +1646,102 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             }
         }
 
+        // A multisampled depth view's samples resolved (to their nearest) into a plain depth texture, whose view comes
+        // back; none where it can't be made
+        ID3D11ShaderResourceView* ResolveDepth(ID3D11ShaderResourceView* view)
+        {
+            if (!MakeScreenBlur() || !blurVertexShader)
+                return nullptr;
+            ID3D11Resource* resource = nullptr;
+            ID3D11Texture2D* source = nullptr;
+            view->GetResource(&resource);
+            if (resource)
+                resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&source));
+            SafeRelease(resource);
+            if (!source)
+                return nullptr;
+            D3D11_TEXTURE2D_DESC desc{};
+            source->GetDesc(&desc);
+            SafeRelease(source);
+            if (!depthResolveShader && !std::exchange(depthResolveTried, true))
+            {
+                ID3DBlob* code = nullptr;
+                if (CompileBlurShader("depthResolvePass", "ps_4_0", code) &&
+                    FAILED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
+                                                     &depthResolveShader)))
+                    depthResolveShader = nullptr;
+                SafeRelease(code);
+                if (!depthResolveShader)
+                    LOG_WARN("Couldn't make the shader that resolves a multisampled depth buffer");
+            }
+            if (!depthResolveShader)
+                return nullptr;
+            if (!depthResolved || depthResolvedWidth != desc.Width || depthResolvedHeight != desc.Height)
+            {
+                SafeRelease(depthResolvedView);
+                SafeRelease(depthResolvedTarget);
+                SafeRelease(depthResolved);
+                D3D11_TEXTURE2D_DESC target{};
+                target.Width = desc.Width;
+                target.Height = desc.Height;
+                target.MipLevels = 1;
+                target.ArraySize = 1;
+                target.Format = DXGI_FORMAT_R32_FLOAT;
+                target.SampleDesc.Count = 1;
+                target.Usage = D3D11_USAGE_DEFAULT;
+                target.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                if (FAILED(device->CreateTexture2D(&target, nullptr, &depthResolved)) ||
+                    FAILED(device->CreateRenderTargetView(depthResolved, nullptr, &depthResolvedTarget)) ||
+                    FAILED(device->CreateShaderResourceView(depthResolved, nullptr, &depthResolvedView)))
+                {
+                    SafeRelease(depthResolvedView);
+                    SafeRelease(depthResolvedTarget);
+                    SafeRelease(depthResolved);
+                    depthResolvedWidth = depthResolvedHeight = 0;
+                    return nullptr;
+                }
+                depthResolvedWidth = desc.Width;
+                depthResolvedHeight = desc.Height;
+            }
+
+            BlurConstants constants{};
+            // (the nearest is the largest where the buffer is reversed, as BO2's is: so until it's known)
+            constants.depthMode = depthMode == 1 ? 1.0f : 2.0f;
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return nullptr;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(blurConstants, 0);
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(desc.Width), static_cast<float>(desc.Height), 0.0f,
+                                    1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            const float factor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, factor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->OMSetRenderTargets(1, &depthResolvedTarget, nullptr);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(blurVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetConstantBuffers(0, 1, &blurConstants);
+            context->PSSetShaderResources(6, 1, &view);
+            context->PSSetShader(depthResolveShader, nullptr, 0);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[1] = {};
+            context->PSSetShaderResources(6, 1, none);
+            state.Restore();
+            return depthResolvedView;
+        }
+
         // The game's depth view for the lens, when it's one the blur can read: a 2D texture's on this device (each kind
-        // logged once)
+        // logged once), or a multisampled one's (the game with anti-aliasing on), resolved to a 2D one
         ID3D11ShaderResourceView* UsableDepth(ID3D11ShaderResourceView* const* where, const char* kind)
         {
             if (!where || !*where)
@@ -1633,12 +1757,17 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             // the device under it: the same device, so they're used too; without ReShade, another device's isn't)
             const bool reshadeWrapped = !sameDevice && reshadeFoundAt != 0;
             const bool usable = (sameDevice || reshadeWrapped) && desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D;
+            const bool multisampled =
+                (sameDevice || reshadeWrapped) && desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2DMS;
             static std::set<std::string> logged;
             if (logged.insert(kind).second)
                 LOG_INFO("The game's {} for the lens blur: format {}, dimension {}, {}", kind,
                          static_cast<int>(desc.Format), static_cast<int>(desc.ViewDimension),
                          usable ? (reshadeWrapped ? "the device under ReShade's: used" : "used")
-                                : (sameDevice || reshadeWrapped ? "not a 2D texture: not used" : "another device's: not used"));
+                         : multisampled ? "multisampled: resolved to a 2D texture, used"
+                         : (sameDevice || reshadeWrapped ? "not a 2D texture: not used" : "another device's: not used"));
+            if (multisampled)
+                return ResolveDepth(view);
             return usable ? view : nullptr;
         }
 
