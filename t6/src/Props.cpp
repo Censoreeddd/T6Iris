@@ -4571,9 +4571,10 @@ namespace IWXMVM::T6::Props
             return pick();
         }
 
-        void DrawLaser(const Drawn& drawn, std::uint32_t color, std::uint32_t beamKind)
+        void DrawLaser(const Drawn& drawn, std::uint32_t color, std::uint32_t beamKind, float range)
         {
-            constexpr float RANGE = 4000.0f, RADIUS = 0.5f;
+            constexpr float RADIUS = 0.5f;
+            const float RANGE = std::clamp(range, 10.0f, 100000.0f);
             float axis[3][3]{}, origin[3]{};
             const auto cg = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
             if (!cg || !GetTag(drawn, "tag_laser", axis, origin))
@@ -7514,7 +7515,7 @@ namespace IWXMVM::T6::Props
             if (!gunless && std::ranges::any_of(actor.attachments,
                                                 [](const std::string& name) { return name.starts_with("steadyaim"); }))
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
-                    DrawLaser(drawn->second, actor.laserColor, 0);
+                    DrawLaser(drawn->second, actor.laserColor, 0, actor.laserRange);
             if (playEvents)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
                 {

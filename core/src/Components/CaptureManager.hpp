@@ -396,6 +396,12 @@ namespace IWXMVM::Components
         std::atomic_bool holdingStart = false;
         Resolution switchTarget = Resolution(0, 0);
         bool renderSizeChanged = false;
+        // The view in the shape the capture renders at, while not capturing (a D3D11 game's, which resizes its
+        // buffers in place): the size the game renders at for it now, the render size's shape fitted into the
+        // window's size, and none while the shape is the window's own. The game's size (gameResolution) stays the
+        // window's while it is set.
+        std::optional<Resolution> previewSize;
+        void UpdatePreviewSize();
         std::int32_t shadowSize = 0;
         std::string shadowName;
         std::optional<RestartLogic::Wait> restart;  // the render thread's

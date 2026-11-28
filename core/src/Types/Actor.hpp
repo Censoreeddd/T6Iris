@@ -740,6 +740,8 @@ namespace IWXMVM::Types
         // what a beam of another colour than red is drawn with (T6, Props' LASER_BEAMS): 0 the game's own laser's
         // look, 1 a streak, 2 a glow
         std::uint32_t laserBeam = 0;
+        // how far its beam reaches, in the game's units (it stops at what it hits before that)
+        float laserRange = 4000.0f;
         // the gun on its back, as players carry their other one: a base weapon of the loadouts, empty for none
         std::string stowedWeapon;
         std::vector<std::string> stowedAttachments;  // sorted

@@ -127,7 +127,9 @@ namespace IWXMVM::Components
         // capture renders at another one.
         if (initialized)
         {
-            if (!switchingRenderSize && !switchingBack && !renderSizeChanged && backBufferResolution != gameResolution)
+            // (nor while the view is drawn in the capture's shape, see UpdatePreviewSize)
+            if (!switchingRenderSize && !switchingBack && !renderSizeChanged && !previewSize &&
+                backBufferResolution != gameResolution)
             {
                 if (!captureSettings.renderResolution && captureSettings.resolution == gameResolution)
                     captureSettings.resolution = backBufferResolution;
@@ -453,6 +455,48 @@ namespace IWXMVM::Components
     {
         if (restart)
             AdvanceRestart();
+        else
+            UpdatePreviewSize();
+    }
+
+    void CaptureManager::UpdatePreviewSize()
+    {
+        if (!IsD3D11() || !initialized || IsCapturing() || switchingRenderSize || switchingBack || renderSizeChanged ||
+            gameResolution.width <= 0 || gameResolution.height <= 0)
+            return;
+        const auto game = Mod::GetGameInterface();
+        if (!game)
+            return;
+        std::optional<Resolution> wanted;
+        if (const auto& render = captureSettings.renderResolution;
+            render && render->width > 0 && render->height > 0 && game->GetGameState() == Types::GameState::InDemo)
+        {
+            const auto shape = static_cast<float>(render->width) / static_cast<float>(render->height);
+            const auto own = static_cast<float>(gameResolution.width) / static_cast<float>(gameResolution.height);
+            // (another shape than the window's: as wide or as high as the window, whichever fits)
+            if (std::abs(shape - own) > 0.01f)
+            {
+                Resolution fitted{gameResolution.width,
+                                  static_cast<std::int32_t>(std::lround(gameResolution.width / shape))};
+                if (fitted.height > gameResolution.height)
+                    fitted = {static_cast<std::int32_t>(std::lround(gameResolution.height * shape)),
+                              gameResolution.height};
+                fitted.width = std::max(fitted.width & ~1, 2);
+                fitted.height = std::max(fitted.height & ~1, 2);
+                wanted = fitted;
+            }
+        }
+        if (wanted == previewSize)
+            return;
+        if (!game->SetRenderSize(wanted ? std::optional(std::make_pair(wanted->width, wanted->height)) : std::nullopt))
+        {
+            // (it can't: not asked again for this size)
+            previewSize = wanted;
+            return;
+        }
+        LOG_INFO("The view is drawn at {} now, the shape the capture renders at",
+                 wanted ? wanted->ToString() : gameResolution.ToString() + " (the window's own)");
+        previewSize = wanted;
     }
 
     void CaptureManager::StartRestart(RestartLogic::Kind kind)
@@ -854,6 +898,8 @@ namespace IWXMVM::Components
             captureSettings.renderResolution.has_value() && GetBackBufferSize() != captureSettings.renderResolution;
 
         // the capture starts once the game renders at the size asked for, see OnRenderFrame
+        // (the view's own size for the shape goes with the capture's: back after it, see UpdatePreviewSize)
+        previewSize.reset();
         if (resizing)
         {
             switchTarget = captureSettings.renderResolution.value();

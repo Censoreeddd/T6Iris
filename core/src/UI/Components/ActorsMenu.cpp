@@ -4874,6 +4874,14 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip("The color of the Laser Sight's beam. Right-click for the game's red");
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
                 actor.laserColor = 0xFF0000;
+            Label("Laser Reach");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::DragFloat("##actorLaserRange", &actor.laserRange, std::max(1.0f, actor.laserRange * 0.01f), 10.0f,
+                             100000.0f, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetItemTooltip("How far the beam goes before it ends (it stops at what it hits first). "
+                                  "Right-click for the usual 4000");
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+                actor.laserRange = 4000.0f;
         }
     }
 

@@ -6334,6 +6334,7 @@ namespace IWXMVM::ActorLogic
                 {"camo", actor.camo},     {"facePaint", actor.facePaint},
                 {"laserColor", actor.laserColor},
                 {"laserBeam", actor.laserBeam},
+                {"laserRange", actor.laserRange},
                 {"gunOffset", {actor.gunOffset.x, actor.gunOffset.y, actor.gunOffset.z}},
                 {"gunAngles", {actor.gunAngles.x, actor.gunAngles.y, actor.gunAngles.z}},
                 {"stowedWeapon", actor.stowedWeapon}, {"stowedAttachments", actor.stowedAttachments},
@@ -6354,6 +6355,7 @@ namespace IWXMVM::ActorLogic
         actor.camo = look.value("camo", 0);
         actor.laserColor = look.value("laserColor", 0xFF0000u);
         actor.laserBeam = look.value("laserBeam", 0u);
+        actor.laserRange = std::clamp(look.value("laserRange", 4000.0f), 10.0f, 100000.0f);
         actor.gunOffset = VectorFromJson(look, "gunOffset");
         actor.gunAngles = VectorFromJson(look, "gunAngles");
         actor.facePaint = look.value("facePaint", 0);
@@ -6551,6 +6553,7 @@ namespace IWXMVM::ActorLogic
                 {"camo", actor.camo},
                 {"laserColor", actor.laserColor},
                 {"laserBeam", actor.laserBeam},
+                {"laserRange", actor.laserRange},
                 {"gunOffset", {actor.gunOffset.x, actor.gunOffset.y, actor.gunOffset.z}},
                 {"gunAngles", {actor.gunAngles.x, actor.gunAngles.y, actor.gunAngles.z}},
                 {"stowedWeapon", actor.stowedWeapon},
@@ -6794,6 +6797,7 @@ namespace IWXMVM::ActorLogic
             actor.camo = node.value("camo", 0);
             actor.laserColor = node.value("laserColor", 0xFF0000u);
             actor.laserBeam = node.value("laserBeam", 0u);
+            actor.laserRange = std::clamp(node.value("laserRange", 4000.0f), 10.0f, 100000.0f);
             actor.gunOffset = VectorFromJson(node, "gunOffset");
             actor.gunAngles = VectorFromJson(node, "gunAngles");
             actor.stowedWeapon = node.value("stowedWeapon", "");
