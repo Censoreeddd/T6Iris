@@ -7126,104 +7126,30 @@ namespace IWXMVM::T6::Props
             return {"tag_origin"};
         }
 
-        // a model's way forward, left and up as drawn (its tag_origin's axes, rows)
-        bool ModelAxes(const Drawn& drawn, float (&axes)[3][3], float (&origin)[3])
+        // (an effect's elements as the game has them, once each, for placing it: FxEffectDef's looping and one-shot
+        // counts at +8 and +0xA, the array at +0x1C, 0x124 each: flags first, where each is spawned from the effect
+        // at +0x38 as three ranges, its type at +0xB8. The jets' afterburners spawn theirs well behind the effect:
+        // they're made to be played on the plane's origin.)
+        void LogEffectElements(const void* def, std::string_view name)
         {
-            if (GetTag(drawn, "tag_origin", axes, origin))
-                return true;
-            const auto entity = GetEntity(drawn.handle);
-            if (!entity)
-                return false;
-            const auto turned = MathUtils::AnglesToAxis(
-                glm::vec3(entity->pose.angles[0], entity->pose.angles[1], entity->pose.angles[2]));
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
-                    axes[i][j] = turned[i][j];
-            std::memcpy(origin, entity->pose.origin, sizeof(origin));
-            return true;
-        }
-
-        // of bones, those furthest back along the model (within a little of the last)
-        std::vector<std::string> RearmostTags(const Drawn& drawn, const std::vector<std::string>& tags)
-        {
-            float model[3][3]{}, origin[3]{};
-            if (!ModelAxes(drawn, model, origin))
-                return tags;
-            std::vector<std::pair<float, std::string>> along;
-            for (const auto& tag : tags)
-            {
-                float axis[3][3]{}, at[3]{};
-                if (GetTag(drawn, tag.c_str(), axis, at))
-                    along.emplace_back((at[0] - origin[0]) * model[0][0] + (at[1] - origin[1]) * model[0][1] +
-                                           (at[2] - origin[2]) * model[0][2],
-                                       tag);
-            }
-            if (along.empty())
-                return tags;
-            const auto last = std::ranges::min_element(along)->first;
-            std::vector<std::string> rearmost;
-            for (const auto& [distance, tag] : along)
-                if (distance <= last + 24.0f)
-                    rearmost.push_back(tag);
-            return rearmost;
-        }
-
-        // the turn on a bone that sends an afterburner's flame out of the back of the model: the effect's plume goes
-        // out of its back (along its -forward: on the Lightning Strike's tag_engine, which faces back, and on its
-        // nozzles it went out of the nose), so its axes are the model's own (in the bone's: each against each of
-        // the bone's)
-        bool TurnOutOfBack(const Drawn& drawn, const std::string& tag, float (&turn)[3][3])
-        {
-            float model[3][3]{}, origin[3]{}, bone[3][3]{}, at[3]{};
-            if (!ModelAxes(drawn, model, origin) || !GetTag(drawn, tag.c_str(), bone, at))
-                return false;
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
-                    turn[i][j] = model[i][0] * bone[j][0] + model[i][1] * bone[j][1] + model[i][2] * bone[j][2];
-            return true;
-        }
-
-        // An afterburner's particles go with the plane: the game's effects (the U2's and the F-35's, made for their
-        // own planes) leave theirs where they began (run relative to their spawn, or to the world), so behind a
-        // plane going hundreds or thousands of units a second the glow hung back from its exhaust, a long way at a
-        // jet's speed. Their elements (FxEffectDef: the looping and one-shot counts at +8 and +0xA, the array at
-        // +0x1C, 0x124 each: flags first, their run 0x1C0 of them; elemType at +0xB8) are set to run relative to the
-        // effect (0x80) instead, each time one begins (in the game's own copy of the effect, till the map goes).
-        void RunWithEffect(const void* def, std::string_view name)
-        {
-            if (!def)
+            static std::set<const void*> logged;
+            if (!def || !logged.insert(def).second)
                 return;
             const auto base = static_cast<const std::uint8_t*>(def);
             if (IsBadReadPtr(base, 0x20))
                 return;
             const int count = *reinterpret_cast<const std::int16_t*>(base + 8) +
                               *reinterpret_cast<const std::int16_t*>(base + 0xA);
-            const auto elems = *reinterpret_cast<std::uint8_t* const*>(base + 0x1C);
+            const auto elems = *reinterpret_cast<const std::uint8_t* const*>(base + 0x1C);
             if (count <= 0 || count > 64 || !elems || IsBadReadPtr(elems, static_cast<UINT_PTR>(count) * 0x124))
                 return;
-            static std::set<const void*> logged;
-            const bool log = logged.insert(def).second;
-            if (IsBadWritePtr(elems, static_cast<UINT_PTR>(count) * 0x124))
-            {
-                if (log)
-                    LOG_DEBUG("T6: {}'s elements can't be changed", name);
-                return;
-            }
             for (int i = 0; i < count; ++i)
             {
                 const auto elem = elems + i * 0x124;
-                auto& flags = *reinterpret_cast<std::uint32_t*>(elem);
-                const auto run = flags & 0x1C0;
-                if (log)
-                {
-                    const auto origin = reinterpret_cast<const float*>(elem + 0x38);
-                    LOG_DEBUG("T6: {} element {}: flags {:#x}, type {}, spawned at {:.1f}+{:.1f} {:.1f}+{:.1f} "
-                              "{:.1f}+{:.1f}",
-                              name, i, flags, elem[0xB8], origin[0], origin[1], origin[2], origin[3], origin[4],
-                              origin[5]);
-                }
-                if (run == 0x00 || run == 0x40)
-                    flags = (flags & ~0x1C0u) | 0x80u;
+                const auto origin = reinterpret_cast<const float*>(elem + 0x38);
+                LOG_DEBUG("T6: {} element {}: flags {:#x}, type {}, spawned at {:.1f}+{:.1f} {:.1f}+{:.1f} {:.1f}+{:.1f}",
+                          name, i, *reinterpret_cast<const std::uint32_t*>(elem), elem[0xB8], origin[0], origin[1],
+                          origin[2], origin[3], origin[4], origin[5]);
             }
         }
 
@@ -7244,10 +7170,6 @@ namespace IWXMVM::T6::Props
                     if (tags.empty())
                     {
                         tags = ResolveTags(drawn, effect.tag);
-                        // (an afterburner on the engines' bones furthest back: a jet's has nozzles along it too, for
-                        // hovering)
-                        if (effect.row == Killstreaks::EffectRow::Afterburners && tags.size() > 1)
-                            tags = RearmostTags(drawn, tags);
                         if (effect.tag.starts_with('*'))
                             for (const auto& tag : tags)
                                 LOG_DEBUG("T6: actor {}'s {} goes on {} ({})", actor.id, effect.effect, tag, effect.tag);
@@ -7286,33 +7208,8 @@ namespace IWXMVM::T6::Props
                 if (def == effectDefs.end())
                     continue;
                 const std::string tag(want.tag);
-                // (an afterburner's flame out of the back of it, whichever way its bone's axes are)
-                float turn[3][3]{};
-                const bool turned = want.row == Killstreaks::EffectRow::Afterburners && TurnOutOfBack(drawn, tag, turn);
-                if (want.row == Killstreaks::EffectRow::Afterburners)
-                    RunWithEffect(def->second, want.effect);
-                // (between two other bones, as asked: on its bone, the way to there along the bone's axes)
-                float shift[3]{};
-                bool shifted = false;
-                if (const auto bar = want.between.find('|'); bar != std::string_view::npos)
-                {
-                    const std::string first(want.between.substr(0, bar)), second(want.between.substr(bar + 1));
-                    float boneAxis[3][3]{}, boneAt[3]{}, axisA[3][3]{}, a[3]{}, axisB[3][3]{}, b[3]{};
-                    if (GetTag(drawn, tag.c_str(), boneAxis, boneAt) && GetTag(drawn, first.c_str(), axisA, a) &&
-                        GetTag(drawn, second.c_str(), axisB, b))
-                    {
-                        float way[3];
-                        for (int k = 0; k < 3; ++k)
-                            way[k] = (a[k] + b[k]) * 0.5f - boneAt[k];
-                        for (int i = 0; i < 3; ++i)
-                            shift[i] = way[0] * boneAxis[i][0] + way[1] * boneAxis[i][1] + way[2] * boneAxis[i][2];
-                        shifted = true;
-                        LOG_DEBUG("T6: {} moved to between {} and {}: {:.1f} {:.1f} {:.1f} on it", tag, first, second,
-                                  shift[0], shift[1], shift[2]);
-                    }
-                }
-                const auto handle = SpawnBoltedEffect(def->second, drawn, tag.c_str(), turned ? &turn : nullptr,
-                                                      shifted ? &shift : nullptr);
+                LogEffectElements(def->second, want.effect);
+                const auto handle = SpawnBoltedEffect(def->second, drawn, tag.c_str());
                 if (!handle)
                     continue;
                 running.push_back({std::string(want.effect), tag, handle, drawn.obj, GetTickCount64()});

@@ -481,7 +481,9 @@ namespace IWXMVM::Components::KillstreakLogic
                                                      .fireTime = 100}}};
         constexpr std::array T6_HELI_DEATHS{MOTION_EXPLODE};
         // their effects, as the game has them loaded (the log's "T6: killstreak effect" lines): lights green for the
-        // friendly team and red for the enemy's, exhaust from their engines, afterburners and contrails
+        // friendly team and red for the enemy's, exhaust from their engines, afterburners and contrails. The jets'
+        // afterburners are made to be played on the plane's origin: their flames are put at its nozzles by the
+        // effect itself (the F-35's 290 units back, one each side of 27.5; the U2's 157 back), out of its back.
         constexpr std::array<Effect, 4> T6_STEALTH_EFFECTS{{
             {"light/fx_vlight_mp_attack_heli_grn", "tag_origin", Team::Friendly, EffectRow::Lights},
             {"light/fx_vlight_mp_attack_heli_red", "tag_origin", Team::Enemy, EffectRow::Lights},
@@ -500,13 +502,11 @@ namespace IWXMVM::Components::KillstreakLogic
         }};
         constexpr std::array<Effect, 2> T6_UAV_EFFECTS{{
             {"vehicle/light/fx_u2_lights_red", "tag_origin", Team::Both, EffectRow::Lights},
-            {"vehicle/exhaust/fx_exhaust_u2_spyplane_burner", "*afterburner|exhaust|nozzle|engine", Team::Both,
-             EffectRow::Afterburners},
+            {"vehicle/exhaust/fx_exhaust_u2_spyplane_burner", "tag_origin", Team::Both, EffectRow::Afterburners},
         }};
         constexpr std::array<Effect, 2> T6_CUAV_EFFECTS{{
             {"vehicle/light/fx_cuav_lights_red", "tag_origin", Team::Both, EffectRow::Lights},
-            {"vehicle/exhaust/fx_exhaust_cuav_afterburner", "*afterburner|exhaust|nozzle|engine", Team::Both,
-             EffectRow::Afterburners},
+            {"vehicle/exhaust/fx_exhaust_cuav_afterburner", "tag_origin", Team::Both, EffectRow::Afterburners},
         }};
         constexpr std::array<Effect, 1> T6_HK_EFFECTS{{
             {"weapon/missile/fx_missile_drone_light_red", "tag_origin", Team::Both, EffectRow::Lights},
@@ -515,11 +515,8 @@ namespace IWXMVM::Components::KillstreakLogic
             {"vehicle/exhaust/fx_exhaust_a10_contrail", "tag_engine_left", Team::Both, EffectRow::Contrails},
             {"vehicle/exhaust/fx_exhaust_a10_contrail", "tag_engine_right", Team::Both, EffectRow::Contrails},
         }};
-        // (on its tag_engine, at its tail between its nozzles: one glow, as the game's; its tag_fx_nozzle_* are along
-        // its body too, for hovering)
         constexpr std::array<Effect, 1> T6_F38_EFFECTS{{
-            {"vehicle/exhaust/fx_exhaust_f35_afterburner", "tag_engine", Team::Both, EffectRow::Afterburners,
-             "tag_engine_end_left|tag_engine_end_right"},
+            {"vehicle/exhaust/fx_exhaust_f35_afterburner", "tag_origin", Team::Both, EffectRow::Afterburners},
         }};
         // their rotors: the Stealth Chopper's main and tail ones, the Dragonfire's four
         // (their blades hang from tag_main_rotor and tag_tail_rotor, not the _jnt bones beside them: once still, once

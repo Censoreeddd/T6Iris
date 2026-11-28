@@ -42,8 +42,6 @@ namespace IWXMVM::Components::KillstreakLogic
         std::string_view tag;
         Team team = Team::Both;  // shown only with that look
         EffectRow row = EffectRow::Lights;
-        // "a|b": moved on its bone to between those two bones (where a jet's two nozzles end), when it has them
-        std::string_view between;
     };
 
     // The dust a helicopter raises from the ground under it, by the surface there (its vehicle definition's treadFx):
