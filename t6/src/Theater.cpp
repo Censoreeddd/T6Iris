@@ -1787,7 +1787,16 @@ namespace IWXMVM::T6::Theater
             return;
 
         const bool gamePause = demo_pause->current.enabled;
-        const bool editorPause = Components::Playback::IsPaused();
+        bool editorPause = Components::Playback::IsPaused();
+        // (stopped a moment before its end, as it plays on: see END_MARGIN)
+        if (const auto times = GetFilmTimes();
+            times && times->end - times->start > END_MARGIN * 2 && !editorPause && !gamePause &&
+            GetFilmTime() >= times->end - END_MARGIN)
+        {
+            LOG_DEBUG("T6: the film is stopped {} ms before its end", times->end - GetFilmTime());
+            Components::Playback::TogglePaused();
+            editorPause = true;
+        }
         if (gamePause != lastGamePause)
         {
             // the theater changed it (its own pause, or the film's end): the editor follows

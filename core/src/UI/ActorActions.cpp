@@ -545,6 +545,16 @@ namespace IWXMVM::UI::ActorActions
             return;
         if (const auto misfit = Components::Actors::DescribeMisfit(actor->models, animation); !misfit.empty())
             Toasts::Show(std::format("{} doesn't fit {}: {}", animation, actor->name, misfit));
+        // (after a clip that goes on to the film's end, an idle or a walk's loop that is playing now: from the
+        // playhead, where that clip is cut short. After its own end it would start as the film ends.)
+        if (const auto before = std::ranges::find(actor->clips, clip, &Types::ActorClip::id);
+            before != actor->clips.end() && before->loop && std::next(before) == actor->clips.end())
+        {
+            const auto tick = GetTick();
+            const auto demo = Mod::GetGameInterface()->GetDemoInfo();
+            if (tick > before->start && tick < before->End() && before->End() + 1000 >= demo.endTick)
+                before->length = tick - before->start;
+        }
         const auto added = Components::Actors::PlayAfter(*actor, clip, animation);
         if (added == 0)
             return;

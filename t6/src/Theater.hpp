@@ -30,6 +30,10 @@ namespace IWXMVM::T6::Theater
         std::int32_t end;
     };
     std::optional<FilmTimes> GetFilmTimes();
+    // how long before its end a film is stopped, and the furthest a seek goes: in its last moment the match is over
+    // (the game takes the camera for its final view and holds it), and once the film ends the theater has nothing to
+    // move back in
+    constexpr std::int32_t END_MARGIN = 1000;
 
     // Moves the film to a time (ms, film time): back with the theater's demo_back when it's earlier (to the last
     // snapshot before it), then on at a raised timescale to the time itself; the speed and pause are put back after.

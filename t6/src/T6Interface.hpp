@@ -496,7 +496,12 @@ namespace IWXMVM::T6
             // the timeline's ticks are ms from the film's start
             const auto times = Theater::GetFilmTimes();
             const std::int32_t start = times ? times->start : 0;
-            Theater::SeekTo(start + static_cast<std::int32_t>(worldTick));
+            // (not into the film's last moment: there the match is over and the game has the camera, and the film
+            // ends, after which it can't be moved back in; see Theater::END_MARGIN)
+            auto to = start + static_cast<std::int32_t>(worldTick);
+            if (times && times->end - times->start > Theater::END_MARGIN * 2)
+                to = std::min(to, times->end - Theater::END_MARGIN);
+            Theater::SeekTo(to);
             return true;
         }
 
