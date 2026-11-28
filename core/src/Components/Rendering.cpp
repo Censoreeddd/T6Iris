@@ -45,7 +45,10 @@ namespace IWXMVM::Components::Rendering
     {
         if (elements == VisibleElements::Everything)
         {
-            ResetVisibleElements();
+            // (not ResetVisibleElements: a Wireframe pass shows everything, and its frames are being drawn)
+            SetRenderingFlags(Types::RenderingFlags_DrawEverything);
+            SetDrawGun(1);
+            SetGreenscreenColor(0xFF000000);
 			return;
 		}
 

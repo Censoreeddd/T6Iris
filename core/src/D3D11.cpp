@@ -417,7 +417,6 @@ namespace IWXMVM::D3D11
         }
 
         void HookWireframe();
-        void WireSettleGame();
         void WireForget();
 
         void ReleaseDevice()
@@ -4077,7 +4076,6 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         void BeginFrame(IDXGISwapChain* swapChain, bool beforeReShade = false)
         {
             frameSwapChain = swapChain;
-            WireSettleGame();
             if (!UI::UIManager::Get().IsInitialized())
                 UI::UIManager::Get().Initialize(nullptr, gameWindow.load());
             capturedThisFrame = false;
@@ -4197,26 +4195,32 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         // functions in Direct3D: [0] the first's, [1] the others')
         RSSetState_t RSSetState_Original[2] = {};
         OMSetDepthStencilState_t OMSetDepthStencilState_Original[2] = {};
-        struct WireContext
-        {
-            ID3D11RasterizerState* set = nullptr;  // what the game last set (not held: only handed back to Direct3D)
-            bool depth = true;                     // the depth test of the depth state it last set
-            ID3D11RasterizerState* applied = nullptr;  // what the context has: that, or its copy that draws edges
-            RSSetState_t setter = nullptr;             // its RSSetState
-            bool told = false;
-        };
         std::mutex wireMutex;
-        std::unordered_map<ID3D11DeviceContext*, WireContext> wireContexts;
         // a state's copy that draws edges (both held), and the copies back to what they are of
         std::unordered_map<ID3D11RasterizerState*, ID3D11RasterizerState*> wireStates;
         std::unordered_map<ID3D11RasterizerState*, ID3D11RasterizerState*> wireStatesOf;
         std::unordered_map<ID3D11DepthStencilState*, bool> wireDepthTests;  // (held)
+        // counts the times Wireframe frames began or ended, for a thread to know a context is to be settled
+        std::atomic<bool> wireLast = false;
+        std::atomic<std::uint32_t> wireChanges = 0;
 
-        // (wireMutex held) the copy of a state that draws edges; the state itself when it can't be made
+        // What a state is of, if it is one of the copies (read back from a context): else itself
+        ID3D11RasterizerState* WireSource(ID3D11RasterizerState* state)
+        {
+            std::lock_guard lock(wireMutex);
+            const auto found = wireStatesOf.find(state);
+            return found != wireStatesOf.end() ? found->second : state;
+        }
+
+        // The copy of a state that draws edges; the state itself when it can't be made. (Direct3D isn't called with
+        // the mutex held: it has locks of its own, taken around the hooked functions too.)
         ID3D11RasterizerState* WireOf(ID3D11DeviceContext* of, ID3D11RasterizerState* state)
         {
-            if (const auto found = wireStates.find(state); found != wireStates.end())
-                return found->second;
+            {
+                std::lock_guard lock(wireMutex);
+                if (const auto found = wireStates.find(state); found != wireStates.end())
+                    return found->second;
+            }
             D3D11_RASTERIZER_DESC desc{};
             if (state)
                 state->GetDesc(&desc);
@@ -4226,49 +4230,79 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 desc.CullMode = D3D11_CULL_BACK;
                 desc.DepthClipEnable = TRUE;
             }
-            ID3D11RasterizerState* wire = state;
+            ID3D11RasterizerState* made = nullptr;
             if (desc.FillMode != D3D11_FILL_WIREFRAME)
             {
                 desc.FillMode = D3D11_FILL_WIREFRAME;
                 ID3D11Device* owner = nullptr;
                 of->GetDevice(&owner);
-                ID3D11RasterizerState* made = nullptr;
-                if (owner && SUCCEEDED(owner->CreateRasterizerState(&desc, &made)) && made)
-                {
-                    wire = made;
-                    wireStatesOf[made] = state;
-                }
+                if (!owner || FAILED(owner->CreateRasterizerState(&desc, &made)))
+                    made = nullptr;
                 SafeRelease(owner);
+            }
+            std::lock_guard lock(wireMutex);
+            if (const auto found = wireStates.find(state); found != wireStates.end())
+            {
+                SafeRelease(made);  // (another thread made it meanwhile)
+                return found->second;
             }
             if (state)
                 state->AddRef();
-            wireStates[state] = wire;
-            return wire;
+            if (made)
+                wireStatesOf[made] = state;
+            return wireStates[state] = made ? made : state;
         }
 
-        // (wireMutex held) what a context is to draw with now: the edges' copy of its state in a Wireframe frame, for
-        // what tests the depth
-        ID3D11RasterizerState* WireWanted(ID3D11DeviceContext* of, const WireContext& kept)
+        // Whether a context tests the depth now, by the depth state it has
+        bool WireDepthTested(ID3D11DeviceContext* of)
         {
-            return Components::Rendering::IsWireframe() && kept.depth ? WireOf(of, kept.set) : kept.set;
+            ID3D11DepthStencilState* state = nullptr;
+            UINT stencilRef = 0;
+            of->OMGetDepthStencilState(&state, &stencilRef);
+            if (!state)
+                return true;  // (none set: Direct3D's own, which tests the depth)
+            {
+                std::lock_guard lock(wireMutex);
+                if (const auto found = wireDepthTests.find(state); found != wireDepthTests.end())
+                {
+                    state->Release();
+                    return found->second;
+                }
+            }
+            D3D11_DEPTH_STENCIL_DESC desc{};
+            state->GetDesc(&desc);
+            const bool tested = desc.DepthEnable != FALSE;
+            std::lock_guard lock(wireMutex);
+            if (wireDepthTests.emplace(state, tested).second)
+                return tested;  // (keeps OMGetDepthStencilState's reference)
+            state->Release();
+            return tested;
+        }
+
+        // Sets a context's state again if it isn't what it is to draw with now, by what the context itself has (a
+        // context's states are also reset or replaced by ways that aren't hooked: a command list finished or run)
+        void WireSettle(std::size_t kind, ID3D11DeviceContext* of)
+        {
+            ID3D11RasterizerState* has = nullptr;
+            of->RSGetState(&has);
+            const auto source = WireSource(has);
+            const auto wanted =
+                Components::Rendering::IsWireframe() && WireDepthTested(of) ? WireOf(of, source) : source;
+            if (wanted != has)
+                RSSetState_Original[kind](of, wanted);
+            SafeRelease(has);
         }
 
         void RSSetState_Body(std::size_t kind, ID3D11DeviceContext* of, ID3D11RasterizerState* state)
         {
-            ID3D11RasterizerState* drawn = state;
+            if (Components::Rendering::IsWireframe())
             {
-                std::lock_guard lock(wireMutex);
                 // (one of the copies, read back from the context and set again: the state it is of)
-                if (const auto original = wireStatesOf.find(state); original != wireStatesOf.end())
-                    state = original->second;
-                auto& kept = wireContexts[of];
-                kept.set = state;
-                kept.setter = RSSetState_Original[kind];
-                drawn = kept.applied = WireWanted(of, kept);
-                if (drawn != state && !std::exchange(kept.told, true))
-                    LOG_DEBUG("D3D11: a {} context draws edges, for a Wireframe pass", kind ? "deferred" : "device's");
+                state = WireSource(state);
+                if (WireDepthTested(of))
+                    state = WireOf(of, state);
             }
-            RSSetState_Original[kind](of, drawn);
+            RSSetState_Original[kind](of, state);
         }
         void __stdcall RSSetState_Hook(ID3D11DeviceContext* of, ID3D11RasterizerState* state)
         {
@@ -4279,56 +4313,28 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             RSSetState_Body(1, of, state);
         }
 
-        // Sets a context's state again if it isn't what it is to draw with now: a Wireframe frame began or ended, or
-        // the depth test changed. (The game sets a state only when it changes, so it wouldn't by itself.)
-        void WireSettle(std::size_t kind, ID3D11DeviceContext* of, const bool* depth = nullptr)
-        {
-            ID3D11RasterizerState* drawn = nullptr;
-            {
-                std::lock_guard lock(wireMutex);
-                auto& kept = wireContexts[of];
-                if (depth)
-                    kept.depth = *depth;
-                drawn = WireWanted(of, kept);
-                if (drawn == kept.applied)
-                    return;
-                kept.applied = drawn;
-            }
-            RSSetState_Original[kind](of, drawn);
-        }
-
         void OMSetDepthStencilState_Body(std::size_t kind, ID3D11DeviceContext* of, ID3D11DepthStencilState* state,
                                          UINT stencilRef)
         {
             OMSetDepthStencilState_Original[kind](of, state, stencilRef);
-            bool depth = true;  // (none set: Direct3D's own, which tests the depth)
-            if (state)
-            {
-                std::lock_guard lock(wireMutex);
-                const auto found = wireDepthTests.find(state);
-                if (found != wireDepthTests.end())
-                    depth = found->second;
-                else
-                {
-                    D3D11_DEPTH_STENCIL_DESC desc{};
-                    state->GetDesc(&desc);
-                    depth = desc.DepthEnable != FALSE;
-                    state->AddRef();
-                    wireDepthTests[state] = depth;
-                }
-            }
-            WireSettle(kind, of, &depth);
+            if (Components::Rendering::IsWireframe())
+                WireSettle(kind, of);
         }
-        // A context about to draw: settled, if this thread hasn't seen it so since Wireframe frames began or ended
+
+        // A context about to draw: settled at every draw of a Wireframe frame, and once, by each thread, after they
+        // began or ended (the game sets a state only when it changes, so it wouldn't by itself)
         void WireSettleDraw(std::size_t kind, ID3D11DeviceContext* of)
         {
             thread_local ID3D11DeviceContext* seen = nullptr;
-            thread_local bool seenWire = false;
+            thread_local std::uint32_t seenChanges = 0;
             const bool wire = Components::Rendering::IsWireframe();
-            if (seen == of && seenWire == wire)
+            if (wireLast.exchange(wire) != wire)
+                ++wireChanges;
+            const auto changes = wireChanges.load();
+            if (!wire && seen == of && seenChanges == changes)
                 return;
             seen = of;
-            seenWire = wire;
+            seenChanges = changes;
             WireSettle(kind, of);
         }
         // A draw of a context, hooked: Slot is its place in the context's functions, Kind 0 the device's context's
@@ -4433,14 +4439,6 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             wireStates.clear();
             wireStatesOf.clear();
             wireDepthTests.clear();
-            wireContexts.clear();
-        }
-
-        // After a frame's Present: the game's context as the next frame is to be drawn
-        void WireSettleGame()
-        {
-            if (context && RSSetState_Original[0])
-                WireSettle(0, context);
         }
 
         bool HookInnerPresent();
