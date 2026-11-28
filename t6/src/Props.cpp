@@ -7351,8 +7351,6 @@ namespace IWXMVM::T6::Props
                 plane.reach = prop.imageReach;
                 plane.sceneLight = prop.imageLight;
                 plane.stretch = prop.imageLockScale ? 1.0f : prop.imageHeightScale / std::max(prop.scale, 0.001f);
-                plane.time = static_cast<double>(tick - prop.start) / 1000.0 * prop.imageSpeed;
-                plane.loops = prop.imageLoops;
                 imagePlanes.push_back(std::move(plane));
                 continue;
             }

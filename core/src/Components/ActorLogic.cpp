@@ -6685,8 +6685,6 @@ namespace IWXMVM::ActorLogic
                 node["imageLight"] = prop->imageLight;
                 node["imageLockScale"] = prop->imageLockScale;
                 node["imageHeightScale"] = prop->imageHeightScale;
-                node["imageLoops"] = prop->imageLoops;
-                node["imageSpeed"] = prop->imageSpeed;
                 node["imageTrack"] = ImageTrackToJson(prop->imageTrack);
                 node["imageOffset"] = {prop->imageOffset.x, prop->imageOffset.y, prop->imageOffset.z};
             }
@@ -6863,8 +6861,6 @@ namespace IWXMVM::ActorLogic
                 placed.imageLight = std::clamp(prop->value("imageLight", 0.75f), 0.0f, 1.0f);
                 placed.imageLockScale = prop->value("imageLockScale", true);
                 placed.imageHeightScale = std::clamp(prop->value("imageHeightScale", 1.0f), 0.01f, 100.0f);
-                placed.imageLoops = prop->value("imageLoops", true);
-                placed.imageSpeed = std::clamp(prop->value("imageSpeed", 1.0f), 0.01f, 16.0f);
                 if (const auto track = prop->find("imageTrack"); track != prop->end())
                     placed.imageTrack = ImageTrackFromJson(*track);
                 if (const auto offset = prop->find("imageOffset");

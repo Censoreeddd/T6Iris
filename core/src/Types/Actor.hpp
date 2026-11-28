@@ -691,9 +691,6 @@ namespace IWXMVM::Types
         // picture's shape
         bool imageLockScale = true;
         float imageHeightScale = 1.0f;
-        // A video's (see VideoReader): it plays from the prop's start, at this speed, and starts over at its end
-        bool imageLoops = true;
-        float imageSpeed = 1.0f;
 
         bool IsImage() const
         {

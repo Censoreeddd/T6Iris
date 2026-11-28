@@ -22,7 +22,6 @@
 #include "Utilities/HdrImage.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Components/CaptureMenu.hpp"
-#include "VideoReader.hpp"
 #include "Utilities/HookManager.hpp"
 
 namespace IWXMVM::D3D11
@@ -2137,20 +2136,13 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
         {
             ID3D11ShaderResourceView* view = nullptr;  // none: it couldn't be read
             float shape = 1.0f;                        // its height over its width
-            // a video's: its reader, the texture its frame in hand is put in, and that frame
-            std::unique_ptr<VideoReader> video;
-            ID3D11Texture2D* texture = nullptr;
-            std::vector<std::uint8_t> pixels;
         };
         std::unordered_map<std::string, PlaneImage> planeImages;
 
         void ForgetPlaneImages()
         {
             for (auto& [path, image] : planeImages)
-            {
                 SafeRelease(image.view);
-                SafeRelease(image.texture);
-            }
             planeImages.clear();
         }
 
@@ -2162,34 +2154,6 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             if (planeImages.size() >= 64)
                 ForgetPlaneImages();
             auto& image = planeImages[path];
-            // a video: a texture of its size its frames are put in as it plays (its first frame now)
-            if (VideoReader::IsVideo(path))
-            {
-                image.video = VideoReader::Open(path);
-                if (!image.video)
-                    return image;
-                D3D11_TEXTURE2D_DESC desc{};
-                desc.Width = image.video->GetWidth();
-                desc.Height = image.video->GetHeight();
-                desc.MipLevels = 1;
-                desc.ArraySize = 1;
-                desc.Format = DXGI_FORMAT_B8G8R8X8_UNORM;
-                desc.SampleDesc.Count = 1;
-                desc.Usage = D3D11_USAGE_DYNAMIC;
-                desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-                desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-                if (FAILED(device->CreateTexture2D(&desc, nullptr, &image.texture)) ||
-                    FAILED(device->CreateShaderResourceView(image.texture, nullptr, &image.view)))
-                {
-                    LOG_ERROR("Couldn't make the texture of the video {}: it isn't drawn", path);
-                    SafeRelease(image.view);
-                    SafeRelease(image.texture);
-                    image.video.reset();
-                    return image;
-                }
-                image.shape = static_cast<float>(desc.Height) / static_cast<float>(desc.Width);
-                return image;
-            }
             std::ifstream file(std::filesystem::path(path), std::ios::binary);
             const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
             HRESULT result = S_OK;
@@ -2369,26 +2333,6 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 auto& image = GetPlaneImage(plane.file);
                 if (!image.view || plane.width <= 0.0f || plane.opacity <= 0.0f)
                     continue;
-                // a video's frame then, put in its texture when it is another than the one there
-                if (image.video && image.texture)
-                {
-                    const auto length = image.video->GetDuration();
-                    auto time = std::max(plane.time, 0.0);
-                    if (length > 0.05)
-                        time = plane.loops ? std::fmod(time, length) : std::min(time, length);
-                    D3D11_MAPPED_SUBRESOURCE frame{};
-                    if (image.video->Read(time, image.pixels) &&
-                        SUCCEEDED(context->Map(image.texture, 0, D3D11_MAP_WRITE_DISCARD, 0, &frame)))
-                    {
-                        const std::size_t row = static_cast<std::size_t>(image.video->GetWidth()) * 4;
-                        const auto rows = image.video->GetHeight();
-                        if (image.pixels.size() >= row * rows && frame.RowPitch >= row)
-                            for (std::uint32_t y = 0; y < rows; ++y)
-                                std::memcpy(static_cast<std::uint8_t*>(frame.pData) + frame.RowPitch * y,
-                                            image.pixels.data() + row * y, row);
-                        context->Unmap(image.texture, 0);
-                    }
-                }
                 // its two edges from the centre: as it stands, or turned to the camera
                 auto across = plane.facesCamera ? right : glm::normalize(plane.right);
                 auto upward = plane.facesCamera ? up : glm::normalize(plane.up);
