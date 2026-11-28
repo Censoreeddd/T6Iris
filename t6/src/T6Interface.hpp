@@ -914,6 +914,19 @@ namespace IWXMVM::T6
             const auto types = reinterpret_cast<std::uint8_t*>(GetGameAddresses().drawMethodTechTypes());
             types[0] = wireframe ? TECHNIQUE_WIREFRAME : TECHNIQUE_LIT;
             types[1] = wireframe ? TECHNIQUE_WIREFRAME : TECHNIQUE_EMISSIVE;
+            // (the lines are far brighter than white, and the map's bloom spread them into a glow over the picture:
+            // r_bloomTweaks takes the bloom from the tweaks' own values, which are none, while the lines are drawn)
+            static std::optional<float> bloomTweaks;
+            if (wireframe && !bloomTweaks)
+            {
+                if ((bloomTweaks = Functions::GetDvarNumber("r_bloomTweaks")))
+                    Functions::SetDvarNumber("r_bloomTweaks", 1.0f);
+            }
+            else if (!wireframe && bloomTweaks)
+            {
+                Functions::SetDvarNumber("r_bloomTweaks", *bloomTweaks);
+                bloomTweaks.reset();
+            }
         }
 
         std::optional<float> GetActorGroundHeight(std::uint32_t actor, std::uint32_t tick) override
