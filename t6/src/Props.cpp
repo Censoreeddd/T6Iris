@@ -7003,10 +7003,34 @@ namespace IWXMVM::T6::Props
             std::string tag;
             std::int32_t handle = 0;
             void* obj = nullptr;
+            ULONGLONG spawnedAt = 0;
         };
+
+        // whether an effect a handle was given for is still going: the effects system's lookup (0x6883D0, which
+        // FX_KillEffect calls at its +0x17) finds none for one ended, killed or cleared (as a film played again from
+        // its start clears them all), the handle's slot holding another's or none
+        bool IsEffectAlive(std::int32_t handle)
+        {
+            if (!handle)
+                return false;
+            typedef void*(__cdecl * FX_EffectFromHandle_t)(void* system, std::int32_t handle);
+            static const auto lookUp = []() -> FX_EffectFromHandle_t {
+                const auto kill = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().FX_KillEffect());
+                if (!kill || kill[0x17] != 0xE8)
+                    return nullptr;
+                return reinterpret_cast<FX_EffectFromHandle_t>(kill + 0x1C +
+                                                               *reinterpret_cast<const std::int32_t*>(kill + 0x18));
+            }();
+            const auto system = *reinterpret_cast<void* const*>(GetGameAddresses().fx_system());
+            // (without the lookup, as before: going)
+            return !lookUp || (system && lookUp(system, handle));
+        }
         std::map<std::uint32_t, std::vector<RunningEffect>> killstreakEffects;  // by actor id
 
-        std::int32_t SpawnBoltedEffect(const void* def, const Drawn& drawn, const char* tag)
+        // turn: the effect's own axes on the bone's (rows: forward, left, up; the game's offset, an orientation:
+        // origin, then the axes), none for the bone's own
+        std::int32_t SpawnBoltedEffect(const void* def, const Drawn& drawn, const char* tag,
+                                       const float (*turn)[3][3] = nullptr)
         {
             float axis[3][3]{}, origin[3]{};
             if (!def || !GetTag(drawn, tag, axis, origin) || drawn.models.empty())
@@ -7032,13 +7056,18 @@ namespace IWXMVM::T6::Props
                 std::uint32_t dobjHandle, std::uint32_t bone, std::uint32_t sortOrder, std::uint32_t owner,
                 std::uint32_t markEntnum, const float* offset, std::int32_t, std::int32_t, std::int32_t, float scale,
                 std::int32_t);
-            static constexpr float NO_OFFSET[3] = {};
+            // (where it is on the bone: none from it, turned as asked; the game's own is no turn, 0xC8279C)
+            float offset[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+            if (turn)
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                        offset[3 + i * 3 + j] = (*turn)[i][j];
             // (begun a while ago, so it's going already: with the film slowed far down or frozen, one begun now
             // takes that long of the film's time to show at all, an exhaust or a light never)
             constexpr std::int32_t BOLTED_AGE = 1500;  // ms, under ActorLogic::MAX_EFFECT_CATCH_UP
             return reinterpret_cast<FX_SpawnEffect_t>(GetGameAddresses().FX_SpawnEffect())(
                 system, def, time - BOLTED_AGE, origin, axis, static_cast<std::uint32_t>(drawn.handle), bone, 0xFF, 0,
-                0x3FF, NO_OFFSET, 0, 0, -1, 1.0f, 0);
+                0x3FF, offset, 0, 0, -1, 1.0f, 0x40);
         }
 
         // The bones of a drawn model a tag stands for: itself, or for "*a|b|c" those whose names have the first of
@@ -7075,6 +7104,64 @@ namespace IWXMVM::T6::Props
             return {"tag_origin"};
         }
 
+        // a model's way forward, left and up as drawn (its tag_origin's axes, rows)
+        bool ModelAxes(const Drawn& drawn, float (&axes)[3][3], float (&origin)[3])
+        {
+            if (GetTag(drawn, "tag_origin", axes, origin))
+                return true;
+            const auto entity = GetEntity(drawn.handle);
+            if (!entity)
+                return false;
+            const auto turned = MathUtils::AnglesToAxis(
+                glm::vec3(entity->pose.angles[0], entity->pose.angles[1], entity->pose.angles[2]));
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    axes[i][j] = turned[i][j];
+            std::memcpy(origin, entity->pose.origin, sizeof(origin));
+            return true;
+        }
+
+        // of bones, those furthest back along the model (within a little of the last)
+        std::vector<std::string> RearmostTags(const Drawn& drawn, const std::vector<std::string>& tags)
+        {
+            float model[3][3]{}, origin[3]{};
+            if (!ModelAxes(drawn, model, origin))
+                return tags;
+            std::vector<std::pair<float, std::string>> along;
+            for (const auto& tag : tags)
+            {
+                float axis[3][3]{}, at[3]{};
+                if (GetTag(drawn, tag.c_str(), axis, at))
+                    along.emplace_back((at[0] - origin[0]) * model[0][0] + (at[1] - origin[1]) * model[0][1] +
+                                           (at[2] - origin[2]) * model[0][2],
+                                       tag);
+            }
+            if (along.empty())
+                return tags;
+            const auto last = std::ranges::min_element(along)->first;
+            std::vector<std::string> rearmost;
+            for (const auto& [distance, tag] : along)
+                if (distance <= last + 24.0f)
+                    rearmost.push_back(tag);
+            return rearmost;
+        }
+
+        // the turn on a bone that faces an effect out of the back of the model (forward its back, up its up): the
+        // wanted axes in the bone's (each against each of the bone's)
+        bool TurnOutOfBack(const Drawn& drawn, const std::string& tag, float (&turn)[3][3])
+        {
+            float model[3][3]{}, origin[3]{}, bone[3][3]{}, at[3]{};
+            if (!ModelAxes(drawn, model, origin) || !GetTag(drawn, tag.c_str(), bone, at))
+                return false;
+            const float wanted[3][3] = {{-model[0][0], -model[0][1], -model[0][2]},
+                                        {-model[1][0], -model[1][1], -model[1][2]},
+                                        {model[2][0], model[2][1], model[2][2]}};
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    turn[i][j] = wanted[i][0] * bone[j][0] + wanted[i][1] * bone[j][1] + wanted[i][2] * bone[j][2];
+            return true;
+        }
+
         void RunKillstreakEffects(const Types::Actor& actor, const Components::KillstreakLogic::Info& info,
                                   const Drawn& drawn)
         {
@@ -7092,6 +7179,10 @@ namespace IWXMVM::T6::Props
                     if (tags.empty())
                     {
                         tags = ResolveTags(drawn, effect.tag);
+                        // (an afterburner on the engines' bones furthest back: a jet's has nozzles along it too, for
+                        // hovering)
+                        if (effect.row == Killstreaks::EffectRow::Afterburners && tags.size() > 1)
+                            tags = RearmostTags(drawn, tags);
                         if (effect.tag.starts_with('*'))
                             for (const auto& tag : tags)
                                 LOG_DEBUG("T6: actor {}'s {} goes on {} ({})", actor.id, effect.effect, tag, effect.tag);
@@ -7110,7 +7201,10 @@ namespace IWXMVM::T6::Props
                 if (const auto smoke = Killstreaks::GetDamageEffect(actor.damage); !smoke.empty())
                     wanted.push_back({.effect = smoke, .tag = Killstreaks::DAMAGE_TAG});
             std::erase_if(running, [&](const RunningEffect& effect) {
-                const bool keep = effect.obj == drawn.obj && std::ranges::any_of(wanted, [&](const auto& want) {
+                // (one the game ended, as playing the film again from its start ends them all, begun again: not
+                // more often than twice a second, for one that ends by itself)
+                const bool alive = GetTickCount64() - effect.spawnedAt < 500 || IsEffectAlive(effect.handle);
+                const bool keep = alive && effect.obj == drawn.obj && std::ranges::any_of(wanted, [&](const auto& want) {
                                       return want.effect == effect.effect && want.tag == effect.tag;
                                   });
                 if (!keep)
@@ -7127,10 +7221,13 @@ namespace IWXMVM::T6::Props
                 if (def == effectDefs.end())
                     continue;
                 const std::string tag(want.tag);
-                const auto handle = SpawnBoltedEffect(def->second, drawn, tag.c_str());
+                // (an afterburner's flame out of the back of it, whichever way its bone's axes are)
+                float turn[3][3]{};
+                const bool turned = want.row == Killstreaks::EffectRow::Afterburners && TurnOutOfBack(drawn, tag, turn);
+                const auto handle = SpawnBoltedEffect(def->second, drawn, tag.c_str(), turned ? &turn : nullptr);
                 if (!handle)
                     continue;
-                running.push_back({std::string(want.effect), tag, handle, drawn.obj});
+                running.push_back({std::string(want.effect), tag, handle, drawn.obj, GetTickCount64()});
                 LOG_DEBUG("T6: actor {}'s {} on {} (effect {:#x})", actor.id, want.effect, tag, handle);
             }
         }
