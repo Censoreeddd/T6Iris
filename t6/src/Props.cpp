@@ -7153,6 +7153,11 @@ namespace IWXMVM::T6::Props
             float model[3][3]{}, origin[3]{}, bone[3][3]{}, at[3]{};
             if (!ModelAxes(drawn, model, origin) || !GetTag(drawn, tag.c_str(), bone, at))
                 return false;
+            // (a bone made facing out of the back already, as the game's own afterburners have it: as it is)
+            const float facing = bone[0][0] * model[0][0] + bone[0][1] * model[0][1] + bone[0][2] * model[0][2];
+            LOG_DEBUG("T6: {} faces {:.2f} along the model's forward", tag, facing);
+            if (facing < 0.25f)
+                return false;
             const float wanted[3][3] = {{-model[0][0], -model[0][1], -model[0][2]},
                                         {-model[1][0], -model[1][1], -model[1][2]},
                                         {model[2][0], model[2][1], model[2][2]}};
@@ -7230,6 +7235,27 @@ namespace IWXMVM::T6::Props
                 running.push_back({std::string(want.effect), tag, handle, drawn.obj, GetTickCount64()});
                 LOG_DEBUG("T6: actor {}'s {} on {} (effect {:#x})", actor.id, want.effect, tag, handle);
             }
+        }
+
+        // The film's time jumped (played again from its start, a seek back or far ahead): the effects begun before
+        // are of another time, the game neither drawing nor updating them till its time is theirs again, so they
+        // end and begin again (the next frame)
+        std::optional<std::int32_t> lastEffectsTime;
+        void RestartEffectsAfterJump()
+        {
+            const auto cg = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().cgArray());
+            if (!cg)
+                return;
+            const auto time = *reinterpret_cast<const std::int32_t*>(cg + 0x4808C);
+            const bool jumped = lastEffectsTime && (time < *lastEffectsTime || time - *lastEffectsTime > 1500);
+            lastEffectsTime = time;
+            if (!jumped)
+                return;
+            for (const auto& [id, running] : killstreakEffects)
+                for (const auto& effect : running)
+                    KillEffect(effect.handle, true);
+            killstreakEffects.clear();
+            LOG_DEBUG("T6: the film's time jumped: the killstreaks' effects begin again");
         }
 
         void ForgetKillstreakEffects()
@@ -7796,6 +7822,7 @@ namespace IWXMVM::T6::Props
         }
 
         EndKillstreakEffects(lit);
+        RestartEffectsAfterJump();
         // those not drawn this frame go
         std::erase_if(drawnModels, [](auto& entry) {
             auto& drawn = entry.second;

@@ -515,9 +515,10 @@ namespace IWXMVM::Components::KillstreakLogic
             {"vehicle/exhaust/fx_exhaust_a10_contrail", "tag_engine_left", Team::Both, EffectRow::Contrails},
             {"vehicle/exhaust/fx_exhaust_a10_contrail", "tag_engine_right", Team::Both, EffectRow::Contrails},
         }};
+        // (on its tag_engine, at its tail between its nozzles: one glow, as the game's; its tag_fx_nozzle_* are along
+        // its body too, for hovering)
         constexpr std::array<Effect, 1> T6_F38_EFFECTS{{
-            {"vehicle/exhaust/fx_exhaust_f35_afterburner", "*afterburner|exhaust|nozzle|engine", Team::Both,
-             EffectRow::Afterburners},
+            {"vehicle/exhaust/fx_exhaust_f35_afterburner", "tag_engine", Team::Both, EffectRow::Afterburners},
         }};
         // their rotors: the Stealth Chopper's main and tail ones, the Dragonfire's four
         // (their blades hang from tag_main_rotor and tag_tail_rotor, not the _jnt bones beside them: once still, once
