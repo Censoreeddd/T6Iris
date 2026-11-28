@@ -47,11 +47,9 @@ namespace IWXMVM::Components
         bool keepGuns = true;    // the guns the players and actors hold (and the first person gun)
         bool keepWorld = false;  // the map itself, behind them (the green then only where the sky is)
         glm::vec3 keyColor{0.0f, 1.0f, 0.0f};  // the colour of the screen itself (a D3D11 game's)
-        // a Wireframe's: the colour of its lines and of what is behind them, or the lines in the colours of the
-        // surfaces they are of (on black)
+        // a Wireframe's: the colour of its lines and of what is behind them
         glm::vec3 wireColor{1.0f, 1.0f, 1.0f};
         glm::vec3 wireBackground{0.0f, 0.0f, 0.0f};
-        bool wireShaded = false;
     };
 
     // The streams a multi-pass capture offers, each a pass's kind and what it draws, by name

@@ -146,7 +146,7 @@ namespace IWXMVM::Components::Rendering
         // (after it: showing everything resets, the wires too)
         wireColor = Packed(pass.wireColor);
         wireBackground = Packed(pass.wireBackground);
-        SetWireframe(pass.type == PassType::Wireframe, pass.wireShaded);
+        SetWireframe(pass.type == PassType::Wireframe);
         greenScreenKeeps = (pass.keepPlayers ? GreenScreen_Players : 0u) | (pass.keepActors ? GreenScreen_Actors : 0u) |
                            (pass.keepProps ? GreenScreen_Props : 0u) | (pass.keepGuns ? GreenScreen_Guns : 0u) |
                            (pass.keepWorld ? GreenScreen_World : 0u);

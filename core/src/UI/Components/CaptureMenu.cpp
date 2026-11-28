@@ -49,7 +49,11 @@ namespace IWXMVM::UI
         // (and a Wireframe where the game can draw one)
         const bool wireframe = Mod::GetGameInterface()->HasWireframe();
         const auto offered = [&](const PassPreset& preset) {
-            return !(d3d11 && preset.elements == VisibleElements::OnlyGun) &&
+            // (nor, there, the frame as it is or without the first person gun: a recording that isn't of streams
+            // is the first, and a Green screen with all but the guns over the world the other)
+            const bool plain = preset.type == PassType::Default && (preset.elements == VisibleElements::Everything ||
+                                                                    preset.elements == VisibleElements::WorldAndPlayers);
+            return !(d3d11 && (preset.elements == VisibleElements::OnlyGun || plain)) &&
                    (wireframe || preset.type != PassType::Wireframe);
         };
 
@@ -161,11 +165,11 @@ namespace IWXMVM::UI
                 ImGui::SetItemTooltip("The screen's color: green, or any other to key against (blue, black, ...)");
             }
 
-            // (a Wireframe's: its lines' colour and what is behind them, or the lines in the surfaces' own colours)
+            // (a Wireframe's: its lines' colour and what is behind them)
             if (it->type == PassType::Wireframe)
             {
                 ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
-                ImGui::BeginDisabled(it->wireShaded || !d3d11);
+                ImGui::BeginDisabled(!d3d11);
                 ImGui::ColorEdit3("Lines##wireColor", glm::value_ptr(it->wireColor), ImGuiColorEditFlags_NoInputs);
                 ImGui::SetItemTooltip("The color of the lines");
                 ImGui::SameLine();
@@ -173,9 +177,6 @@ namespace IWXMVM::UI
                                   ImGuiColorEditFlags_NoInputs);
                 ImGui::SetItemTooltip("The color behind the lines: black lines on white for a drawing's look");
                 ImGui::EndDisabled();
-                ImGui::SameLine();
-                ImGui::Checkbox("Surface colors##wireShaded", &it->wireShaded);
-                ImGui::SetItemTooltip("The lines in the colors of the surfaces they are of, on black");
             }
 
             // (a D3D11 game's Depth: how far is black, under the stream itself)
