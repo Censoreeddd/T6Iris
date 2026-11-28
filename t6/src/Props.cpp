@@ -7030,7 +7030,7 @@ namespace IWXMVM::T6::Props
         // turn: the effect's own axes on the bone's (rows: forward, left, up; the game's offset, an orientation:
         // origin, then the axes), none for the bone's own
         std::int32_t SpawnBoltedEffect(const void* def, const Drawn& drawn, const char* tag,
-                                       const float (*turn)[3][3] = nullptr)
+                                       const float (*turn)[3][3] = nullptr, const float (*shift)[3] = nullptr)
         {
             float axis[3][3]{}, origin[3]{};
             if (!def || !GetTag(drawn, tag, axis, origin) || drawn.models.empty())
@@ -7062,6 +7062,10 @@ namespace IWXMVM::T6::Props
                 for (int i = 0; i < 3; ++i)
                     for (int j = 0; j < 3; ++j)
                         offset[3 + i * 3 + j] = (*turn)[i][j];
+            // (and moved from it: along its own axes)
+            if (shift)
+                for (int i = 0; i < 3; ++i)
+                    offset[i] = (*shift)[i];
             // (begun a while ago, so it's going already: with the film slowed far down or frozen, one begun now
             // takes that long of the film's time to show at all, an exhaust or a light never)
             constexpr std::int32_t BOLTED_AGE = 1500;  // ms, under ActorLogic::MAX_EFFECT_CATCH_UP
@@ -7223,7 +7227,28 @@ namespace IWXMVM::T6::Props
                 // (an afterburner's flame out of the back of it, whichever way its bone's axes are)
                 float turn[3][3]{};
                 const bool turned = want.row == Killstreaks::EffectRow::Afterburners && TurnOutOfBack(drawn, tag, turn);
-                const auto handle = SpawnBoltedEffect(def->second, drawn, tag.c_str(), turned ? &turn : nullptr);
+                // (between two other bones, as asked: on its bone, the way to there along the bone's axes)
+                float shift[3]{};
+                bool shifted = false;
+                if (const auto bar = want.between.find('|'); bar != std::string_view::npos)
+                {
+                    const std::string first(want.between.substr(0, bar)), second(want.between.substr(bar + 1));
+                    float boneAxis[3][3]{}, boneAt[3]{}, axisA[3][3]{}, a[3]{}, axisB[3][3]{}, b[3]{};
+                    if (GetTag(drawn, tag.c_str(), boneAxis, boneAt) && GetTag(drawn, first.c_str(), axisA, a) &&
+                        GetTag(drawn, second.c_str(), axisB, b))
+                    {
+                        float way[3];
+                        for (int k = 0; k < 3; ++k)
+                            way[k] = (a[k] + b[k]) * 0.5f - boneAt[k];
+                        for (int i = 0; i < 3; ++i)
+                            shift[i] = way[0] * boneAxis[i][0] + way[1] * boneAxis[i][1] + way[2] * boneAxis[i][2];
+                        shifted = true;
+                        LOG_DEBUG("T6: {} moved to between {} and {}: {:.1f} {:.1f} {:.1f} on it", tag, first, second,
+                                  shift[0], shift[1], shift[2]);
+                    }
+                }
+                const auto handle = SpawnBoltedEffect(def->second, drawn, tag.c_str(), turned ? &turn : nullptr,
+                                                      shifted ? &shift : nullptr);
                 if (!handle)
                     continue;
                 running.push_back({std::string(want.effect), tag, handle, drawn.obj, GetTickCount64()});
