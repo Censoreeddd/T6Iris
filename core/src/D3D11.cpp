@@ -77,6 +77,7 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* depthPassShader = nullptr;
         ID3D11PixelShader* greenPassShader = nullptr;
         ID3D11PixelShader* normalPassShader = nullptr;
+        ID3D11PixelShader* wirePassShader = nullptr;
         bool passShadersTried = false;
         ID3D11PixelShader* lensPrepareShader = nullptr;
         ID3D11PixelShader* lensGatherShader = nullptr;
@@ -310,6 +311,7 @@ namespace IWXMVM::D3D11
             SafeRelease(depthPassShader);
             SafeRelease(greenPassShader);
             SafeRelease(normalPassShader);
+            SafeRelease(wirePassShader);
             passShadersTried = false;
             SafeRelease(probeTexture);
             SafeRelease(probeTarget);
@@ -416,8 +418,13 @@ namespace IWXMVM::D3D11
             flareTried = false;
         }
 
+        void HookWireframe();
+        void WireSettleGame();
+        void WireForget();
+
         void ReleaseDevice()
         {
+            WireForget();
             ReleaseBackBufferView();
             ReleaseScreenBlur();
             ReleaseShutter();
@@ -475,6 +482,7 @@ namespace IWXMVM::D3D11
             {
                 device = swapChainDevice;  // keeps GetDevice's reference
                 device->GetImmediateContext(&context);
+                HookWireframe();
             }
             else
             {
@@ -987,6 +995,22 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
     float z = hardwareDepth.SampleLevel(pointSampler, input.uv, 0);
     bool nothing = depthMode < 1.5f ? z >= 1.0f : z <= 0.0f;
     return nothing ? float4(0.0f, 1.0f, 0.0f, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
+}
+// Its Wireframe pass: white where a line of a triangle is drawn in the depth buffer (the game drew its triangles as
+// their outlines, see the wireframe hooks), black elsewhere; focus is how many pixels around count, for thicker lines
+float4 wirePass(VS_OUTPUT input) : SV_Target
+{
+    int reach = (int)focus;
+    bool drawn = false;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+        {
+            float z = hardwareDepth.SampleLevel(pointSampler, input.uv + float2(x, y) * pixel, 0);
+            bool here = depthMode < 1.5f ? z < 1.0f : z > 0.0f;
+            drawn = drawn || (here && abs(x) <= reach && abs(y) <= reach);
+        }
+    float g = drawn ? 1.0f : 0.0f;
+    return float4(g, g, g, 1.0f);
 }
 )"
                                                 R"(// Its Normal pass: which way what's drawn faces the camera, from the depth buffer (X right red, Y up green, towards
@@ -1587,9 +1611,12 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             const bool normalPass = !depthPass &&
                                     ((passes && capture.GetCurrentPass().type == Components::PassType::Normal) ||
                                      previewed == Components::PassType::Normal);
-            const bool greenPass = !depthPass && !normalPass &&
+            const bool wirePass = !depthPass && !normalPass &&
+                                  ((passes && capture.GetCurrentPass().type == Components::PassType::Wireframe) ||
+                                   previewed == Components::PassType::Wireframe);
+            const bool greenPass = !depthPass && !normalPass && !wirePass &&
                                    Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawPlayers;
-            if (!depthPass && !greenPass && !normalPass)
+            if (!depthPass && !greenPass && !normalPass && !wirePass)
                 return;
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
@@ -1607,6 +1634,12 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                                                      nullptr, &normalPassShader)))
                     normalPassShader = nullptr;
                 SafeRelease(normalCode);
+                ID3DBlob* wireCode = nullptr;
+                if (CompileBlurShader("wirePass", "ps_4_0", wireCode) &&
+                    FAILED(device->CreatePixelShader(wireCode->GetBufferPointer(), wireCode->GetBufferSize(), nullptr,
+                                                     &wirePassShader)))
+                    wirePassShader = nullptr;
+                SafeRelease(wireCode);
                 if (!CompileBlurShader("depthPass", "ps_4_0", depthCode) ||
                     !CompileBlurShader("greenPass", "ps_4_0", greenCode) ||
                     FAILED(device->CreatePixelShader(depthCode->GetBufferPointer(), depthCode->GetBufferSize(), nullptr,
@@ -1621,7 +1654,10 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 SafeRelease(depthCode);
                 SafeRelease(greenCode);
             }
-            const auto shader = depthPass ? depthPassShader : normalPass ? normalPassShader : greenPassShader;
+            const auto shader = depthPass    ? depthPassShader
+                                : normalPass ? normalPassShader
+                                : wirePass   ? wirePassShader
+                                             : greenPassShader;
             if (!shader)
                 return;
             // (the Normal pass's view: its half angles)
@@ -1655,6 +1691,9 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             const float height = static_cast<float>(blurFrameDesc.Height);
             BlurConstants constants{};
             constants.focus = std::max(capture.GetCaptureSettings().depthDistance, 1.0f);
+            // (a Wireframe's lines: a pixel wide, wider on a large picture where one would be lost)
+            if (wirePass)
+                constants.focus = height >= 2000.0f ? 1.0f : 0.0f;
             constants.pixel[0] = 1.0f / std::max(width, 1.0f);
             constants.pixel[1] = 1.0f / std::max(height, 1.0f);
             // (the depth buffer's way round as the lens found it; BO2's is reversed, 0 far)
@@ -4070,6 +4109,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         void BeginFrame(IDXGISwapChain* swapChain, bool beforeReShade = false)
         {
             frameSwapChain = swapChain;
+            WireSettleGame();
             if (!UI::UIManager::Get().IsInitialized())
                 UI::UIManager::Get().Initialize(nullptr, gameWindow.load());
             capturedThisFrame = false;
@@ -4169,6 +4209,182 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 LOG_ERROR("Drawing the UI over the D3D11 frame in ReShade's present failed: {}", e.what());
                 frameSwapChain = nullptr;
             }
+        }
+
+        // ---- Wireframe ---------------------------------------------------------------------------------------------
+        //
+        // A Wireframe pass's frames: the game's triangles drawn as their outlines. Direct3D draws a triangle filled
+        // or as its three edges by the rasterizer state it is drawn with, so while such a frame is drawn
+        // (Components::Rendering::IsWireframe) each rasterizer state the game sets is swapped for a copy of it that
+        // draws edges. Only for what is drawn with the depth test on: the scene's geometry. What is drawn without it
+        // is the game's full-screen steps that carry the picture to the screen (and the editor's own drawing), and
+        // those as edges would leave the screen empty. The lines are then in the depth buffer, where the pass's
+        // shader finds them (wirePass). The context's RSSetState and OMSetDepthStencilState are hooked for it, the
+        // same functions for every context of the device, so what each has set is kept by context.
+        typedef void(__stdcall * RSSetState_t)(ID3D11DeviceContext* context, ID3D11RasterizerState* state);
+        typedef void(__stdcall * OMSetDepthStencilState_t)(ID3D11DeviceContext* context, ID3D11DepthStencilState* state,
+                                                          UINT stencilRef);
+        RSSetState_t RSSetState_Original = nullptr;
+        OMSetDepthStencilState_t OMSetDepthStencilState_Original = nullptr;
+        struct WireContext
+        {
+            ID3D11RasterizerState* set = nullptr;  // what the game last set (not held: only handed back to Direct3D)
+            bool depth = true;                     // the depth test of the depth state it last set
+            ID3D11RasterizerState* applied = nullptr;  // what the context has: that, or its copy that draws edges
+        };
+        std::mutex wireMutex;
+        std::unordered_map<ID3D11DeviceContext*, WireContext> wireContexts;
+        // a state's copy that draws edges (both held), and the copies back to what they are of
+        std::unordered_map<ID3D11RasterizerState*, ID3D11RasterizerState*> wireStates;
+        std::unordered_map<ID3D11RasterizerState*, ID3D11RasterizerState*> wireStatesOf;
+        std::unordered_map<ID3D11DepthStencilState*, bool> wireDepthTests;  // (held)
+
+        // (wireMutex held) the copy of a state that draws edges; the state itself when it can't be made
+        ID3D11RasterizerState* WireOf(ID3D11DeviceContext* of, ID3D11RasterizerState* state)
+        {
+            if (const auto found = wireStates.find(state); found != wireStates.end())
+                return found->second;
+            D3D11_RASTERIZER_DESC desc{};
+            if (state)
+                state->GetDesc(&desc);
+            else
+            {
+                desc.FillMode = D3D11_FILL_SOLID;
+                desc.CullMode = D3D11_CULL_BACK;
+                desc.DepthClipEnable = TRUE;
+            }
+            ID3D11RasterizerState* wire = state;
+            if (desc.FillMode != D3D11_FILL_WIREFRAME)
+            {
+                desc.FillMode = D3D11_FILL_WIREFRAME;
+                ID3D11Device* owner = nullptr;
+                of->GetDevice(&owner);
+                ID3D11RasterizerState* made = nullptr;
+                if (owner && SUCCEEDED(owner->CreateRasterizerState(&desc, &made)) && made)
+                {
+                    wire = made;
+                    wireStatesOf[made] = state;
+                }
+                SafeRelease(owner);
+            }
+            if (state)
+                state->AddRef();
+            wireStates[state] = wire;
+            return wire;
+        }
+
+        // (wireMutex held) what a context is to draw with now: the edges' copy of its state in a Wireframe frame, for
+        // what tests the depth
+        ID3D11RasterizerState* WireWanted(ID3D11DeviceContext* of, const WireContext& kept)
+        {
+            return Components::Rendering::IsWireframe() && kept.depth ? WireOf(of, kept.set) : kept.set;
+        }
+
+        void __stdcall RSSetState_Hook(ID3D11DeviceContext* of, ID3D11RasterizerState* state)
+        {
+            ID3D11RasterizerState* drawn = state;
+            {
+                std::lock_guard lock(wireMutex);
+                // (one of the copies, read back from the context and set again: the state it is of)
+                if (const auto original = wireStatesOf.find(state); original != wireStatesOf.end())
+                    state = original->second;
+                auto& kept = wireContexts[of];
+                kept.set = state;
+                drawn = kept.applied = WireWanted(of, kept);
+            }
+            RSSetState_Original(of, drawn);
+        }
+
+        // Sets a context's state again if it isn't what it is to draw with now: a Wireframe frame began or ended, or
+        // the depth test changed. (The game sets a state only when it changes, so it wouldn't by itself.)
+        void WireSettle(ID3D11DeviceContext* of, const bool* depth = nullptr)
+        {
+            ID3D11RasterizerState* drawn = nullptr;
+            {
+                std::lock_guard lock(wireMutex);
+                auto& kept = wireContexts[of];
+                if (depth)
+                    kept.depth = *depth;
+                drawn = WireWanted(of, kept);
+                if (drawn == kept.applied)
+                    return;
+                kept.applied = drawn;
+            }
+            RSSetState_Original(of, drawn);
+        }
+
+        void __stdcall OMSetDepthStencilState_Hook(ID3D11DeviceContext* of, ID3D11DepthStencilState* state,
+                                                   UINT stencilRef)
+        {
+            OMSetDepthStencilState_Original(of, state, stencilRef);
+            bool depth = true;  // (none set: Direct3D's own, which tests the depth)
+            if (state)
+            {
+                std::lock_guard lock(wireMutex);
+                const auto found = wireDepthTests.find(state);
+                if (found != wireDepthTests.end())
+                    depth = found->second;
+                else
+                {
+                    D3D11_DEPTH_STENCIL_DESC desc{};
+                    state->GetDesc(&desc);
+                    depth = desc.DepthEnable != FALSE;
+                    state->AddRef();
+                    wireDepthTests[state] = depth;
+                }
+            }
+            WireSettle(of, &depth);
+        }
+
+        // Hooks the two, once, from the game's context
+        void HookWireframe()
+        {
+            static bool tried = false;
+            if (std::exchange(tried, true) || !context)
+                return;
+            constexpr std::size_t OM_SET_DEPTH_STENCIL_STATE = 36, RS_SET_STATE = 43;
+            const auto vtable = *reinterpret_cast<void***>(context);
+            try
+            {
+                HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(vtable[RS_SET_STATE]),
+                                        reinterpret_cast<std::uintptr_t>(RSSetState_Hook),
+                                        reinterpret_cast<std::uintptr_t*>(&RSSetState_Original));
+                HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(vtable[OM_SET_DEPTH_STENCIL_STATE]),
+                                        reinterpret_cast<std::uintptr_t>(OMSetDepthStencilState_Hook),
+                                        reinterpret_cast<std::uintptr_t*>(&OMSetDepthStencilState_Original));
+                LOG_DEBUG("D3D11: the context's rasterizer and depth states are hooked, for a Wireframe pass");
+            }
+            catch (const std::exception& e)
+            {
+                LOG_ERROR("D3D11: couldn't hook the context's states, a Wireframe pass draws nothing as wires: {}",
+                          e.what());
+            }
+        }
+
+        // The device is gone: its states and their copies with it
+        void WireForget()
+        {
+            std::lock_guard lock(wireMutex);
+            for (const auto& [state, wire] : wireStates)
+            {
+                if (wire != state)
+                    wire->Release();
+                if (state)
+                    state->Release();
+            }
+            for (const auto& [state, depth] : wireDepthTests)
+                state->Release();
+            wireStates.clear();
+            wireStatesOf.clear();
+            wireDepthTests.clear();
+            wireContexts.clear();
+        }
+
+        // After a frame's Present: the game's context as the next frame is to be drawn
+        void WireSettleGame()
+        {
+            if (context && RSSetState_Original)
+                WireSettle(context);
         }
 
         bool HookInnerPresent();

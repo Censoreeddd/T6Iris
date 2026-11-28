@@ -20,6 +20,7 @@ namespace IWXMVM::Components
         Default,
         Depth,
         Normal,
+        Wireframe,
         Count
     };
 
@@ -66,6 +67,8 @@ namespace IWXMVM::Components
          VisibleElements::Everything},
         {"Normals", "Which way surfaces face, as colours: for relighting", PassType::Normal,
          VisibleElements::Everything},
+        {"Wireframe", "The triangles the game draws, as white lines on black", PassType::Wireframe,
+         VisibleElements::Everything},
     };
     // a pass's name: its stream's, or its kind's and what it draws for one that's none
     inline std::string GetPassName(const PassData& pass)
@@ -73,7 +76,10 @@ namespace IWXMVM::Components
         for (const auto& preset : PASS_PRESETS)
             if (preset.type == pass.type && preset.elements == pass.elements)
                 return preset.name;
-        const char* kind = pass.type == PassType::Depth ? "Depth" : pass.type == PassType::Normal ? "Normals" : "Frame";
+        const char* kind = pass.type == PassType::Depth       ? "Depth"
+                           : pass.type == PassType::Normal    ? "Normals"
+                           : pass.type == PassType::Wireframe ? "Wireframe"
+                                                              : "Frame";
         for (const auto& preset : PASS_PRESETS)
             if (preset.type == PassType::Default && preset.elements == pass.elements)
                 return std::string(kind) + " (" + preset.name + ")";

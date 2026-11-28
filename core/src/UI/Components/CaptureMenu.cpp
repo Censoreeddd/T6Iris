@@ -46,8 +46,10 @@ namespace IWXMVM::UI
 
         // the streams this game can draw (a D3D11 game's gun alone needs the D3D9 games' shader)
         const bool d3d11 = Renderer::GetApi() == Types::GraphicsApi::D3D11;
+        // (and only a D3D11 game's triangles are drawn as wires)
         const auto offered = [&](const PassPreset& preset) {
-            return !(d3d11 && preset.elements == VisibleElements::OnlyGun);
+            return !(d3d11 && preset.elements == VisibleElements::OnlyGun) &&
+                   (d3d11 || preset.type != PassType::Wireframe);
         };
 
         // (a game that tells its people apart: BO2's, see its Props)

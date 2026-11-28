@@ -6,6 +6,8 @@ namespace IWXMVM::Components::Rendering
     Types::RenderingFlags GetRenderingFlags();
 
     void SetVisibleElements(VisibleElements elements);
+    // whether the frames drawn now are a Wireframe pass's (set with a pass, SetVisiblePass). Any thread.
+    bool IsWireframe();
     // a pass's: what it draws, and what of the people stays over a Green screen's green
     void SetVisiblePass(const PassData& pass);
     enum GreenScreenKeeps : std::uint32_t
