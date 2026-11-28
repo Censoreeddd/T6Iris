@@ -2316,12 +2316,14 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                     continue;
                 std::memcpy(mapped.pData, values, sizeof(values));
                 context->Unmap(planeConstants, 0);
-                ID3D11ShaderResourceView* views[5] = {nullptr, nullptr, nullptr, hardwareView, image.view};
-                context->PSSetShaderResources(0, 5, views);
+                // (the picture where the shader reads it: planeImage's register, t7)
+                ID3D11ShaderResourceView* views[8] = {nullptr, nullptr, nullptr, hardwareView,
+                                                      nullptr, nullptr, nullptr, image.view};
+                context->PSSetShaderResources(0, 8, views);
                 context->Draw(3, 0);
             }
-            ID3D11ShaderResourceView* none[5] = {};
-            context->PSSetShaderResources(0, 5, none);
+            ID3D11ShaderResourceView* none[8] = {};
+            context->PSSetShaderResources(0, 8, none);
             state.Restore();
         }
 

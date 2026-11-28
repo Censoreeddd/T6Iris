@@ -7886,9 +7886,19 @@ namespace IWXMVM::UI
             }
             if (header(ICON_FA_LINK " Follow", "imageFollow"))
             {
-                BeginLightRow("Follows");
+                // (the picker has its own rows: Follows, and the bone)
                 DrawTrackTarget("propImageTrack", prop.imageTrack);
-                ImGui::SetItemTooltip("A player or an actor it stays on (a bone of theirs), instead of its own place");
+                // (a point of the map is its own place: only a player or an actor is followed)
+                if (prop.imageTrack.kind == Types::TrackKind::Point)
+                    prop.imageTrack.kind = Types::TrackKind::None;
+                if (prop.imageTrack.kind != Types::TrackKind::None)
+                {
+                    BeginLightRow("");
+                    if (ImGui::Button("Stop following##propImageStop", ImVec2(-FLT_MIN, 0)))
+                        prop.imageTrack = {};
+                    ImGuiEx::Keyframeable::Record("actors.prop.image.stop");
+                    ImGui::SetItemTooltip("Back to its own place");
+                }
                 if (prop.imageTrack.kind != Types::TrackKind::None)
                 {
                     BeginLightRow("Offset");
