@@ -2254,7 +2254,7 @@ namespace IWXMVM::T6::Props
         {
             // (the game reads the model and its name as it picks: valid)
             const auto name = *reinterpret_cast<const char* const*>(model);
-            if (!name || !std::string_view(name, strnlen(name, 64)).contains("wpn_"))
+            if (!name || std::string_view(name, strnlen(name, 64)).find("wpn_") == std::string_view::npos)
                 return 0;
             constexpr std::size_t XMODEL_NUM_LODS = 0xC4;
             const int count = *reinterpret_cast<const std::int16_t*>(model + XMODEL_NUM_LODS);
