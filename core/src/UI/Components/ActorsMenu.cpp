@@ -56,6 +56,18 @@ namespace IWXMVM::UI
 
     namespace
     {
+        // a picture of the user's own, chosen in a file dialog, put on what the camera looks at (Add Image...)
+        void ChooseAndAddImage()
+        {
+            if (const auto path = PathUtils::OpenFileDialog(
+                    false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                    "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
+            {
+                const auto& camera = Components::CameraManager::Get().GetActiveCamera();
+                ActorActions::AddImage(path->string(), camera->GetPosition(), camera->GetForwardVector());
+            }
+        }
+
         // every section of the panel opened when it is drawn next (see ResetActorPanel)
         bool openSections = false;
     }  // namespace
@@ -2050,15 +2062,7 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip("One of the map's models, on what the camera looks at, from the playhead");
             // (a picture of the user's own, flat in the world)
             if (ImGui::MenuItem(ICON_FA_IMAGE " Add Image..."))
-            {
-                if (const auto path = PathUtils::OpenFileDialog(
-                        false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
-                        "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
-                {
-                    const auto& camera = Components::CameraManager::Get().GetActiveCamera();
-                    ActorActions::AddImage(path->string(), camera->GetPosition(), camera->GetForwardVector());
-                }
-            }
+                ChooseAndAddImage();
             ImGuiEx::Keyframeable::Record("actors.add.image");
             ImGui::SetItemTooltip("A picture of your own (a logo, a poster; a PNG keeps its see-through parts), on "
                                   "what the camera looks at, from the playhead");
@@ -2088,7 +2092,7 @@ namespace IWXMVM::UI
                 ImGui::SetItemTooltip("%s", add->c_str());
 
             const auto spacing = ImGui::GetStyle().ItemSpacing.x;
-            const auto third = ImVec2(std::floor((ImGui::GetContentRegionAvail().x - spacing * 3.0f) / 4.0f), 0.0f);
+            const auto third = ImVec2(std::floor((ImGui::GetContentRegionAvail().x - spacing * 4.0f) / 5.0f), 0.0f);
             if (ImGui::Button("Killstreak " ICON_FA_CARET_DOWN, third))
                 ImGui::OpenPopup("##addKillstreak");
             ImGuiEx::Keyframeable::Record("actors.add.killstreak");
@@ -2124,6 +2128,13 @@ namespace IWXMVM::UI
                 lightMenu();
                 ImGui::EndPopup();
             }
+            ImGui::SameLine();
+            // (a picture of the user's own, as Add's Add Image...)
+            if (ImGui::Button("Image...", third))
+                ChooseAndAddImage();
+            ImGuiEx::Keyframeable::Record("actors.add.image");
+            ImGui::SetItemTooltip("A picture of your own (a logo, a poster; a PNG keeps its see-through parts), on "
+                                  "what the camera looks at, from the playhead");
 
             const auto hint = "or right-click the ground in the view";
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
