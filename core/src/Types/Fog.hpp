@@ -20,5 +20,9 @@ namespace IWXMVM::Types
         float sunYaw = 0.0f;
         float sunInnerAngle = 0.0f;
         float sunOuterAngle = 0.0f;
+        // how bright the two colours are: the game's picture is brighter than white can be, and a fog as bright
+        // as a day's sky is several times its colour
+        float brightness = 1.0f;
+        float sunBrightness = 1.0f;
     };
 }  // namespace IWXMVM::Types

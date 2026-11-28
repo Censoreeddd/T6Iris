@@ -44,7 +44,9 @@ namespace IWXMVM::Components::DvarControls
                            {"sunInnerAngle", fog.sunInnerAngle},
                            {"sunOuterAngle", fog.sunOuterAngle},
                            {"opacity", fog.opacity},
-                           {"sunOpacity", fog.sunOpacity}};
+                           {"sunOpacity", fog.sunOpacity},
+                           {"brightness", fog.brightness},
+                           {"sunBrightness", fog.sunBrightness}};
             try
             {
                 std::ofstream file(File());
@@ -114,6 +116,8 @@ namespace IWXMVM::Components::DvarControls
                     fog.sunOuterAngle = node.value("sunOuterAngle", fog.sunOuterAngle);
                     fog.opacity = node.value("opacity", fog.opacity);
                     fog.sunOpacity = node.value("sunOpacity", fog.sunOpacity);
+                    fog.brightness = node.value("brightness", fog.brightness);
+                    fog.sunBrightness = node.value("sunBrightness", fog.sunBrightness);
                 }
                 // (written again without them, so the game's start doesn't put its settings back a second time)
                 if (dropped)

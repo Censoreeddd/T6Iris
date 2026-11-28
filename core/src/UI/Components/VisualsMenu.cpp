@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include <random>
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "VisualsMenu.hpp"
 #include "Components/DvarControls.hpp"
@@ -1317,6 +1318,91 @@ namespace IWXMVM::UI
             }
             ImGui::SetItemTooltip("The fog from the values below instead of the map's own. Turned off and on again it "
                                   "keeps them; Reset starts over");
+            // fogs made already, to start from, and one by chance
+            struct FogPreset
+            {
+                const char* name;
+                Types::Fog fog;
+            };
+            const auto preset = [](const char* name, float start, float half, float base, float halfHeight, float pitch,
+                                   float yaw, float inner, float outer, glm::vec3 color, float opacity, glm::vec3 sun,
+                                   float sunOpacity) {
+                Types::Fog fog;
+                fog.start = start;
+                fog.halfDistance = half;
+                fog.baseHeight = base;
+                fog.halfHeight = halfHeight;
+                fog.sunPitch = pitch;
+                fog.sunYaw = yaw;
+                fog.sunInnerAngle = inner;
+                fog.sunOuterAngle = outer;
+                fog.brightness = std::max({color.r, color.g, color.b, 1.0f});
+                fog.color = color / fog.brightness;
+                fog.opacity = opacity;
+                fog.sunBrightness = std::max({sun.r, sun.g, sun.b, 1.0f});
+                fog.sunColor = sun / fog.sunBrightness;
+                fog.sunOpacity = sunOpacity;
+                return FogPreset{name, fog};
+            };
+            static const FogPreset PRESETS[] = {
+                preset("Aqua", 60, 1000, -400, 500, 1, 221, 0, 29.7f, {10, 14.8f, 20}, 1, {10, 14.8f, 20}, 1),
+                preset("Denpa", 100, 10000, -400, 50000, 1, 221, 0, 29.7f, {40, 20, 30}, 1, {40, 20, 30}, 1),
+                preset("Foggy Day", 150, 1000, -400, 50000, 1, 221, 0, 29.7f, {10, 10, 10}, 1, {10, 10, 10}, 1),
+                preset("Forest Fire", 100, 3000, -400, 1000, 1, 221, 0, 29.7f, {40, 10, 5.2f}, 1, {40, 10, 5.2f}, 1),
+                preset("Misbah", 0, 11300, 30532, 64489, -4, 151, 6, 35, {37, 5.8f, 93.3f}, 1, {81, 27.5f, 29}, 0.4f),
+                preset("Nova", 80, 2056, 13057, 69948, 89, 152, 0, 0, {14.4f, 11.1f, 58}, 0.58f, {14.4f, 11.1f, 58},
+                       0.01f),
+                preset("Pitch Black", 50, 100, -400, 1200, 1, 221, 0, 29.7f, {0, 0, 0}, 1, {0, 0, 0}, 1),
+                preset("Smog", 100, 300, -400, 10000, 1, 221, 0, 29.7f, {1.2f, 1.2f, 1.2f}, 1, {1.2f, 1.2f, 1.2f}, 1),
+            };
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
+            if (ImGui::BeginCombo("##fogPreset", "Presets"))
+            {
+                for (const auto& made : PRESETS)
+                    if (ImGui::Selectable(made.name))
+                    {
+                        state.fog = made.fog;
+                        state.on = state.set = true;
+                        changed = true;
+                    }
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("A fog made already, to start from");
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_DICE "##fogRandom", ImVec2(ImGui::GetFrameHeight(), 0)))
+            {
+                static std::mt19937 chance{std::random_device{}()};
+                const auto between = [&](float low, float high) {
+                    return std::uniform_real_distribution<float>(low, high)(chance);
+                };
+                Types::Fog fog = state.set ? state.fog : Types::Fog{};
+                fog.start = between(0.0f, 300.0f);
+                fog.halfDistance = std::exp(between(std::log(300.0f), std::log(12000.0f)));
+                fog.halfHeight = std::exp(between(std::log(500.0f), std::log(60000.0f)));
+                ImGui::ColorConvertHSVtoRGB(between(0.0f, 1.0f), between(0.2f, 0.9f), 1.0f, fog.color.r, fog.color.g,
+                                            fog.color.b);
+                fog.brightness = std::exp(between(std::log(1.0f), std::log(40.0f)));
+                fog.opacity = between(0.5f, 1.0f);
+                ImGui::ColorConvertHSVtoRGB(between(0.0f, 1.0f), between(0.2f, 0.9f), 1.0f, fog.sunColor.r,
+                                            fog.sunColor.g, fog.sunColor.b);
+                fog.sunBrightness = fog.brightness * between(0.8f, 2.0f);
+                fog.sunOpacity = between(0.0f, 1.0f);
+                fog.sunInnerAngle = between(0.0f, 20.0f);
+                fog.sunOuterAngle = fog.sunInnerAngle + between(10.0f, 60.0f);
+                // (lying where the map's does, the first time)
+                if (!state.set)
+                    if (const auto own = Mod::GetGameInterface()->GetFog())
+                    {
+                        fog.baseHeight = own->baseHeight;
+                        fog.sunPitch = own->sunPitch;
+                        fog.sunYaw = own->sunYaw;
+                    }
+                state.fog = fog;
+                state.on = state.set = true;
+                changed = true;
+            }
+            ImGui::SetItemTooltip("A fog by chance: its distances, colors and brightness");
             if (state.on)
             {
                 auto& fog = state.fog;
@@ -1347,10 +1433,15 @@ namespace IWXMVM::UI
                        "How far above its height the fog is half as thick");
                 label("Color", "The fog's color");
                 changed |= ImGui::ColorEdit3("##fogColor", glm::value_ptr(fog.color), ImGuiColorEditFlags_Float);
+                number("Brightness", "##fogBrightness", &fog.brightness, 0.0f, 200.0f,
+                       std::max(0.01f, fog.brightness * 0.01f), "%.2f",
+                       "How bright the fog's color is: 1 is dark in a day's light, a day's haze about 10");
                 number("Opacity", "##fogOpacity", &fog.opacity, 0.0f, 1.0f, 0.005f, "%.2f",
                        "How much the fog hides at its thickest");
                 label("Sun Color", "The fog's color towards its sun (between the two angles below)");
                 changed |= ImGui::ColorEdit3("##fogSunColor", glm::value_ptr(fog.sunColor), ImGuiColorEditFlags_Float);
+                number("Sun Brightness", "##fogSunBrightness", &fog.sunBrightness, 0.0f, 200.0f,
+                       std::max(0.01f, fog.sunBrightness * 0.01f), "%.2f", "How bright the color towards the sun is");
                 number("Sun Opacity", "##fogSunOpacity", &fog.sunOpacity, 0.0f, 1.0f, 0.005f, "%.2f",
                        "How much the fog hides towards its sun");
                 number("Sun Inner Angle", "##fogSunInner", &fog.sunInnerAngle, 0.0f, 180.0f, 0.5f, "%.0f\xC2\xB0",

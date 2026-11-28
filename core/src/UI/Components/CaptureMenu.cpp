@@ -155,6 +155,10 @@ namespace IWXMVM::UI
                 ImGui::SameLine();
                 ImGui::Checkbox("World##keepWorld", &it->keepWorld);
                 ImGui::SetItemTooltip("The map stays too (the green only where the sky is)");
+                ImGui::SameLine();
+                ImGui::ColorEdit3("Color##keyColor", glm::value_ptr(it->keyColor),
+                                  ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+                ImGui::SetItemTooltip("The screen's color: green, or any other to key against (blue, black, ...)");
             }
 
             // (a D3D11 game's Depth: how far is black, under the stream itself)

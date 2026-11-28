@@ -19,6 +19,8 @@ namespace IWXMVM::Components::Rendering
         GreenScreen_World = 16,
     };
     std::uint32_t GetGreenScreenKeeps();
+    // the colour of a Green screen's screen, of the pass set last. Any thread.
+    glm::vec3 GetKeyColor();
     // only what the game reads when it builds a frame (the first person gun), see CaptureManager::OnFrameHandedOver
     void SetVisibleElementsOfScene(VisibleElements elements);
     void ResetVisibleElements();

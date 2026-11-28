@@ -986,7 +986,8 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
 {
     float z = hardwareDepth.SampleLevel(pointSampler, input.uv, 0);
     bool nothing = depthMode < 1.5f ? z >= 1.0f : z <= 0.0f;
-    return nothing ? float4(0.0f, 1.0f, 0.0f, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
+    // (the screen's colour: in pin and followPoint, which this pass has no other use for)
+    return nothing ? float4(pin, followPoint, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
 }
 )"
                                                 R"(// Its Normal pass: which way what's drawn faces the camera, from the depth buffer (X right red, Y up green, towards
@@ -1655,6 +1656,13 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             const float height = static_cast<float>(blurFrameDesc.Height);
             BlurConstants constants{};
             constants.focus = std::max(capture.GetCaptureSettings().depthDistance, 1.0f);
+            if (greenPass)
+            {
+                const auto key = Components::Rendering::GetKeyColor();
+                constants.point[0] = key.r;
+                constants.point[1] = key.g;
+                constants.followPoint = key.b;
+            }
             constants.pixel[0] = 1.0f / std::max(width, 1.0f);
             constants.pixel[1] = 1.0f / std::max(height, 1.0f);
             // (the depth buffer's way round as the lens found it; BO2's is reversed, 0 far)

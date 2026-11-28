@@ -88,6 +88,8 @@ namespace IWXMVM::Components::Rendering
 
     std::atomic<std::uint32_t> greenScreenKeeps = GreenScreen_Players | GreenScreen_Actors | GreenScreen_Guns;
 
+    std::atomic<std::uint32_t> keyColor = 0x00FF00;  // (0xRRGGBB)
+
     // a Wireframe pass's frames: the game draws its triangles as their edges
     std::atomic<bool> wireframe = false;
 
@@ -117,9 +119,21 @@ namespace IWXMVM::Components::Rendering
         greenScreenKeeps = (pass.keepPlayers ? GreenScreen_Players : 0u) | (pass.keepActors ? GreenScreen_Actors : 0u) |
                            (pass.keepProps ? GreenScreen_Props : 0u) | (pass.keepGuns ? GreenScreen_Guns : 0u) |
                            (pass.keepWorld ? GreenScreen_World : 0u);
+        {
+            const auto byte = [](float value) {
+                return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+            };
+            keyColor = (byte(pass.keyColor.r) << 16) | (byte(pass.keyColor.g) << 8) | byte(pass.keyColor.b);
+        }
         // (a Green screen's first person gun: there with the guns, gone without)
         if (pass.elements == VisibleElements::OnlyPlayers)
             SetDrawGun(pass.keepGuns);
+    }
+
+    glm::vec3 GetKeyColor()
+    {
+        const auto packed = keyColor.load();
+        return {((packed >> 16) & 0xFF) / 255.0f, ((packed >> 8) & 0xFF) / 255.0f, (packed & 0xFF) / 255.0f};
     }
 
     std::uint32_t GetGreenScreenKeeps()

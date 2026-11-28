@@ -961,9 +961,14 @@ namespace IWXMVM::T6
             fog.sunYaw = own.sunYaw;
             fog.sunInnerAngle = own.sunInner;
             fog.sunOuterAngle = own.sunOuter;
-            fog.color = {own.color[0], own.color[1], own.color[2]};
+            // (the game's colours are brighter than white can be: a colour and how bright it is)
+            const auto split = [](const float* from, glm::vec3& color, float& brightness) {
+                brightness = std::max({from[0], from[1], from[2], 1.0f});
+                color = glm::vec3(from[0], from[1], from[2]) / brightness;
+            };
+            split(own.color, fog.color, fog.brightness);
+            split(own.sunColor, fog.sunColor, fog.sunBrightness);
             fog.opacity = own.opacity;
-            fog.sunColor = {own.sunColor[0], own.sunColor[1], own.sunColor[2]};
             fog.sunOpacity = own.sunOpacity;
             return fog;
         }
@@ -1009,8 +1014,8 @@ namespace IWXMVM::T6
             set.sunOuter = fog->sunOuterAngle;
             for (int i = 0; i < 3; ++i)
             {
-                set.color[i] = fog->color[i];
-                set.sunColor[i] = fog->sunColor[i];
+                set.color[i] = fog->color[i] * std::max(fog->brightness, 0.0f);
+                set.sunColor[i] = fog->sunColor[i] * std::max(fog->sunBrightness, 0.0f);
             }
             set.opacity = std::clamp(fog->opacity, 0.0f, 1.0f);
             set.sunOpacity = std::clamp(fog->sunOpacity, 0.0f, 1.0f);
