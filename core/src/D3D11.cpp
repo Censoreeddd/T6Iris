@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include <map>
 #include <shared_mutex>
 #include <unordered_map>
 #include "UI/Toasts.hpp"
@@ -2024,9 +2025,17 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
         std::shared_mutex retroMutex;
         int retroSamplersFor = 0;  // the retroTextures the copies were made for
         // (for the log: samplers set, of them swapped, contexts settled at a draw)
-        std::atomic<std::uint32_t> retroCounts[3] = {};
+        std::atomic<std::uint32_t> retroCounts[4] = {};
         std::unordered_map<ID3D11SamplerState*, ID3D11SamplerState*> retroSamplers;    // (both held)
         std::unordered_map<ID3D11SamplerState*, ID3D11SamplerState*> retroSamplersOf;  // a copy's own
+        // The copies for a texture too small to be read that far down (the blood's, a mark's, a spray's): a texture's
+        // smaller copies get small fast, and a 64 pixels wide one read at the 1/16 is four pixels, which the game's
+        // blending turns to a faint haze instead of squares. Those read no further down than where the copy is still
+        // RETRO_SMALLEST_SIDE_LOG2 squared texels wide, by the sampler it came from and the mip it reads.
+        // (the copies are held by retroSamplers' entries of their originals' likeness, and in retroSamplersOf)
+        std::map<std::pair<ID3D11SamplerState*, int>, ID3D11SamplerState*> retroCapped;
+        constexpr int RETRO_NO_LIMIT = 15;
+        constexpr int RETRO_SMALLEST_SIDE_LOG2 = 3;  // 8 texels
 
         void RetroForget()
         {
@@ -2037,8 +2046,11 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                     copy->Release();
                 sampler->Release();
             }
+            for (const auto& [key, copy] : retroCapped)
+                copy->Release();
             retroSamplers.clear();
             retroSamplersOf.clear();
+            retroCapped.clear();
         }
 
         // the sampler a draw reads with in place of one the game set, for the look as it is now
@@ -2083,6 +2095,7 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                 // isn't known here, so they are kept; few are made)
                 retroSamplers.clear();
                 retroSamplersOf.clear();
+                retroCapped.clear();
                 retroSamplersFor = textures;
             }
             if (const auto found = retroSamplers.find(sampler); found != retroSamplers.end())
@@ -2094,6 +2107,142 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             if (made)
                 retroSamplersOf[made] = sampler;
             return retroSamplers[sampler] = made ? made : sampler;
+        }
+
+        // The sampler for a texture of a given size: `limit` the furthest down its copies are read (RETRO_NO_LIMIT:
+        // as far as the look says). `original` gets the game's own sampler, when what was given was one of our copies.
+        ID3D11SamplerState* RetroSamplerFor(ID3D11DeviceContext* of, ID3D11SamplerState* sampler, int textures,
+                                            int limit, ID3D11SamplerState** original = nullptr)
+        {
+            if (original)
+                *original = sampler;
+            if (!sampler)
+                return sampler;
+            const int lod = std::min(textures - 1, limit);
+            {
+                std::shared_lock lock(retroMutex);
+                if (retroSamplersFor == textures)
+                {
+                    if (const auto mapped = retroSamplersOf.find(sampler); mapped != retroSamplersOf.end())
+                    {
+                        sampler = mapped->second;
+                        if (original)
+                            *original = sampler;
+                    }
+                    if (const auto found = retroSamplers.find(sampler); found != retroSamplers.end())
+                    {
+                        if (found->second == sampler || lod >= textures - 1)
+                            return found->second;
+                        if (const auto capped = retroCapped.find({sampler, lod}); capped != retroCapped.end())
+                            return capped->second;
+                    }
+                }
+            }
+            const auto base = RetroSampler(of, sampler, textures);
+            if (base == sampler || lod >= textures - 1)
+                return base;
+            D3D11_SAMPLER_DESC desc{};
+            base->GetDesc(&desc);
+            desc.MinLOD = desc.MaxLOD = static_cast<float>(lod);
+            ID3D11SamplerState* made = nullptr;
+            ID3D11Device* owner = nullptr;
+            of->GetDevice(&owner);
+            if (!owner || FAILED(owner->CreateSamplerState(&desc, &made)))
+                made = nullptr;
+            SafeRelease(owner);
+            if (!made)
+                return base;
+            std::unique_lock lock(retroMutex);
+            if (retroSamplersFor != textures)
+            {
+                SafeRelease(made);
+                return base;
+            }
+            if (const auto capped = retroCapped.find({sampler, lod}); capped != retroCapped.end())
+            {
+                SafeRelease(made);
+                return capped->second;
+            }
+            retroSamplersOf[made] = sampler;
+            return retroCapped[{sampler, lod}] = made;
+        }
+
+        // What each context of a thread has set at the first sampler slots (a texture is read with the sampler of the
+        // slot it sits in, as the game's shaders pair them): the game's sampler and the one set in its place, and how
+        // far down the texture in the same slot may be read. Only touched by the thread that owns the context's
+        // calls.
+        constexpr UINT RETRO_SLOTS = D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT;
+        struct RetroSlots
+        {
+            ID3D11DeviceContext* of = nullptr;
+            ID3D11SamplerState* original[RETRO_SLOTS] = {};
+            ID3D11SamplerState* set[RETRO_SLOTS] = {};
+            int limit[RETRO_SLOTS];
+            RetroSlots()
+            {
+                std::fill(std::begin(limit), std::end(limit), RETRO_NO_LIMIT);
+            }
+        };
+        RetroSlots& RetroSlotsOf(ID3D11DeviceContext* of)
+        {
+            thread_local RetroSlots records[4];
+            thread_local unsigned next = 0;
+            thread_local RetroSlots* last = nullptr;
+            if (last && last->of == of)
+                return *last;
+            for (auto& record : records)
+                if (record.of == of)
+                    return *(last = &record);
+            auto& record = records[next++ % 4];
+            record = RetroSlots{};
+            record.of = of;
+            return *(last = &record);
+        }
+
+        // How far down a texture may be read: where its copies are RETRO_SMALLEST_SIDE_LOG2 squared texels, the
+        // same however it is bound (so an actor's, a wall's, are as before). Remembered a while by the view.
+        int RetroViewLimit(ID3D11ShaderResourceView* view)
+        {
+            if (!view)
+                return RETRO_NO_LIMIT;
+            thread_local std::unordered_map<ID3D11ShaderResourceView*, int> known;
+            thread_local std::uint64_t cleared = 0;
+            const auto now = GetTickCount64();
+            if (now - cleared > 2000 || known.size() > 16384)
+            {
+                known.clear();
+                cleared = now;
+            }
+            if (const auto found = known.find(view); found != known.end())
+                return found->second;
+            int limit = RETRO_NO_LIMIT;
+            D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+            view->GetDesc(&desc);
+            if (desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D ||
+                desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2DARRAY)
+            {
+                ID3D11Resource* resource = nullptr;
+                view->GetResource(&resource);
+                ID3D11Texture2D* texture = nullptr;
+                if (resource && SUCCEEDED(resource->QueryInterface(IID_PPV_ARGS(&texture))))
+                {
+                    D3D11_TEXTURE2D_DESC size{};
+                    texture->GetDesc(&size);
+                    if (size.MipLevels > 1)
+                    {
+                        // (the view's own top: the texture's mips below it)
+                        UINT side = std::min(size.Width, size.Height) >> std::min(desc.Texture2D.MostDetailedMip, 31u);
+                        int levels = 0;
+                        for (; side > 1; side >>= 1)
+                            ++levels;
+                        limit = std::clamp(levels - RETRO_SMALLEST_SIDE_LOG2, 0, RETRO_NO_LIMIT);
+                    }
+                }
+                SafeRelease(texture);
+                SafeRelease(resource);
+            }
+            known[view] = limit;
+            return limit;
         }
 
         typedef void(__stdcall * PSSetSamplers_t)(ID3D11DeviceContext* context, UINT start, UINT count,
@@ -2112,9 +2261,19 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                     return;
                 }
                 ID3D11SamplerState* swapped[MOST];
+                auto& slots = RetroSlotsOf(of);
                 for (UINT i = 0; i < count; ++i)
                 {
-                    swapped[i] = RetroSampler(of, samplers[i], textures);
+                    const UINT slot = start + i;
+                    const bool tracked = slot < RETRO_SLOTS;
+                    ID3D11SamplerState* game = samplers[i];
+                    swapped[i] = RetroSamplerFor(of, samplers[i], textures, tracked ? slots.limit[slot] : RETRO_NO_LIMIT,
+                                                 &game);
+                    if (tracked)
+                    {
+                        slots.original[slot] = game;
+                        slots.set[slot] = swapped[i];
+                    }
                     ++retroCounts[0];
                     if (swapped[i] != samplers[i])
                         ++retroCounts[1];
@@ -2181,6 +2340,99 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             }
         }
 
+        // The textures a context sets (PSSetShaderResources, slot 8 of its functions): the sampler of each slot set
+        // again when the texture now there is one the look may not read as far down as it says (RetroViewLimit).
+        // After the game's own call; hooked the way PSSetSamplers is, a function a hook of its own.
+        typedef void(__stdcall * PSSetShaderResources_t)(ID3D11DeviceContext* context, UINT start, UINT count,
+                                                         ID3D11ShaderResourceView* const* views);
+        void RetroViews(ID3D11DeviceContext* of, UINT start, UINT count, ID3D11ShaderResourceView* const* views)
+        {
+            const auto textures = retroTextures.load(std::memory_order_relaxed);
+            auto& slots = RetroSlotsOf(of);
+            for (UINT k = 0; k < count; ++k)
+            {
+                const UINT slot = start + k;
+                if (slot >= RETRO_SLOTS)
+                    break;
+                const int limit = RetroViewLimit(views[k]);
+                if (limit == slots.limit[slot])
+                    continue;
+                slots.limit[slot] = limit;
+                if (!slots.original[slot] || !slots.set[slot])
+                    continue;
+                ID3D11SamplerState* wanted = RetroSamplerFor(of, slots.original[slot], textures, limit);
+                if (wanted == slots.set[slot])
+                    continue;
+                // (only while the context still has what was set: a context cleared, or one that's another's now,
+                // has other samplers than what was recorded)
+                ID3D11SamplerState* has = nullptr;
+                of->PSGetSamplers(slot, 1, &has);
+                const bool same = has == slots.set[slot];
+                SafeRelease(has);
+                if (!same)
+                    continue;
+                slots.set[slot] = wanted;
+                const bool was = std::exchange(retroOwnDrawing, true);
+                of->PSSetSamplers(slot, 1, &wanted);
+                retroOwnDrawing = was;
+                ++retroCounts[3];
+            }
+        }
+        template <std::size_t N> struct RetroViewsHook
+        {
+            static inline PSSetShaderResources_t original = nullptr;
+            static void __stdcall Hook(ID3D11DeviceContext* of, UINT start, UINT count,
+                                       ID3D11ShaderResourceView* const* views)
+            {
+                original(of, start, count, views);
+                if (retroTextures.load(std::memory_order_relaxed) && !retroOwnDrawing && views && count > 0 &&
+                    start < RETRO_SLOTS)
+                    RetroViews(of, start, std::min<UINT>(count, RETRO_SLOTS - start), views);
+            }
+        };
+        constexpr std::size_t RETRO_PS_SET_SHADER_RESOURCES = 8;
+        std::vector<void*> retroViewsHooked;  // (under retroHookMutex)
+
+        template <std::size_t... I>
+        bool RetroInstallViews(std::size_t instance, void* function, std::index_sequence<I...>)
+        {
+            return ((instance == I
+                         ? (HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(function),
+                                                    reinterpret_cast<std::uintptr_t>(&RetroViewsHook<I>::Hook),
+                                                    reinterpret_cast<std::uintptr_t*>(&RetroViewsHook<I>::original)),
+                            true)
+                         : false) ||
+                    ...);
+        }
+
+        void RetroHookViews(ID3D11DeviceContext* of)
+        {
+            thread_local void* seen = nullptr;
+            const auto function = (*reinterpret_cast<void***>(of))[RETRO_PS_SET_SHADER_RESOURCES];
+            if (seen == function)
+                return;
+            seen = function;
+            std::lock_guard lock(retroHookMutex);
+            if (std::ranges::find(retroViewsHooked, function) != retroViewsHooked.end())
+                return;
+            const auto instance = retroViewsHooked.size();
+            retroViewsHooked.push_back(function);
+            try
+            {
+                if (RetroInstallViews(instance, function, std::make_index_sequence<6>{}))
+                    LOG_DEBUG("D3D11: a context's PSSetShaderResources at {:#x} is hooked, for the Retro look's small "
+                              "textures (hook {})",
+                              reinterpret_cast<std::uintptr_t>(function), instance);
+                else
+                    LOG_ERROR("D3D11: more kinds of context than hooks, for the Retro look's small textures");
+            }
+            catch (const std::exception& e)
+            {
+                LOG_ERROR("D3D11: couldn't hook a context's PSSetShaderResources at {:#x}: {}",
+                          reinterpret_cast<std::uintptr_t>(function), e.what());
+            }
+        }
+
         // A context's samplers set again when they aren't the look's as it is now: the game sets a sampler only when
         // it changes (and its threads' contexts keep theirs from one frame to the next), so it would go on reading
         // with the ones set before. Through the context's own PSSetSamplers, which is hooked and swaps them.
@@ -2188,9 +2440,19 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
         {
             const auto textures = retroTextures.load();
             constexpr UINT MOST = D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT;
+            auto& slots = RetroSlotsOf(of);
+            // (the textures bound now: how far down each may be read)
+            ID3D11ShaderResourceView* views[MOST]{};
+            of->PSGetShaderResources(0, MOST, views);
+            for (UINT i = 0; i < MOST; ++i)
+            {
+                slots.limit[i] = textures ? RetroViewLimit(views[i]) : RETRO_NO_LIMIT;
+                SafeRelease(views[i]);
+            }
             ID3D11SamplerState* has[MOST]{};
             of->PSGetSamplers(0, MOST, has);
             ID3D11SamplerState* own[MOST]{};
+            ID3D11SamplerState* wanted[MOST]{};
             bool differs = false;
             for (UINT i = 0; i < MOST; ++i)
             {
@@ -2199,13 +2461,15 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                     const auto found = retroSamplersOf.find(has[i]);
                     own[i] = found != retroSamplersOf.end() ? found->second : has[i];
                 }
-                const auto wanted = textures ? RetroSampler(of, own[i], textures) : own[i];
-                differs = differs || wanted != has[i];
+                wanted[i] = textures ? RetroSamplerFor(of, own[i], textures, slots.limit[i]) : own[i];
+                differs = differs || wanted[i] != has[i];
+                slots.original[i] = own[i];
+                slots.set[i] = wanted[i];
             }
             if (differs)
             {
-                const bool was = std::exchange(retroOwnDrawing, false);
-                of->PSSetSamplers(0, MOST, own);
+                const bool was = std::exchange(retroOwnDrawing, true);
+                of->PSSetSamplers(0, MOST, wanted);
                 retroOwnDrawing = was;
                 ++retroCounts[2];
             }
@@ -2225,14 +2489,16 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             seen = of;
             seenTextures = textures;
             RetroHookSamplers(of);
+            RetroHookViews(of);
             RetroSettle(of);
             static std::atomic<std::uint64_t> told = 0;
             const auto now = GetTickCount64();
             auto last = told.load();
             if (textures && now - last > 3000 && told.compare_exchange_strong(last, now))
                 LOG_DEBUG("D3D11: the Retro look, since the last: {} samplers set, {} of them swapped, {} contexts "
-                          "settled at a draw",
-                          retroCounts[0].exchange(0), retroCounts[1].exchange(0), retroCounts[2].exchange(0));
+                          "settled at a draw, {} set again for a small texture",
+                          retroCounts[0].exchange(0), retroCounts[1].exchange(0), retroCounts[2].exchange(0),
+                          retroCounts[3].exchange(0));
         }
         // A draw of a context, hooked: Slot its place in the context's functions, N 0 the device's context's and 1 the
         // deferred ones' (each calls only what it replaced)
@@ -2272,11 +2538,13 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             {
                 const auto ownTable = *reinterpret_cast<void***>(context);
                 RetroHookSamplers(context);
+                RetroHookViews(context);
                 RetroDrawsInstall<0>(ownTable, nullptr);
                 ID3D11DeviceContext* deferred = nullptr;
                 if (SUCCEEDED(device->CreateDeferredContext(0, &deferred)) && deferred)
                 {
                     RetroHookSamplers(deferred);
+                    RetroHookViews(deferred);
                     RetroDrawsInstall<1>(*reinterpret_cast<void***>(deferred), ownTable);
                     deferred->Release();
                 }
