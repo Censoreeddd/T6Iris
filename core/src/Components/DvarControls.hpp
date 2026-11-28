@@ -24,8 +24,8 @@ namespace IWXMVM::Components::DvarControls
         bool blockyTextures = true;  // the textures unfiltered, each texel a square
         int textureDetail = 4;       // how many times halved the textures are (0 as they are, to 6)
         // how much sooner the models turn to their simpler ones (1 as they do, to 8): the game draws a model simpler
-        // the farther it is, and this many times farther is how far it takes each to be (r_lodScaleRigid and
-        // r_lodScaleSkinned; r_forceLod does nothing in the game as released)
+        // the farther it is, and this many times farther is how far it takes each to be (the game's own to do, where
+        // it picks a model's version; r_forceLod does nothing in the game as released)
         float modelSimplicity = 4.0f;
     };
     const RetroState& GetRetro();

@@ -1498,8 +1498,7 @@ namespace IWXMVM::UI
                 changed |= ImGui::SliderInt("##retroDetail", &state.textureDetail, 0, 6, size.c_str(),
                                             ImGuiSliderFlags_AlwaysClamp);
                 ImGui::EndDisabled();
-                label("Simple Models", "How much sooner the models turn to their simpler ones (1: as the game does). "
-                                       "Far things also go out of the picture sooner");
+                label("Simple Models", "How much sooner the models turn to their simpler ones (1: as the game does)");
                 changed |= ImGui::SliderFloat("##retroModels", &state.modelSimplicity, 1.0f, 8.0f, "%.1fx",
                                               ImGuiSliderFlags_AlwaysClamp);
             }

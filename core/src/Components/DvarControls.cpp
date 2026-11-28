@@ -25,7 +25,6 @@ namespace IWXMVM::Components::DvarControls
 
         RetroState retroState;
         bool retroApplied = false;
-        std::map<std::string, std::optional<float>> retroBefore;
         // the fogs kept by name (the Fog section's presets), with the dvars
         std::vector<std::pair<std::string, Types::Fog>> fogPresets;
 
@@ -200,26 +199,7 @@ namespace IWXMVM::Components::DvarControls
                 D3D11::SetRetro({.pixelSize = 1,
                                  .blockyTextures = on && retroState.blockyTextures,
                                  .textureDetail = on ? retroState.textureDetail : 0});
-                // the models simpler sooner, as they were before once it goes off
-                const bool simpler = on && retroState.modelSimplicity > 1.0f;
-                for (const auto name : {"r_lodScaleRigid", "r_lodScaleSkinned"})
-                {
-                    const auto dvar = game->GetDvar(name);
-                    if (!dvar || !dvar->value)
-                        continue;
-                    auto& before = retroBefore[name];
-                    if (simpler)
-                    {
-                        if (!before)
-                            before = dvar->value->floating_point;
-                        dvar->value->floating_point = *before * retroState.modelSimplicity;
-                    }
-                    else if (before)
-                    {
-                        dvar->value->floating_point = *before;
-                        before.reset();
-                    }
-                }
+                // (the models simpler sooner are the game's own to do: see its Props' XModelGetLodForDist_Hook)
             }
         });
     }

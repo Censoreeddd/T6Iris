@@ -49,6 +49,12 @@ namespace IWXMVM::T6::Signatures
         Sig("?? ?? ?? ?? ?? 53 55 8B 6C 24 14 56 57 50 E8 ?? ?? ?? ?? D8 4D 1C 8B 3D", GAType::Code, 0)
             > R_AddXModelToScene;
 
+        // XModelGetLodForDist(model, dist, otherDist, flag) (0x499760): which of a model's simpler versions is drawn
+        // at a distance (each good up to its own, XModelLodInfo's dist at the model's +0x28, 0x1C apart, their count
+        // at +0xC4), -1 past the last: not drawn
+        Sig("?? ?? ?? ?? ?? ?? 56 8B 74 24 08 0F BF 8E C4 00 00 00 33 C0 85 C9 7E 19 8D 56 28", GAType::Code, 0)
+            > XModelGetLodForDist;
+
         // theater (see RE-NOTES.md)
         // the demo state (0x30D3404, 2 while a film plays), as demo_forward and demo_back check it
         Sig("83 3D ?? ?? ?? ?? 02 75 ?? 83 3D ?? ?? ?? ?? 04 7C", GAType::Data, 2, Lambda::DereferenceAddress) > demoState;

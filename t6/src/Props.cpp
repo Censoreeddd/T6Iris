@@ -2143,6 +2143,28 @@ namespace IWXMVM::T6::Props
             R_AddBrushModelToScene_Trampoline(model, origin, angles, entnum, flags);
         }
 
+        // The Look tab's Retro look's simple models: each model as the simpler version it would be this many times
+        // farther away, and its simplest from where that would be too far to draw it at all up to where the game
+        // itself stops drawing it (so nothing goes out of the picture sooner). 1: as the game picks.
+        std::atomic<float> modelSimplicity = 1.0f;
+        typedef int(__cdecl * XModelGetLodForDist_t)(const std::uint8_t* model, float dist, float otherDist, int flag);
+        XModelGetLodForDist_t XModelGetLodForDist_Trampoline = nullptr;
+        int __cdecl XModelGetLodForDist_Hook(const std::uint8_t* model, float dist, float otherDist, int flag)
+        {
+            const auto simpler = modelSimplicity.load(std::memory_order_relaxed);
+            if (simpler <= 1.0f || !model)
+                return XModelGetLodForDist_Trampoline(model, dist, otherDist, flag);
+            const auto lod = XModelGetLodForDist_Trampoline(model, dist * simpler, otherDist * simpler, flag);
+            if (lod >= 0)
+                return lod;
+            const auto own = XModelGetLodForDist_Trampoline(model, dist, otherDist, flag);
+            if (own < 0)
+                return own;
+            constexpr std::size_t XMODEL_NUM_LODS = 0xC4;
+            const auto count = *reinterpret_cast<const std::int16_t*>(model + XMODEL_NUM_LODS);
+            return std::max<int>(own, std::min<int>(count, 4) - 1);
+        }
+
         // The models that are no entity's (the map's loose things, the sky's, the effects'), left out with the world
         typedef void(__cdecl * R_AddXModelToScene_t)(void* model, void* placement, int flags, const float* lightingOrigin,
                                                      float unknown);
@@ -2256,6 +2278,9 @@ namespace IWXMVM::T6::Props
         HookManager::CreateHook(GetGameAddresses().R_AddBrushModelToScene(),
                                 reinterpret_cast<std::uintptr_t>(R_AddBrushModelToScene_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&R_AddBrushModelToScene_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().XModelGetLodForDist(),
+                                reinterpret_cast<std::uintptr_t>(XModelGetLodForDist_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&XModelGetLodForDist_Trampoline));
         HookManager::CreateHook(GetGameAddresses().R_AddXModelToScene(),
                                 reinterpret_cast<std::uintptr_t>(R_AddXModelToScene_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&R_AddXModelToScene_Trampoline));
@@ -2296,6 +2321,13 @@ namespace IWXMVM::T6::Props
 
     void Update()
     {
+        // (the Retro look's simple models, for the game's threads that pick each model's version)
+        {
+            const auto& retro = Components::DvarControls::GetRetro();
+            modelSimplicity = retro.on && Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo
+                                  ? std::clamp(retro.modelSimplicity, 1.0f, 8.0f)
+                                  : 1.0f;
+        }
         // Models at their best detail while a film plays (Preferences): the game's r_forceLod at "high", put back as
         // it was after. The game draws a model simpler the farther it is, and some simpler ones are a few boxes: the
         // SCAR-H in an actor's hands was (its third, 72 triangles), with its camo smeared over them.
