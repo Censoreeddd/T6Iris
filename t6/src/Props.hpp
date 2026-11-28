@@ -28,6 +28,8 @@ namespace IWXMVM::T6::Props
     // catalog says whether this film has it
     void LoadPack(const std::string& zone);
     void Update();
+    // What needs Direct3D's context: on the thread the editor draws on, once a frame.
+    void OnRenderFrame();
     // The height of the ground an actor on a path was last put on (Snap to ground), when that was around this tick.
     // Any thread.
     std::optional<float> GetGroundHeight(std::uint32_t actor, std::uint32_t tick);

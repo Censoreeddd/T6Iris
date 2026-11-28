@@ -24,6 +24,7 @@
 #include "Components/CameraManager.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Mod.hpp"
+#include "D3D11.hpp"
 #include "Utilities/HookManager.hpp"
 
 namespace IWXMVM::T6::Props
@@ -108,6 +109,22 @@ namespace IWXMVM::T6::Props
         // solid, pattern, the pattern's offset and scale); GfxImage's name
         constexpr std::size_t CAMO_SOLID_BASE = 4, CAMO_PATTERN_BASE = 8, CAMO_SETS = 12, CAMO_SET_COUNT = 16,
                               CAMO_SET_SIZE = 20, IMAGE_NAME = 72;
+
+        // Whether a game image's texture is one Direct3D can draw with: a Direct3D 11 object (its functions in
+        // d3d11.dll). An image the game hasn't loaded has something else there (what to load it from), as a camo
+        // of a map pack that isn't installed: drawn with, it stopped the game.
+        bool IsDrawableTexture(const void* texture)
+        {
+            static const auto d3d11 = GetModuleHandleW(L"d3d11.dll");
+            MEMORY_BASIC_INFORMATION memory{};
+            constexpr DWORD READABLE = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+                                       PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+            if (!texture || !d3d11 || VirtualQuery(texture, &memory, sizeof(memory)) == 0 ||
+                memory.State != MEM_COMMIT || !(memory.Protect & READABLE) || (memory.Protect & PAGE_GUARD))
+                return false;
+            const auto table = *static_cast<const void* const*>(texture);
+            return table && VirtualQuery(table, &memory, sizeof(memory)) != 0 && memory.AllocationBase == d3d11;
+        }
         constexpr std::uint32_t MAX_ROOT_MOTION_STEPS = 64;
         std::map<std::string, const std::uint8_t*, std::less<>> animationParts;
         // the models loaded, by name; with animationParts, what the browser's previews read on the render thread:
@@ -1600,8 +1617,17 @@ namespace IWXMVM::T6::Props
                 };
                 // (a camo's images are streamed from the disk as the game uses them: one not in memory yet, its
                 // texture none, isn't put on, as the renderer would wait for it and hung the game)
+                // (and one whose texture isn't Direct3D's, never loaded: what a camo of a map pack that isn't
+                // installed has. Looked at again only when what is there changes)
                 const auto resident = [](const std::uint8_t* gfxImage) {
-                    return gfxImage && *reinterpret_cast<const void* const*>(gfxImage) != nullptr;
+                    static std::map<const std::uint8_t*, std::pair<const void*, bool>> looked;
+                    if (!gfxImage)
+                        return false;
+                    const auto texture = *reinterpret_cast<const void* const*>(gfxImage);
+                    auto& seen = looked[gfxImage];
+                    if (seen.first != texture || !texture)
+                        seen = {texture, IsDrawableTexture(texture)};
+                    return seen.second;
                 };
                 const auto solid = image(set), pattern = image(set + 4);
                 const bool ready = (!solid || resident(solid)) && (!pattern || resident(pattern));
@@ -1609,9 +1635,9 @@ namespace IWXMVM::T6::Props
                 if (logged.insert({camo.camo, camo.set}).second)
                     LOG_DEBUG("T6: camo set {} on models {:#x}: solid {} ({}), pattern {} ({}){}", camo.set, camo.mask,
                               solid ? *reinterpret_cast<const char* const*>(solid + IMAGE_NAME) : "none",
-                              resident(solid) ? "in memory" : "not in memory",
+                              resident(solid) ? "loaded" : "not loaded",
                               pattern ? *reinterpret_cast<const char* const*>(pattern + IMAGE_NAME) : "none",
-                              resident(pattern) ? "in memory" : "not in memory", ready ? "" : "; left off");
+                              resident(pattern) ? "loaded" : "not loaded", ready ? "" : "; left off");
                 if (!ready)
                     continue;
                 if (solid && image(camo.camo + CAMO_SOLID_BASE))
@@ -4094,6 +4120,16 @@ namespace IWXMVM::T6::Props
         bool laserRayLooked = false;
         // (the made laser's two textures: the game's reads them for as long as the material is drawn)
         std::array<std::uint8_t, 32> laserTextures{};
+        // The laser's own picture in white. The game's (the red line down the beam, bright in the middle and fading
+        // to its edges) is what makes its beam a thin line; under a plain white image the whole width of the beam
+        // showed, a thick bar. The picture is read from the game's texture and made white where the editor draws
+        // (the thread Direct3D's context is used on), and put in place of the white image once made.
+        constexpr std::size_t GFX_IMAGE_SIZE = 0x50;
+        std::atomic<const void*> laserPictureOf{nullptr};  // the laser's colour map image (the game's), once found
+        std::atomic<const void*> laserWhiteImage{nullptr};  // the game's white image, whose image ours is a copy of
+        std::array<std::uint8_t, GFX_IMAGE_SIZE> laserPicture{};  // our image: the white one's, with our texture
+        std::atomic<bool> laserPictureMade{false};
+        std::uint8_t* laserColorMap = nullptr;  // the colour map's entry in laserTextures
         void ForgetLaserMaterial()
         {
             laserRayMaterials = {};
@@ -4119,7 +4155,11 @@ namespace IWXMVM::T6::Props
                 const auto def = laserTextures.data() + t * TEXTURE_DEF_SIZE;
                 if (*reinterpret_cast<const std::uint32_t*>(def) != COLOR_MAP)
                     continue;
-                *reinterpret_cast<const void**>(def + TEXTURE_IMAGE) = whiteImage;
+                laserPictureOf = *reinterpret_cast<const void* const*>(def + TEXTURE_IMAGE);
+                laserWhiteImage = whiteImage;
+                laserColorMap = def;
+                *reinterpret_cast<const void**>(def + TEXTURE_IMAGE) =
+                    laserPictureMade ? static_cast<const void*>(laserPicture.data()) : whiteImage;
                 put = true;
             }
             if (!put)
@@ -4133,6 +4173,14 @@ namespace IWXMVM::T6::Props
         {
             beam = std::min<std::uint32_t>(beam, LASER_BEAM_KINDS - 1);
             const auto pick = [&]() -> const void* {
+                // (the laser's own picture in white, once it is made)
+                constexpr std::size_t TEXTURE_IMAGE = 12;
+                if (const auto white = laserWhiteImage.load(); laserColorMap && white)
+                {
+                    const auto image = laserPictureMade ? static_cast<const void*>(laserPicture.data()) : white;
+                    if (*reinterpret_cast<const void* const*>(laserColorMap + TEXTURE_IMAGE) != image)
+                        *reinterpret_cast<const void**>(laserColorMap + TEXTURE_IMAGE) = image;
+                }
                 if (laserRayMaterials[beam])
                     return laserRayMaterials[beam];
                 for (const auto material : laserRayMaterials)
@@ -4215,10 +4263,12 @@ namespace IWXMVM::T6::Props
                 // (as the game's: whole at the gun, its alpha none at the far end)
                 beam.endColor = color & 0xFFFFFF;
                 beam.beginColor = 0xFF000000u | beam.endColor;
-                beam.beginRadius = RADIUS;
+                // (under the plain white image, until the laser's own picture is made, the whole width shows: thin)
+                const auto radius = laserPictureMade || material != laserRayMaterials[0] ? RADIUS : RADIUS * 0.25f;
+                beam.beginRadius = radius;
                 beam.material = material;
                 beam.segments = 1;
-                beam.endRadius = RADIUS * (1.0f + glm::distance(glm::vec3(view[0], view[1], view[2]), end) * 0.001f);
+                beam.endRadius = radius * (1.0f + glm::distance(glm::vec3(view[0], view[1], view[2]), end) * 0.001f);
                 typedef void(__cdecl * FX_Beam_Add_t)(const FxBeam* beam);
                 reinterpret_cast<FX_Beam_Add_t>(GetGameAddresses().FX_Beam_Add())(&beam);
                 return;
@@ -7089,6 +7139,215 @@ namespace IWXMVM::T6::Props
         std::lock_guard lock(rigMutex);
         const auto found = rigs.find(weapon);
         return found != rigs.end() ? found->second : std::nullopt;
+    }
+
+    namespace
+    {
+        // the texture's view, with a reference of our own; none when the game let it go as it was asked
+        ID3D11ShaderResourceView* TakeLaserView(const void* image)
+        {
+            __try
+            {
+                const auto texture = *static_cast<void* const*>(image);
+                if (!IsDrawableTexture(texture))
+                    return nullptr;
+                ID3D11ShaderResourceView* view = nullptr;
+                if (FAILED(static_cast<IUnknown*>(texture)->QueryInterface(__uuidof(ID3D11ShaderResourceView),
+                                                                           reinterpret_cast<void**>(&view))))
+                    return nullptr;
+                return view;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                return nullptr;
+            }
+        }
+
+        // a texture's largest picture as red, green, blue and alpha bytes; none for a format not read here
+        std::optional<std::vector<std::uint8_t>> ReadPicture(const std::uint8_t* data, std::uint32_t pitch,
+                                                             std::uint32_t width, std::uint32_t height, DXGI_FORMAT format)
+        {
+            std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * height * 4, 0);
+            const auto put = [&](std::uint32_t x, std::uint32_t y, std::uint8_t r, std::uint8_t g, std::uint8_t b,
+                                 std::uint8_t a) {
+                if (x >= width || y >= height)
+                    return;
+                const auto at = (static_cast<std::size_t>(y) * width + x) * 4;
+                pixels[at] = r;
+                pixels[at + 1] = g;
+                pixels[at + 2] = b;
+                pixels[at + 3] = a;
+            };
+            const bool bc1 = format == DXGI_FORMAT_BC1_UNORM || format == DXGI_FORMAT_BC1_UNORM_SRGB;
+            const bool bc3 = format == DXGI_FORMAT_BC3_UNORM || format == DXGI_FORMAT_BC3_UNORM_SRGB;
+            if (bc1 || bc3)
+            {
+                const std::uint32_t blockSize = bc1 ? 8 : 16;
+                for (std::uint32_t by = 0; by < (height + 3) / 4; ++by)
+                    for (std::uint32_t bx = 0; bx < (width + 3) / 4; ++bx)
+                    {
+                        const auto block = data + static_cast<std::size_t>(by) * pitch + bx * blockSize + (bc1 ? 0 : 8);
+                        const auto c0 = static_cast<std::uint16_t>(block[0] | (block[1] << 8)),
+                                   c1 = static_cast<std::uint16_t>(block[2] | (block[3] << 8));
+                        const auto expand = [](std::uint16_t c) {
+                            return std::array<std::int32_t, 3>{((c >> 11) & 31) * 255 / 31, ((c >> 5) & 63) * 255 / 63,
+                                                               (c & 31) * 255 / 31};
+                        };
+                        const auto a = expand(c0), b = expand(c1);
+                        std::array<std::array<std::int32_t, 4>, 4> colours{};
+                        colours[0] = {a[0], a[1], a[2], 255};
+                        colours[1] = {b[0], b[1], b[2], 255};
+                        if (c0 > c1 || bc3)
+                        {
+                            colours[2] = {(2 * a[0] + b[0]) / 3, (2 * a[1] + b[1]) / 3, (2 * a[2] + b[2]) / 3, 255};
+                            colours[3] = {(a[0] + 2 * b[0]) / 3, (a[1] + 2 * b[1]) / 3, (a[2] + 2 * b[2]) / 3, 255};
+                        }
+                        else
+                        {
+                            colours[2] = {(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, 255};
+                            colours[3] = {0, 0, 0, 0};
+                        }
+                        const auto picks = static_cast<std::uint32_t>(block[4]) | (block[5] << 8) | (block[6] << 16) |
+                                           (static_cast<std::uint32_t>(block[7]) << 24);
+                        for (std::uint32_t i = 0; i < 16; ++i)
+                        {
+                            const auto& colour = colours[(picks >> (i * 2)) & 3];
+                            put(bx * 4 + i % 4, by * 4 + i / 4, static_cast<std::uint8_t>(colour[0]),
+                                static_cast<std::uint8_t>(colour[1]), static_cast<std::uint8_t>(colour[2]),
+                                static_cast<std::uint8_t>(colour[3]));
+                        }
+                    }
+                return pixels;
+            }
+            const bool rgba = format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+            const bool bgra = format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+                              format == DXGI_FORMAT_B8G8R8X8_UNORM;
+            if (!rgba && !bgra)
+                return std::nullopt;
+            for (std::uint32_t y = 0; y < height; ++y)
+                for (std::uint32_t x = 0; x < width; ++x)
+                {
+                    const auto pixel = data + static_cast<std::size_t>(y) * pitch + x * 4;
+                    put(x, y, pixel[rgba ? 0 : 2], pixel[1], pixel[rgba ? 2 : 0], pixel[3]);
+                }
+            return pixels;
+        }
+    }  // namespace
+
+    void OnRenderFrame()
+    {
+        // (the laser's own picture in white, for a beam of another colour: made once the game has its texture, and
+        // tried again now and then until it has)
+        static const void* madeFrom = nullptr;
+        static std::uint32_t frames = 0;
+        // (the game's device made again, a vid_restart's: ours was the old one's)
+        static std::uint32_t resets = D3D11::GetResetCount();
+        if (const auto now = D3D11::GetResetCount(); now != resets)
+        {
+            resets = now;
+            laserPictureMade = false;
+            madeFrom = nullptr;
+        }
+        const auto image = laserPictureOf.load();
+        const auto white = laserWhiteImage.load();
+        if (!image || !white || laserPictureMade || (frames++ % 30) != 0)
+            return;
+        const auto device = D3D11::GetDevice();
+        const auto context = D3D11::GetContext();
+        if (!device || !context || !Readable(image, GFX_IMAGE_SIZE) || !Readable(white, GFX_IMAGE_SIZE))
+            return;
+        const auto view = TakeLaserView(image);
+        if (!view)
+            return;
+        ID3D11Resource* resource = nullptr;
+        view->GetResource(&resource);
+        ID3D11Texture2D* texture = nullptr;
+        if (resource)
+            resource->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&texture));
+        std::string outcome = "its texture isn't a flat one";
+        if (texture && view != madeFrom)
+        {
+            D3D11_TEXTURE2D_DESC desc{};
+            texture->GetDesc(&desc);
+            auto readable = desc;
+            readable.Usage = D3D11_USAGE_STAGING;
+            readable.BindFlags = 0;
+            readable.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            readable.MiscFlags = 0;
+            ID3D11Texture2D* copy = nullptr;
+            outcome = std::format("its texture ({}x{}, format {}) couldn't be read", desc.Width, desc.Height,
+                                  static_cast<int>(desc.Format));
+            if (desc.SampleDesc.Count == 1 && SUCCEEDED(device->CreateTexture2D(&readable, nullptr, &copy)) && copy)
+            {
+                context->CopyResource(copy, texture);
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (SUCCEEDED(context->Map(copy, 0, D3D11_MAP_READ, 0, &mapped)) && mapped.pData)
+                {
+                    auto pixels = ReadPicture(static_cast<const std::uint8_t*>(mapped.pData), mapped.RowPitch, desc.Width,
+                                              desc.Height, desc.Format);
+                    context->Unmap(copy, 0);
+                    std::int32_t brightest = 0;
+                    if (pixels)
+                        for (std::size_t at = 0; at + 3 < pixels->size(); at += 4)
+                        {
+                            const auto value = std::max({(*pixels)[at], (*pixels)[at + 1], (*pixels)[at + 2]});
+                            (*pixels)[at] = (*pixels)[at + 1] = (*pixels)[at + 2] = value;
+                            brightest = std::max<std::int32_t>(brightest, value);
+                        }
+                    // (nothing in it yet: the game streams its pictures in, and this one may not have come)
+                    if (pixels && brightest >= 32)
+                    {
+                        const bool srgb = desc.Format == DXGI_FORMAT_BC1_UNORM_SRGB ||
+                                          desc.Format == DXGI_FORMAT_BC3_UNORM_SRGB ||
+                                          desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+                                          desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+                        D3D11_TEXTURE2D_DESC made{};
+                        made.Width = desc.Width;
+                        made.Height = desc.Height;
+                        made.MipLevels = 1;
+                        made.ArraySize = 1;
+                        made.Format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+                        made.SampleDesc.Count = 1;
+                        made.Usage = D3D11_USAGE_IMMUTABLE;
+                        made.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                        D3D11_SUBRESOURCE_DATA initial{};
+                        initial.pSysMem = pixels->data();
+                        initial.SysMemPitch = desc.Width * 4;
+                        ID3D11Texture2D* ours = nullptr;
+                        ID3D11ShaderResourceView* oursView = nullptr;
+                        if (SUCCEEDED(device->CreateTexture2D(&made, &initial, &ours)) && ours &&
+                            SUCCEEDED(device->CreateShaderResourceView(ours, nullptr, &oursView)) && oursView)
+                        {
+                            // (our image: the white one's, which the game draws with as it is, with our texture; kept
+                            // for as long as the game runs)
+                            std::memcpy(laserPicture.data(), white, GFX_IMAGE_SIZE);
+                            *reinterpret_cast<void**>(laserPicture.data()) = oursView;
+                            laserPictureMade = true;
+                            outcome = std::format("made from its texture ({}x{}, format {}, brightest {})", desc.Width,
+                                                  desc.Height, static_cast<int>(desc.Format), brightest);
+                        }
+                        else
+                            outcome = "the white one couldn't be made";
+                        if (ours)
+                            ours->Release();
+                    }
+                    else
+                        outcome = pixels ? std::format("its texture has nothing in it yet (brightest {})", brightest)
+                                         : std::format("its texture's format {} isn't one read here",
+                                                       static_cast<int>(desc.Format));
+                }
+                copy->Release();
+            }
+        }
+        if (view != madeFrom || laserPictureMade)
+            LOG_DEBUG("T6: a coloured laser's own picture in white: {}", outcome);
+        // (the same texture isn't read again until the game has another there)
+        madeFrom = laserPictureMade ? nullptr : view;
+        if (texture)
+            texture->Release();
+        if (resource)
+            resource->Release();
+        view->Release();
     }
 
     std::vector<Types::ActorNotetrack> GetAnimationNotetracks(std::string_view animation)

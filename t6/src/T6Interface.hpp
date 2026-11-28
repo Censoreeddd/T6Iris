@@ -236,6 +236,7 @@ namespace IWXMVM::T6
 
             // the theater's film as core's demo: its start and stop, and the pause in step with the editor's
             Events::RegisterListener(EventType::OnFrame, Theater::OnFrame);
+            Events::RegisterListener(EventType::OnFrame, Props::OnRenderFrame);
 
         }
 
