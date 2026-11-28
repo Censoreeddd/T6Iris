@@ -1,4 +1,4 @@
-# T6Iris 1.3.11
+# T6Iris 1.3.12
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,7 +6,7 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.3.11.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.3.12.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
@@ -19,9 +19,9 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ## What's in it
 
 - **Cameras:** free, dolly (campaths with keyframes) and bone cameras; lenses, depth of field with bokeh, shake, lens flares and lens dirt.
-- **Look:** colour grading, sky and fog, any of the game's dvars with a control of its own, and your own game `.cfg` files.
-- **Scene:** actors (any multiplayer character) with animations, guns, shots and hits; killstreaks with moving parts, lights and blasts; props and effects. An actor can **shoot at** another.
-- **Record:** ProRes or video straight from the game, and multi-pass streams: Full frame, **Green screen**, World only, No gun, Gun only, Depth and Normals.
+- **Look:** colour grading, sky and fog (with presets of your own), any of the game's dvars with a control of its own, your own game `.cfg` files, and ReShade's effects keyed in a tab of their own.
+- **Scene:** actors (any multiplayer character) with animations, guns, shots and hits; killstreaks with moving parts, lights, exhaust and blasts; props and effects (dragged in from their browsers) and pictures of your own. An actor can **shoot at** another.
+- **Record:** ProRes or video straight from the game, and multi-pass streams: Full frame, **Green screen**, World only, Depth, Normals and **Wireframe**; a **Low Poly** look.
 - **The editor:** tabs as icons on the right, a glass look with a gradient you can colour, and the Alte Haas Grotesk font.
 
 ## Screenshots
@@ -48,7 +48,31 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 
 ![The Normals pass: surfaces coloured by which way they face, with the list of streams](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/normals.webp)
 
-**Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **No gun**, **Depth** and **Normals**.
+**Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **Depth**, **Normals** and **Wireframe**.
+
+## New in 1.3.12
+
+- **Pictures in the scene.** *Add > Add Image...* (or *Image...* beside *Light* while the scene is empty) puts a picture of your own (PNG, JPG, BMP, TIFF or DDS) where the camera looks. Set its *Width* and *Height* (*Lock scale* keeps its shape), *Opacity* and *Brightness*. *Face camera* turns it to the camera wherever it is seen from; *On surface* prints it on what is there, a wall's shape or a flag's folds as it waves, in the sun's and the lights' light (*Scene light*). Put it on a prop, or a part of one, and it moves and turns with it.
+- **Drag and drop.** Drag a prop or an effect from its browser onto the picture and it is added where you let go.
+- **Pictures in the prop browser.** Each model is shown as a picture, as the effect browser does (or as a list).
+- **Depth of field.** The *Lens (Bokeh)* blur turns small lights into bright round discs, is smoother, and no longer spreads a halo of what is in focus into the blur round it. *Bokeh X Scale* and *Bokeh Y Scale* squeeze the discs into ovals, tall like an anamorphic lens's or wide; both can be keyed.
+- **Wireframe stream.** A new stream in the Record tab draws the game's triangles as lines, in any colour on any other (black on white for a drawing's look).
+- **Low Poly.** A new section in the Record tab gives the scene small blocky textures (one size at any distance) and simpler models, in the view and in what you record.
+- **ReShade tab.** With ReShade in the game, a tab of its own shows whether it is loaded (and how long it has been loading), turns all its effects on or off, and lists each effect's values, which can be keyed. *Green screen* and *World only* streams have a *ReShade* box, to record them with or without its effects.
+- **Fog.** The fog's *Color* and *Sun Color* each have a *Brightness* (the game's fogs are far brighter than white: a day's haze is about 10), *Presets* keeps a fog you set under a name to set again, and a button gives a fog by chance.
+- **Green screen.** The screen can be any colour. Without *World*, the map's loose things (crates, barrels, monitors, chairs, signs and doors) and its effects go too, and with *Guns* off the players' guns go as well.
+- **Laser Reach.** How far an actor's Laser Sight beam goes, set under its colour.
+- **The view in the shape you record.** With a *Render at* size of another shape than your window (21:9, upright), the view shows that shape while you edit.
+- **The timeline** can be dragged to any height, whatever the picture's shape.
+- **Killstreaks.** The Lightning Strike's, the UAV's and the Counter-UAV's exhaust flames and glow stay on their nozzles as they fly, and a killstreak's effects come back when the film plays again from its start or you jump in it.
+- **Guns on the back** sit where they do on a player, no longer through the body.
+- **Lasers in deaths.** An actor's Laser Sight stays on its gun through a death, in the dead hand or falling with the dropped gun.
+- The *No gun* stream is no longer offered (one you already have stays).
+
+Fixed:
+
+- The bokeh's discs had hard bright rims whatever *Ring* was set to; *Ring* sets them now, from none to soft ones. *Highlights* are gentler too.
+- A film could close the editor with an error as it loaded, when the game couldn't read how one of its animations moves.
 
 ## New in 1.3.11
 
