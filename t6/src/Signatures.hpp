@@ -288,6 +288,17 @@ namespace IWXMVM::T6::Signatures
             GAType::Code, 0)
             > R_AddImageOverride;
         Sig("?? ?? ?? ?? ?? 0F 10 44 24 18 8B 4C 24 08 8B 54 24 04 50 83 EC 10", GAType::Code, 0) > R_AddConstOverride;
+        // A camo that is materials of its own (gold, diamond, Day of the Dead: WeaponCamo's camoMaterials), as the
+        // client puts it on a player's gun (0x437760): a material of the models of a mask drawn as another,
+        // R_AddMaterialOverride(mask, from, to, &slot) (0x726680); a constant of that material set,
+        // R_AddMaterialConstOverride(mask, material, code, x, y, z, w, &slot) (0x726750; 0xB9 the camo's own); and
+        // an image of that material replaced by another, the function R_AddImageOverride hands on to with no
+        // material (0x726590: mask, material, from, to, &slot)
+        Sig("?? ?? ?? ?? ?? 10 85 FF 74 42 8B 74 24 14 85 F6 74 3A 3B FE 74 36 A1", GAType::Code, 0)
+            > R_AddMaterialOverride;
+        Sig("?? ?? ?? ?? ?? 05 84 79 46 00 B9 01 00 00 00 F0 0F C1 08 0F B7 C1 BA 00 04 00 00 66 3B C2 72 19 A1",
+            GAType::Code, 0)
+            > R_AddMaterialConstOverride;
         // actors' events: FX_PlayOrientedEffect(localClientNum, def, startTime, origin, axis[3][3], 1.0f, 0)
         // (0x67F2D0) as the client script's playfx plays one (0x6C0FB0), with cg's time (*0x113F18C, +0x4808C);
         // CG_PlaySoundAlias(localClientNum, entnum, origin, 0, 0, volume, aliasHash) (0x58E920) as its playsound

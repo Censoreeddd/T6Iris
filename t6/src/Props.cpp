@@ -109,6 +109,13 @@ namespace IWXMVM::T6::Props
         // solid, pattern, the pattern's offset and scale); GfxImage's name
         constexpr std::size_t CAMO_SOLID_BASE = 4, CAMO_PATTERN_BASE = 8, CAMO_SETS = 12, CAMO_SET_COUNT = 16,
                               CAMO_SET_SIZE = 20, IMAGE_NAME = 72;
+        // and its sets of materials (8 bytes: how many, and them), for a camo that is materials of its own: each
+        // (WeaponCamoMaterial, 0x2C bytes) the gun's materials it takes the place of, with the camo's for each, what
+        // of the gun's material the camo's keeps (flags) and the camo's constants. A camo of these is a set number
+        // from CAMO_MATERIAL_SET up.
+        constexpr std::size_t CAMO_MATERIALS = 0x14, CAMO_MATERIAL_COUNT = 0x18, CAMO_MATERIAL_SET_SIZE = 8,
+                              CAMO_MATERIAL_SIZE = 0x2C;
+        constexpr std::int32_t CAMO_MATERIAL_SET = 1000;
 
         // Whether a game image's texture is one Direct3D can draw with: a Direct3D 11 object (its functions in
         // d3d11.dll). An image the game hasn't loaded has something else there (what to load it from), as a camo
@@ -1601,6 +1608,97 @@ namespace IWXMVM::T6::Props
             std::int32_t overrides = -1;
             for (const auto& camo : drawn.camos)
             {
+                // (a camo that is materials of its own: each of the gun's materials it covers drawn as the camo's,
+                // with the camo's constants, and the camo's keeping what its flags say of the gun's own material,
+                // the images of the same kind: as the client does, 0x437760)
+                if (camo.set >= CAMO_MATERIAL_SET)
+                {
+                    typedef bool(__cdecl * R_AddMaterialOverride_t)(std::uint32_t mask, const void* from, const void* to,
+                                                                   std::int32_t* slot);
+                    typedef bool(__cdecl * R_AddMaterialConstOverride_t)(std::uint32_t mask, const void* material,
+                                                                        std::uint32_t code, float x, float y, float z,
+                                                                        float w, std::int32_t* slot);
+                    typedef bool(__cdecl * R_AddMaterialImageOverride_t)(std::uint32_t mask, const void* material,
+                                                                        const void* from, const void* to,
+                                                                        std::int32_t* slot);
+                    const auto materialOverride =
+                        reinterpret_cast<R_AddMaterialOverride_t>(GetGameAddresses().R_AddMaterialOverride());
+                    const auto constOverride =
+                        reinterpret_cast<R_AddMaterialConstOverride_t>(GetGameAddresses().R_AddMaterialConstOverride());
+                    // (R_AddImageOverride hands on to it: the call at its +0x16)
+                    const auto imageStub = static_cast<const std::uint8_t*>(
+                        reinterpret_cast<const void*>(GetGameAddresses().R_AddImageOverride()));
+                    const auto imageOverride =
+                        imageStub && imageStub[0x16] == 0xE8
+                            ? reinterpret_cast<R_AddMaterialImageOverride_t>(
+                                  imageStub + 0x1B + *reinterpret_cast<const std::int32_t*>(imageStub + 0x17))
+                            : nullptr;
+                    const auto index = static_cast<std::uint32_t>(camo.set - CAMO_MATERIAL_SET);
+                    const auto sets = *reinterpret_cast<const std::uint8_t* const*>(camo.camo + CAMO_MATERIALS);
+                    const auto setCount = *reinterpret_cast<const std::uint32_t*>(camo.camo + CAMO_MATERIAL_COUNT);
+                    if (!sets || index >= setCount || !materialOverride || !constOverride)
+                        continue;
+                    const auto set = sets + index * CAMO_MATERIAL_SET_SIZE;
+                    const auto count = std::min<std::uint32_t>(*reinterpret_cast<const std::uint32_t*>(set), 16);
+                    const auto materials = *reinterpret_cast<const std::uint8_t* const*>(set + 4);
+                    constexpr std::uint32_t CAMO_CONSTANT = 0xB9;
+                    constexpr std::size_t MATERIAL_TEXTURE_COUNT_AT = 0x54, MATERIAL_TEXTURES_AT = 0x60,
+                                          TEXTURE_SIZE = 16, TEXTURE_SEMANTIC = 7, TEXTURE_IMAGE_AT = 12;
+                    // what of the gun's material the camo's keeps, by flag: the gun's images of one kind in the
+                    // place of the camo's of another
+                    constexpr std::array<std::array<std::uint32_t, 3>, 3> KEPT{{{1, 2, 2}, {2, 5, 0xD}, {4, 8, 0xE}}};
+                    static std::set<std::pair<const std::uint8_t*, std::int32_t>> logged;
+                    const bool log = logged.insert({camo.camo, camo.set}).second;
+                    std::uint32_t put = 0;
+                    for (std::uint32_t m = 0; materials && m < count; ++m)
+                    {
+                        const auto entry = materials + m * CAMO_MATERIAL_SIZE;
+                        const auto flags = *reinterpret_cast<const std::uint16_t*>(entry);
+                        const auto pairs = std::min<std::uint32_t>(*reinterpret_cast<const std::uint16_t*>(entry + 2), 32);
+                        const auto from = *reinterpret_cast<const std::uint8_t* const* const*>(entry + 4);
+                        const auto to = *reinterpret_cast<const std::uint8_t* const* const*>(entry + 8);
+                        const auto constants = reinterpret_cast<const float*>(entry + 0xC);
+                        for (std::uint32_t i = 0; from && to && i < pairs; ++i)
+                        {
+                            const auto gun = from[i], with = to[i];
+                            if (!gun || !with || gun == with || !materialOverride(camo.mask, gun, with, &overrides))
+                                continue;
+                            ++put;
+                            constOverride(camo.mask, with, CAMO_CONSTANT, constants[0], constants[1], constants[2],
+                                          constants[3] + ((flags & 2) ? 10.0f : 0.0f), &overrides);
+                            if (!flags || !imageOverride)
+                                continue;
+                            const auto gunTextures = *reinterpret_cast<const std::uint8_t* const*>(gun + MATERIAL_TEXTURES_AT);
+                            const auto withTextures =
+                                *reinterpret_cast<const std::uint8_t* const*>(with + MATERIAL_TEXTURES_AT);
+                            const auto gunCount = gun[MATERIAL_TEXTURE_COUNT_AT], withCount = with[MATERIAL_TEXTURE_COUNT_AT];
+                            if (!gunTextures || !withTextures)
+                                continue;
+                            for (const auto& kept : KEPT)
+                            {
+                                if (!(flags & kept[0]))
+                                    continue;
+                                for (std::uint32_t t = 0; t < gunCount; ++t)
+                                {
+                                    if (gunTextures[t * TEXTURE_SIZE + TEXTURE_SEMANTIC] != kept[1])
+                                        continue;
+                                    for (std::uint32_t u = 0; u < withCount; ++u)
+                                        if (withTextures[u * TEXTURE_SIZE + TEXTURE_SEMANTIC] == kept[2])
+                                            imageOverride(camo.mask, with,
+                                                          *reinterpret_cast<const void* const*>(
+                                                              withTextures + u * TEXTURE_SIZE + TEXTURE_IMAGE_AT),
+                                                          *reinterpret_cast<const void* const*>(
+                                                              gunTextures + t * TEXTURE_SIZE + TEXTURE_IMAGE_AT),
+                                                          &overrides);
+                                }
+                            }
+                        }
+                    }
+                    if (log)
+                        LOG_DEBUG("T6: camo materials {} on models {:#x}: {} of the gun's materials drawn as the camo's",
+                                  index, camo.mask, put);
+                    continue;
+                }
                 const auto sets = *reinterpret_cast<const std::uint8_t* const*>(camo.camo + CAMO_SETS);
                 const auto setCount = *reinterpret_cast<const std::uint32_t*>(camo.camo + CAMO_SET_COUNT);
                 if (!sets || camo.set < 0 || static_cast<std::uint32_t>(camo.set) >= setCount)
@@ -3060,7 +3158,8 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
-        constexpr std::array<std::pair<std::string_view, std::string_view>, 20> CAMO_NAMES{{
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 23> CAMO_NAMES{{
+            {"dayofdead", "Day of the Dead"}, {"muertos", "Day of the Dead"}, {"carbon_fiber", "Carbon Fiber"},
             {"devgru", "DEVGRU"}, {"atacs", "A-TACS AU"}, {"erdl", "ERDL"}, {"siberia", "Siberia"},
             {"choco", "Choco"}, {"tiger_blue", "Blue Tiger"}, {"bloodshot", "Bloodshot"},
             {"ghostex_delta6", "Ghostex: Delta 6"}, {"kryptek_typhon", "Kryptek: Typhon"}, {"blossom", "Cherry Blossom"},
@@ -3202,6 +3301,43 @@ namespace IWXMVM::T6::Props
                 const auto camo = first->second.camo;
                 const auto sets = *reinterpret_cast<const std::uint8_t* const*>(camo + CAMO_SETS);
                 const auto count = *reinterpret_cast<const std::uint32_t*>(camo + CAMO_SET_COUNT);
+                // its sets of materials: each by its first camo material's name (mc/mtl_weapon_camo_<name>), with
+                // that material's picture for the swatch
+                struct MaterialSet
+                {
+                    std::string key;
+                    void* const* texture = nullptr;
+                    bool taken = false;
+                };
+                std::vector<MaterialSet> materialSets;
+                {
+                    const auto all = *reinterpret_cast<const std::uint8_t* const*>(camo + CAMO_MATERIALS);
+                    const auto sum = *reinterpret_cast<const std::uint32_t*>(camo + CAMO_MATERIAL_COUNT);
+                    for (std::uint32_t m = 0; all && m < sum && m < 64; ++m)
+                    {
+                        MaterialSet made;
+                        const auto materials = *reinterpret_cast<const std::uint8_t* const*>(
+                            all + m * CAMO_MATERIAL_SET_SIZE + 4);
+                        if (*reinterpret_cast<const std::uint32_t*>(all + m * CAMO_MATERIAL_SET_SIZE) > 0 && materials &&
+                            *reinterpret_cast<const std::uint16_t*>(materials + 2) > 0)
+                        {
+                            const auto to = *reinterpret_cast<const std::uint8_t* const* const*>(materials + 8);
+                            const auto material = to ? to[0] : nullptr;
+                            const auto name = material ? *reinterpret_cast<const char* const*>(material) : nullptr;
+                            if (name)
+                            {
+                                made.key = name;
+                                if (const auto at = made.key.find("camo_"); at != std::string::npos)
+                                    made.key.erase(0, at + 5);
+                                made.texture = ColorMapOf(material);
+                            }
+                        }
+                        // (kept in its place, named or not: a set's number is its place)
+                        materialSets.push_back(std::move(made));
+                        if (materialSets.back().key.empty())
+                            materialSets.back().taken = true;
+                    }
+                }
                 for (std::uint32_t set = 0; sets && set < count && set < 64; ++set)
                 {
                     const auto solid = *reinterpret_cast<const std::uint8_t* const*>(sets + set * CAMO_SET_SIZE);
@@ -3215,11 +3351,42 @@ namespace IWXMVM::T6::Props
                         if (const auto at = display.find(part); at != std::string::npos)
                             display.erase(at, std::string_view(part).size());
                     display = CamoDisplayName(display);
-                    camoSetIndex.push_back(static_cast<std::int32_t>(set));
+                    // (one whose images the game has none of, only their names, is a camo of materials under
+                    // another name: Day of the Dead's is "muertos")
+                    std::int32_t index = static_cast<std::int32_t>(set);
+                    auto texture = reinterpret_cast<void* const*>(named);
+                    if (const auto texturePointer = *reinterpret_cast<const void* const*>(named);
+                        !IsDrawableTexture(texturePointer))
+                    {
+                        std::string key(imageName);
+                        for (const auto part : {"t6_camo_", "_pattern", "_solid"})
+                            if (const auto at = key.find(part); at != std::string::npos)
+                                key.erase(at, std::string_view(part).size());
+                        if (key == "dayofdead")
+                            key = "muertos";
+                        for (std::size_t m = 0; m < materialSets.size(); ++m)
+                            if (!materialSets[m].taken && materialSets[m].key == key)
+                            {
+                                materialSets[m].taken = true;
+                                index = CAMO_MATERIAL_SET + static_cast<std::int32_t>(m);
+                                texture = materialSets[m].texture;
+                                LOG_DEBUG("T6: the camo {} is the camo materials {} ({})", display, m, key);
+                                break;
+                            }
+                    }
+                    camoSetIndex.push_back(index);
                     // (GfxImage's texture at +0, streamed: null until the game loads it)
-                    catalog->camos.push_back({.displayName = display,
-                                              .color = CamoColor(display),
-                                              .texture = reinterpret_cast<void* const*>(named)});
+                    catalog->camos.push_back({.displayName = display, .color = CamoColor(display), .texture = texture});
+                }
+                // (and the camos that are materials of their own, after them: gold, diamond and the rest)
+                for (std::size_t m = 0; m < materialSets.size(); ++m)
+                {
+                    if (materialSets[m].taken)
+                        continue;
+                    const auto display = CamoDisplayName(materialSets[m].key);
+                    camoSetIndex.push_back(CAMO_MATERIAL_SET + static_cast<std::int32_t>(m));
+                    catalog->camos.push_back(
+                        {.displayName = display, .color = CamoColor(display), .texture = materialSets[m].texture});
                 }
             }
             // by category in the kinds' order, then by name
