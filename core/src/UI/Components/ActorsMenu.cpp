@@ -35,6 +35,8 @@
 #include "Graphics/Graphics.hpp"
 #include "Input.hpp"
 #include "UI/ActorActions.hpp"
+#include "UI/Components/GameView.hpp"
+#include "Graphics/GizmoState.hpp"
 #include "UI/GaitColors.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Toasts.hpp"
@@ -66,6 +68,73 @@ namespace IWXMVM::UI
                 const auto& camera = Components::CameraManager::Get().GetActiveCamera();
                 ActorActions::AddImage(path->string(), camera->GetPosition(), camera->GetForwardVector());
             }
+        }
+
+        // A model or an effect dragged out of its browser: let go over the picture, it is added where the mouse
+        // points (as a right-click's Add Prop here), the browser staying open for more
+        struct BrowserDrag
+        {
+            std::string name;
+            bool effect = false;
+        };
+        std::optional<BrowserDrag> browserDrag;
+
+        // after a model's or effect's item in a browser: pulled out of it, it is dragged
+        void DragFromBrowser(const std::string& name, bool effect)
+        {
+            if (!browserDrag && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 8.0f))
+                browserDrag = BrowserDrag{name, effect};
+        }
+
+        // In a browser's window, each frame: the one dragged shows where it would go while the mouse is over the
+        // picture (not the browser), and is added there as the mouse lets go
+        void DropFromBrowser(bool effect)
+        {
+            if (!browserDrag || browserDrag->effect != effect)
+                return;
+            const auto mouse = ImGui::GetIO().MousePos;
+            const auto windowMin = ImGui::GetWindowPos();
+            const auto windowMax = ImVec2(windowMin.x + ImGui::GetWindowSize().x, windowMin.y + ImGui::GetWindowSize().y);
+            const bool overBrowser = mouse.x >= windowMin.x && mouse.y >= windowMin.y && mouse.x < windowMax.x &&
+                                     mouse.y < windowMax.y;
+            const auto view = UIManager::Get().GetUIComponent<GameView>(Component::Component::GameView);
+            const auto viewMin = view ? view->GetViewportPosition() : ImVec2();
+            const auto viewSize = view ? view->GetViewportSize() : ImVec2();
+            const bool overPicture = view && !overBrowser && mouse.x >= viewMin.x && mouse.y >= viewMin.y &&
+                                     mouse.x < viewMin.x + viewSize.x && mouse.y < viewMin.y + viewSize.y;
+            const auto name = browserDrag->name;
+            std::optional<std::pair<glm::vec3, glm::vec3>> ray;
+            if (overPicture)
+                ray = GFX::GetViewRay({mouse.x, mouse.y});
+            // (what it is, by the mouse, and where it would go)
+            const auto shortName = name.substr(name.find_last_of('/') == std::string::npos ? 0 : name.find_last_of('/') + 1);
+            const auto label = ray ? std::format("{} {}", effect ? ICON_FA_WAND_MAGIC_SPARKLES : ICON_FA_CUBE, shortName)
+                                   : std::format("{} {}: let go on the picture", effect ? ICON_FA_WAND_MAGIC_SPARKLES
+                                                                                         : ICON_FA_CUBE,
+                                                 shortName);
+            auto draw = ImGui::GetForegroundDrawList();
+            const ImVec2 at(mouse.x + 18.0f, mouse.y + 10.0f);
+            const auto size = ImGui::CalcTextSize(label.c_str());
+            const auto pad = ImGui::GetStyle().FramePadding;
+            draw->AddRectFilled(ImVec2(at.x - pad.x, at.y - pad.y), ImVec2(at.x + size.x + pad.x, at.y + size.y + pad.y),
+                                ImGui::GetColorU32(ImGuiCol_PopupBg), ImGui::GetStyle().FrameRounding);
+            draw->AddText(at, ImGui::GetColorU32(ray ? ImGuiCol_Text : ImGuiCol_TextDisabled), label.c_str());
+            if (ray)
+            {
+                if (effect)
+                    Components::Props::SetEffectPreview({name, ray->first, ray->second, false});
+                else
+                    Components::Props::SetPreview({name, ray->first, ray->second, ActorActions::GetYawFacingCamera()});
+            }
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                return;
+            browserDrag.reset();
+            if (!ray)
+                return;
+            if (effect)
+                ActorActions::AddEffect(name, ray->first, ray->second);
+            else
+                ActorActions::AddProp(name, ray->first, ray->second);
         }
 
         // every section of the panel opened when it is drawn next (see ResetActorPanel)
@@ -1686,6 +1755,7 @@ namespace IWXMVM::UI
                             const ImVec2 starMin(iconMax.x - fontSize * 1.25f, min.y);
                             const ImVec2 starMax(iconMax.x, min.y + fontSize * 1.25f);
                             ImGui::InvisibleButton("##tile", tileSize);
+                            DragFromBrowser(name, true);
                             const bool over = ImGui::IsItemHovered();
                             const bool favorite = Components::Actors::IsFavoriteEffect(name);
                             if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
@@ -1796,6 +1866,7 @@ namespace IWXMVM::UI
                                 chosen = true;
                             }
                         }
+                        DragFromBrowser(name, true);
                         ImGuiEx::Keyframeable::Record("effects." + name);
                         if (ImGui::IsItemHovered())
                             hovered = name;
@@ -1838,9 +1909,11 @@ namespace IWXMVM::UI
         ImGui::EndDisabled();
         ImGuiEx::Keyframeable::Record("effects.use");
         ImGui::SameLine();
-        ImGui::TextDisabled(preview ? "Hover to see it play; double-click places it; " ICON_FA_STAR " keeps a favourite"
+        ImGui::TextDisabled(preview ? "Hover to see it play; double-click places it, or drag it onto the picture; " ICON_FA_STAR
+                                      " keeps a favourite"
                                     : "Double-click places it; " ICON_FA_STAR " keeps one in Favorites");
         ImGui::EndGroup();
+        DropFromBrowser(true);
         if (chosen)
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -1928,6 +2001,7 @@ namespace IWXMVM::UI
                             chosen = true;
                         }
                     }
+                    DragFromBrowser(name, false);
                     ImGuiEx::Keyframeable::Record("props." + name);
                     if (ImGui::IsItemHovered())
                         hovered = name;
@@ -1959,7 +2033,8 @@ namespace IWXMVM::UI
         ImGui::EndDisabled();
         ImGuiEx::Keyframeable::Record("props.use");
         ImGui::SameLine();
-        ImGui::TextDisabled("%zu models. Hover one to see it", shown.size());
+        ImGui::TextDisabled("%zu models. Hover one to see it, or drag it onto the picture", shown.size());
+        DropFromBrowser(false);
         if (chosen)
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
