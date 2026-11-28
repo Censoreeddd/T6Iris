@@ -2060,6 +2060,18 @@ namespace IWXMVM::T6::Props
             R_AddBrushModelToScene_Trampoline(model, origin, angles, entnum, flags);
         }
 
+        // The models that are no entity's (the map's loose things, the sky's, the effects'), left out with the world
+        typedef void(__cdecl * R_AddXModelToScene_t)(void* model, void* placement, int flags, const float* lightingOrigin,
+                                                     float unknown);
+        R_AddXModelToScene_t R_AddXModelToScene_Trampoline = nullptr;
+        void __cdecl R_AddXModelToScene_Hook(void* model, void* placement, int flags, const float* lightingOrigin,
+                                             float unknown)
+        {
+            if (PassLeavesWorldOut())
+                return;
+            R_AddXModelToScene_Trampoline(model, placement, flags, lightingOrigin, unknown);
+        }
+
         // A call (5 bytes, E8) skipped by a short jump over it (EB 03), or put back: written as one 16-bit store, so a
         // render worker running past it sees one or the other. Only where the bytes are the game's (t6mpv43).
         void SkipCall(std::uintptr_t at, const std::array<std::uint8_t, 5>& original, bool skip)
@@ -2152,6 +2164,9 @@ namespace IWXMVM::T6::Props
         HookManager::CreateHook(GetGameAddresses().R_AddBrushModelToScene(),
                                 reinterpret_cast<std::uintptr_t>(R_AddBrushModelToScene_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&R_AddBrushModelToScene_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().R_AddXModelToScene(),
+                                reinterpret_cast<std::uintptr_t>(R_AddXModelToScene_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&R_AddXModelToScene_Trampoline));
         {
             std::lock_guard lock(filmPackMutex);
             const auto saved = ReadLines(FilmPackFile());

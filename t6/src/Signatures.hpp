@@ -43,6 +43,12 @@ namespace IWXMVM::T6::Signatures
         Sig("?? ?? ?? ?? ?? 83 7F 38 00 0F 84 90 00 00 00 56 BE 01 00 00 00 B8 ?? ?? ?? ?? F0 0F C1 30", GAType::Code, 0)
             > R_AddBrushModelToScene;
 
+        // R_AddXModelToScene(model, placement, flags, lightingOrigin, float) (0x722550): a model that is no entity's
+        // drawn this frame, as the map's loose things are (its monitors, chairs and signs, 0x4E5AF2), the sky's
+        // model (0x72F5B8) and the effects' models (0x80F0FF)
+        Sig("?? ?? ?? ?? ?? 53 55 8B 6C 24 14 56 57 50 E8 ?? ?? ?? ?? D8 4D 1C 8B 3D", GAType::Code, 0)
+            > R_AddXModelToScene;
+
         // theater (see RE-NOTES.md)
         // the demo state (0x30D3404, 2 while a film plays), as demo_forward and demo_back check it
         Sig("83 3D ?? ?? ?? ?? 02 75 ?? 83 3D ?? ?? ?? ?? 04 7C", GAType::Data, 2, Lambda::DereferenceAddress) > demoState;
