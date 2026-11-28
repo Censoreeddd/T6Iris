@@ -232,7 +232,6 @@ namespace IWXMVM::UI
             RenderBlur();
             RenderSky();
             RenderFog();
-            RenderSpecular();
             RenderDvars();
 
             TrackEdit(frameStart, presetBefore);
@@ -1455,50 +1454,6 @@ namespace IWXMVM::UI
         if (changed)
             DvarControls::SetFog(state);
         EndSection(Section::Fog);
-    }
-
-    // How strong the lights' shine and the light itself are on the models
-    void VisualsMenu::RenderSpecular()
-    {
-        namespace DvarControls = Components::DvarControls;
-        using Components::VisualsLogic::Section;
-        if (!DvarControls::HasSpecular())
-            return;
-        bool reset = false;
-        const bool open = DrawSection(Section::Specular, ICON_FA_STAR "  Specular", "Back to the map's own", &reset);
-        auto state = DvarControls::GetSpecular();
-        bool changed = false;
-        if (reset && (state.on || state.specular != 1.0f || state.diffuse != 1.0f))
-        {
-            state = DvarControls::SpecularState{};
-            changed = true;
-        }
-        if (open)
-        {
-            changed |= ImGui::Checkbox("Set the Specular##specular", &state.on);
-            ImGui::SetItemTooltip("The shine and the light on the models from the values below instead of the map's own");
-            if (state.on)
-            {
-                const auto x = ImGui::GetWindowWidth() * LOOK_COLUMN;
-                const auto width = ImGui::GetWindowWidth() * (1.0f - LOOK_COLUMN) - ImGui::GetStyle().WindowPadding.x;
-                const auto number = [&](const char* text, const char* id, float* value, float max, const char* tooltip) {
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted(text);
-                    ImGui::SetItemTooltip("%s", tooltip);
-                    ImGui::SameLine();
-                    ImGui::SetCursorPosX(x);
-                    ImGui::SetNextItemWidth(width);
-                    changed |= ImGui::SliderFloat(id, value, 0.0f, max, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                };
-                number("Specular", "##specularStrength", &state.specular, 10.0f,
-                       "How strong the shine is: the lights' highlights on the surfaces (0: none)");
-                number("Light", "##specularDiffuse", &state.diffuse, 4.0f,
-                       "How strong the light itself is on the same surfaces");
-            }
-        }
-        if (changed)
-            DvarControls::SetSpecular(state);
-        EndSection(Section::Specular);
     }
 
     // Dvars of the game's the user adds by name, each with a control by what it is

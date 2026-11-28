@@ -628,37 +628,6 @@ namespace IWXMVM::UI
                     DvarControls::SetRetro(state);
             }
 
-            // The lights' shine and light on the models (the Look tab's Specular section, here too)
-            if (Components::DvarControls::HasSpecular() &&
-                ImGuiEx::Keyframeable::PanelSection(ICON_FA_STAR "  Specular", "specular"))
-            {
-                namespace DvarControls = Components::DvarControls;
-                auto state = DvarControls::GetSpecular();
-                bool changed = false;
-                const auto row = [&](const char* text, const char* tooltip) {
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted(text);
-                    ImGui::SetItemTooltip("%s", tooltip);
-                    ImGui::SameLine();
-                    ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
-                    ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * (1 - fieldLayoutPercentage) -
-                                            ImGui::GetStyle().WindowPadding.x);
-                };
-                row("Set the Specular", "The shine and the light on the models from the values below instead of the "
-                                        "map's own");
-                changed |= ImGui::Checkbox("##captureSpecularOn", &state.on);
-                ImGui::BeginDisabled(!state.on);
-                row("Specular", "How strong the shine is: the lights' highlights on the surfaces (0: none)");
-                changed |= ImGui::SliderFloat("##captureSpecular", &state.specular, 0.0f, 10.0f, "%.2f",
-                                              ImGuiSliderFlags_AlwaysClamp);
-                row("Light", "How strong the light itself is on the same surfaces");
-                changed |= ImGui::SliderFloat("##captureSpecularLight", &state.diffuse, 0.0f, 4.0f, "%.2f",
-                                              ImGuiSliderFlags_AlwaysClamp);
-                ImGui::EndDisabled();
-                if (changed)
-                    DvarControls::SetSpecular(state);
-            }
-
             ImGui::Dummy(ImVec2(0, ImGui::GetStyle().ItemSpacing.y));
             auto label = captureManager.IsRestarting() ? ICON_FA_HOURGLASS " Switching"
                          : captureManager.IsCapturing() ? ICON_FA_STOP " Stop"

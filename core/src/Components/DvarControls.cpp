@@ -24,9 +24,6 @@ namespace IWXMVM::Components::DvarControls
         }
 
         RetroState retroState;
-        SpecularState specularState;
-        std::optional<std::int32_t> specularTweaksBefore;
-        std::optional<std::int32_t> specularHeroBefore;
         bool retroApplied = false;
         // the fogs kept by name (the Fog section's presets), with the dvars
         std::vector<std::pair<std::string, Types::Fog>> fogPresets;
@@ -91,9 +88,6 @@ namespace IWXMVM::Components::DvarControls
                 presets.push_back(node);
             }
             root["fogPresets"] = presets;
-            root["specular"] = {{"on", specularState.on},
-                                {"specular", specularState.specular},
-                                {"diffuse", specularState.diffuse}};
             root["retro"] = {{"on", retroState.on},
                              {"blockyTextures", retroState.blockyTextures},
                              {"textureDetail", retroState.textureDetail},
@@ -151,13 +145,6 @@ namespace IWXMVM::Components::DvarControls
                     fogState.set = node.value("set", fogState.on);
                     FogFromJson(node, fogState.fog);
                 }
-                if (root.contains("specular") && root["specular"].is_object())
-                {
-                    const auto& node = root["specular"];
-                    specularState.on = node.value("on", false);
-                    specularState.specular = std::clamp(node.value("specular", 1.0f), 0.0f, 10.0f);
-                    specularState.diffuse = std::clamp(node.value("diffuse", 1.0f), 0.0f, 4.0f);
-                }
                 if (root.contains("retro") && root["retro"].is_object())
                 {
                     const auto& node = root["retro"];
@@ -205,43 +192,6 @@ namespace IWXMVM::Components::DvarControls
             fogApplied = fogState.on;
             for (const auto& [name, value] : held)
                 game->SetDvarValue(name, value);
-            // the Specular section's: the game takes the two strengths from their dvars while r_primaryLightUseTweaks
-            // is on (0x72BC80, for what it lights as its people: r_heroLighting), as it was before once it goes off
-            if (const auto tweaks = game->GetDvar("r_primaryLightUseTweaks"); tweaks && tweaks->value)
-            {
-                const bool on = specularState.on && game->GetGameState() == Types::GameState::InDemo;
-                const auto specular = game->GetDvar("r_primaryLightTweakSpecularStrength");
-                const auto diffuse = game->GetDvar("r_primaryLightTweakDiffuseStrength");
-                if (on && specular && specular->value && diffuse && diffuse->value)
-                {
-                    if (!specularTweaksBefore)
-                    {
-                        specularTweaksBefore = tweaks->value->int32 & 0xFF;
-                        const auto hero = game->GetDvar("r_heroLighting");
-                        LOG_INFO("The Specular section's strengths are the lights' now (r_primaryLightUseTweaks was {}, "
-                                 "r_heroLighting is {})",
-                                 *specularTweaksBefore, hero && hero->value ? hero->value->int32 & 0xFF : -1);
-                    }
-                    tweaks->value->int32 = 1;
-                    // (the game takes them only with its people's lighting on)
-                    if (const auto hero = game->GetDvar("r_heroLighting"); hero && hero->value)
-                    {
-                        if (!specularHeroBefore)
-                            specularHeroBefore = hero->value->int32 & 0xFF;
-                        hero->value->int32 = 1;
-                    }
-                    specular->value->floating_point = specularState.specular;
-                    diffuse->value->floating_point = specularState.diffuse;
-                }
-                else if (specularTweaksBefore)
-                {
-                    tweaks->value->int32 = *specularTweaksBefore;
-                    specularTweaksBefore.reset();
-                    if (const auto hero = game->GetDvar("r_heroLighting"); hero && hero->value && specularHeroBefore)
-                        hero->value->int32 = *specularHeroBefore;
-                    specularHeroBefore.reset();
-                }
-            }
             // the Retro look: the picture's and the textures' (D3D11's), and the models at their simplest, as they
             // were before once it goes off
             {
@@ -490,25 +440,6 @@ namespace IWXMVM::Components::DvarControls
         Load();
         fogState = state;
         Save();
-    }
-
-    const SpecularState& GetSpecular()
-    {
-        Load();
-        return specularState;
-    }
-
-    void SetSpecular(const SpecularState& state)
-    {
-        Load();
-        specularState = state;
-        Save();
-    }
-
-    bool HasSpecular()
-    {
-        const auto game = Mod::GetGameInterface();
-        return game && game->GetDvar("r_primaryLightUseTweaks") && game->GetDvar("r_primaryLightTweakSpecularStrength");
     }
 
     const RetroState& GetRetro()
