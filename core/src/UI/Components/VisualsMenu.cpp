@@ -1476,7 +1476,7 @@ namespace IWXMVM::UI
         if (open)
         {
             changed |= ImGui::Checkbox("Retro Look##retro", &state.on);
-            ImGui::SetItemTooltip("An old console's look: blocky textures, big pixels and simple models, as set below");
+            ImGui::SetItemTooltip("An old console's look: small blocky textures and simple models, as set below");
             if (state.on)
             {
                 const auto x = ImGui::GetWindowWidth() * LOOK_COLUMN;
@@ -1498,12 +1498,10 @@ namespace IWXMVM::UI
                 changed |= ImGui::SliderInt("##retroDetail", &state.textureDetail, 0, 6, size.c_str(),
                                             ImGuiSliderFlags_AlwaysClamp);
                 ImGui::EndDisabled();
-                label("Pixel Size", "How big the picture's pixels are (1: as it is)");
-                changed |= ImGui::SliderInt("##retroPixel", &state.pixelSize, 1, 16, "%d", ImGuiSliderFlags_AlwaysClamp);
-                label("Simple Models", "The models at their simplest: the ones the game draws far away");
-                changed |= ImGui::Checkbox("##retroModels", &state.simpleModels);
-                label("Flat Surfaces", "The surfaces without their bumps and shine: only their color and the light");
-                changed |= ImGui::Checkbox("##retroFlat", &state.flatShading);
+                label("Simple Models", "How much sooner the models turn to their simpler ones (1: as the game does). "
+                                       "Far things also go out of the picture sooner");
+                changed |= ImGui::SliderFloat("##retroModels", &state.modelSimplicity, 1.0f, 8.0f, "%.1fx",
+                                              ImGuiSliderFlags_AlwaysClamp);
             }
         }
         if (changed)

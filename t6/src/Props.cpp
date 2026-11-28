@@ -2301,11 +2301,8 @@ namespace IWXMVM::T6::Props
         // SCAR-H in an actor's hands was (its third, 72 triangles), with its camo smeared over them.
         {
             static std::optional<float> detailWas;
-            const bool inFilm = Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo;
-            // (the Look tab's Retro look asks for the opposite: the simplest, "lowest")
-            const auto& retro = Components::DvarControls::GetRetro();
-            const bool simplest = inFilm && retro.on && retro.simpleModels;
-            const bool best = simplest || (inFilm && PreferencesConfiguration::Get().bestModelDetail);
+            const bool best = Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo &&
+                              PreferencesConfiguration::Get().bestModelDetail;
             if (best)
             {
                 if (!detailWas)
@@ -2314,7 +2311,7 @@ namespace IWXMVM::T6::Props
                     LOG_INFO("T6: models at their best detail (r_forceLod was {})", detailWas ? *detailWas : -1.0f);
                 }
                 if (detailWas)
-                    Functions::SetDvarNumber("r_forceLod", simplest ? 3.0f : 0.0f);
+                    Functions::SetDvarNumber("r_forceLod", 0.0f);
             }
             else if (detailWas)
             {

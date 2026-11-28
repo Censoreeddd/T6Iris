@@ -23,9 +23,10 @@ namespace IWXMVM::Components::DvarControls
         bool on = false;
         bool blockyTextures = true;  // the textures unfiltered, each texel a square
         int textureDetail = 4;       // how many times halved the textures are (0 as they are, to 6)
-        int pixelSize = 1;           // the picture's pixels, in the screen's (1 as it is, to 16)
-        bool simpleModels = true;    // the models at their simplest (r_forceLod)
-        bool flatShading = true;     // the surfaces without their bumps and shine (r_normalMap, r_specularMap)
+        // how much sooner the models turn to their simpler ones (1 as they do, to 8): the game draws a model simpler
+        // the farther it is, and this many times farther is how far it takes each to be (r_lodScaleRigid and
+        // r_lodScaleSkinned; r_forceLod does nothing in the game as released)
+        float modelSimplicity = 4.0f;
     };
     const RetroState& GetRetro();
     void SetRetro(const RetroState& state);
