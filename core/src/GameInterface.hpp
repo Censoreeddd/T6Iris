@@ -446,6 +446,15 @@ namespace IWXMVM
         {
             return false;
         }
+        // The scene drawn as its triangles' edges, lit and glowing as the game draws them (a Wireframe pass), or
+        // back as it is. HasWireframe: whether the game can. Any thread.
+        virtual bool HasWireframe()
+        {
+            return false;
+        }
+        virtual void SetWireframe(bool wireframe)
+        {
+        }
         // The height an actor on a path stands at where the game keeps it to the ground under the path (Snap to
         // ground), for the editor's markers; none where it stands at the path's own height. Any thread.
         virtual std::optional<float> GetActorGroundHeight(std::uint32_t actor, std::uint32_t tick)

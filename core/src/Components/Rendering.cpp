@@ -88,12 +88,18 @@ namespace IWXMVM::Components::Rendering
 
     std::atomic<std::uint32_t> greenScreenKeeps = GreenScreen_Players | GreenScreen_Actors | GreenScreen_Guns;
 
-    // a Wireframe pass's frames: the game's triangles drawn as their outlines (D3D11's hooks read it as the game draws)
+    // a Wireframe pass's frames: the game draws its triangles as their edges
     std::atomic<bool> wireframe = false;
 
     bool IsWireframe()
     {
         return wireframe.load(std::memory_order_relaxed);
+    }
+
+    void SetWireframe(bool wanted)
+    {
+        if (wireframe.exchange(wanted) != wanted)
+            Mod::GetGameInterface()->SetWireframe(wanted);
     }
 
     void SetVisiblePass(const PassData& pass)
@@ -107,7 +113,7 @@ namespace IWXMVM::Components::Rendering
         }
         SetVisibleElements(pass.elements);
         // (after it: showing everything resets, the wires too)
-        wireframe = pass.type == PassType::Wireframe;
+        SetWireframe(pass.type == PassType::Wireframe);
         greenScreenKeeps = (pass.keepPlayers ? GreenScreen_Players : 0u) | (pass.keepActors ? GreenScreen_Actors : 0u) |
                            (pass.keepProps ? GreenScreen_Props : 0u) | (pass.keepGuns ? GreenScreen_Guns : 0u) |
                            (pass.keepWorld ? GreenScreen_World : 0u);
@@ -128,7 +134,7 @@ namespace IWXMVM::Components::Rendering
 
     void ResetVisibleElements()
     {
-        wireframe = false;
+        SetWireframe(false);
         SetRenderingFlags(Types::RenderingFlags_DrawEverything);
         SetDrawGun(1);
         SetGreenscreenColor(0xFF000000);

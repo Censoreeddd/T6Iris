@@ -903,6 +903,19 @@ namespace IWXMVM::T6
         };
         std::optional<KeptFog> keptFog;
 
+        bool HasWireframe() override
+        {
+            return true;
+        }
+        void SetWireframe(bool wireframe) override
+        {
+            // the game's own wireframe technique for the scene's surfaces, in place of the lit and emissive ones
+            constexpr std::uint8_t TECHNIQUE_LIT = 4, TECHNIQUE_EMISSIVE = 3, TECHNIQUE_WIREFRAME = 32;
+            const auto types = reinterpret_cast<std::uint8_t*>(GetGameAddresses().drawMethodTechTypes());
+            types[0] = wireframe ? TECHNIQUE_WIREFRAME : TECHNIQUE_LIT;
+            types[1] = wireframe ? TECHNIQUE_WIREFRAME : TECHNIQUE_EMISSIVE;
+        }
+
         std::optional<float> GetActorGroundHeight(std::uint32_t actor, std::uint32_t tick) override
         {
             return Props::GetGroundHeight(actor, tick);

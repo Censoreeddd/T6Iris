@@ -30,6 +30,13 @@ namespace IWXMVM::T6::Signatures
         Sig("83 7C 24 04 FF 74 0A 8B 44 24 08 09 05 ?? ?? ?? ?? C3", GAType::Data, 13, Lambda::DereferenceAddress)
             > keyCatchers;
 
+        // The renderer's draw method (gfxDrawMethod 0x3A3EAB0: drawScene, then a byte each for the technique types
+        // the scene's surfaces are drawn with, base +4 and emissive +5), where R_Init sets it (0x71270C): 4 and 3,
+        // lit and emissive. 32 for both is the game's own wireframe technique.
+        Sig("B8 03 00 00 00 A3 ?? ?? ?? ?? 66 C7 05 ?? ?? ?? ?? 04 03 E8 ?? ?? ?? ?? 8B 0D", GAType::Data, 13,
+            Lambda::DereferenceAddress)
+            > drawMethodTechTypes;
+
         // theater (see RE-NOTES.md)
         // the demo state (0x30D3404, 2 while a film plays), as demo_forward and demo_back check it
         Sig("83 3D ?? ?? ?? ?? 02 75 ?? 83 3D ?? ?? ?? ?? 04 7C", GAType::Data, 2, Lambda::DereferenceAddress) > demoState;
