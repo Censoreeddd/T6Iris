@@ -1884,6 +1884,64 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             }
         };
 
+        // The PSSetSamplers functions hooked, each with a hook of its own (RetroHook<N>): a context met at a draw
+        // whose own isn't among them gets it hooked then. (The game's contexts turned out to be of another kind than
+        // the device's own and a deferred one made to look at: their PSSetSamplers was never the hooked ones.)
+        std::mutex retroHookMutex;
+        std::vector<void*> retroHooked;
+        constexpr std::size_t RETRO_PS_SET_SAMPLERS = 10;
+
+        void RetroHookSamplers(ID3D11DeviceContext* of)
+        {
+            thread_local void* seen = nullptr;
+            const auto function = (*reinterpret_cast<void***>(of))[RETRO_PS_SET_SAMPLERS];
+            if (seen == function)
+                return;
+            seen = function;
+            std::lock_guard lock(retroHookMutex);
+            if (std::ranges::find(retroHooked, function) != retroHooked.end())
+                return;
+            const auto instance = retroHooked.size();
+            // (told once, hooked or not)
+            retroHooked.push_back(function);
+            char module[MAX_PATH] = "?";
+            HMODULE owner = nullptr;
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   static_cast<LPCSTR>(function), &owner))
+                GetModuleFileNameA(owner, module, MAX_PATH);
+            try
+            {
+                const auto install = [&](std::uintptr_t hook, std::uintptr_t* original) {
+                    HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(function), hook, original);
+                };
+                switch (instance)
+                {
+                    case 0: install(reinterpret_cast<std::uintptr_t>(&RetroHook<0>::Hook),
+                                    reinterpret_cast<std::uintptr_t*>(&RetroHook<0>::original)); break;
+                    case 1: install(reinterpret_cast<std::uintptr_t>(&RetroHook<1>::Hook),
+                                    reinterpret_cast<std::uintptr_t*>(&RetroHook<1>::original)); break;
+                    case 2: install(reinterpret_cast<std::uintptr_t>(&RetroHook<2>::Hook),
+                                    reinterpret_cast<std::uintptr_t*>(&RetroHook<2>::original)); break;
+                    case 3: install(reinterpret_cast<std::uintptr_t>(&RetroHook<3>::Hook),
+                                    reinterpret_cast<std::uintptr_t*>(&RetroHook<3>::original)); break;
+                    case 4: install(reinterpret_cast<std::uintptr_t>(&RetroHook<4>::Hook),
+                                    reinterpret_cast<std::uintptr_t*>(&RetroHook<4>::original)); break;
+                    case 5: install(reinterpret_cast<std::uintptr_t>(&RetroHook<5>::Hook),
+                                    reinterpret_cast<std::uintptr_t*>(&RetroHook<5>::original)); break;
+                    default:
+                        LOG_ERROR("D3D11: more kinds of context than hooks, for the Retro look");
+                        return;
+                }
+                LOG_DEBUG("D3D11: a context's PSSetSamplers at {:#x} ({}) is hooked, for the Retro look (hook {})",
+                          reinterpret_cast<std::uintptr_t>(function), module, instance);
+            }
+            catch (const std::exception& e)
+            {
+                LOG_ERROR("D3D11: couldn't hook a context's PSSetSamplers at {:#x} ({}): {}",
+                          reinterpret_cast<std::uintptr_t>(function), module, e.what());
+            }
+        }
+
         // A context's samplers set again when they aren't the look's as it is now: the game sets a sampler only when
         // it changes (and its threads' contexts keep theirs from one frame to the next), so it would go on reading
         // with the ones set before. Through the context's own PSSetSamplers, which is hooked and swaps them.
@@ -1927,6 +1985,7 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 return;
             seen = of;
             seenTextures = textures;
+            RetroHookSamplers(of);
             RetroSettle(of);
             static std::atomic<std::uint64_t> told = 0;
             const auto now = GetTickCount64();
@@ -1970,37 +2029,23 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             static bool tried = false;
             if (std::exchange(tried, true) || !context || !device)
                 return;
-            constexpr std::size_t PS_SET_SAMPLERS = 10;
             try
             {
                 const auto ownTable = *reinterpret_cast<void***>(context);
-                const auto own = ownTable[PS_SET_SAMPLERS];
-                HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(own),
-                                        reinterpret_cast<std::uintptr_t>(&RetroHook<0>::Hook),
-                                        reinterpret_cast<std::uintptr_t*>(&RetroHook<0>::original));
+                RetroHookSamplers(context);
                 RetroDrawsInstall<0>(ownTable, nullptr);
-                bool both = false;
                 ID3D11DeviceContext* deferred = nullptr;
                 if (SUCCEEDED(device->CreateDeferredContext(0, &deferred)) && deferred)
                 {
-                    const auto theirTable = *reinterpret_cast<void***>(deferred);
-                    const auto theirs = theirTable[PS_SET_SAMPLERS];
-                    if (theirs != own)
-                    {
-                        HookManager::CreateHook(reinterpret_cast<std::uintptr_t>(theirs),
-                                                reinterpret_cast<std::uintptr_t>(&RetroHook<1>::Hook),
-                                                reinterpret_cast<std::uintptr_t*>(&RetroHook<1>::original));
-                        both = true;
-                    }
-                    RetroDrawsInstall<1>(theirTable, ownTable);
+                    RetroHookSamplers(deferred);
+                    RetroDrawsInstall<1>(*reinterpret_cast<void***>(deferred), ownTable);
                     deferred->Release();
                 }
-                LOG_DEBUG("D3D11: the contexts' samplers and draws are hooked, for the Retro look ({})",
-                          both ? "the device's and the deferred ones'" : "one kind");
+                LOG_DEBUG("D3D11: the contexts' samplers and draws are hooked, for the Retro look");
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("D3D11: couldn't hook the contexts' samplers, the Retro look's textures stay as they are: {}",
+                LOG_ERROR("D3D11: couldn't hook the contexts' draws, the Retro look's textures stay as they are: {}",
                           e.what());
             }
         }
