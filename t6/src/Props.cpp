@@ -2016,7 +2016,12 @@ namespace IWXMVM::T6::Props
                                                                    : 0u;
                     // (a player's other DObj than its own body is the gun it holds)
                     const bool gun = player && obj != GetClientDObj(entnum);
-                    if (!(keeps & kind) || (gun && !(keeps & Components::Rendering::GreenScreen_Guns)))
+                    // (the first person gun and its hands, drawn with no entity's number (0x69CC4E): a gun, whose
+                    // ever it is)
+                    constexpr int ENTITYNUM_NONE = 1023;
+                    const bool viewGun = drawing == Drawing::Game && entnum == ENTITYNUM_NONE;
+                    if (viewGun ? !(keeps & Components::Rendering::GreenScreen_Guns)
+                                : (!(keeps & kind) || (gun && !(keeps & Components::Rendering::GreenScreen_Guns))))
                     {
                         left = true;
                         report();
@@ -2064,6 +2069,8 @@ namespace IWXMVM::T6::Props
         {
             SkipCall(0x7533A3, {0xE8, 0x48, 0xB0, 0x01, 0x00}, off);
             SkipCall(0x7534F1, {0xE8, 0xCA, 0xA9, 0xFF, 0xFF}, off);
+            // (and the effects: the job fx_draw (0x753A80) skips the call that draws them, 0x4C2AD0)
+            SkipCall(0x753A94, {0xE8, 0x37, 0xF0, 0xD6, 0xFF}, off);
         }
 
         // the world's geometry and effects off while a pass shows the players alone, as they were after
@@ -2080,8 +2087,10 @@ namespace IWXMVM::T6::Props
             worldOff = off;
             // (the release game hasn't the draw_lit ones or fx_draw: what adds the map's geometry and static models to
             // the scene, r_add_*, leaves them out instead)
+            // (r_modelLimit: how many of the map's models that aren't entities' are drawn, its crates and barrels that
+            // can be knocked about among them; none)
             for (const auto name : {"r_draw_lit_bsp", "r_draw_lit_static_model", "r_add_bsp", "r_add_staticmodel",
-                                    "r_drawWater", "fx_draw", "fx_marks_draw"})
+                                    "r_drawWater", "fx_draw", "fx_marks_draw", "r_modelLimit"})
             {
                 if (off)
                 {

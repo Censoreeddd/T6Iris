@@ -22,6 +22,50 @@ namespace IWXMVM::Components::DvarControls
             return PathUtils::GetModPath() / "dvars.json";
         }
 
+        // the fogs kept by name (the Fog section's presets), with the dvars
+        std::vector<std::pair<std::string, Types::Fog>> fogPresets;
+
+        nlohmann::json FogToJson(const Types::Fog& fog)
+        {
+            return {{"start", fog.start},
+                    {"halfDistance", fog.halfDistance},
+                    {"baseHeight", fog.baseHeight},
+                    {"halfHeight", fog.halfHeight},
+                    {"color", {fog.color.x, fog.color.y, fog.color.z}},
+                    {"sunColor", {fog.sunColor.x, fog.sunColor.y, fog.sunColor.z}},
+                    {"sunPitch", fog.sunPitch},
+                    {"sunYaw", fog.sunYaw},
+                    {"sunInnerAngle", fog.sunInnerAngle},
+                    {"sunOuterAngle", fog.sunOuterAngle},
+                    {"opacity", fog.opacity},
+                    {"sunOpacity", fog.sunOpacity},
+                    {"brightness", fog.brightness},
+                    {"sunBrightness", fog.sunBrightness}};
+        }
+
+        void FogFromJson(const nlohmann::json& node, Types::Fog& fog)
+        {
+            const auto colour = [&](const char* name, glm::vec3& value) {
+                if (node.contains(name) && node[name].is_array() && node[name].size() == 3)
+                    for (int i = 0; i < 3; ++i)
+                        value[i] = node[name][i].is_number() ? node[name][i].get<float>() : value[i];
+            };
+            fog.start = node.value("start", fog.start);
+            fog.halfDistance = node.value("halfDistance", fog.halfDistance);
+            fog.baseHeight = node.value("baseHeight", fog.baseHeight);
+            fog.halfHeight = node.value("halfHeight", fog.halfHeight);
+            colour("color", fog.color);
+            colour("sunColor", fog.sunColor);
+            fog.sunPitch = node.value("sunPitch", fog.sunPitch);
+            fog.sunYaw = node.value("sunYaw", fog.sunYaw);
+            fog.sunInnerAngle = node.value("sunInnerAngle", fog.sunInnerAngle);
+            fog.sunOuterAngle = node.value("sunOuterAngle", fog.sunOuterAngle);
+            fog.opacity = node.value("opacity", fog.opacity);
+            fog.sunOpacity = node.value("sunOpacity", fog.sunOpacity);
+            fog.brightness = node.value("brightness", fog.brightness);
+            fog.sunBrightness = node.value("sunBrightness", fog.sunBrightness);
+        }
+
         void Save()
         {
             nlohmann::json root;
@@ -30,23 +74,17 @@ namespace IWXMVM::Components::DvarControls
             for (const auto& [name, value] : held)
                 values[name] = std::vector<float>(value.begin(), value.end());
             root["held"] = values;
-            const auto& fog = fogState.fog;
-            root["fog"] = {{"on", fogState.on},
-                           {"set", fogState.set},
-                           {"start", fog.start},
-                           {"halfDistance", fog.halfDistance},
-                           {"baseHeight", fog.baseHeight},
-                           {"halfHeight", fog.halfHeight},
-                           {"color", {fog.color.x, fog.color.y, fog.color.z}},
-                           {"sunColor", {fog.sunColor.x, fog.sunColor.y, fog.sunColor.z}},
-                           {"sunPitch", fog.sunPitch},
-                           {"sunYaw", fog.sunYaw},
-                           {"sunInnerAngle", fog.sunInnerAngle},
-                           {"sunOuterAngle", fog.sunOuterAngle},
-                           {"opacity", fog.opacity},
-                           {"sunOpacity", fog.sunOpacity},
-                           {"brightness", fog.brightness},
-                           {"sunBrightness", fog.sunBrightness}};
+            root["fog"] = FogToJson(fogState.fog);
+            root["fog"]["on"] = fogState.on;
+            root["fog"]["set"] = fogState.set;
+            auto presets = nlohmann::json::array();
+            for (const auto& [name, fog] : fogPresets)
+            {
+                auto node = FogToJson(fog);
+                node["name"] = name;
+                presets.push_back(node);
+            }
+            root["fogPresets"] = presets;
             try
             {
                 std::ofstream file(File());
@@ -96,29 +134,19 @@ namespace IWXMVM::Components::DvarControls
                 if (root.contains("fog") && root["fog"].is_object())
                 {
                     const auto& node = root["fog"];
-                    auto& fog = fogState.fog;
-                    const auto colour = [&](const char* name, glm::vec3& value) {
-                        if (node.contains(name) && node[name].is_array() && node[name].size() == 3)
-                            for (int i = 0; i < 3; ++i)
-                                value[i] = node[name][i].is_number() ? node[name][i].get<float>() : value[i];
-                    };
                     fogState.on = node.value("on", false);
                     fogState.set = node.value("set", fogState.on);
-                    fog.start = node.value("start", fog.start);
-                    fog.halfDistance = node.value("halfDistance", fog.halfDistance);
-                    fog.baseHeight = node.value("baseHeight", fog.baseHeight);
-                    fog.halfHeight = node.value("halfHeight", fog.halfHeight);
-                    colour("color", fog.color);
-                    colour("sunColor", fog.sunColor);
-                    fog.sunPitch = node.value("sunPitch", fog.sunPitch);
-                    fog.sunYaw = node.value("sunYaw", fog.sunYaw);
-                    fog.sunInnerAngle = node.value("sunInnerAngle", fog.sunInnerAngle);
-                    fog.sunOuterAngle = node.value("sunOuterAngle", fog.sunOuterAngle);
-                    fog.opacity = node.value("opacity", fog.opacity);
-                    fog.sunOpacity = node.value("sunOpacity", fog.sunOpacity);
-                    fog.brightness = node.value("brightness", fog.brightness);
-                    fog.sunBrightness = node.value("sunBrightness", fog.sunBrightness);
+                    FogFromJson(node, fogState.fog);
                 }
+                fogPresets.clear();
+                if (root.contains("fogPresets") && root["fogPresets"].is_array())
+                    for (const auto& node : root["fogPresets"])
+                        if (node.is_object() && node.contains("name") && node["name"].is_string())
+                        {
+                            Types::Fog fog;
+                            FogFromJson(node, fog);
+                            fogPresets.emplace_back(node["name"].get<std::string>(), fog);
+                        }
                 // (written again without them, so the game's start doesn't put its settings back a second time)
                 if (dropped)
                     Save();
@@ -387,6 +415,30 @@ namespace IWXMVM::Components::DvarControls
     {
         Load();
         fogState = state;
+        Save();
+    }
+
+    const std::vector<std::pair<std::string, Types::Fog>>& GetFogPresets()
+    {
+        Load();
+        return fogPresets;
+    }
+
+    void SaveFogPreset(const std::string& name, const Types::Fog& fog)
+    {
+        Load();
+        const auto found = std::ranges::find(fogPresets, name, [](const auto& preset) { return preset.first; });
+        if (found != fogPresets.end())
+            found->second = fog;
+        else
+            fogPresets.emplace_back(name, fog);
+        Save();
+    }
+
+    void DeleteFogPreset(const std::string& name)
+    {
+        Load();
+        std::erase_if(fogPresets, [&](const auto& preset) { return preset.first == name; });
         Save();
     }
 }  // namespace IWXMVM::Components::DvarControls

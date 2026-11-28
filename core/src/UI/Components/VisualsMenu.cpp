@@ -1318,57 +1318,53 @@ namespace IWXMVM::UI
             }
             ImGui::SetItemTooltip("The fog from the values below instead of the map's own. Turned off and on again it "
                                   "keeps them; Reset starts over");
-            // fogs made already, to start from, and one by chance
-            struct FogPreset
-            {
-                const char* name;
-                Types::Fog fog;
-            };
-            const auto preset = [](const char* name, float start, float half, float base, float halfHeight, float pitch,
-                                   float yaw, float inner, float outer, glm::vec3 color, float opacity, glm::vec3 sun,
-                                   float sunOpacity) {
-                Types::Fog fog;
-                fog.start = start;
-                fog.halfDistance = half;
-                fog.baseHeight = base;
-                fog.halfHeight = halfHeight;
-                fog.sunPitch = pitch;
-                fog.sunYaw = yaw;
-                fog.sunInnerAngle = inner;
-                fog.sunOuterAngle = outer;
-                fog.brightness = std::max({color.r, color.g, color.b, 1.0f});
-                fog.color = color / fog.brightness;
-                fog.opacity = opacity;
-                fog.sunBrightness = std::max({sun.r, sun.g, sun.b, 1.0f});
-                fog.sunColor = sun / fog.sunBrightness;
-                fog.sunOpacity = sunOpacity;
-                return FogPreset{name, fog};
-            };
-            static const FogPreset PRESETS[] = {
-                preset("Aqua", 60, 1000, -400, 500, 1, 221, 0, 29.7f, {10, 14.8f, 20}, 1, {10, 14.8f, 20}, 1),
-                preset("Denpa", 100, 10000, -400, 50000, 1, 221, 0, 29.7f, {40, 20, 30}, 1, {40, 20, 30}, 1),
-                preset("Foggy Day", 150, 1000, -400, 50000, 1, 221, 0, 29.7f, {10, 10, 10}, 1, {10, 10, 10}, 1),
-                preset("Forest Fire", 100, 3000, -400, 1000, 1, 221, 0, 29.7f, {40, 10, 5.2f}, 1, {40, 10, 5.2f}, 1),
-                preset("Misbah", 0, 11300, 30532, 64489, -4, 151, 6, 35, {37, 5.8f, 93.3f}, 1, {81, 27.5f, 29}, 0.4f),
-                preset("Nova", 80, 2056, 13057, 69948, 89, 152, 0, 0, {14.4f, 11.1f, 58}, 0.58f, {14.4f, 11.1f, 58},
-                       0.01f),
-                preset("Pitch Black", 50, 100, -400, 1200, 1, 221, 0, 29.7f, {0, 0, 0}, 1, {0, 0, 0}, 1),
-                preset("Smog", 100, 300, -400, 10000, 1, 221, 0, 29.7f, {1.2f, 1.2f, 1.2f}, 1, {1.2f, 1.2f, 1.2f}, 1),
-            };
+            // fogs kept by name, to set again, and one by chance
             ImGui::SameLine();
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
             if (ImGui::BeginCombo("##fogPreset", "Presets"))
             {
-                for (const auto& made : PRESETS)
-                    if (ImGui::Selectable(made.name))
+                static char name[64] = "";
+                // (copied: saving or deleting one changes the list)
+                const auto presets = DvarControls::GetFogPresets();
+                std::string deleted;
+                for (const auto& [kept, fog] : presets)
+                {
+                    ImGui::PushID(kept.c_str());
+                    if (ImGui::Selectable(kept.c_str(), false, ImGuiSelectableFlags_AllowOverlap,
+                                          ImVec2(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() -
+                                                     ImGui::GetStyle().ItemSpacing.x,
+                                                 0)))
                     {
-                        state.fog = made.fog;
+                        state.fog = fog;
                         state.on = state.set = true;
                         changed = true;
                     }
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton(ICON_FA_XMARK))
+                        deleted = kept;
+                    ImGui::SetItemTooltip("Delete this preset");
+                    ImGui::PopID();
+                }
+                if (!deleted.empty())
+                    DvarControls::DeleteFogPreset(deleted);
+                if (presets.empty())
+                    ImGui::TextDisabled("None yet");
+                ImGui::Separator();
+                ImGui::BeginDisabled(!state.on);
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+                const bool entered = ImGui::InputTextWithHint("##fogPresetName", "name", name, sizeof(name),
+                                                              ImGuiInputTextFlags_EnterReturnsTrue);
+                ImGui::SameLine();
+                if ((ImGui::Button(ICON_FA_FLOPPY_DISK " Save##fogPreset") || entered) && name[0])
+                {
+                    DvarControls::SaveFogPreset(name, state.fog);
+                    name[0] = 0;
+                }
+                ImGui::SetItemTooltip("Keeps the fog as it is set now under this name (a name there is, is replaced)");
+                ImGui::EndDisabled();
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip("A fog made already, to start from");
+            ImGui::SetItemTooltip("Fogs you saved, to set again; save the one set now under a name");
             ImGui::SameLine();
             if (ImGui::Button(ICON_FA_DICE "##fogRandom", ImVec2(ImGui::GetFrameHeight(), 0)))
             {

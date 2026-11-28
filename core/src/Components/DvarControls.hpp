@@ -17,6 +17,11 @@ namespace IWXMVM::Components::DvarControls
     };
     const FogState& GetFog();
     void SetFog(const FogState& state);
+    // Fogs kept by name, to set again (the Fog section's presets): kept with the dvars. Saving under a name there
+    // is replaces that one.
+    const std::vector<std::pair<std::string, Types::Fog>>& GetFogPresets();
+    void SaveFogPreset(const std::string& name, const Types::Fog& fog);
+    void DeleteFogPreset(const std::string& name);
 
     // The dvars a movie's config most often sets, shown in the Dvars section without being added, each with the
     // value such a config gives it (ApplyBasic holds them all at those). The renderer's own settings such a config
