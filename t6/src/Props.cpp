@@ -1972,6 +1972,64 @@ namespace IWXMVM::T6::Props
         };
         Drawing drawing = Drawing::Game;
         constexpr int MAX_CLIENTS = 18;
+
+        // A player's gun out of the picture: the gun and what is on it are models of the player's own DObj (its
+        // count at the DObj's +9, the models at +0x78), their bones after the body's. Those bones are worked out
+        // (the game works out a bone when it is asked for and leaves those it has, see CG_DObjGetWorldBoneMatrix)
+        // and put far under the map, where what is skinned to them is drawn.
+        void HidePlayerGun(void* obj, void* pose, int entnum)
+        {
+            constexpr std::size_t DOBJ_NUM_MODELS = 9, DOBJ_SKEL = 0x54, DOBJ_MODELS = 0x78;
+            struct SkelBone
+            {
+                float quat[4];
+                float trans[3];
+                float transWeight;
+            };
+            const auto bytes = static_cast<const std::uint8_t*>(obj);
+            const auto count = bytes[DOBJ_NUM_MODELS];
+            const auto models = *reinterpret_cast<const void* const* const*>(bytes + DOBJ_MODELS);
+            if (!models || IsBadReadPtr(models, count * sizeof(void*)))
+                return;
+            static std::set<int> told;
+            const bool tell = told.insert(entnum).second;
+            std::string names;
+            std::uint32_t bone = 0;
+            std::vector<std::uint32_t> hidden;
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                const auto model = models[i];
+                if (!model || IsBadReadPtr(model, 8))
+                    return;
+                const auto name = *reinterpret_cast<const char* const*>(model);
+                const auto bones = CountBones(model);
+                const std::string_view text = name && !IsBadReadPtr(name, 1) ? name : "";
+                const bool gun = text.find("wpn_") != text.npos || text.find("weapon") != text.npos ||
+                                 text.find("attach") != text.npos;
+                if (tell)
+                    names += std::format(" {}{}({})", text, gun ? "*" : "", bones);
+                // (the first is the body, whatever it is called)
+                if (gun && i > 0)
+                    for (std::uint32_t b = bone; b < bone + bones && b < MAX_DOBJ_BONES; ++b)
+                        hidden.push_back(b);
+                bone += bones;
+            }
+            if (tell)
+                LOG_DEBUG("T6: player {}'s models (* its gun's, with their bones):{}", entnum, names);
+            for (const auto b : hidden)
+            {
+                float axis[3][3]{}, origin[3]{};
+                if (!Bones::GetWorldBoneByIndex(pose, obj, static_cast<std::uint8_t>(b), axis, origin))
+                    return;
+            }
+            const auto skel = *reinterpret_cast<SkelBone* const*>(bytes + DOBJ_SKEL);
+            if (!skel || hidden.empty() || IsBadWritePtr(skel + hidden.front(), sizeof(SkelBone)))
+                return;
+            // (once: the bones may be this frame's still, as the film stands)
+            for (const auto b : hidden)
+                if (skel[b].trans[2] > -500000.0f)
+                    skel[b].trans[2] -= 1000000.0f;
+        }
         typedef void(__cdecl * R_AddDObjToSceneHooked_t)(void* obj, void* pose, int entnum, std::uint32_t renderFlags,
                                                           const float* lightingOrigin, const float* a, const float* b,
                                                           int c, int d, void* e, float f, float scale, int g);
@@ -2036,6 +2094,11 @@ namespace IWXMVM::T6::Props
                 }
                 report();
             }
+            // (a Green screen without the guns: a player's is a part of the player)
+            if (flags == Types::RenderingFlags_DrawPlayers && drawing == Drawing::Game && entnum >= 0 &&
+                entnum < MAX_CLIENTS && obj && pose &&
+                !(Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_Guns))
+                HidePlayerGun(obj, pose, entnum);
             R_AddDObjToScene_Trampoline(obj, pose, entnum, renderFlags, lightingOrigin, a, b, c, d, e, f, scale, g);
         }
 
