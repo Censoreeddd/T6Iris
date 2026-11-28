@@ -2106,6 +2106,10 @@ namespace IWXMVM::T6::Props
             // (0x753840) skipping its work (0x763A20): none are, in any of the lists they are drawn from, its signs
             // and lamps among them. Not r_skipPvs, which finds no cell seen and so no player or prop either.)
             SkipCall(0x753853, {0xE8, 0xC8, 0x01, 0x01, 0x00}, off);
+            // (nor which of the map's things that can be knocked about are: its monitors, signs and lamps, models
+            // (r_dpvs_dynmodel, 0x753870) and pieces of geometry (r_dpvs_dynbrush, 0x7538D0))
+            SkipCall(0x753883, {0xE8, 0x58, 0xD6, 0x02, 0x00}, off);
+            SkipCall(0x7538E5, {0xE8, 0x36, 0xF5, 0xFC, 0xFF}, off);
             // (and the effects: the job fx_draw (0x753A80) skips the call that draws them, 0x4C2AD0)
             SkipCall(0x753A94, {0xE8, 0x37, 0xF0, 0xD6, 0xFF}, off);
         }
