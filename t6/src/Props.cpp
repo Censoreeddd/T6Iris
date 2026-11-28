@@ -2213,11 +2213,6 @@ namespace IWXMVM::T6::Props
             const bool found = FX_GetBoneOrientation_Trampoline(localClientNum, dobjHandle, boneIndex, orientation, extra);
             if (!was)
                 flags.fetch_and(~CENTITY_VALID);
-            // (where the bone will be as the frame is drawn: on by how far the model went the frame before)
-            if (found)
-                for (int k = 0; k < 3; ++k)
-                    static_cast<float*>(orientation)[k] +=
-                        handleLead[TOP_HANDLE - dobjHandle][k].load(std::memory_order_relaxed);
             return found;
         }
 
@@ -7188,6 +7183,38 @@ namespace IWXMVM::T6::Props
             return true;
         }
 
+        // An afterburner's particles go with the jet: the game's effect leaves them where they began in the world
+        // (made for something slow or hovering), so behind a jet at thousands of units a second the flame was a
+        // streak a jet's length back. Its elements (FxEffectDef: their counts at +8 and +0xA, the array at +0x1C,
+        // 0x124 each, flags first) are set to run relative to the effect (0x80 of 0x1C0) instead, once, in the
+        // game's own copy of the effect (till the map goes).
+        void RunWithEffect(const void* def)
+        {
+            // (each time one begins: a map loaded again has the effect as it was made)
+            if (!def)
+                return;
+            const auto base = static_cast<const std::uint8_t*>(def);
+            if (IsBadReadPtr(base, 0x20))
+                return;
+            const int count = *reinterpret_cast<const std::int16_t*>(base + 8) +
+                              *reinterpret_cast<const std::int16_t*>(base + 0xA);
+            const auto elems = *reinterpret_cast<std::uint8_t* const*>(base + 0x1C);
+            if (count <= 0 || count > 64 || !elems || IsBadWritePtr(elems, static_cast<UINT_PTR>(count) * 0x124))
+                return;
+            int changed = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                auto& flags = *reinterpret_cast<std::uint32_t*>(elems + i * 0x124);
+                if ((flags & 0x1C0) == 0)
+                {
+                    flags |= 0x80;
+                    ++changed;
+                }
+            }
+            if (changed)
+                LOG_DEBUG("T6: {} of an afterburner's {} elements now go with the jet", changed, count);
+        }
+
         void RunKillstreakEffects(const Types::Actor& actor, const Components::KillstreakLogic::Info& info,
                                   const Drawn& drawn)
         {
@@ -7250,6 +7277,8 @@ namespace IWXMVM::T6::Props
                 // (an afterburner's flame out of the back of it, whichever way its bone's axes are)
                 float turn[3][3]{};
                 const bool turned = want.row == Killstreaks::EffectRow::Afterburners && TurnOutOfBack(drawn, tag, turn);
+                if (want.row == Killstreaks::EffectRow::Afterburners)
+                    RunWithEffect(def->second);
                 // (between two other bones, as asked: on its bone, the way to there along the bone's axes)
                 float shift[3]{};
                 bool shifted = false;
