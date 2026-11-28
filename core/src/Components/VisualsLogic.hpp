@@ -77,12 +77,13 @@ namespace IWXMVM::Components::VisualsLogic
         Sky,
         Blur,  // the mod's directional and radial blur (Features_ScreenBlur)
         Fog,   // the game's fog by its dvars (GameInterface::HasFogControls)
+        Specular,  // how strong the lights' shine and light on the models are (a game with the dvars for it)
         Dvars, // the dvars the user added by name (Components::DvarControls)
     };
     inline constexpr std::array SECTIONS = {Section::Hud,          Section::MapEffects, Section::Sun,
                                             Section::Quality,      Section::Filmtweaks, Section::ReShade,
                                             Section::DepthOfField, Section::Blur,       Section::Sky,
-                                            Section::Fog,          Section::Dvars};
+                                            Section::Fog,          Section::Specular,   Section::Dvars};
     // as config.json keeps it and the harness names it (visuals.section.<name>)
     std::string_view GetSectionName(Section section);
     // the section that shows a property's row, none for a property that isn't the tab's

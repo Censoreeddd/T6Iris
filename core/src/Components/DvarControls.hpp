@@ -17,6 +17,19 @@ namespace IWXMVM::Components::DvarControls
     };
     const FogState& GetFog();
     void SetFog(const FogState& state);
+    // The Look tab's Specular section: how strong the shine (the lights' highlights) and the light itself are on the
+    // models the game lights as its people (r_primaryLightTweakSpecularStrength and ...DiffuseStrength, with
+    // r_primaryLightUseTweaks), kept with the dvars and put in place each frame while on
+    struct SpecularState
+    {
+        bool on = false;
+        float specular = 1.0f;
+        float diffuse = 1.0f;
+    };
+    const SpecularState& GetSpecular();
+    void SetSpecular(const SpecularState& state);
+    // whether the game has those dvars
+    bool HasSpecular();
     // The Look tab's Retro section: an old console's look, kept with the dvars and put in place each frame while on
     struct RetroState
     {
