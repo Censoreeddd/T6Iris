@@ -1147,6 +1147,21 @@ namespace IWXMVM::T6::Props
         // How far each animation moves the root in one play (x forward, y to the left), which paths are walked at
         // and the legs' animations played as fast as: from the game's delta, measured in a tree's animations made of
         // them for it (as T5's actors measure them)
+        // (GetRelDelta where the game's reading of an animation's movement runs off its data: it did once, as a film
+        // loaded, and took the editor with it; such an animation is measured as one that doesn't move)
+        bool GetRelDeltaGuarded(std::uint8_t* anims, std::uint32_t index, float (&rotation)[2], float (&translation)[3])
+        {
+            __try
+            {
+                GetRelDelta(anims, index, rotation, translation, 0.0f, 1.0f);
+                return true;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                return false;
+            }
+        }
+
         void MeasureMotions(const std::vector<std::string>& names)
         {
             if (names.empty())
@@ -1157,9 +1172,13 @@ namespace IWXMVM::T6::Props
             for (std::size_t i = 0; i < names.size(); ++i)
             {
                 float rotation[2] = {}, translation[3] = {};
-                if (*(animationParts.at(names[i]) + PARTS_DELTA))
-                    GetRelDelta(anims, FIRST_CLIP_INDEX + static_cast<std::uint32_t>(i), rotation, translation, 0.0f,
-                                1.0f);
+                if (*(animationParts.at(names[i]) + PARTS_DELTA) &&
+                    !GetRelDeltaGuarded(anims, FIRST_CLIP_INDEX + static_cast<std::uint32_t>(i), rotation, translation))
+                {
+                    LOG_WARN("T6: the game couldn't read how {} moves; taken as not moving", names[i]);
+                    rotation[0] = rotation[1] = 0.0f;
+                    translation[0] = translation[1] = translation[2] = 0.0f;
+                }
                 Components::Actors::SetAnimationMotion(names[i], {translation[0], translation[1]});
             }
             std::free(anims);
