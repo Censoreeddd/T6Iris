@@ -2120,9 +2120,12 @@ namespace IWXMVM::T6::Props
             // the scene, r_add_*, leaves them out instead)
             // (r_modelLimit: how many of the map's models that aren't entities' are drawn, its crates and barrels that
             // can be knocked about among them; none)
+            // (r_skipPvs: on, the renderer doesn't look for which of the map's cells are seen (0x725C70), and nothing
+            // of the map itself is drawn: its signs and lamps too, which the two calls skipped below leave)
             for (const auto name : {"r_draw_lit_bsp", "r_draw_lit_static_model", "r_add_bsp", "r_add_staticmodel",
-                                    "r_drawWater", "fx_draw", "fx_marks_draw", "r_modelLimit"})
+                                    "r_drawWater", "fx_draw", "fx_marks_draw", "r_modelLimit", "r_skipPvs"})
             {
+                const float held = std::string_view(name) == "r_skipPvs" ? 1.0f : 0.0f;
                 if (off)
                 {
                     const auto value = Functions::GetDvarNumber(name);
@@ -2131,9 +2134,9 @@ namespace IWXMVM::T6::Props
                         LOG_DEBUG("T6: no {} dvar for a players' pass", name);
                         continue;
                     }
-                    LOG_INFO("T6: {} off for a players' pass (was {})", name, *value);
+                    LOG_INFO("T6: {} set to {} for a players' pass (was {})", name, held, *value);
                     saved[name] = *value;
-                    Functions::SetDvarNumber(name, 0.0f);
+                    Functions::SetDvarNumber(name, held);
                 }
                 else if (const auto was = saved.find(name); was != saved.end())
                 {
