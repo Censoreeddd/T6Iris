@@ -2246,20 +2246,40 @@ namespace IWXMVM::T6::Props
 
         typedef int(__cdecl * XModelGetLodForDist_t)(const std::uint8_t* model, float dist, float otherDist, int flag);
         XModelGetLodForDist_t XModelGetLodForDist_Trampoline = nullptr;
+        // The simplest version a gun is drawn in: what Simple Models asks for, as many steps down as the factor has
+        // doublings (2x: one, 4x: two, 8x: three), not the last while there are three or more, which is a few boxes
+        // (but at the factor's most). The game picks a version by how far the model is, and a gun held up to the
+        // camera, or in a player's hands, is never far enough for the factor to reach its simpler ones.
+        int GunLodFloor(const std::uint8_t* model, float simpler)
+        {
+            // (the game reads the model and its name as it picks: valid)
+            const auto name = *reinterpret_cast<const char* const*>(model);
+            if (!name || !std::string_view(name, strnlen(name, 64)).contains("wpn_"))
+                return 0;
+            constexpr std::size_t XMODEL_NUM_LODS = 0xC4;
+            const int count = *reinterpret_cast<const std::int16_t*>(model + XMODEL_NUM_LODS);
+            if (count < 2)
+                return 0;
+            const int steps = static_cast<int>(std::floor(std::log2(std::max(simpler, 1.0f)) + 0.01f));
+            const int last = simpler >= 7.99f || count < 3 ? count - 1 : count - 2;
+            return std::clamp(steps, 0, std::min(last, 3));
+        }
+
         int __cdecl XModelGetLodForDist_Hook(const std::uint8_t* model, float dist, float otherDist, int flag)
         {
             const auto simpler = modelSimplicity.load(std::memory_order_relaxed);
             if (simpler <= 1.0f || !model)
                 return XModelGetLodForDist_Trampoline(model, dist, otherDist, flag);
+            const auto gun = GunLodFloor(model, simpler);
             const auto lod = XModelGetLodForDist_Trampoline(model, dist * simpler, otherDist * simpler, flag);
             if (lod >= 0)
-                return lod;
+                return std::max(lod, gun);
             const auto own = XModelGetLodForDist_Trampoline(model, dist, otherDist, flag);
             if (own < 0)
                 return own;
             constexpr std::size_t XMODEL_NUM_LODS = 0xC4;
             const auto count = *reinterpret_cast<const std::int16_t*>(model + XMODEL_NUM_LODS);
-            return std::max<int>(own, std::min<int>(count, 4) - 1);
+            return std::max<int>({own, std::min<int>(count, 4) - 1, gun});
         }
 
         // The models that are no entity's (the map's loose things, the sky's, the effects'), left out with the world
