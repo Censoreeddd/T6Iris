@@ -95,7 +95,6 @@ namespace IWXMVM::Components::Rendering
 
     void SetVisiblePass(const PassData& pass)
     {
-        wireframe = pass.type == PassType::Wireframe;
         static std::optional<VisibleElements> last;
         if (last != pass.elements)
         {
@@ -104,6 +103,8 @@ namespace IWXMVM::Components::Rendering
                      magic_enum::enum_name(pass.elements), pass.keepPlayers, pass.keepActors, pass.keepProps);
         }
         SetVisibleElements(pass.elements);
+        // (after it: showing everything resets, the wires too)
+        wireframe = pass.type == PassType::Wireframe;
         greenScreenKeeps = (pass.keepPlayers ? GreenScreen_Players : 0u) | (pass.keepActors ? GreenScreen_Actors : 0u) |
                            (pass.keepProps ? GreenScreen_Props : 0u) | (pass.keepGuns ? GreenScreen_Guns : 0u) |
                            (pass.keepWorld ? GreenScreen_World : 0u);
