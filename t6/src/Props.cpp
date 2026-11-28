@@ -4025,6 +4025,13 @@ namespace IWXMVM::T6::Props
         std::unique_lock lock(catalogMutex);
         auto catalog = std::make_shared<Types::ActorCatalog>();
         catalog->listsOnlyLoaded = true;
+        // (the campaign's animations are the animation pack's alone: what a clip of one says when it isn't there)
+        {
+            std::error_code error;
+            if (!std::filesystem::is_regular_file(GameFolder() / ANIMATION_PACKS[0].file, error))
+                catalog->animationStoreError =
+                    std::format("{} isn't in the Black Ops II folder, next to the game's .exe", ANIMATION_PACKS[0].file);
+        }
         // (no packs offered in BO2 for now: More characters... and its messages left out, as no pack loads in a film)
         // (nothing of the zones while one loads)
         if (!loadingPack.empty())

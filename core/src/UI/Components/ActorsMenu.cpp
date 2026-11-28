@@ -797,6 +797,22 @@ namespace IWXMVM::UI
                    : animation;
     }
 
+    // Why a clip's animation isn't there, for a tooltip: the game has multiplayer's and only loads the campaign's
+    // from the animation pack, which may not be in the game's folder (the game says so, see animationStoreError)
+    std::string WhyNotLoaded(const Catalog& catalog, const std::string& animation)
+    {
+        const auto& bundled = Components::Actors::GetAnimationCatalog();
+        const auto entry = bundled.Find(animation);
+        const auto source = entry ? bundled.GetSource(*entry) : nullptr;
+        if (source && source->group != "Multiplayer" && !catalog.animationStoreError.empty())
+            return std::format("This is an animation of the {}, which the game only has from its animation pack: {}. "
+                               "Copy it there (the release has it) and start the game again; the scene keeps the "
+                               "animation meanwhile",
+                               source->group == "Campaign" ? "campaign" : source->group, catalog.animationStoreError);
+        return std::format("The game hasn't loaded this animation{}; the scene keeps it meanwhile",
+                           source ? std::format(" (it is of {})", source->name) : std::string());
+    }
+
     // a text with underscores for its spaces, as the harness names controls
     std::string Underscored(std::string text)
     {
@@ -3869,6 +3885,8 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip(
                 "The walk along its path plays each stretch's look: another one sets the look of its "
                 "gait (of the selected point's stretch only, if one is selected)");
+        else if (!animation)
+            ImGui::SetItemTooltip("%s", WhyNotLoaded(catalog, shown).c_str());
         auto chosenAnimation = pathWalk ? shown : clip->animation;
         if (AnimationBrowser(BROWSER_POPUP, catalog, actor.models, chosenAnimation, animationFilter, animationCategory))
         {
@@ -4168,7 +4186,10 @@ namespace IWXMVM::UI
                 ImVec2(-FLT_MIN, 0)))
             ImGui::OpenPopup(BROWSER_POPUP);
         ImGuiEx::Keyframeable::Record("actors.faceclip.animation");
-        ImGui::SetItemTooltip("An animation of the face alone, which plays over the face while the clip shows");
+        if (!animation)
+            ImGui::SetItemTooltip("%s", WhyNotLoaded(catalog, clip.animation).c_str());
+        else
+            ImGui::SetItemTooltip("An animation of the face alone, which plays over the face while the clip shows");
         if (AnimationBrowser(BROWSER_POPUP, catalog, actor.models, clip.animation, animationFilter, faceCategory, true))
             if (const auto chosen = catalog.FindAnimation(clip.animation))
                 clip.loop = chosen->loop;
