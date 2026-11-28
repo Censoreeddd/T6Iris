@@ -4288,8 +4288,10 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             const auto source = WireSource(has);
             const auto wanted =
                 Components::Rendering::IsWireframe() && WireDepthTested(of) ? WireOf(of, source) : source;
+            // (set by the context's own function, which is hooked and swaps it: a context's draw isn't always of the
+            // same kind as its RSSetState, and the other kind's crashed in Direct3D)
             if (wanted != has)
-                RSSetState_Original[kind](of, wanted);
+                of->RSSetState(source);
             SafeRelease(has);
         }
 
