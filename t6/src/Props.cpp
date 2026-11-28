@@ -2102,6 +2102,10 @@ namespace IWXMVM::T6::Props
         {
             SkipCall(0x7533A3, {0xE8, 0x48, 0xB0, 0x01, 0x00}, off);
             SkipCall(0x7534F1, {0xE8, 0xCA, 0xA9, 0xFF, 0xFF}, off);
+            // (and which of the map's surfaces and static models are seen isn't worked out, the job r_dpvs_static
+            // (0x753840) skipping its work (0x763A20): none are, in any of the lists they are drawn from, its signs
+            // and lamps among them. Not r_skipPvs, which finds no cell seen and so no player or prop either.)
+            SkipCall(0x753853, {0xE8, 0xC8, 0x01, 0x01, 0x00}, off);
             // (and the effects: the job fx_draw (0x753A80) skips the call that draws them, 0x4C2AD0)
             SkipCall(0x753A94, {0xE8, 0x37, 0xF0, 0xD6, 0xFF}, off);
         }
@@ -2120,10 +2124,8 @@ namespace IWXMVM::T6::Props
             // the scene, r_add_*, leaves them out instead)
             // (r_modelLimit: how many of the map's models that aren't entities' are drawn, its crates and barrels that
             // can be knocked about among them; none)
-            // (r_skipPvs: on, the renderer doesn't look for which of the map's cells are seen (0x725C70), and nothing
-            // of the map itself is drawn: its signs and lamps too, which the two calls skipped below leave)
             for (const auto name : {"r_draw_lit_bsp", "r_draw_lit_static_model", "r_add_bsp", "r_add_staticmodel",
-                                    "r_drawWater", "fx_draw", "fx_marks_draw", "r_modelLimit", "r_skipPvs"})
+                                    "r_drawWater", "fx_draw", "fx_marks_draw", "r_modelLimit"})
             {
                 const float held = std::string_view(name) == "r_skipPvs" ? 1.0f : 0.0f;
                 if (off)
