@@ -2122,10 +2122,10 @@ namespace IWXMVM::T6::Props
             worldOff = off;
             // (the release game hasn't the draw_lit ones or fx_draw: what adds the map's geometry and static models to
             // the scene, r_add_*, leaves them out instead)
-            // (r_modelLimit: how many of the map's models that aren't entities' are drawn, its crates and barrels that
-            // can be knocked about among them; none)
+            // (not r_modelLimit: none of the models that aren't skinned would be drawn, the editor's props among
+            // them; the map's own are left out as they are added, R_AddXModelToScene_Hook)
             for (const auto name : {"r_draw_lit_bsp", "r_draw_lit_static_model", "r_add_bsp", "r_add_staticmodel",
-                                    "r_drawWater", "fx_draw", "fx_marks_draw", "r_modelLimit"})
+                                    "r_drawWater", "fx_draw", "fx_marks_draw"})
             {
                 const float held = std::string_view(name) == "r_skipPvs" ? 1.0f : 0.0f;
                 if (off)
