@@ -26,6 +26,7 @@ namespace IWXMVM::Components::DvarControls
         RetroState retroState;
         SpecularState specularState;
         std::optional<std::int32_t> specularTweaksBefore;
+        std::optional<std::int32_t> specularHeroBefore;
         bool retroApplied = false;
         // the fogs kept by name (the Fog section's presets), with the dvars
         std::vector<std::pair<std::string, Types::Fog>> fogPresets;
@@ -154,8 +155,8 @@ namespace IWXMVM::Components::DvarControls
                 {
                     const auto& node = root["specular"];
                     specularState.on = node.value("on", false);
-                    specularState.specular = std::clamp(node.value("specular", 1.0f), 0.0f, 50.0f);
-                    specularState.diffuse = std::clamp(node.value("diffuse", 1.0f), 0.0f, 10.0f);
+                    specularState.specular = std::clamp(node.value("specular", 1.0f), 0.0f, 10.0f);
+                    specularState.diffuse = std::clamp(node.value("diffuse", 1.0f), 0.0f, 4.0f);
                 }
                 if (root.contains("retro") && root["retro"].is_object())
                 {
@@ -214,8 +215,21 @@ namespace IWXMVM::Components::DvarControls
                 if (on && specular && specular->value && diffuse && diffuse->value)
                 {
                     if (!specularTweaksBefore)
+                    {
                         specularTweaksBefore = tweaks->value->int32 & 0xFF;
+                        const auto hero = game->GetDvar("r_heroLighting");
+                        LOG_INFO("The Specular section's strengths are the lights' now (r_primaryLightUseTweaks was {}, "
+                                 "r_heroLighting is {})",
+                                 *specularTweaksBefore, hero && hero->value ? hero->value->int32 & 0xFF : -1);
+                    }
                     tweaks->value->int32 = 1;
+                    // (the game takes them only with its people's lighting on)
+                    if (const auto hero = game->GetDvar("r_heroLighting"); hero && hero->value)
+                    {
+                        if (!specularHeroBefore)
+                            specularHeroBefore = hero->value->int32 & 0xFF;
+                        hero->value->int32 = 1;
+                    }
                     specular->value->floating_point = specularState.specular;
                     diffuse->value->floating_point = specularState.diffuse;
                 }
@@ -223,6 +237,9 @@ namespace IWXMVM::Components::DvarControls
                 {
                     tweaks->value->int32 = *specularTweaksBefore;
                     specularTweaksBefore.reset();
+                    if (const auto hero = game->GetDvar("r_heroLighting"); hero && hero->value && specularHeroBefore)
+                        hero->value->int32 = *specularHeroBefore;
+                    specularHeroBefore.reset();
                 }
             }
             // the Retro look: the picture's and the textures' (D3D11's), and the models at their simplest, as they

@@ -1488,11 +1488,11 @@ namespace IWXMVM::UI
                     ImGui::SameLine();
                     ImGui::SetCursorPosX(x);
                     ImGui::SetNextItemWidth(width);
-                    changed |= ImGui::DragFloat(id, value, 0.01f, 0.0f, max, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    changed |= ImGui::SliderFloat(id, value, 0.0f, max, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                 };
-                number("Specular", "##specularStrength", &state.specular, 50.0f,
+                number("Specular", "##specularStrength", &state.specular, 10.0f,
                        "How strong the shine is: the lights' highlights on the surfaces (0: none)");
-                number("Light", "##specularDiffuse", &state.diffuse, 10.0f,
+                number("Light", "##specularDiffuse", &state.diffuse, 4.0f,
                        "How strong the light itself is on the same surfaces");
             }
         }
