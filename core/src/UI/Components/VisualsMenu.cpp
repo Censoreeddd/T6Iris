@@ -1462,7 +1462,7 @@ namespace IWXMVM::UI
     {
         namespace DvarControls = Components::DvarControls;
         using Components::VisualsLogic::Section;
-        if (!Renderer::IsD3D11())
+        if (Renderer::GetApi() != Types::GraphicsApi::D3D11)
             return;
         bool reset = false;
         const bool open = DrawSection(Section::Retro, ICON_FA_GAMEPAD "  Retro", "The picture as the game draws it", &reset);
