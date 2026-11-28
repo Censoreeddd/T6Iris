@@ -176,6 +176,30 @@ namespace IWXMVM::UI
                                   ImGuiColorEditFlags_NoInputs);
                 ImGui::SetItemTooltip("The color behind the lines: black lines on white for a drawing's look");
                 ImGui::EndDisabled();
+                // (what its lines show: the rest is left out, for another stream of it to be combined with in your
+                // editor, such as the map's lines under a Full frame's players)
+                ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                ImGui::BeginDisabled(!greenKeeps);
+                ImGui::Checkbox("Map##wireWorld", &it->wireWorld);
+                ImGui::SetItemTooltip("The map's lines");
+                ImGui::SameLine();
+                ImGui::Checkbox("Players##wirePlayers", &it->wirePlayers);
+                ImGui::SetItemTooltip("The demo's players' lines");
+                ImGui::SameLine();
+                ImGui::Checkbox("Actors##wireActors", &it->wireActors);
+                ImGui::SetItemTooltip("The actors you added: their lines");
+                ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                ImGui::Checkbox("Props##wireProps", &it->wireProps);
+                ImGui::SetItemTooltip("The props you added: their lines");
+                ImGui::SameLine();
+                ImGui::Checkbox("Guns##wireGuns", &it->wireGuns);
+                ImGui::SetItemTooltip("The guns the players and actors hold, and the first person gun: their lines");
+                ImGui::EndDisabled();
+                if (greenKeeps && !it->WireShowsAll())
+                {
+                    ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                    ImGui::TextDisabled("What is left out isn't drawn: add another stream for it");
+                }
             }
 
             // (a D3D11 game's Depth: how far is black, under the stream itself)
@@ -219,9 +243,11 @@ namespace IWXMVM::UI
             {
                 if (!offered(preset))
                     continue;
-                const bool there = std::ranges::any_of(captureSettings.passes, [&](const PassData& pass) {
-                    return pass.type == preset.type && pass.elements == preset.elements;
-                });
+                // (a Wireframe can be added again, for another part of the scene)
+                const bool there = preset.type != PassType::Wireframe &&
+                                   std::ranges::any_of(captureSettings.passes, [&](const PassData& pass) {
+                                       return pass.type == preset.type && pass.elements == preset.elements;
+                                   });
                 ImGui::BeginDisabled(there);
                 if (ImGui::Selectable(preset.name))
                     captureSettings.passes.push_back({preset.type, preset.elements});

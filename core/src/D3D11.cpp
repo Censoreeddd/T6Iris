@@ -1736,7 +1736,8 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             const bool normalPass = !depthPass &&
                                     ((passes && capture.GetCurrentPass().type == Components::PassType::Normal) ||
                                      previewed == Components::PassType::Normal);
-            const bool greenPass = !depthPass && !normalPass &&
+            // (not a Wireframe that shows only some of the scene, which is drawn on black as it is)
+            const bool greenPass = !depthPass && !normalPass && !Components::Rendering::IsWireframe() &&
                                    Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawPlayers;
             // (a Wireframe's lines in colours of their own: white on black, as the game draws them, needs nothing)
             const auto wire = !depthPass && !normalPass && !greenPass ? Components::Rendering::GetWireColors()

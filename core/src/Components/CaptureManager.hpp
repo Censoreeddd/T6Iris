@@ -50,6 +50,36 @@ namespace IWXMVM::Components
         // a Wireframe's: the colour of its lines and of what is behind them
         glm::vec3 wireColor{1.0f, 1.0f, 1.0f};
         glm::vec3 wireBackground{0.0f, 0.0f, 0.0f};
+        // and what its lines show (a D3D11 game's, as a Green screen's keeps are: the rest is left out of the stream,
+        // for streams of each to be combined in an editor): the map, the demo's players, the actors and props added,
+        // the guns
+        bool wireWorld = true;
+        bool wirePlayers = true;
+        bool wireActors = true;
+        bool wireProps = true;
+        bool wireGuns = true;
+
+        bool WireShowsAll() const
+        {
+            return wireWorld && wirePlayers && wireActors && wireProps && wireGuns;
+        }
+        // what a Wireframe that shows only some is of ("Map, Players")
+        std::string WireShows() const
+        {
+            std::string shown;
+            const auto add = [&](bool on, const char* name) {
+                if (!on)
+                    return;
+                shown += shown.empty() ? "" : ", ";
+                shown += name;
+            };
+            add(wireWorld, "Map");
+            add(wirePlayers, "Players");
+            add(wireActors, "Actors");
+            add(wireProps, "Props");
+            add(wireGuns, "Guns");
+            return shown.empty() ? "Nothing" : shown;
+        }
     };
 
     // The streams a multi-pass capture offers, each a pass's kind and what it draws, by name
@@ -79,7 +109,9 @@ namespace IWXMVM::Components
     {
         for (const auto& preset : PASS_PRESETS)
             if (preset.type == pass.type && preset.elements == pass.elements)
-                return preset.name;
+                return pass.type == PassType::Wireframe && !pass.WireShowsAll()
+                           ? std::string(preset.name) + " (" + pass.WireShows() + ")"
+                           : std::string(preset.name);
         const char* kind = pass.type == PassType::Depth       ? "Depth"
                            : pass.type == PassType::Normal    ? "Normals"
                            : pass.type == PassType::Wireframe ? "Wireframe"

@@ -132,8 +132,25 @@ namespace IWXMVM::Components::Rendering
             Mod::GetGameInterface()->SetWireframe(wanted, wanted && shaded);
     }
 
-    void SetVisiblePass(const PassData& pass)
+    // What a pass draws: a Wireframe that shows only some of the scene is drawn as a Green screen keeps some (the
+    // rest left out), its lines on black
+    PassData EffectivePass(const PassData& pass)
     {
+        if (pass.type != PassType::Wireframe || pass.WireShowsAll())
+            return pass;
+        auto drawn = pass;
+        drawn.elements = VisibleElements::OnlyPlayers;
+        drawn.keepWorld = pass.wireWorld;
+        drawn.keepPlayers = pass.wirePlayers;
+        drawn.keepActors = pass.wireActors;
+        drawn.keepProps = pass.wireProps;
+        drawn.keepGuns = pass.wireGuns;
+        return drawn;
+    }
+
+    void SetVisiblePass(const PassData& given)
+    {
+        const auto pass = EffectivePass(given);
         static std::optional<VisibleElements> last;
         if (last != pass.elements)
         {
@@ -143,6 +160,9 @@ namespace IWXMVM::Components::Rendering
         }
         // (a Green screen's first person gun: there with the guns, gone without)
         SetVisibleElements(pass.elements, pass.keepGuns);
+        // (a Wireframe's lines are on black whatever it leaves out: not the Green screen's green)
+        if (pass.type == PassType::Wireframe)
+            SetGreenscreenColor(0xFF000000);
         // (after it: showing everything resets, the wires too)
         wireColor = Packed(pass.wireColor);
         wireBackground = Packed(pass.wireBackground);
@@ -169,8 +189,9 @@ namespace IWXMVM::Components::Rendering
         return greenScreenKeeps;
     }
 
-    void SetVisibleElementsOfScene(const PassData& pass)
+    void SetVisibleElementsOfScene(const PassData& given)
     {
+        const auto pass = EffectivePass(given);
         const auto elements = pass.elements;
         // (a Green screen's: there with the guns it keeps)
         SetDrawGun(elements == VisibleElements::Everything || elements == VisibleElements::OnlyGun ||
