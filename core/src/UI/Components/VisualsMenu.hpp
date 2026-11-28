@@ -38,6 +38,8 @@ namespace IWXMVM::UI
         // shows a property's row when the tab draws next: its section open, scrolled to and flashing (a key picked on
         // the timeline)
         void ShowRow(Types::KeyframeablePropertyType type);
+        // the ReShade tab: whether ReShade is there and has its effects loaded, and its effects (RenderReShade)
+        void RenderReShadeTab();
         // opens or closes a section, saved in config.json
         void SetSectionOpen(Components::VisualsLogic::Section section, bool open);
         // The depth of field's settings as the project saves them ({dvar: [values]}), and set from a project's once

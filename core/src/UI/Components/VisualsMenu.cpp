@@ -2919,6 +2919,73 @@ namespace IWXMVM::UI
             openReShadeFolds.erase(techniqueId);
     }
 
+    void VisualsMenu::RenderReShadeTab()
+    {
+        ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar;
+        flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
+        if (!ImGui::Begin("ReShade", NULL, flags))
+        {
+            ImGui::End();
+            return;
+        }
+        const auto reload = ReShade::GetReload();
+        const auto status = ReShade::GetStatus();
+        ImGui::PushTextWrapPos(0.0f);
+        if (!reload.present || status == ReShade::Status::NotFound)
+        {
+            ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.5f));
+            ImGui::PushFont(UIManager::Get().GetBoldFont());
+            ImGui::TextUnformatted(ICON_FA_WAND_MAGIC_SPARKLES "  ReShade isn't in the game");
+            ImGui::PopFont();
+            ImGui::Dummy(ImVec2(0, 5));
+            ImGui::TextWrapped("Install ReShade with full add-on support (reshade.me) into the game's folder and start "
+                               "the game again. Its effects then show here: on and off, their values, and keys on "
+                               "the timeline.");
+            ImGui::PopTextWrapPos();
+            ImGui::End();
+            return;
+        }
+        // (its effects are compiled as the game starts and after the picture's size changes: the more of them
+        // installed, the longer)
+        static std::optional<double> loadingSince;
+        if (reload.loading)
+        {
+            if (!loadingSince)
+                loadingSince = ImGui::GetTime();
+            ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.5f));
+            ImGui::PushFont(UIManager::Get().GetBoldFont());
+            ImGui::Text(ICON_FA_HOURGLASS "  ReShade is loading its effects (%.0f s)", ImGui::GetTime() - *loadingSince);
+            ImGui::PopFont();
+            ImGui::Dummy(ImVec2(0, 5));
+            ImGui::TextWrapped("It compiles every effect it has installed, so the more there are the longer this "
+                               "takes: a few seconds, or minutes the first time at a picture size. The effects show "
+                               "here once it is done.");
+            ImGui::PopTextWrapPos();
+            ImGui::End();
+            return;
+        }
+        loadingSince.reset();
+        ImGui::PopTextWrapPos();
+
+        bool on = reload.effectsOn;
+        if (ImGui::Checkbox("Effects on##reshadeEffects", &on))
+            ReShade::SetEffectsOn(on);
+        ImGui::SetItemTooltip("All of ReShade's effects on or off, as its own toggle key does");
+
+        if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+        {
+            UI::DrawInaccessibleTabWarning();
+            ImGui::End();
+            return;
+        }
+        const ImGuiEx::Keyframeable::LabelColumn labels(LOOK_COLUMN);
+        ShowRequestedRow();
+        // (its own tab: open, whatever it was in the Look tab)
+        SetSectionOpen(Components::VisualsLogic::Section::ReShade, true);
+        RenderReShade();
+        ImGui::End();
+    }
+
     void VisualsMenu::RenderReShade()
     {
         using namespace Components;

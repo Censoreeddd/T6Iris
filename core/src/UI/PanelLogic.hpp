@@ -12,6 +12,7 @@ namespace IWXMVM::UI::PanelLogic
         Camera,  // the camera's mode and settings, the campath
         Look,    // the visuals
         Scene,   // the actors and the demo's players
+        ReShade, // ReShade's effects: on and off, their values and keys
         Record,
 
         Count,

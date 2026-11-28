@@ -32,6 +32,7 @@ namespace IWXMVM::UI
             {Tab::Camera, ICON_FA_VIDEO, "Camera", "camera"},
             {Tab::Look, ICON_FA_SLIDERS, "Look", "look"},
             {Tab::Scene, ICON_FA_PERSON, "Scene", "scene"},
+            {Tab::ReShade, ICON_FA_WAND_MAGIC_SPARKLES, "ReShade", "reshade"},
             {Tab::Record, ICON_FA_CIRCLE, "Record", "record"},
         }};
 
@@ -305,6 +306,9 @@ namespace IWXMVM::UI
                                                                               : UI::Component::ActorsMenu)
                     ->Render();
                 break;
+            case Tab::ReShade:
+                UIManager::Get().GetUIComponent<VisualsMenu>(UI::Component::VisualsMenu)->RenderReShadeTab();
+                break;
             case Tab::Record:
                 UIManager::Get().GetUIComponent(UI::Component::CaptureMenu)->Render();
                 break;
@@ -366,9 +370,13 @@ namespace IWXMVM::UI
             UIManager::Get().SelectTab(place->tab, place->page);
             // (a key: its section opens, and its row shows)
             if (place->tab == Tab::Look)
-                UIManager::Get()
-                    .GetUIComponent<VisualsMenu>(Component::VisualsMenu)
-                    ->ShowRow(static_cast<Types::KeyframeablePropertyType>(selection.begin()->owner));
+            {
+                const auto row = static_cast<Types::KeyframeablePropertyType>(selection.begin()->owner);
+                UIManager::Get().GetUIComponent<VisualsMenu>(Component::VisualsMenu)->ShowRow(row);
+                // (a key of ReShade's: its own tab)
+                if (Components::VisualsLogic::GetSection(row) == Components::VisualsLogic::Section::ReShade)
+                    UIManager::Get().SelectTab(Tab::ReShade, Page::None);
+            }
         }
     }
 

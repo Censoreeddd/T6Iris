@@ -505,7 +505,10 @@ namespace IWXMVM::D3D11
             {
                 // (ReShade lets go of the mod's events)
                 if (reshadePresent)
+                {
+                    ReShade::Shutdown();
                     ReShade::ShutdownForPresent();
+                }
                 if (UI::UIManager::Get().IsInitialized())
                     UI::UIManager::Get().ShutdownImGui();
                 ReleaseDevice();
@@ -554,9 +557,13 @@ namespace IWXMVM::D3D11
                 return;
             reshadePresent = true;
             reshadeFoundAt = GetTickCount64();
-            // (only its present: the game's frame has its effects, the editor is drawn after them; its own settings
-            // stay in its menu, with no section or keys in the editor)
-            if (!ReShade::InitializeForPresent(&OnReShadeStage))
+            // (its present: the game's frame has its effects, the editor is drawn after them; and its effects, for
+            // the ReShade tab and their keys)
+            if (ReShade::InitializeForPresent(&OnReShadeStage))
+            {
+                ReShade::InitializeEffects();
+            }
+            else
             {
                 reshadePresent = false;
                 // (an older ReShade, or one without add-on support: the editor is drawn in DXGI's own Present under
@@ -4190,6 +4197,21 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                         }
                         reshadeFrameAt = GetTickCount64();
                         BeginFrame(chain, true);
+                        // (the frame's ReShade values, after the UI's changes and before it draws its effects)
+                        ReShade::BeforePresent();
+                        // (a stream recorded without ReShade's effects, and those that are a picture of the
+                        // editor's own, its depth and such: captured before them, with the editor's own drawn)
+                        if (auto& capture = Components::CaptureManager::Get();
+                            capture.IsCapturing() && capture.MultiPassEnabled())
+                        {
+                            const auto& pass = capture.GetCurrentPass();
+                            if (pass.type != Components::PassType::Default || !pass.useReshade)
+                            {
+                                if (std::exchange(effectsPending, false))
+                                    DrawEffects(chain);
+                                CaptureThisFrame();
+                            }
+                        }
                         break;
                     }
                     case ReShade::PresentStage::AfterEffects:

@@ -117,6 +117,9 @@ namespace IWXMVM::ReShade
     // the mod as an add-on
     bool InitializeForPresent(PresentHandler handler);
     void ShutdownForPresent();
+    // After InitializeForPresent: the effects, their values and on/off too, as Initialize gives them (a D3D11 game's
+    // BeforePresent is its present's BeforeEffects stage). Shutdown, then ShutdownForPresent, as the mod unloads.
+    bool InitializeEffects();
     // (render thread, at the frame's EndScene, before ReShade's Present draws the effects) the frame's values: those
     // asked for, those keys hold, and a save of the preset
     void BeforePresent();

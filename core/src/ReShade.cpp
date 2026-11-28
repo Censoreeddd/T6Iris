@@ -498,6 +498,12 @@ namespace IWXMVM::ReShade
             LOG_DEBUG("ReShade: its runtime went with the game's device");
         }
 
+        // (a D3D11 game's loads, see OnPresentReloadedEffects: when the buffers were resized last, and whether a load
+        // has started since)
+        std::atomic<std::uint64_t> presentResetAt = 0;
+        std::atomic<bool> presentLoadStarted = false;
+        constexpr std::uint64_t PRESENT_LOAD_START_MS = 10000;
+
         void OnBeginEffects(effect_runtime* drawing, reshade::api::command_list*, reshade::api::resource_view,
                             reshade::api::resource_view)
         {
@@ -719,7 +725,9 @@ namespace IWXMVM::ReShade
             bool anyTechnique = false;
             reloaded->enumerate_techniques(nullptr, [&](effect_runtime*, effect_technique) { anyTechnique = true; });
             const bool ended = anyTechnique || ++loadEvents >= 2;
-            loading = !ended;
+            presentLoadStarted = true;
+            if (loading.exchange(!ended) == ended)
+                LOG_INFO(ended ? "ReShade: its effects are loaded" : "ReShade: loading its effects");
             if (ended)
                 loadEvents = 0;
 
@@ -857,9 +865,6 @@ namespace IWXMVM::ReShade
         // a capture's render size (see GetReload): the frames it drew them in, and a load's start and end
         // (reshade_reloaded_effects fires as one starts, the old ones gone, and again once they're all made). When the
         // buffers were resized last, and whether a load has started since: one that doesn't start isn't waited for.
-        std::atomic<std::uint64_t> presentResetAt = 0;
-        std::atomic<bool> presentLoadStarted = false;
-        constexpr std::uint64_t PRESENT_LOAD_START_MS = 10000;
 
         void OnPresentBeginEffects(effect_runtime*, reshade::api::command_list*, reshade::api::resource_view,
                                    reshade::api::resource_view)
@@ -905,6 +910,29 @@ namespace IWXMVM::ReShade
         reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(&OnPresentReloadedEffects);
         reshade::get_config_value(nullptr, "GENERAL", "NoReloadOnInit", noReloadOnInit);
         LOG_INFO("ReShade: registered for its present; recordings have its effects, the editor is drawn after them");
+        return true;
+    }
+
+    bool InitializeEffects()
+    {
+        if (status != Status::NotFound)
+            return true;
+        if (!presentHandler.load())
+            return false;
+        // (registered as an add-on already, for its present; the effects' own events count the frames and the loads
+        // as the present's two did)
+        module = presentModule;
+        reshade::unregister_event<reshade::addon_event::reshade_begin_effects>(&OnPresentBeginEffects);
+        reshade::unregister_event<reshade::addon_event::reshade_reloaded_effects>(&OnPresentReloadedEffects);
+        reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&OnDestroyEffectRuntime);
+        reshade::register_event<reshade::addon_event::reshade_begin_effects>(&OnBeginEffects);
+        reshade::register_event<reshade::addon_event::reshade_reloaded_effects>(&OnReloadedEffects);
+        reshade::register_event<reshade::addon_event::reshade_set_current_preset_path>(&OnSetCurrentPresetPath);
+        reshade::register_event<reshade::addon_event::reshade_reorder_techniques>(&OnReorderTechniques);
+        reshade::register_event<reshade::addon_event::reshade_set_uniform_value>(&OnSetUniformValue);
+        reshade::register_event<reshade::addon_event::reshade_set_technique_state>(&OnSetTechniqueState);
+        status = Status::Waiting;
+        LOG_INFO("ReShade: its effects, their values and on/off are the editor's to show and key");
         return true;
     }
 
@@ -969,7 +997,9 @@ namespace IWXMVM::ReShade
         reshade::unregister_event<reshade::addon_event::reshade_reorder_techniques>(&OnReorderTechniques);
         reshade::unregister_event<reshade::addon_event::reshade_set_uniform_value>(&OnSetUniformValue);
         reshade::unregister_event<reshade::addon_event::reshade_set_technique_state>(&OnSetTechniqueState);
-        reshade::unregister_addon(module);
+        // (registered for its present too: ShutdownForPresent takes the add-on out)
+        if (!presentHandler.load())
+            reshade::unregister_addon(module);
         runtime = nullptr;
         status = Status::NotFound;
         LOG_INFO("ReShade: unregistered");
@@ -1007,7 +1037,7 @@ namespace IWXMVM::ReShade
         const auto now = GetTickCount64();
         // (registered for its present only: a load that hasn't started this long after the buffers were resized
         // isn't coming)
-        const bool presentOnly = status == Status::NotFound && presentHandler.load();
+        const bool presentOnly = presentHandler.load() != nullptr;
         const bool notComing = presentOnly && !presentLoadStarted && now - presentResetAt >= PRESENT_LOAD_START_MS;
         return {.present = status != Status::NotFound || presentHandler.load() != nullptr,
                 .effectsOn = effectsOn,

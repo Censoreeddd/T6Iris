@@ -189,13 +189,14 @@ namespace IWXMVM::UI
                 ImGui::SetItemTooltip("How far away the depth reaches black: drag, or double-click to type");
             }
 
-            if (D3D9::IsReshadePresent())
+            if (Renderer::IsReshadePresent())
             {
-                ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
                 if (it->type == PassType::Default)
                 {
+                    ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
                     ImGui::Checkbox("ReShade", &it->useReshade);
-                    ImGui::SetItemTooltip("ReShade must be on");
+                    ImGui::SetItemTooltip("This stream with ReShade's effects, or without them (ReShade's effects "
+                                          "must be on)");
                 }
                 else
                 {

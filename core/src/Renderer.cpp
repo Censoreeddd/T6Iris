@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "Renderer.hpp"
+#include "ReShade.hpp"
 
 #include "D3D9.hpp"
 #include "D3D11.hpp"
@@ -41,7 +42,8 @@ namespace IWXMVM::Renderer
     bool IsReshadePresent()
     {
         // ReShade with a D3D11 game isn't supported yet
-        return IsD3D11() ? false : D3D9::IsReshadePresent();
+        // (a D3D11 game's: the one that took the mod as an add-on)
+        return IsD3D11() ? ReShade::GetReload().present : D3D9::IsReshadePresent();
     }
 
     void InitImGuiBackend(IDirect3DDevice9* device)
