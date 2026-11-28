@@ -119,6 +119,13 @@ namespace IWXMVM::Components::Actors
     // moving clips have walked it by then (which the game may still put on the ground), moved from there by its clips'
     // root motion (see ActorLogic::EvaluatePlacement); for an attached actor, where the game last drew it
     Types::ActorPlacement EvaluatePlacement(const Types::Actor& actor, std::uint32_t tick);
+    // The same for many ticks of one actor, which is worked out far faster than as many EvaluatePlacement calls (what
+    // an actor's clips say is read once): for a walk along an animation's way. The actor must stay as it is, and
+    // where it is, while it is used
+    ActorLogic::Placer MakePlacer(const Types::Actor& actor);
+    // how many animations' motions the game has measured (or measured differently): what is worked out from them
+    // once is worked out again when it changes
+    std::uint32_t GetMeasuredCount();
     // the game tells where it drew an attached actor, which only it can work out from the bone it is attached to
     void SetDrawnPlacement(std::uint32_t id, const Types::ActorPlacement& placement);
 

@@ -183,6 +183,33 @@ TEST("a path is walked as far as the moving clips' animations step, not while th
     CHECK_NEAR(ActorLogic::GetWalkedDistance(actor, 2000, animations), 0.0, 1e-6);
 }
 
+TEST("a placer for many ticks places an actor as each tick's placement does")
+{
+    const auto animations = Animations();
+    // a path walked, a keyed actor standing and one that stands, each with clips that move it (the walk, a strafe)
+    auto path = Walker({Clip("walk", 0, 3000), Clip("left", 3000, 2000), Clip("idle", 5000, 3000, 200)});
+    auto keyed = ActorWith({Clip("walk", 0, 2000, 0, false), Clip("back", 2000, 2000, 0, false)});
+    keyed.movement = Types::ActorMovement::Keyframes;
+    keyed.keys = {{0, {0, 0, 0}, 0.0f}, {4000, {400, 100, 0}, 90.0f}};
+    auto still = ActorWith({Clip("walk", 500, 2000, 0, false), Clip("right", 2500, 2000, 0, false)});
+    still.movement = Types::ActorMovement::Still;
+    still.position = {50, 60, 10};
+    still.yaw = 30.0f;
+    for (const auto* actor : {&path, &keyed, &still})
+    {
+        const auto placer = ActorLogic::MakePlacer(*actor, animations);
+        for (std::uint32_t tick = 0; tick <= 9000; tick += 20)
+        {
+            const auto each = ActorLogic::EvaluatePlacement(*actor, tick, animations);
+            const auto many = placer(tick);
+            CHECK_NEAR(many.position.x, each.position.x, 1e-4);
+            CHECK_NEAR(many.position.y, each.position.y, 1e-4);
+            CHECK_NEAR(many.position.z, each.position.z, 1e-4);
+            CHECK_NEAR(YawOff(many.yaw, each.yaw), 0.0, 1e-4);
+        }
+    }
+}
+
 TEST("a strafe walks along the path facing across it, a walk back facing back along it")
 {
     const auto animations = Animations();

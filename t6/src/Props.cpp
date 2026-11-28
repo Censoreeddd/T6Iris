@@ -210,7 +210,15 @@ namespace IWXMVM::T6::Props
         // the floor an actor an animation carries was on at moments of its way (actor, tick), while the actors are as
         // they were (PlaceActor)
         std::map<std::pair<std::uint32_t, std::int64_t>, float> walkedHeights;
-        std::uint32_t walkedGeneration = 0;
+        // (each actor's as it was when its heights were walked, and what the animations measured then: one that is
+        // changed, as one moved with the gizmo is each frame, has its own walked again, not those of the others)
+        struct WalkedFor
+        {
+            Types::Actor actor;
+            std::uint32_t measured = 0;
+            const void* catalog = nullptr;
+        };
+        std::map<std::uint32_t, WalkedFor> walkedFor;
         // the ground at places around actors that keep to it (actor and place: the height looked from, the ground
         // found; PlaceActor)
         std::unordered_map<std::uint64_t, std::pair<float, float>> groundCells;
@@ -235,6 +243,14 @@ namespace IWXMVM::T6::Props
             const auto given = placement.position;
             if (carried && glm::distance(glm::vec2(given), glm::vec2(actor.position)) < 0.01f)
                 return placement;
+            // (where it stands at the many ticks asked of below: its clips' facts worked out once for them, not at each (a
+            // walk along a long animation asks for hundreds a frame while it is moved), when first asked)
+            std::optional<ActorLogic::Placer> placer;
+            const auto placedAtTick = [&](std::int64_t when) {
+                if (!placer)
+                    placer = Components::Actors::MakePlacer(actor);
+                return (*placer)(static_cast<std::uint32_t>(std::max<std::int64_t>(when, 0)));
+            };
             constexpr float STEP_UP = 40.0f, REACH_DOWN = 1024.0f;
             // (a path's line between two points runs straight, so on a flight of stairs it is well under the steps
             // by the middle: when no ground is within a step of the line, it's looked for from higher above too,
@@ -294,9 +310,7 @@ namespace IWXMVM::T6::Props
             {
                 constexpr std::int64_t MOMENT = 20, FURTHEST = 5000, EASED = 500;
                 const auto flatAt = [&](std::int64_t when) {
-                    return glm::vec2(Components::Actors::EvaluatePlacement(
-                                         actor, static_cast<std::uint32_t>(std::max<std::int64_t>(when, 0)))
-                                         .position);
+                    return glm::vec2(placedAtTick(when).position);
                 };
                 const auto here = glm::vec2(given);
                 const auto isHere = [&](std::int64_t when) { return glm::distance(flatAt(when), here) < 0.001f; };
@@ -384,13 +398,27 @@ namespace IWXMVM::T6::Props
                 // was put, the floor at each from the floor at the one before. Kept, so a frame adds a moment)
                 constexpr std::int64_t MOMENT = 20;
                 constexpr int FURTHEST = 3000;
-                if (walkedGeneration != generation || walkedHeights.size() > 32768)
+                if (walkedHeights.size() > 32768)
                 {
                     walkedHeights.clear();
-                    walkedGeneration = generation;
+                    walkedFor.clear();
+                }
+                {
+                    const auto measuredNow = Components::Actors::GetMeasuredCount();
+                    const void* const catalogNow = Components::Actors::GetCatalog().get();
+                    auto& walked = walkedFor[actor.id];
+                    if (walked.measured != measuredNow || walked.catalog != catalogNow || !(walked.actor == actor))
+                    {
+                        walkedHeights.erase(
+                            walkedHeights.lower_bound({actor.id, std::numeric_limits<std::int64_t>::min()}),
+                            walkedHeights.upper_bound({actor.id, std::numeric_limits<std::int64_t>::max()}));
+                        walked.actor = actor;
+                        walked.measured = measuredNow;
+                        walked.catalog = catalogNow;
+                    }
                 }
                 const auto flatAt = [&](std::int64_t when) {
-                    return glm::vec2(Components::Actors::EvaluatePlacement(actor, static_cast<std::uint32_t>(when)).position);
+                    return glm::vec2(placedAtTick(when).position);
                 };
                 std::vector<std::int64_t> ahead;
                 auto moment = static_cast<std::int64_t>(tick) / MOMENT * MOMENT;
@@ -419,8 +447,7 @@ namespace IWXMVM::T6::Props
             // on, not over what its walk reaches later)
             constexpr float REACH = 24.0f, HIGHEST_LIFT = 20.0f;
             const auto placedAt = [&](std::int64_t when) {
-                return Components::Actors::EvaluatePlacement(actor, static_cast<std::uint32_t>(std::max<std::int64_t>(when, 0)))
-                    .position;
+                return placedAtTick(when).position;
             };
             // which way it goes: from where it was to where it will be, looked for further off while it stands
             glm::vec2 way(0.0f);
@@ -524,9 +551,7 @@ namespace IWXMVM::T6::Props
                                 glm::distance(flat, glm::vec2(placedAt(static_cast<std::int64_t>(tick) - AROUND)))
                             ? 1
                             : -1;
-                    const auto stands = Components::Actors::EvaluatePlacement(
-                        actor, static_cast<std::uint32_t>(
-                                   std::max<std::int64_t>(static_cast<std::int64_t>(tick) + sign * AROUND, 0)));
+                    const auto stands = placedAtTick(static_cast<std::int64_t>(tick) + sign * AROUND);
                     const auto settled =
                         1.0f - glm::smoothstep(0.0f, SETTLES,
                                                glm::distance(glm::vec2(stands.position),

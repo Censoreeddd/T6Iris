@@ -1156,6 +1156,11 @@ namespace IWXMVM::Components::Actors
         motions[animation] = motionPerPlay;
     }
 
+    std::uint32_t GetMeasuredCount()
+    {
+        return measured;
+    }
+
     std::optional<glm::vec2> GetAnimationMotion(const std::string& animation)
     {
         std::lock_guard lock(motionMutex);
@@ -1547,6 +1552,14 @@ namespace IWXMVM::Components::Actors
                 return it->second;
         }
         return ActorLogic::EvaluatePlacement(actor, tick, GetAnimationLookup());
+    }
+
+    ActorLogic::Placer MakePlacer(const Types::Actor& actor)
+    {
+        // (a prop, or one attached, is placed as EvaluatePlacement does, each time)
+        if (actor.placedProp || actor.movement == Types::ActorMovement::Attached)
+            return [&actor](std::uint32_t tick) { return EvaluatePlacement(actor, tick); };
+        return ActorLogic::MakePlacer(actor, GetAnimationLookup());
     }
 
     void ApplyPlacement(Types::Actor& actor, std::uint32_t tick, glm::vec3 position, float yaw)

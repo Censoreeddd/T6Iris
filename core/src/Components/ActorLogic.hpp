@@ -655,6 +655,10 @@ namespace IWXMVM::ActorLogic
     // moved from there by its clips' root motion
     Types::ActorPlacement EvaluatePlacement(const Types::Actor& actor, std::uint32_t tick,
                                             const AnimationLookup& animations);
+    // The same for many ticks of one actor: its clips' facts are worked out once, not at each tick (the actor must
+    // stay as it is, and where it is, while the placer is used)
+    using Placer = std::function<Types::ActorPlacement(std::uint32_t tick)>;
+    Placer MakePlacer(const Types::Actor& actor, const AnimationLookup& animations);
 
     // Moves an actor to stand there at a tick: its position, its key at that tick (added if need be), or its whole
     // path; where its clips' root motion has moved it from there by then, as EvaluatePlacement has it

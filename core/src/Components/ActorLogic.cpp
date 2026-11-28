@@ -3403,6 +3403,8 @@ namespace IWXMVM::ActorLogic
             return found;
         }
 
+        Placed PlaceWithFacts(const Types::Actor& actor, std::uint32_t tick, const ActorFacts& facts);
+
         Placed Place(const Types::Actor& actor, std::uint32_t tick, const AnimationLookup& animations)
         {
             Placed placed;
@@ -3431,7 +3433,14 @@ namespace IWXMVM::ActorLogic
                 placed.placement = {at.position + motion.offset, std::remainder(at.yaw + motion.yaw, 360.0f)};
                 return placed;
             }
-            const auto facts = GetClipFacts(actor, animations);
+            return PlaceWithFacts(actor, tick, GetClipFacts(actor, animations));
+        }
+
+        // where an actor that isn't attached, or a killstreak dying, stands at a tick, from its clips' facts (worked out
+        // once for the many ticks of a MakePlacer's)
+        Placed PlaceWithFacts(const Types::Actor& actor, std::uint32_t tick, const ActorFacts& facts)
+        {
+            Placed placed;
             if (actor.movement == Types::ActorMovement::Path && !actor.path.empty())
             {
                 // as far along its path as it walked, facing away from the path as its clips walk (a strafe left goes
@@ -3691,6 +3700,17 @@ namespace IWXMVM::ActorLogic
                                             const AnimationLookup& animations)
     {
         return Place(actor, tick, animations).placement;
+    }
+
+    Placer MakePlacer(const Types::Actor& actor, const AnimationLookup& animations)
+    {
+        // (one attached, or a killstreak that can die, is placed as EvaluatePlacement places it, each time: their
+        // places don't come from clip facts alone)
+        if (actor.movement == Types::ActorMovement::Attached || Components::KillstreakLogic::FindByModels(actor.models))
+            return [&actor, animations](std::uint32_t tick) { return Place(actor, tick, animations).placement; };
+        return [&actor, facts = std::make_shared<const ActorFacts>(GetClipFacts(actor, animations))](std::uint32_t tick) {
+            return PlaceWithFacts(actor, tick, *facts).placement;
+        };
     }
 
     void TurnPath(Types::Actor& actor, glm::vec2 pivot, float degrees)
