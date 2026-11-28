@@ -6676,6 +6676,9 @@ namespace IWXMVM::ActorLogic
                 node["imageOpacity"] = prop->imageOpacity;
                 node["imageBrightness"] = prop->imageBrightness;
                 node["imageFacesCamera"] = prop->imageFacesCamera;
+                node["imageWraps"] = prop->imageWraps;
+                node["imageReach"] = prop->imageReach;
+                node["imageLight"] = prop->imageLight;
                 node["imageTrack"] = ImageTrackToJson(prop->imageTrack);
                 node["imageOffset"] = {prop->imageOffset.x, prop->imageOffset.y, prop->imageOffset.z};
             }
@@ -6847,6 +6850,9 @@ namespace IWXMVM::ActorLogic
                 placed.imageOpacity = std::clamp(prop->value("imageOpacity", 1.0f), 0.0f, 1.0f);
                 placed.imageBrightness = std::clamp(prop->value("imageBrightness", 1.0f), 0.0f, 20.0f);
                 placed.imageFacesCamera = prop->value("imageFacesCamera", false);
+                placed.imageWraps = prop->value("imageWraps", true);
+                placed.imageReach = std::clamp(prop->value("imageReach", 16.0f), 0.5f, 500.0f);
+                placed.imageLight = std::clamp(prop->value("imageLight", 0.75f), 0.0f, 1.0f);
                 if (const auto track = prop->find("imageTrack"); track != prop->end())
                     placed.imageTrack = ImageTrackFromJson(*track);
                 if (const auto offset = prop->find("imageOffset");

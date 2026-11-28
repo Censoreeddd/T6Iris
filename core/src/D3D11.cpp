@@ -1027,11 +1027,11 @@ cbuffer Plane : register(b1)
     float4 planeForward;  // and its axes
     float4 planeRight;
     float4 planeUp;
-    float4 planeLens;     // tan of half the view's width and height; z: whether the scene's depth is known
+    float4 planeLens;     // tan of half the view's width and height; z: whether the scene's depth is known; w: reach
     float4 planeCentre;
     float4 planeU;        // from its centre to its right edge, and to its top
     float4 planeV;
-    float4 planeLook;     // how much of it shows, how bright
+    float4 planeLook;     // how much of it shows, how bright; z: wrapped on the scene; w: how much of its light
 };
 Texture2D planeImage : register(t7);
 float4 planePass(VS_OUTPUT input) : SV_Target
@@ -1039,19 +1039,45 @@ float4 planePass(VS_OUTPUT input) : SV_Target
     float2 across = float2(input.uv.x * 2.0f - 1.0f, 1.0f - input.uv.y * 2.0f);
     // (one unit along the view: how far along the line is then how deep it is)
     float3 ray = planeForward.xyz + planeRight.xyz * across.x * planeLens.x + planeUp.xyz * across.y * planeLens.y;
-    float3 normal = cross(planeU.xyz, planeV.xyz);
+    float3 normal = normalize(cross(planeU.xyz, planeV.xyz));
+    float uu = max(dot(planeU.xyz, planeU.xyz), 0.000001f);
+    float vv = max(dot(planeV.xyz, planeV.xyz), 0.000001f);
+    // where the line of sight meets the flat picture
     float facing = dot(ray, normal);
     float along = dot(planeCentre.xyz - planeEye.xyz, normal) / (abs(facing) < 0.0000001f ? 0.0000001f : facing);
-    float3 at = planeEye.xyz + ray * along - planeCentre.xyz;
-    float u = dot(at, planeU.xyz) / max(dot(planeU.xyz, planeU.xyz), 0.000001f);
-    float v = dot(at, planeV.xyz) / max(dot(planeV.xyz, planeV.xyz), 0.000001f);
-    float4 color = planeImage.Sample(clampSampler, float2(u * 0.5f + 0.5f, 0.5f - v * 0.5f));
-    clip(along - 1.0f);
-    clip(1.0f - abs(u));
-    clip(1.0f - abs(v));
-    if (planeLens.z > 0.5f)
-        clip(sceneDepth(input.uv) * 1.003f + 0.75f - along);
-    return float4(color.rgb * planeLook.y, color.a * planeLook.x);
+    float3 onFlat = planeEye.xyz + ray * along - planeCentre.xyz;
+    float2 flatUv = float2(dot(onFlat, planeU.xyz) / uu, dot(onFlat, planeV.xyz) / vv);
+    float depthHere = planeLens.z > 0.5f ? sceneDepth(input.uv) : 1000000.0f;
+    // wrapped: where what is drawn there is, seen along the picture's facing (within its reach of the picture)
+    float3 onScene = planeEye.xyz + ray * depthHere - planeCentre.xyz;
+    float2 wrapUv = float2(dot(onScene, planeU.xyz) / uu, dot(onScene, planeV.xyz) / vv);
+    bool wraps = planeLook.z > 0.5f;
+    float2 uv = wraps ? wrapUv : flatUv;
+    // (how fine the picture is read by the flat one's, which has no jumps at the scene's edges)
+    float2 texel = float2(flatUv.x * 0.5f, -flatUv.y * 0.5f);
+    float4 color = planeImage.SampleGrad(clampSampler, float2(uv.x * 0.5f + 0.5f, 0.5f - uv.y * 0.5f), ddx(texel),
+                                         ddy(texel));
+    clip(1.0f - abs(uv.x));
+    clip(1.0f - abs(uv.y));
+    if (wraps)
+    {
+        clip(planeLens.z - 0.5f);
+        clip(900000.0f - depthHere);
+        clip(planeLens.w - abs(dot(onScene, normal)));
+    }
+    else
+    {
+        clip(along - 1.0f);
+        clip(depthHere * 1.003f + 0.75f - along);
+    }
+    // the scene's light: how bright what it lies on is there (its shadows, its folds), against a surface in daylight
+    float shade = 1.0f;
+    if (wraps && planeLook.w > 0.0f)
+    {
+        float under = dot(frame.SampleLevel(clampSampler, input.uv, 0).rgb, float3(0.299f, 0.587f, 0.114f));
+        shade = lerp(1.0f, clamp(under / 0.42f, 0.0f, 2.5f), planeLook.w);
+    }
+    return float4(color.rgb * planeLook.y * shade, color.a * planeLook.x);
 }
 // The Retro look's picture: in squares focus of the screen's pixels wide, each the frame at its middle
 float4 retroPass(VS_OUTPUT input) : SV_Target
@@ -2242,6 +2268,19 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             const float height = static_cast<float>(backDesc.Height);
             if (width < 1.0f || height < 1.0f)
                 return;
+            // (the frame as it is, for the light of what a wrapped one lies on)
+            const bool wantsFrame =
+                std::ranges::any_of(drawn, [](const ImagePlane& plane) { return plane.wraps && plane.sceneLight > 0.0f; });
+            bool hasFrame = false;
+            if (wantsFrame)
+            {
+                ID3D11Texture2D* source = nullptr;
+                if (SUCCEEDED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&source))))
+                {
+                    hasFrame = CopyFrameForBlur(source);
+                    source->Release();
+                }
+            }
 
             // the view the frame was drawn from: forward, to the right and up, and how wide it sees
             const auto forward = glm::normalize(view->forward);
@@ -2306,18 +2345,20 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                                              four(forward),
                                              four(right),
                                              four(up),
-                                             glm::vec4(tanX, tanY, hardwareView ? 1.0f : 0.0f, 0.0f),
+                                             glm::vec4(tanX, tanY, hardwareView ? 1.0f : 0.0f,
+                                                       std::max(plane.reach, 0.1f)),
                                              four(plane.centre),
                                              four(across),
                                              four(upward),
                                              glm::vec4(std::clamp(plane.opacity, 0.0f, 1.0f),
-                                                       std::max(plane.brightness, 0.0f), 0.0f, 0.0f)};
+                                                       std::max(plane.brightness, 0.0f), plane.wraps ? 1.0f : 0.0f,
+                                                       hasFrame ? std::clamp(plane.sceneLight, 0.0f, 1.0f) : 0.0f)};
                 if (FAILED(context->Map(planeConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
                     continue;
                 std::memcpy(mapped.pData, values, sizeof(values));
                 context->Unmap(planeConstants, 0);
                 // (the picture where the shader reads it: planeImage's register, t7)
-                ID3D11ShaderResourceView* views[8] = {nullptr, nullptr, nullptr, hardwareView,
+                ID3D11ShaderResourceView* views[8] = {hasFrame ? blurFrameView : nullptr, nullptr, nullptr, hardwareView,
                                                       nullptr, nullptr, nullptr, image.view};
                 context->PSSetShaderResources(0, 8, views);
                 context->Draw(3, 0);

@@ -7194,6 +7194,34 @@ namespace IWXMVM::T6::Props
             return bone;
         }
 
+        // the names of the bones of what an actor is drawn with (its DObj's models, 0x78, numModels at +9; an XModel's
+        // bones' count at +4 and their names' script strings at +8), on the game's thread; none while it isn't drawn
+        std::vector<std::string> ReadBoneNames(std::uint32_t actorId)
+        {
+            std::vector<std::string> names;
+            const auto found = drawnModels.find(actorId);
+            if (found == drawnModels.end() || !found->second.obj)
+                return names;
+            const auto obj = static_cast<const std::uint8_t*>(found->second.obj);
+            const auto models = *reinterpret_cast<const std::uint8_t* const* const*>(obj + 0x78);
+            const std::uint32_t count = obj[9];
+            for (std::uint32_t m = 0; models && m < count && m < 32; ++m)
+            {
+                const auto model = models[m];
+                if (!model)
+                    continue;
+                const auto boneNames = *reinterpret_cast<const std::uint16_t* const*>(model + 8);
+                const std::uint32_t bones = model[4];
+                for (std::uint32_t b = 0; boneNames && b < bones; ++b)
+                    if (const auto text = ScriptStringText(boneNames[b]); text && *text)
+                        if (std::ranges::find(names, text) == names.end())
+                            names.emplace_back(text);
+            }
+            return names;
+        }
+        std::mutex propBonesMutex;
+        std::map<std::uint32_t, std::pair<std::string, std::vector<std::string>>> propBones;  // by actor id
+
         // at the end of the frame, the ones asked for off the game's thread
         void LookUpRequestedActorBones()
         {
@@ -7212,6 +7240,13 @@ namespace IWXMVM::T6::Props
             actorBones.merge(found);
         }
     }  // namespace
+
+    std::vector<std::string> GetPropBoneNames(std::uint32_t actorId)
+    {
+        std::lock_guard lock(propBonesMutex);
+        const auto found = propBones.find(actorId);
+        return found != propBones.end() ? found->second.second : std::vector<std::string>{};
+    }
 
     std::optional<Types::TargetBone> GetActorBone(std::uint32_t actorId, const std::string& name)
     {
@@ -7286,14 +7321,25 @@ namespace IWXMVM::T6::Props
                 // follows is now; not while that isn't there)
                 D3D11::ImagePlane plane;
                 plane.centre = keyed.position;
-                if (prop.imageTrack.kind != Types::TrackKind::None)
+                auto axis = MathUtils::AnglesToAxis(glm::vec3(prop.pitch, keyed.yaw, prop.roll));
+                // on a prop: at its bone (the one named, else its first), moved by the offset and turned by its
+                // Turn along the bone's own axes, so it moves and turns as the prop does
+                if (prop.imageTrack.kind == Types::TrackKind::Target &&
+                    prop.imageTrack.target.kind == Types::BoneCameraTargetKind::Actor && prop.imageTrack.target.id > 0)
                 {
-                    const auto followed = Components::Tracking::WorldPosition(prop.imageTrack);
-                    if (!followed)
+                    const auto on = static_cast<std::uint32_t>(prop.imageTrack.target.id);
+                    const auto other = std::ranges::find(scene, on, &Types::Actor::id);
+                    if (other == scene.end() || other->hidden)
                         continue;
-                    plane.centre = *followed + prop.imageOffset;
+                    auto bone = LookUpActorBone(on, prop.imageTrack.bone);
+                    if (!bone)
+                        if (const auto names = ReadBoneNames(on); !names.empty())
+                            bone = LookUpActorBone(on, names.front());
+                    if (!bone)
+                        continue;
+                    plane.centre = bone->position + bone->axes * prop.imageOffset;
+                    axis = bone->axes * axis;
                 }
-                const auto axis = MathUtils::AnglesToAxis(glm::vec3(prop.pitch, keyed.yaw, prop.roll));
                 plane.file = prop.image;
                 plane.right = axis[1];  // (seen from in front, its right is the prop's left)
                 plane.up = axis[2];
@@ -7301,6 +7347,9 @@ namespace IWXMVM::T6::Props
                 plane.opacity = prop.imageOpacity;
                 plane.brightness = prop.imageBrightness;
                 plane.facesCamera = prop.imageFacesCamera;
+                plane.wraps = prop.imageWraps && !prop.imageFacesCamera;
+                plane.reach = prop.imageReach;
+                plane.sceneLight = prop.imageLight;
                 imagePlanes.push_back(std::move(plane));
                 continue;
             }
@@ -7309,6 +7358,22 @@ namespace IWXMVM::T6::Props
             drawing = Drawing::Game;
         }
         D3D11::SetImagePlanes(std::move(imagePlanes));
+        // (the props' bones by name, for what is put on them: read once for each prop's model)
+        {
+            std::lock_guard lock(propBonesMutex);
+            std::erase_if(propBones, [&](const auto& entry) {
+                return std::ranges::find(scene, entry.first, &Types::Actor::id) == scene.end();
+            });
+            for (const auto& actor : scene)
+            {
+                if (!actor.placedProp || actor.placedProp->IsImage())
+                    continue;
+                auto& kept = propBones[actor.id];
+                if (kept.first == actor.placedProp->model && !kept.second.empty())
+                    continue;
+                kept = {actor.placedProp->model, ReadBoneNames(actor.id)};
+            }
+        }
 
         // the people (and the others with models): at their place, playing what their clips and legs show now
         const auto previewing = Components::Props::GetAnimationPreview();

@@ -7,7 +7,6 @@
 
 #include "Mod.hpp"
 #include "Components/GrenadeLogic.hpp"
-#include "UI/TrackTarget.hpp"
 #include "Utilities/PathUtils.hpp"
 #include "Components/ForeignAnimations.hpp"
 #include "Resources.hpp"
@@ -7883,30 +7882,87 @@ namespace IWXMVM::UI
                 ImGui::Checkbox("##propImageFaces", &prop.imageFacesCamera);
                 ImGuiEx::Keyframeable::Record("actors.prop.image.faces");
                 ImGui::SetItemTooltip("Turns to the camera wherever it is seen from, as a flare does");
-            }
-            if (header(ICON_FA_LINK " Follow", "imageFollow"))
-            {
-                // (the picker has its own rows: Follows, and the bone)
-                DrawTrackTarget("propImageTrack", prop.imageTrack);
-                // (a point of the map is its own place: only a player or an actor is followed)
-                if (prop.imageTrack.kind == Types::TrackKind::Point)
-                    prop.imageTrack.kind = Types::TrackKind::None;
-                if (prop.imageTrack.kind != Types::TrackKind::None)
+                ImGui::BeginDisabled(prop.imageFacesCamera);
+                BeginLightRow("On surface");
+                ImGui::Checkbox("##propImageWraps", &prop.imageWraps);
+                ImGuiEx::Keyframeable::Record("actors.prop.image.wraps");
+                ImGui::SetItemTooltip("Printed on what is there (a wall's shape, a flag's folds as it waves) instead of "
+                                      "standing flat in the air");
+                if (prop.imageWraps && !prop.imageFacesCamera)
                 {
-                    BeginLightRow("");
-                    if (ImGui::Button("Stop following##propImageStop", ImVec2(-FLT_MIN, 0)))
-                        prop.imageTrack = {};
-                    ImGuiEx::Keyframeable::Record("actors.prop.image.stop");
-                    ImGui::SetItemTooltip("Back to its own place");
+                    BeginLightRow("Reach");
+                    ImGuiEx::DragSlider("##propImageReach", &prop.imageReach, 0.5f, 200.0f, "%.1f",
+                                        {.flags = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic});
+                    ImGuiEx::Keyframeable::Record("actors.prop.image.reach");
+                    ImGui::SetItemTooltip("How far in front of and behind its place the surface may be: more for a flag "
+                                          "that waves far, less so it doesn't print on what passes in front");
+                    BeginLightRow("Scene light");
+                    ImGuiEx::DragSlider("##propImageLight", &prop.imageLight, 0.0f, 1.0f, "%.2f",
+                                        {.flags = ImGuiSliderFlags_AlwaysClamp});
+                    ImGuiEx::Keyframeable::Record("actors.prop.image.light");
+                    ImGui::SetItemTooltip("How much of the light of what it lies on it takes: the sun and the lights "
+                                          "on that surface, its shadows and its folds (0: always as bright)");
                 }
-                if (prop.imageTrack.kind != Types::TrackKind::None)
+                ImGui::EndDisabled();
+            }
+            if (header(ICON_FA_LINK " On a prop", "imageFollow"))
+            {
+                // a prop of the scene it is put on: it moves and turns as that does (a bone of it, if it has more)
+                auto& track = prop.imageTrack;
+                const bool on = track.kind == Types::TrackKind::Target &&
+                                track.target.kind == Types::BoneCameraTargetKind::Actor;
+                const auto others = Components::Actors::GetActors();
+                const auto current =
+                    on ? std::ranges::find(others, static_cast<std::uint32_t>(track.target.id), &Types::Actor::id)
+                       : others.end();
+                if (!on && track.kind != Types::TrackKind::None)
+                    track = {};
+                BeginLightRow("Prop");
+                if (ImGui::BeginCombo("##propImageOn",
+                                      !on ? "None" : current != others.end() ? current->name.c_str() : "(gone)"))
                 {
+                    if (ImGui::Selectable("None", !on))
+                        track = {};
+                    for (const auto& other : others)
+                    {
+                        if (!other.placedProp || other.placedProp->IsImage() || other.id == actor.id)
+                            continue;
+                        if (ImGui::Selectable(std::format("{}##{}", other.name, other.id).c_str(),
+                                              on && track.target.id == static_cast<std::int32_t>(other.id)))
+                        {
+                            track.kind = Types::TrackKind::Target;
+                            track.target = {Types::BoneCameraTargetKind::Actor, static_cast<std::int32_t>(other.id)};
+                            const auto bones = Mod::GetGameInterface()->GetTargetBones(track.target);
+                            track.bone = bones.empty() ? std::string() : bones.front();
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGuiEx::Keyframeable::Record("actors.prop.image.on");
+                ImGui::SetItemTooltip("A prop of the scene (Add Prop...) it stays on: it moves and turns as the prop "
+                                      "does, e.g. with its keys");
+                if (on)
+                {
+                    const auto bones = Mod::GetGameInterface()->GetTargetBones(track.target);
+                    if (bones.size() > 1)
+                    {
+                        BeginLightRow("Part");
+                        if (ImGui::BeginCombo("##propImageBone", track.bone.c_str(), ImGuiComboFlags_HeightLarge))
+                        {
+                            for (const auto& bone : bones)
+                                if (ImGui::Selectable(bone.c_str(), bone == track.bone))
+                                    track.bone = bone;
+                            ImGui::EndCombo();
+                        }
+                        ImGuiEx::Keyframeable::Record("actors.prop.image.bone");
+                        ImGui::SetItemTooltip("The part (bone) of the prop it stays on");
+                    }
                     BeginLightRow("Offset");
                     ImGui::DragFloat3("##propImageOffset", &prop.imageOffset.x, 0.5f, 0.0f, 0.0f, "%.1f");
                     ImGuiEx::Keyframeable::Record("actors.prop.image.offset");
-                    ImGui::SetItemTooltip("Moved from what it follows by this much (forward, left, up in the world)");
+                    ImGui::SetItemTooltip("Moved from that part by this much: forward, left and up of the prop");
                     BeginLightRow("");
-                    ImGui::TextDisabled("Its Turn below still turns it");
+                    ImGui::TextDisabled("Turn below turns it from the prop's facing");
                 }
             }
         }

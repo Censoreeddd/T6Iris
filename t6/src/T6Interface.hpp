@@ -1304,6 +1304,10 @@ namespace IWXMVM::T6
 
         std::vector<std::string> GetTargetBones(const Types::BoneCameraTarget& target) override
         {
+            // (a prop's own, as its model has them)
+            if (target.kind == Types::BoneCameraTargetKind::Actor && target.id > 0)
+                if (auto own = Props::GetPropBoneNames(static_cast<std::uint32_t>(target.id)); !own.empty())
+                    return own;
             auto bones = GetSupportedBoneNames();
             // (an actor's chest and neck, and the gun on its back, too)
             if (target.kind == Types::BoneCameraTargetKind::Actor)

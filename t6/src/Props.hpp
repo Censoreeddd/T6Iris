@@ -46,4 +46,6 @@ namespace IWXMVM::T6::Props
     // or aims at it (lights, the bone camera); none while it isn't drawn or hasn't the bone. On the game's thread it's
     // looked up then (after AddToScene); elsewhere it's the one found last, and looked up each frame from then on.
     std::optional<Types::TargetBone> GetActorBone(std::uint32_t actorId, const std::string& bone);
+    // The names of the bones of a prop in the scene, as it's drawn (none while it isn't). Any thread.
+    std::vector<std::string> GetPropBoneNames(std::uint32_t actorId);
 }  // namespace IWXMVM::T6::Props

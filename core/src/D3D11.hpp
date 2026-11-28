@@ -121,6 +121,11 @@ namespace IWXMVM::D3D11
         float opacity = 1.0f;
         float brightness = 1.0f;
         bool facesCamera = false;
+        // laid on what is drawn there (within reach of it, either side) instead of standing flat: it follows a
+        // wall's shape or a flag's folds; and how much of that surface's light it takes (its shadows)
+        bool wraps = false;
+        float reach = 16.0f;
+        float sceneLight = 0.0f;
     };
     void SetImagePlanes(std::vector<ImagePlane> planes);
     // An old console's look (the Look tab's Retro): the picture in pixels this many of the screen's wide (1 as it

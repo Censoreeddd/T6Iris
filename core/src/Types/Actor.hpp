@@ -682,6 +682,11 @@ namespace IWXMVM::Types
         bool imageFacesCamera = false;
         ScreenTrack imageTrack;
         glm::vec3 imageOffset{0.0f};
+        // Laid on what is drawn where it is (a wall's shape, a flag's folds), up to imageReach either side of it,
+        // instead of standing flat in the air; and how much of the light of what it lies on it takes
+        bool imageWraps = true;
+        float imageReach = 16.0f;
+        float imageLight = 0.75f;
 
         bool IsImage() const
         {
