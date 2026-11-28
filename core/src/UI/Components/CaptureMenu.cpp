@@ -49,10 +49,8 @@ namespace IWXMVM::UI
         // (and a Wireframe where the game can draw one)
         const bool wireframe = Mod::GetGameInterface()->HasWireframe();
         const auto offered = [&](const PassPreset& preset) {
-            // (nor, there, the frame as it is or without the first person gun: a recording that isn't of streams
-            // is the first, and a Green screen with all but the guns over the world the other)
-            const bool plain = preset.type == PassType::Default && (preset.elements == VisibleElements::Everything ||
-                                                                    preset.elements == VisibleElements::WorldAndPlayers);
+            // (nor, there, the frame without the first person gun)
+            const bool plain = preset.type == PassType::Default && preset.elements == VisibleElements::WorldAndPlayers;
             return !(d3d11 && (preset.elements == VisibleElements::OnlyGun || plain)) &&
                    (wireframe || preset.type != PassType::Wireframe);
         };
