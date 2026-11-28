@@ -269,8 +269,6 @@ namespace IWXMVM::Components::VisualsLogic
                 return "blur";
             case Section::Fog:
                 return "fog";
-            case Section::Retro:
-                return "retro";
             case Section::Dvars:
                 return "dvars";
         }

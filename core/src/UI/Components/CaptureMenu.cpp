@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "Renderer.hpp"
+#include "Components/DvarControls.hpp"
 #include "CaptureMenu.hpp"
 
 #include "Resources.hpp"
@@ -588,6 +589,43 @@ namespace IWXMVM::UI
                     }
                 }
                 ImGui::EndDisabled();
+            }
+
+            // The Low Poly look (a D3D11 game's): small blocky textures and simple models, in the view and in what
+            // is recorded
+            if (Renderer::GetApi() == Types::GraphicsApi::D3D11 &&
+                ImGuiEx::Keyframeable::PanelSection(ICON_FA_CUBES "  Low Poly", "lowPoly"))
+            {
+                namespace DvarControls = Components::DvarControls;
+                auto state = DvarControls::GetRetro();
+                bool changed = false;
+                const auto row = [&](const char* text, const char* tooltip) {
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(text);
+                    ImGui::SetItemTooltip("%s", tooltip);
+                    ImGui::SameLine();
+                    ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                    ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * (1 - fieldLayoutPercentage) -
+                                            ImGui::GetStyle().WindowPadding.x);
+                };
+                row("Low Poly Look", "Small blocky textures and simple models, as set below");
+                changed |= ImGui::Checkbox("##lowPolyOn", &state.on);
+                ImGui::BeginDisabled(!state.on);
+                row("Blocky Textures", "The textures unfiltered: each of their pixels a square");
+                changed |= ImGui::Checkbox("##lowPolyBlocky", &state.blockyTextures);
+                ImGui::BeginDisabled(!state.blockyTextures);
+                row("Texture Size", "How small the textures are: each step halves them. The same at any distance");
+                const auto size = state.textureDetail == 0 ? std::string("full")
+                                                           : std::format("1/{}", 1 << state.textureDetail);
+                changed |= ImGui::SliderInt("##lowPolyDetail", &state.textureDetail, 0, 6, size.c_str(),
+                                            ImGuiSliderFlags_AlwaysClamp);
+                ImGui::EndDisabled();
+                row("Simple Models", "How much sooner the models turn to their simpler ones (1: as the game does)");
+                changed |= ImGui::SliderFloat("##lowPolyModels", &state.modelSimplicity, 1.0f, 8.0f, "%.1fx",
+                                              ImGuiSliderFlags_AlwaysClamp);
+                ImGui::EndDisabled();
+                if (changed)
+                    DvarControls::SetRetro(state);
             }
 
             ImGui::Dummy(ImVec2(0, ImGui::GetStyle().ItemSpacing.y));

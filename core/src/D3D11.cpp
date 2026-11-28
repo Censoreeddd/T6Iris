@@ -1830,7 +1830,10 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             {
                 desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
                 desc.MaxAnisotropy = 1;
-                desc.MipLODBias = std::clamp(desc.MipLODBias + static_cast<float>(textures - 1), -15.0f, 15.0f);
+                // (one of the texture's smaller copies, the same one at any distance: read a copy further down for
+                // what is farther away, as the game does, and its squares changed size as the camera moved)
+                desc.MipLODBias = 0.0f;
+                desc.MinLOD = desc.MaxLOD = static_cast<float>(textures - 1);
                 ID3D11Device* owner = nullptr;
                 of->GetDevice(&owner);
                 if (!owner || FAILED(owner->CreateSamplerState(&desc, &made)))
