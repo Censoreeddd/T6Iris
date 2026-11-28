@@ -7413,6 +7413,49 @@ namespace IWXMVM::T6::Props
         }
     }  // namespace
 
+    namespace
+    {
+        // (for finding why a gun on an actor's back sits otherwise than on a player's, every 5 s while an actor has
+        // one: the placement it's given, and where tag_stowed_back is from j_spine4 on the actor and on the players)
+        void LogStowedGuns()
+        {
+            static ULONGLONG last = 0;
+            const auto actor = std::ranges::find_if(scene, [](const Types::Actor& a) { return !a.stowedWeapon.empty(); });
+            if (actor == scene.end() || GetTickCount64() - last < 5000)
+                return;
+            last = GetTickCount64();
+            const auto [offset, angles] = StowedPlacement(actor->stowedWeapon);
+            const auto info = weaponInfo.find(actor->stowedWeapon);
+            const auto variantName = info != weaponInfo.end() && info->second.variant
+                                         ? *reinterpret_cast<const char* const*>(info->second.variant)
+                                         : nullptr;
+            LOG_DEBUG("T6: stowed {} ({}): offsets {:.2f} {:.2f} {:.2f}, rotations {:.2f} {:.2f} {:.2f}",
+                      actor->stowedWeapon, variantName ? variantName : "no variant", offset.x, offset.y, offset.z,
+                      angles.x, angles.y, angles.z);
+            const auto describe = [](const char* who, glm::vec3 spineAt, const glm::mat3& spine, glm::vec3 stowAt,
+                                     const glm::mat3& stow) {
+                const auto local = glm::transpose(spine) * (stowAt - spineAt);
+                const auto turned = glm::transpose(spine) * stow;
+                LOG_DEBUG("T6: {}: tag_stowed_back from j_spine4 at {:.1f} {:.1f} {:.1f}, forward {:.2f} {:.2f} {:.2f}, "
+                          "up {:.2f} {:.2f} {:.2f}",
+                          who, local.x, local.y, local.z, turned[0].x, turned[0].y, turned[0].z, turned[2].x,
+                          turned[2].y, turned[2].z);
+            };
+            const auto spine = LookUpActorBone(actor->id, "j_spine4");
+            const auto stow = LookUpActorBone(actor->id, "tag_stowed_back");
+            if (spine && stow)
+                describe("the actor", spine->position, spine->axes, stow->position, stow->axes);
+            for (std::int32_t client = 0; client < 18; ++client)
+            {
+                const auto playerSpine = Bones::GetBoneData(client, "j_spine4");
+                const auto playerStow = Bones::GetBoneData(client, "tag_stowed_back");
+                if (playerSpine.id != -1 && playerStow.id != -1)
+                    describe(std::format("player {}", client).c_str(), playerSpine.position, playerSpine.rotation,
+                             playerStow.position, playerStow.rotation);
+            }
+        }
+    }  // namespace
+
     std::vector<std::string> GetPropBoneNames(std::uint32_t actorId)
     {
         std::lock_guard lock(propBonesMutex);
@@ -7832,6 +7875,7 @@ namespace IWXMVM::T6::Props
         });
         RefreshOwnHandles();
         LookUpRequestedActorBones();
+        LogStowedGuns();
     }
 
     void ReleaseAll()
