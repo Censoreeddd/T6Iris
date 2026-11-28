@@ -3158,16 +3158,29 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
-        constexpr std::array<std::pair<std::string_view, std::string_view>, 23> CAMO_NAMES{{
-            {"dayofdead", "Day of the Dead"}, {"muertos", "Day of the Dead"}, {"carbon_fiber", "Carbon Fiber"},
+        // a camo's name in the game's menus, by its images' or materials' name (those the game's files don't say
+        // outright are by what they look like and the packs they came in)
+        constexpr auto CAMO_NAMES = std::to_array<std::pair<std::string_view, std::string_view>>({
             {"devgru", "DEVGRU"}, {"atacs", "A-TACS AU"}, {"erdl", "ERDL"}, {"siberia", "Siberia"},
             {"choco", "Choco"}, {"tiger_blue", "Blue Tiger"}, {"bloodshot", "Bloodshot"},
             {"ghostex_delta6", "Ghostex: Delta 6"}, {"kryptek_typhon", "Kryptek: Typhon"}, {"blossom", "Cherry Blossom"},
             {"artofwar", "Art of War"}, {"ronin", "Ronin"}, {"skulls", "Skulls"}, {"bo2collectors", "CE Digital"},
             {"elite", "Elite Member"},
             {"sahara", "Sahara"}, {"urban_russia", "Urban Russia"}, {"flecktarn", "Flecktarn"}, {"flora", "Flora"},
-            {"tiger_jungle", "Jungle Tiger"},
-        }};
+            {"tiger_jungle", "Jungle Tiger"}, {"nevada", "Nevada"},
+            // the personalization packs'
+            {"viper", "Viper"}, {"mango", "Jungle Warfare"}, {"ukpunk", "UK Punk"}, {"benjamins", "Benjamins"},
+            {"dayofdead", "Dia de Muertos"}, {"muertos", "Dia de Muertos"}, {"graffiti", "Graffiti"},
+            {"kawaii", "Kawaii"}, {"partyrock", "Party Rock"}, {"zombies", "Zombies"}, {"comic", "Comics"},
+            {"comic_col", "Comics"}, {"camo_comic_col", "Comics"}, {"camo_mtx3_aqua_pat", "Aqua"},
+            {"camo_mtx3_breach_pat", "Breach"}, {"camo_mtx3_coyote_pat", "Coyote"}, {"camo_mtx3_zulu_pat", "Glam"},
+            {"camo_mtx3_massacre_pat", "Rogue"}, {"camo_mtx4_octane_pat", "Octane"}, {"camo_mtx4_tiger_pat", "Beast"},
+            {"camo_mtx4_wanted_pat", "Dead Man's Hand"}, {"roxann_col", "Roxann"}, {"roxann", "Roxann"},
+            // those that are materials of their own
+            {"gold", "Gold"}, {"carbon_fiber", "Carbon Fiber"}, {"diamond", "Diamond"}, {"ghost", "Ghosts"},
+            {"bacon", "Bacon"}, {"armor", "Paladin"}, {"cybertron", "Cyborg"}, {"etching", "Pack-A-Punch"},
+            {"dragon", "Dragon"}, {"toxic", "Weaponized 115"}, {"mystic", "Afterlife"},
+        });
 
         std::string CamoDisplayName(const std::string& name)
         {
@@ -3381,7 +3394,8 @@ namespace IWXMVM::T6::Props
                 // (and the camos that are materials of their own, after them: gold, diamond and the rest)
                 for (std::size_t m = 0; m < materialSets.size(); ++m)
                 {
-                    if (materialSets[m].taken)
+                    // (and not the one the game's menus never offered)
+                    if (materialSets[m].taken || materialSets[m].key == "zmb_dlc2")
                         continue;
                     const auto display = CamoDisplayName(materialSets[m].key);
                     camoSetIndex.push_back(CAMO_MATERIAL_SET + static_cast<std::int32_t>(m));
