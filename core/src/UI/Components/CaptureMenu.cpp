@@ -161,6 +161,23 @@ namespace IWXMVM::UI
                 ImGui::SetItemTooltip("The screen's color: green, or any other to key against (blue, black, ...)");
             }
 
+            // (a Wireframe's: its lines' colour and what is behind them, or the lines in the surfaces' own colours)
+            if (it->type == PassType::Wireframe)
+            {
+                ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                ImGui::BeginDisabled(it->wireShaded || !d3d11);
+                ImGui::ColorEdit3("Lines##wireColor", glm::value_ptr(it->wireColor), ImGuiColorEditFlags_NoInputs);
+                ImGui::SetItemTooltip("The color of the lines");
+                ImGui::SameLine();
+                ImGui::ColorEdit3("Back##wireBackground", glm::value_ptr(it->wireBackground),
+                                  ImGuiColorEditFlags_NoInputs);
+                ImGui::SetItemTooltip("The color behind the lines: black lines on white for a drawing's look");
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::Checkbox("Surface colors##wireShaded", &it->wireShaded);
+                ImGui::SetItemTooltip("The lines in the colors of the surfaces they are of, on black");
+            }
+
             // (a D3D11 game's Depth: how far is black, under the stream itself)
             if (d3d11 && it->type == PassType::Depth)
             {

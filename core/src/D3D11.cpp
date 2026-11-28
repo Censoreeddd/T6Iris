@@ -77,6 +77,7 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* depthPassShader = nullptr;
         ID3D11PixelShader* greenPassShader = nullptr;
         ID3D11PixelShader* normalPassShader = nullptr;
+        ID3D11PixelShader* wirePassShader = nullptr;
         bool passShadersTried = false;
         ID3D11PixelShader* lensPrepareShader = nullptr;
         ID3D11PixelShader* lensGatherShader = nullptr;
@@ -310,6 +311,7 @@ namespace IWXMVM::D3D11
             SafeRelease(depthPassShader);
             SafeRelease(greenPassShader);
             SafeRelease(normalPassShader);
+            SafeRelease(wirePassShader);
             passShadersTried = false;
             SafeRelease(probeTexture);
             SafeRelease(probeTarget);
@@ -989,6 +991,14 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
     // (the screen's colour: in pin and followPoint, which this pass has no other use for)
     return nothing ? float4(pin, followPoint, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
 }
+// Its Wireframe pass: the game's lines (white on black) in a colour of their own on another (in pin and followPoint,
+// and in focus, focalLength and fNumber), by how bright the frame is
+float4 wirePass(VS_OUTPUT input) : SV_Target
+{
+    float3 drawn = frame.SampleLevel(pointSampler, input.uv, 0).rgb;
+    float amount = saturate(max(drawn.r, max(drawn.g, drawn.b)));
+    return float4(lerp(float3(focus, focalLength, fNumber), float3(pin, followPoint), amount), 1.0f);
+}
 )"
                                                 R"(// Its Normal pass: which way what's drawn faces the camera, from the depth buffer (X right red, Y up green, towards
 // the camera blue, each -1 to 1 as 0 to 1), black where nothing is; direction holds the view's half angle tangents
@@ -1597,7 +1607,11 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                                      previewed == Components::PassType::Normal);
             const bool greenPass = !depthPass && !normalPass &&
                                    Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawPlayers;
-            if (!depthPass && !greenPass && !normalPass)
+            // (a Wireframe's lines in colours of their own: white on black, as the game draws them, needs nothing)
+            const auto wire = !depthPass && !normalPass && !greenPass ? Components::Rendering::GetWireColors()
+                                                                      : std::nullopt;
+            const bool wirePass = wire && (wire->line != glm::vec3(1.0f) || wire->background != glm::vec3(0.0f));
+            if (!depthPass && !greenPass && !normalPass && !wirePass)
                 return;
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
@@ -1615,6 +1629,12 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                                                      nullptr, &normalPassShader)))
                     normalPassShader = nullptr;
                 SafeRelease(normalCode);
+                ID3DBlob* wireCode = nullptr;
+                if (CompileBlurShader("wirePass", "ps_4_0", wireCode) &&
+                    FAILED(device->CreatePixelShader(wireCode->GetBufferPointer(), wireCode->GetBufferSize(), nullptr,
+                                                     &wirePassShader)))
+                    wirePassShader = nullptr;
+                SafeRelease(wireCode);
                 if (!CompileBlurShader("depthPass", "ps_4_0", depthCode) ||
                     !CompileBlurShader("greenPass", "ps_4_0", greenCode) ||
                     FAILED(device->CreatePixelShader(depthCode->GetBufferPointer(), depthCode->GetBufferSize(), nullptr,
@@ -1629,7 +1649,10 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 SafeRelease(depthCode);
                 SafeRelease(greenCode);
             }
-            const auto shader = depthPass ? depthPassShader : normalPass ? normalPassShader : greenPassShader;
+            const auto shader = depthPass    ? depthPassShader
+                                : normalPass ? normalPassShader
+                                : wirePass   ? wirePassShader
+                                             : greenPassShader;
             if (!shader)
                 return;
             // (the Normal pass's view: its half angles)
@@ -1642,8 +1665,9 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
                 return;
             }
             const auto [where, zNear] = Components::LensFlare::GetDepthBuffer();
-            const auto hardwareView = UsableDepth(where, "depth buffer");
-            if (!hardwareView)
+            // (a Wireframe's needs none)
+            const auto hardwareView = wirePass ? nullptr : UsableDepth(where, "depth buffer");
+            if (!hardwareView && !wirePass)
             {
                 static bool told = false;
                 if (!std::exchange(told, true))
@@ -1663,6 +1687,15 @@ float4 normalPass(VS_OUTPUT input) : SV_Target
             const float height = static_cast<float>(blurFrameDesc.Height);
             BlurConstants constants{};
             constants.focus = std::max(capture.GetCaptureSettings().depthDistance, 1.0f);
+            if (wirePass)
+            {
+                constants.point[0] = wire->line.r;
+                constants.point[1] = wire->line.g;
+                constants.followPoint = wire->line.b;
+                constants.focus = wire->background.r;
+                constants.focalLength = wire->background.g;
+                constants.fNumber = wire->background.b;
+            }
             if (greenPass)
             {
                 const auto key = Components::Rendering::GetKeyColor();

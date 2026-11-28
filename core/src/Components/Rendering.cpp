@@ -100,10 +100,36 @@ namespace IWXMVM::Components::Rendering
         return wireframe.load(std::memory_order_relaxed);
     }
 
-    void SetWireframe(bool wanted)
+    // (0xRRGGBB each) the lines' colour and what is behind them, and whether the lines are in the surfaces' colours
+    std::atomic<std::uint32_t> wireColor = 0xFFFFFF, wireBackground = 0x000000;
+    std::atomic<bool> wireShaded = false;
+
+    glm::vec3 Unpacked(std::uint32_t packed)
     {
-        if (wireframe.exchange(wanted) != wanted)
-            Mod::GetGameInterface()->SetWireframe(wanted);
+        return {((packed >> 16) & 0xFF) / 255.0f, ((packed >> 8) & 0xFF) / 255.0f, (packed & 0xFF) / 255.0f};
+    }
+
+    std::uint32_t Packed(glm::vec3 color)
+    {
+        const auto byte = [](float value) {
+            return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+        };
+        return (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b);
+    }
+
+    std::optional<WireColors> GetWireColors()
+    {
+        if (!wireframe || wireShaded)
+            return std::nullopt;
+        return WireColors{Unpacked(wireColor), Unpacked(wireBackground)};
+    }
+
+    void SetWireframe(bool wanted, bool shaded = false)
+    {
+        const bool was = wireframe.exchange(wanted);
+        const bool wasShaded = wireShaded.exchange(wanted && shaded);
+        if (was != wanted || wasShaded != (wanted && shaded))
+            Mod::GetGameInterface()->SetWireframe(wanted, wanted && shaded);
     }
 
     void SetVisiblePass(const PassData& pass)
@@ -118,7 +144,9 @@ namespace IWXMVM::Components::Rendering
         // (a Green screen's first person gun: there with the guns, gone without)
         SetVisibleElements(pass.elements, pass.keepGuns);
         // (after it: showing everything resets, the wires too)
-        SetWireframe(pass.type == PassType::Wireframe);
+        wireColor = Packed(pass.wireColor);
+        wireBackground = Packed(pass.wireBackground);
+        SetWireframe(pass.type == PassType::Wireframe, pass.wireShaded);
         greenScreenKeeps = (pass.keepPlayers ? GreenScreen_Players : 0u) | (pass.keepActors ? GreenScreen_Actors : 0u) |
                            (pass.keepProps ? GreenScreen_Props : 0u) | (pass.keepGuns ? GreenScreen_Guns : 0u) |
                            (pass.keepWorld ? GreenScreen_World : 0u);

@@ -452,7 +452,8 @@ namespace IWXMVM
         {
             return false;
         }
-        virtual void SetWireframe(bool wireframe)
+        // (shaded: the lines in the colours of the surfaces they are of)
+        virtual void SetWireframe(bool wireframe, bool shaded = false)
         {
         }
         // The height an actor on a path stands at where the game keeps it to the ground under the path (Snap to

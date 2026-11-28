@@ -907,10 +907,12 @@ namespace IWXMVM::T6
         {
             return true;
         }
-        void SetWireframe(bool wireframe) override
+        void SetWireframe(bool wireframe, bool shaded) override
         {
             // the game's own wireframe technique for the scene's surfaces, in place of the lit and emissive ones
-            constexpr std::uint8_t TECHNIQUE_LIT = 4, TECHNIQUE_EMISSIVE = 3, TECHNIQUE_WIREFRAME = 32;
+            // (33 the wireframe drawn with the surfaces' own colours, the technique after the solid one)
+            constexpr std::uint8_t TECHNIQUE_LIT = 4, TECHNIQUE_EMISSIVE = 3;
+            const std::uint8_t TECHNIQUE_WIREFRAME = shaded ? 33 : 32;
             const auto types = reinterpret_cast<std::uint8_t*>(GetGameAddresses().drawMethodTechTypes());
             types[0] = wireframe ? TECHNIQUE_WIREFRAME : TECHNIQUE_LIT;
             types[1] = wireframe ? TECHNIQUE_WIREFRAME : TECHNIQUE_EMISSIVE;

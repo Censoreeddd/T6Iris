@@ -8,6 +8,14 @@ namespace IWXMVM::Components::Rendering
     void SetVisibleElements(VisibleElements elements, std::optional<bool> gun = std::nullopt);
     // whether the frames drawn now are a Wireframe pass's (set with a pass, SetVisiblePass). Any thread.
     bool IsWireframe();
+    // a Wireframe pass's lines recoloured after the game drew them (white on black): their colour and what is
+    // behind them; none while no such pass is drawn, or its lines are in the surfaces' own colours. Any thread.
+    struct WireColors
+    {
+        glm::vec3 line;
+        glm::vec3 background;
+    };
+    std::optional<WireColors> GetWireColors();
     // a pass's: what it draws, and what of the people stays over a Green screen's green
     void SetVisiblePass(const PassData& pass);
     enum GreenScreenKeeps : std::uint32_t
