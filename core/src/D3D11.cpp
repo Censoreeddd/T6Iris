@@ -143,11 +143,9 @@ namespace IWXMVM::D3D11
         // were a little glossy. Its shader and what it reads with
         std::atomic<float> shineStrength = 0.0f;
         std::atomic<float> shineGloss = 0.5f;
-        // (the picture's own detail brought out, the sun not in it: sharpening, relief from its brightness, and the
-        // forms' light and dark from the depth)
+        // (the picture's own detail brought out, the sun not in it: sharpening, and relief from its brightness)
         std::atomic<float> detailSharpen = 0.0f;
         std::atomic<float> detailRelief = 0.0f;
-        std::atomic<float> detailForm = 0.0f;
         bool shineTried = false;
         ID3D11VertexShader* shineVertexShader = nullptr;
         ID3D11PixelShader* shinePixelShader = nullptr;
@@ -4030,7 +4028,7 @@ cbuffer Shine : register(b0)
     float3 toSun; float power;
     float3 sunColor; float zNear;
     float2 pixel; float depthMode; float spread;   // spread: pixels between the normals averaged
-    float sharpen; float relief; float form; float unused0;
+    float sharpen; float relief; float unused0; float unused1;
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -4107,33 +4105,6 @@ float4 shine(VS_OUTPUT input) : SV_Target
         picture *= 1.0f + clamp(slope * relief * 1.5f, -0.4f, 0.4f);
     }
 
-    // form: what is nearer than what is round it lighter, what is farther darker (the depth's curvature, taken on
-    // the reciprocal of it, which a plane keeps straight), so the shapes read. Each way takes its two sides or none:
-    // with one side only, an edge's step in depth reads as a curve and draws a dark band along every outline
-    if (form > 0.0f)
-    {
-        float2 reach = pixel * spread;
-        float2 ways[2] = {float2(reach.x, 0.0f), float2(0.0f, reach.y)};
-        float here = 1.0f / d;
-        float bend = 0.0f;
-        float count = 0.0f;
-        [unroll] for (int i = 0; i < 2; ++i)
-        {
-            float da = viewDepth(input.uv + ways[i]);
-            float db = viewDepth(input.uv - ways[i]);
-            if (da > 0.0f && db > 0.0f && abs(da - d) < 0.04f * d && abs(db - d) < 0.04f * d)
-            {
-                bend += here - 0.5f * (1.0f / da + 1.0f / db);
-                count += 1.0f;
-            }
-        }
-        if (count > 0.0f)
-        {
-            float curve = clamp(bend / count / (0.004f * here), -1.0f, 1.0f);
-            picture *= 1.0f + curve * form * 0.25f;
-        }
-    }
-
     // the sun's shine: the normal averaged over the pixels round it (a disc some 10 pixels across at 1080: the flat
     // faces of a model run into one another and the highlight is smooth, not a patch to a face), not over an edge
     float3 sum = 0.0f.xxx;
@@ -4191,8 +4162,8 @@ float4 shine(VS_OUTPUT input) : SV_Target
             float spread;
             float sharpen;
             float relief;
-            float form;
             float unused0;
+            float unused1;
         };
         static_assert(sizeof(ShineConstants) % 16 == 0);
 
@@ -4242,8 +4213,7 @@ float4 shine(VS_OUTPUT input) : SV_Target
             const auto strength = shineStrength.load();
             const auto sharpen = detailSharpen.load();
             const auto relief = detailRelief.load();
-            const auto form = detailForm.load();
-            if ((strength <= 0.0f && sharpen <= 0.0f && relief <= 0.0f && form <= 0.0f) ||
+            if ((strength <= 0.0f && sharpen <= 0.0f && relief <= 0.0f) ||
                 Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
             const auto view = Components::Tracking::GetView();
@@ -4296,7 +4266,6 @@ float4 shine(VS_OUTPUT input) : SV_Target
             constants.spread = std::max(3.0f, height / 200.0f);
             constants.sharpen = sharpen;
             constants.relief = relief;
-            constants.form = form;
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(shineConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
                 return;
@@ -6570,13 +6539,12 @@ float4 main(PS_INPUT input) : SV_Target
         retroTextures = retro.blockyTextures ? 1 + std::clamp(retro.textureDetail, 0, 6) : 0;
     }
 
-    void SetShine(float strength, float gloss, float sharpen, float relief, float form)
+    void SetShine(float strength, float gloss, float sharpen, float relief)
     {
         shineStrength = std::max(strength, 0.0f);
         shineGloss = std::clamp(gloss, 0.0f, 1.0f);
         detailSharpen = std::max(sharpen, 0.0f);
         detailRelief = std::max(relief, 0.0f);
-        detailForm = std::max(form, 0.0f);
     }
 
     void SetScreenBlur(const ScreenBlur& blur)

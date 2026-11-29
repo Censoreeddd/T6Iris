@@ -2320,7 +2320,6 @@ namespace IWXMVM::UI
         // the picture's own detail brought out, the sun not in it
         float sunSharpen = 0.0f;
         float sunRelief = 0.0f;
-        float sunForm = 0.0f;
     }  // namespace
 
     void VisualsMenu::RenderSun()
@@ -2337,7 +2336,7 @@ namespace IWXMVM::UI
             visuals.skyRotation = defaultVisuals.skyRotation;
             sunShine = 0.0f;
             sunShineGloss = 0.5f;
-            D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief, sunForm);
+            D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief);
             NameChange("reset the Sun", "The Sun back to the map's");
         }
         if (!open)
@@ -2463,7 +2462,7 @@ namespace IWXMVM::UI
                           1.0f) ||
                       changed;
             if (changed)
-                D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief, sunForm);
+                D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief);
         }
 
         // the direction as elevation (above the horizon) and rotation (round it), as Blender's sun is aimed
@@ -2557,8 +2556,8 @@ namespace IWXMVM::UI
         const bool open = DrawSection(Section::Detail, ICON_FA_WAND_MAGIC_SPARKLES "  Detail", "Back to none", &modified);
         if (modified)
         {
-            sunSharpen = sunRelief = sunForm = 0.0f;
-            D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief, sunForm);
+            sunSharpen = sunRelief = 0.0f;
+            D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief);
             NameChange("reset the Detail", "The Detail back to none");
         }
         if (!open)
@@ -2582,13 +2581,8 @@ namespace IWXMVM::UI
                       "stand out a little, as a normal map would. A look, not the true shape",
                       &sunRelief) ||
                   changed;
-        changed = row("Form", "##detailForm",
-                      "What is nearer than what is round it lighter and what is farther darker (read from the depth "
-                      "buffer), so corners, edges and objects read as shapes",
-                      &sunForm) ||
-                  changed;
         if (changed)
-            D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief, sunForm);
+            D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief);
 
         EndSection(Section::Detail);
     }
