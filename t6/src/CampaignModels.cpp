@@ -121,6 +121,13 @@ namespace IWXMVM::T6::CampaignModels
             std::string techset;
             std::uint8_t textureCount = 0;
             std::vector<PackedTexture> textures;
+            // the material's own numbers (MaterialConstantDef, 32 bytes: name +0, its hash +0xC, the vector +0x10)
+            struct Constant
+            {
+                std::uint32_t nameHash = 0;
+                float value[4]{};
+            };
+            std::vector<Constant> constants;
         };
         struct PackedImage
         {
@@ -152,7 +159,16 @@ namespace IWXMVM::T6::CampaignModels
                 texture.image = reader.String();
                 material.textures.push_back(std::move(texture));
             }
-            reader.Take(32u * constants);
+            for (unsigned c = 0; c < constants && reader.ok; ++c)
+            {
+                const auto* bytes = reader.Take(32);
+                if (!bytes)
+                    break;
+                PackedMaterial::Constant constant;
+                std::memcpy(&constant.nameHash, bytes + 12, 4);
+                std::memcpy(constant.value, bytes + 16, 16);
+                material.constants.push_back(constant);
+            }
             return reader.ok;
         }
 
@@ -660,6 +676,23 @@ namespace IWXMVM::T6::CampaignModels
             auto* clone = Allocate(0x70);
             std::memcpy(clone, donor, 0x70);
             Store(clone, 0, KeepString(packed.name));
+            // the numbers (constantCount +0x55, the table +0x64): the campaign material's own, where the donor has the same
+            const auto constantCount = donor[0x55];
+            if (const auto* constantTable = *reinterpret_cast<const std::uint8_t* const*>(donor + 0x64);
+                constantTable && constantCount)
+            {
+                auto* constantCopy = Allocate(32u * constantCount);
+                std::memcpy(constantCopy, constantTable, 32u * constantCount);
+                for (const auto& constant : packed.constants)
+                    for (unsigned c = 0; c < constantCount; ++c)
+                    {
+                        std::uint32_t hash;
+                        std::memcpy(&hash, constantCopy + 32u * c + 12, 4);
+                        if (hash == constant.nameHash)
+                            std::memcpy(constantCopy + 32u * c + 16, constant.value, 16);
+                    }
+                Store(clone, 0x64, constantCopy);
+            }
             const auto count = donor[0x54];
             const auto* table = *reinterpret_cast<const std::uint8_t* const*>(donor + 0x60);
             if (!table || count == 0)
@@ -793,8 +826,12 @@ namespace IWXMVM::T6::CampaignModels
                 {
                     const char* how = "";
                     const std::uint8_t* base = PickDonor(donors, packed->second.techset, &how);
-                    LOG_INFO("T6: campaign material {} (techset {}) is made of {}", materialName,
-                             packed->second.techset, how);
+                    const char* donorName = "?";
+                    if (base)
+                        if (const auto* text = *reinterpret_cast<const char* const*>(base); text)
+                            donorName = text;
+                    LOG_INFO("T6: campaign material {} (techset {}) is made of {} ({})", materialName,
+                             packed->second.techset, how, donorName);
                     if (!base)
                         continue;
                     clone = givenMaterials.emplace(materialName, CloneMaterial(packed->second, base)).first;
