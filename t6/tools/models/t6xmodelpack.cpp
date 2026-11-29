@@ -423,23 +423,49 @@ namespace
                              static_cast<unsigned>(surface.flags));
                 std::exit(2);
             }
+            // A skinned surface the game's world techsets can't draw (the face-hair cards have the character's hair
+            // techset, and the multiplayer game's stand-in for it is a world one, which draws rigid surfaces only): all of
+            // its vertices already follow j_head (see "skin"), so it is written as one rigid list on that bone
+            const Material* surfaceMaterial = model.materialHandles[s];
+            const bool asRigid = surface.vertInfo.vertsBlend != nullptr && surfaceMaterial &&
+                                 surfaceMaterial->techniqueSet && surfaceMaterial->techniqueSet->name &&
+                                 std::strstr(surfaceMaterial->techniqueSet->name, "hair") != nullptr;
+            int headBone = -1;
+            for (std::size_t b = 0; asRigid && b < skeleton.bones.size(); ++b)
+                if (skeleton.bones[b].name == "j_head")
+                    headBone = static_cast<int>(b);
+            if (asRigid && headBone < 0)
+            {
+                std::fprintf(stderr, "%s: no j_head for surface %d\n", model.name, s);
+                std::exit(2);
+            }
             Put(surface.tileMode);
-            Put(surface.vertListCount);
-            Put(surface.flags);
+            Put(static_cast<std::uint8_t>(asRigid ? 1 : surface.vertListCount));
+            Put(static_cast<std::uint16_t>(asRigid ? 0 : surface.flags));
             Put(surface.vertCount);
             Put(surface.triCount);
             Put(surface.baseVertIndex);
             unsigned bits[5];
             RemapPartBits(surface.partBits, bits, skin);
             PutBytes(bits, sizeof(bits));
-            PutBytes(surface.vertInfo.vertCount, 8);
-            const bool blend = surface.vertInfo.vertsBlend != nullptr;
-            const bool tension = surface.vertInfo.tensionData != nullptr;
+            const std::int16_t noCounts[4] = {0, 0, 0, 0};
+            PutBytes(asRigid ? noCounts : surface.vertInfo.vertCount, 8);
+            const bool blend = !asRigid && surface.vertInfo.vertsBlend != nullptr;
+            const bool tension = !asRigid && surface.vertInfo.tensionData != nullptr;
             Put(static_cast<std::uint8_t>(blend));
             Put(static_cast<std::uint8_t>(tension));
             PutBytes(surface.verts0, 32u * surface.vertCount);
             PutBytes(surface.triIndices, 6u * surface.triCount);
-            for (int v = 0; v < surface.vertListCount; ++v)
+            if (asRigid)
+            {
+                Put(static_cast<std::uint16_t>(headBone * 64));
+                Put(surface.vertCount);
+                Put(static_cast<std::uint16_t>(0));
+                Put(surface.triCount);
+                std::fprintf(stderr, "%s: surface %d (%s) is rigid on j_head now\n", model.name, s,
+                             surfaceMaterial->info.name);
+            }
+            for (int v = 0; !asRigid && v < surface.vertListCount; ++v)
             {
                 const auto& list = surface.vertList[v];
                 Put(Remap16(list.boneOffset, skin, skeleton, source));
