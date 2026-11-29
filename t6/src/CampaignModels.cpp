@@ -559,6 +559,17 @@ namespace IWXMVM::T6::CampaignModels
                         techset = packed.techset;
                 const char* how = "";
                 material = PickDonor(donors, techset, &how);
+                // (a material the multiplayer zones name with a ',' first, with no techset of its own in the pack: the game's
+                // copy of one it has in common_mp, under the name without it. The eyes' irises, the wrist's datapad and the
+                // mouth's inside were left out of the model as stand-ins, though the game has each: they are that material.
+                // The cornea stays out, as below)
+                if (surfaceInfos[s].material.starts_with(',') && techset.empty() &&
+                    surfaceInfos[s].material.find("cornea") == std::string::npos)
+                    if (const auto own = donors.byName.find(surfaceInfos[s].material.substr(1)); own != donors.byName.end())
+                    {
+                        material = own->second;
+                        how = "the game's own";
+                    }
                 // (the cornea, the eye's shiny shell, is left out like the hair for now: drawn over the iris it hid it)
                 // (the hair cards are left out: the head's own picture has the short hair, and the game has no material that
                 // draws the cards well: the corneas' blended them as white blobs, the skinned ones' bones aren't posed)

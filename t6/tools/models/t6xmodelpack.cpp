@@ -210,6 +210,26 @@ namespace
 
     void WriteMaterial(const Material& material)
     {
+        if (std::getenv("T6_MATDIAG"))
+        {
+            std::fprintf(stderr, "MAT %s tech %s sort %u game %x stateFlags %u bits %u cam %u:", material.info.name,
+                         material.techniqueSet && material.techniqueSet->name ? material.techniqueSet->name : "?",
+                         static_cast<unsigned>(material.info.sortKey), static_cast<unsigned>(material.info.gameFlags),
+                         static_cast<unsigned>(material.stateFlags), static_cast<unsigned>(material.stateBitsCount),
+                         static_cast<unsigned>(material.cameraRegion));
+            for (int i = 0; material.stateBitsTable && i < material.stateBitsCount; ++i)
+            {
+                const auto& b = material.stateBitsTable[i].loadBits.structured;
+                std::fprintf(stderr, " [src%u dst%u op%u at%u/%u cull%u zw%u zt%u/%u raw %08x %08x]", b.srcBlendRgb, b.dstBlendRgb,
+                             b.blendOpRgb, b.alphaTest, b.alphaTestDisabled, b.cullFace, b.depthWrite, b.depthTest,
+                             b.depthTestDisabled, material.stateBitsTable[i].loadBits.raw[0],
+                             material.stateBitsTable[i].loadBits.raw[1]);
+            }
+            std::fprintf(stderr, " entries:");
+            for (int i = 0; i < 36; ++i)
+                std::fprintf(stderr, " %d", static_cast<int>(static_cast<unsigned char>(material.stateBitsEntry[i])));
+            std::fprintf(stderr, "\n");
+        }
         PutString(MaterialName(material.info.name));
         PutString(material.techniqueSet && material.techniqueSet->name ? material.techniqueSet->name : "");
         Put(material.info.gameFlags);
