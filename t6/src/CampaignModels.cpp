@@ -181,6 +181,46 @@ namespace IWXMVM::T6::CampaignModels
             float himip = 0.0f;
         };
 
+        // The game's material a surface of this techset borrows: the one with the same techset; where the game has none,
+        // the closest kind (the skin with tension is the head's skin, hair is any hair), else the stand-in
+        const std::uint8_t* PickDonor(const Donors& donors, const std::string& techset, const char** how = nullptr)
+        {
+            const auto set = [&](const char* text) {
+                if (how)
+                    *how = text;
+            };
+            if (const auto found = donors.byTechset.find(techset); found != donors.byTechset.end())
+            {
+                set("the game's with that techset");
+                return found->second;
+            }
+            const auto contains = [&](const char* part) -> const std::uint8_t* {
+                for (const auto& [name, material] : donors.byTechset)
+                    if (name.find(part) != std::string::npos)
+                        return material;
+                return nullptr;
+            };
+            const std::uint8_t* found = nullptr;
+            if (techset.find("tension") != std::string::npos)
+            {
+                if ((found = contains("skin_hero")) || (found = contains("char_skin")))
+                {
+                    set("the head's skin");
+                    return found;
+                }
+            }
+            if (techset.find("hair") != std::string::npos)
+            {
+                if ((found = contains("hair")))
+                {
+                    set("a hair of the game's");
+                    return found;
+                }
+            }
+            set("the stand-in");
+            return donors.standIn;
+        }
+
         // what each built model needs to be given its textures later: where its surfaces' materials are, and their names
         struct Record
         {
@@ -389,10 +429,8 @@ namespace IWXMVM::T6::CampaignModels
                 for (const auto& packed : materialsOut)
                     if (packed.name == surfaceInfos[s].material)
                         techset = packed.techset;
-                if (const auto found = donors.byTechset.find(techset); found != donors.byTechset.end())
-                    material = found->second;
-                else
-                    material = donors.standIn;
+                const char* how = "";
+                material = PickDonor(donors, techset, &how);
                 if (!material)
                 {
                     why = std::format("{}: no material for surface {}", name, s);
@@ -400,7 +438,7 @@ namespace IWXMVM::T6::CampaignModels
                 }
                 LOG_INFO("T6: campaign model {}: surface {} material {} (techset {}) {}", name, s,
                          surfaceInfos[s].material, techset.empty() ? "?" : techset,
-                         donors.byTechset.contains(techset) ? "from the game's materials with it" : "stand-in");
+                         how);
                 Store(handles, 4u * s, material);
             }
 
@@ -705,8 +743,10 @@ namespace IWXMVM::T6::CampaignModels
                 auto clone = givenMaterials.find(materialName);
                 if (clone == givenMaterials.end())
                 {
-                    const auto donor = donors.byTechset.find(packed->second.techset);
-                    const std::uint8_t* base = donor != donors.byTechset.end() ? donor->second : donors.standIn;
+                    const char* how = "";
+                    const std::uint8_t* base = PickDonor(donors, packed->second.techset, &how);
+                    LOG_INFO("T6: campaign material {} (techset {}) is made of {}", materialName,
+                             packed->second.techset, how);
                     if (!base)
                         continue;
                     clone = givenMaterials.emplace(materialName, CloneMaterial(packed->second, base)).first;
