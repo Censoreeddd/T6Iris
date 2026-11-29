@@ -2323,8 +2323,8 @@ namespace IWXMVM::UI
             visuals.sunColor = defaultVisuals.sunColor;
             visuals.sunDirection = defaultVisuals.sunDirection;
             visuals.skyRotation = defaultVisuals.skyRotation;
-            Components::DvarControls::Release("r_primaryLightTweakSpecularStrength");
-            Components::DvarControls::Release("r_primaryLightUseTweaks");
+            Components::DvarControls::Release("r_specularMap");
+            Components::DvarControls::Release("r_glossMap");
             NameChange("reset the Sun", "The Sun back to the map's");
         }
         if (!open)
@@ -2428,42 +2428,46 @@ namespace IWXMVM::UI
                                                       {.resetValue = defaultVisuals.sunBrightness}, "Sun Strength") ||
                    modified;
 
-        // (T6) how strong the sun's highlights are on the materials that have a spec map: the game's own tweak for
-        // it (r_primaryLightTweakSpecularStrength, taken only while r_primaryLightUseTweaks is on, which is held
-        // for as long as the value isn't the game's own). A game that hasn't them gets no row.
+        // (T6) the shine of every material at once, through the game's own debug switches for its maps: all the spec
+        // maps (the colour of a highlight) and all the gloss maps (how tight it is) replaced by one value: its black,
+        // grey or white, or left as they are. The options are the game's, by its own list. A game that hasn't them
+        // gets no rows.
         if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
         {
             namespace DvarControls = Components::DvarControls;
-            constexpr std::string_view STRENGTH = "r_primaryLightTweakSpecularStrength";
-            constexpr std::string_view USE = "r_primaryLightUseTweaks";
             const auto game = Mod::GetGameInterface();
-            const auto info = game->GetDvarInfo(STRENGTH);
-            if (info && info->kind == Types::DvarInfo::Kind::Float && game->GetDvarInfo(USE))
-            {
-                const float own = info->reset[0];
-                const auto held = DvarControls::GetHeld(STRENGTH);
-                float strength = held ? (*held)[0] : own;
+            const auto row = [&](const char* text, const char* id, std::string_view dvar, const char* tooltip) {
+                const auto info = game->GetDvarInfo(dvar);
+                if (!info || info->kind != Types::DvarInfo::Kind::Enum || info->options.empty())
+                    return;
+                const int count = static_cast<int>(info->options.size());
+                const auto held = DvarControls::GetHeld(dvar);
+                const int own = std::clamp(static_cast<int>(info->reset[0]), 0, count - 1);
+                int current = std::clamp(static_cast<int>(held ? (*held)[0] : info->value[0]), 0, count - 1);
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted("Specular");
-                ImGui::SetItemTooltip("How strong the sun's shine (highlights) is on materials that have a spec map: "
-                                      "metal, wet surfaces, plastic. Right-click for the game's own");
+                ImGui::TextUnformatted(text);
+                ImGui::SetItemTooltip("%s", tooltip);
                 ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
                 ImGui::SetNextItemWidth(-FLT_MIN);
-                const float most = std::clamp(std::max(info->max, own), own, 8.0f);
-                if (ImGuiEx::DragSlider("##sunSpecular", &strength, 0.0f, most, "%.2f", {.resetValue = own}))
+                if (ImGui::BeginCombo(id, info->options[current].c_str()))
                 {
-                    if (std::abs(strength - own) < 0.005f)
-                    {
-                        DvarControls::Release(STRENGTH);
-                        DvarControls::Release(USE);
-                    }
-                    else
-                    {
-                        DvarControls::Hold(USE, {1.0f, 0.0f, 0.0f, 0.0f});
-                        DvarControls::Hold(STRENGTH, {strength, 0.0f, 0.0f, 0.0f});
-                    }
+                    for (int i = 0; i < count; ++i)
+                        if (ImGui::Selectable(info->options[i].c_str(), i == current))
+                        {
+                            if (i == own)
+                                DvarControls::Release(dvar);
+                            else
+                                DvarControls::Hold(dvar, {static_cast<float>(i), 0.0f, 0.0f, 0.0f});
+                        }
+                    ImGui::EndCombo();
                 }
-            }
+            };
+            row("Specular", "##materialSpecular", "r_specularMap",
+                "Every material's specular map (the colour of its highlight) replaced by one value: White shines "
+                "everywhere, Black not at all, Gray in between, Unchanged as the game has it");
+            row("Gloss", "##materialGloss", "r_glossMap",
+                "Every material's gloss map (how tight its highlight is) replaced by one value: White a tight, "
+                "bright highlight, Black a wide, dull one, Unchanged as the game has it");
         }
 
         // the direction as elevation (above the horizon) and rotation (round it), as Blender's sun is aimed
