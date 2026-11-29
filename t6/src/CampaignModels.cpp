@@ -733,9 +733,23 @@ namespace IWXMVM::T6::CampaignModels
             for (const auto& texture : packed.textures)
             {
                 const auto view = textures.find(texture.image);
+                const auto packedImage = packImages.find(texture.image);
+                if (packed.name.find("hair") != std::string::npos)
+                {
+                    std::string slots;
+                    for (unsigned slot = 0; slot < count; ++slot)
+                    {
+                        std::uint32_t hash;
+                        std::memcpy(&hash, copy + 16u * slot, 4);
+                        slots += std::format(" {:08x}", hash);
+                    }
+                    LOG_INFO("T6: campaign {}: texture {:08x} of image {} (made {}, in the pack {}); the donor's slots:{}",
+                             packed.name, texture.nameHash, texture.image,
+                             view != textures.end() && view->second ? "yes" : "no",
+                             packedImage != packImages.end() ? "yes" : "no", slots);
+                }
                 if (view == textures.end() || !view->second)
                     continue;
-                const auto packedImage = packImages.find(texture.image);
                 if (packedImage == packImages.end())
                     continue;
                 for (unsigned slot = 0; slot < count; ++slot)
@@ -874,7 +888,7 @@ namespace IWXMVM::T6::CampaignModels
                 continue;
             }
             // (the eyes' images, as the archive has them, next to the archives' folder for a look: the eyes come out wrong)
-            if (name.find("eye") != std::string::npos)
+            if (name.find("eye") != std::string::npos || name.find("hair") != std::string::npos)
             {
                 const auto folder = zoneFolder.parent_path().parent_path() / "T6iris-campaign-debug";
                 std::error_code made;
