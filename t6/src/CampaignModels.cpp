@@ -734,6 +734,46 @@ namespace IWXMVM::T6::CampaignModels
             Store(clone, 0x60, copy);
             return clone;
         }
+
+        // The iris's three numbers (Reflection_A 0ca1d014, Diffuse_Norm 3c5b3bf9, Specular_Amo 4de76f9c) from a small text
+        // file next to the game ("refl 0.3", "diff 0.65", "spec 0.15" one to a line), put into the material's table as it
+        // is now, so they can be tried without a build: the eyes come out blown out pale. The file is made with a first
+        // guess when it isn't there.
+        void TuneEye(std::uint8_t* material, const std::filesystem::path& file)
+        {
+            const auto count = material[0x55];
+            auto* table = *reinterpret_cast<std::uint8_t**>(material + 0x64);
+            if (!table || !count)
+                return;
+            std::error_code error;
+            if (!std::filesystem::exists(file, error))
+            {
+                std::ofstream out(file);
+                out << "refl 0.3\ndiff 0.65\nspec 0.15\n";
+            }
+            std::ifstream in(file);
+            std::string key;
+            float value = 0;
+            std::string applied;
+            while (in >> key >> value)
+            {
+                const std::uint32_t hash = key == "refl" ? 0x0ca1d014u : key == "diff" ? 0x3c5b3bf9u
+                                         : key == "spec" ? 0x4de76f9cu : 0u;
+                if (!hash)
+                    continue;
+                for (unsigned c = 0; c < count; ++c)
+                {
+                    std::uint32_t found;
+                    std::memcpy(&found, table + 32u * c + 12, 4);
+                    if (found == hash)
+                    {
+                        std::memcpy(table + 32u * c + 16, &value, 4);
+                        applied += std::format(" {} {}", key, value);
+                    }
+                }
+            }
+            LOG_INFO("T6: campaign eye numbers from {}:{}", file.string(), applied);
+        }
     }  // namespace
 
     std::string GiveTextures(const Donors& donors, const std::filesystem::path& zoneFolder)
@@ -849,6 +889,8 @@ namespace IWXMVM::T6::CampaignModels
                     clone = givenMaterials.emplace(materialName, CloneMaterial(packed->second, base)).first;
                     ++materialsMade;
                 }
+                if (materialName.find("eye_iris") != std::string::npos)
+                    TuneEye(clone->second, zoneFolder.parent_path().parent_path() / "T6iris-eye.txt");
                 std::memcpy(record.handles + 4 * s, &clone->second, 4);
             }
         }
