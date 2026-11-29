@@ -2157,21 +2157,22 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             const int reads = swapped ? lod : fineLod;
             D3D11_SAMPLER_DESC desc{};
             ID3D11SamplerState* made = nullptr;
+            bool copies = swapped;
             if (swapped)
                 base->GetDesc(&desc);
             else
             {
                 sampler->GetDesc(&desc);
-                if (desc.AddressU == D3D11_TEXTURE_ADDRESS_CLAMP && desc.Filter < D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT)
-                {
-                    desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
-                    desc.MaxAnisotropy = 1;
-                    desc.MipLODBias = 0.0f;
-                }
-                else
-                    desc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT;  // (none: marked below)
+                // (not one that compares, a shadow map's)
+                copies = desc.AddressU == D3D11_TEXTURE_ADDRESS_CLAMP &&
+                         desc.Filter < D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
+                // (filtered, not squares: what a particle is, blood and smoke, comes out as soft shapes of a low
+                // resolution picture, as a liquid does on the old consoles, and not as a mosaic)
+                desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+                desc.MaxAnisotropy = 1;
+                desc.MipLODBias = 0.0f;
             }
-            if (swapped || desc.Filter == D3D11_FILTER_MIN_MAG_MIP_POINT)
+            if (copies)
             {
                 desc.MinLOD = desc.MaxLOD = static_cast<float>(reads);
                 ID3D11Device* owner = nullptr;
