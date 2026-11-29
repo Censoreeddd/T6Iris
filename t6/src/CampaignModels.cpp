@@ -422,6 +422,7 @@ namespace IWXMVM::T6::CampaignModels
 
             // each surface's material: the game's with the same techset (made again by name where the pack had it)
             auto* handles = Allocate(4u * surfaces);
+            std::vector<bool> withStandIn(surfaces, false);
             for (unsigned s = 0; s < surfaces; ++s)
             {
                 const std::uint8_t* material = nullptr;
@@ -431,6 +432,7 @@ namespace IWXMVM::T6::CampaignModels
                         techset = packed.techset;
                 const char* how = "";
                 material = PickDonor(donors, techset, &how);
+                withStandIn[s] = std::string_view(how) == "the stand-in";
                 if (!material)
                 {
                     why = std::format("{}: no material for surface {}", name, s);
@@ -440,6 +442,41 @@ namespace IWXMVM::T6::CampaignModels
                          surfaceInfos[s].material, techset.empty() ? "?" : techset,
                          how);
                 Store(handles, 4u * s, material);
+            }
+
+            // A surface with only a stand-in's material (the hair: the game has no shader for it) would be drawn as
+            // whatever the stand-in is, over the face: those of the first level of detail are moved to its end and left
+            // out of it (its count), until they have a material
+            {
+                const unsigned lodCount = *reinterpret_cast<const std::uint16_t*>(model + 0x28 + 4);
+                const unsigned first = *reinterpret_cast<const std::uint16_t*>(model + 0x28 + 6);
+                if (lodCount && first + lodCount <= surfaces)
+                {
+                    std::vector<unsigned> order, hidden;
+                    for (unsigned i = first; i < first + lodCount; ++i)
+                        (withStandIn[i] ? hidden : order).push_back(i);
+                    if (!hidden.empty() && !order.empty())
+                    {
+                        order.insert(order.end(), hidden.begin(), hidden.end());
+                        std::vector<std::uint8_t> oldSurfs(surfs, surfs + XSURFACE_SIZE * surfaces);
+                        std::vector<std::uint8_t> oldHandles(handles, handles + 4u * surfaces);
+                        std::vector<std::uint8_t> oldHimip(himip, himip + 4u * surfaces);
+                        const auto oldInfos = surfaceInfos;
+                        for (std::size_t j = 0; j < order.size(); ++j)
+                        {
+                            const auto to = first + j, from = order[j];
+                            std::memcpy(surfs + XSURFACE_SIZE * to, oldSurfs.data() + XSURFACE_SIZE * from,
+                                        XSURFACE_SIZE);
+                            std::memcpy(handles + 4 * to, oldHandles.data() + 4 * from, 4);
+                            std::memcpy(himip + 4 * to, oldHimip.data() + 4 * from, 4);
+                            surfaceInfos[to] = oldInfos[from];
+                        }
+                        Store<std::uint16_t>(model, 0x28 + 4, static_cast<std::uint16_t>(order.size() - hidden.size()));
+                        LOG_INFO("T6: campaign model {}: {} surfaces with only a stand-in's material left out of its "
+                                 "first level of detail",
+                                 name, hidden.size());
+                    }
+                }
             }
 
             Store(model, 0x00, KeepString(name));
@@ -693,6 +730,14 @@ namespace IWXMVM::T6::CampaignModels
         std::lock_guard lock(builtMutex);
         if (records.empty())
             return "no campaign model is built yet";
+        {
+            std::string names;
+            for (const auto& [techset, material] : donors.byTechset)
+                if (techset.find("char") != std::string::npos || techset.find("alpha") != std::string::npos ||
+                    techset.find("hair") != std::string::npos)
+                    names += " " + techset;
+            LOG_INFO("T6: campaign: the game's techsets of characters or alpha:{}", names);
+        }
         std::size_t made = 0, missing = 0, failed = 0;
         std::map<std::string, std::size_t> fromArchive;
         for (const auto& [name, image] : packImages)
