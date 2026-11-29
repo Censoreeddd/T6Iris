@@ -4,8 +4,9 @@
 // Built against OpenAssetTools (https://github.com/Laupetin/OpenAssetTools, GPL-3.0), whose zone loading reads the
 // zones: see build.sh.
 //
-// Usage: t6xmodelpack out.bin donor.ff donorModel source.ff sourceModel [sourceModel...]
+// Usage: t6xmodelpack out.bin donor.ff donorModel source.ff ipaks sourceModel [sourceModel...]
 //   donor: a multiplayer person (c_mul_mp_cordis_smg_fb of faction_cd_mp.ff) whose skeleton the models are put on.
+//   ipaks: the archives (comma apart) the source's images are streamed from (sp.ipak): their pixels aren't in the zone.
 //
 // The campaign's and multiplayer's people are one rig (their bones the same place and way up, but for a few of the
 // face's, a unit off) with a different spine: campaign's j_spinelower is a child of j_mainroot, multiplayer's of
@@ -30,7 +31,12 @@
 //     if hasTension: f32 tension[n1 + n2 + n3 + n4]
 //     string material, u8 same for himipInvSqRadii: f32 himipInvSqRadii
 //   the materials, one for each surface, by name (an equal one is written once): see WriteMaterial
+//   u32 image count, then the images of those materials (once each): string name, u32 hash and u32 dataHash (the
+//     ipak entry's name and data hashes), u8 streaming, u32 dxgiFormat, u16 width, height, then u8 found: 0 where
+//     the archives the tool was given hadn't its pixels (T6iris reads the entry from the game's own sp.ipak), else
+//     u8 mipCount and each mip, largest first: u32 size, bytes (the .iwi's mips, which the file has smallest first)
 #include "Game/T6/T6.h"
+#include "ObjContainer/IPak/IPak.h"
 #include "Zone/Zone.h"
 #include "ZoneLoading.h"
 
@@ -39,6 +45,8 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <memory>
 #include <map>
 #include <set>
 #include <string>
@@ -215,6 +223,100 @@ namespace
         return static_cast<std::uint16_t>(map[old] * 64);
     }
 
+
+    std::vector<std::unique_ptr<IIPak>> ipaks;
+    std::set<std::string> writtenImages;
+    std::size_t imagesFound = 0, imagesMissing = 0;
+
+    // (bytes of a mip level: DXGI's block formats and the plain ones the characters' images have)
+    std::size_t MipSize(unsigned format, unsigned width, unsigned height)
+    {
+        const std::size_t blocks = static_cast<std::size_t>(std::max(1u, (width + 3) / 4)) * std::max(1u, (height + 3) / 4);
+        switch (format)
+        {
+            case 71: return blocks * 8;   // BC1
+            case 74:
+            case 77:
+            case 83: return blocks * 16;  // BC2, BC3, BC5
+            case 28: return static_cast<std::size_t>(width) * height * 4;
+            case 61:
+            case 65: return static_cast<std::size_t>(width) * height;
+            default: return 0;
+        }
+    }
+
+    bool ReadEntry(const GfxImage& image, std::vector<std::uint8_t>& data)
+    {
+        if (image.streamedPartCount == 0)
+            return false;
+        for (const auto& ipak : ipaks)
+        {
+            auto stream = ipak->GetEntryStream(image.hash, image.streamedParts[0].hash);
+            if (!stream)
+                continue;
+            data.assign(std::istreambuf_iterator<char>(*stream), std::istreambuf_iterator<char>());
+            stream->close();
+            return !data.empty();
+        }
+        return false;
+    }
+
+    void WriteImage(const GfxImage& image)
+    {
+        PutString(image.name ? image.name : "");
+        Put(static_cast<std::uint32_t>(image.hash));
+        Put(static_cast<std::uint32_t>(image.streamedPartCount ? image.streamedParts[0].hash : 0));
+        Put(static_cast<std::uint8_t>(image.streaming));
+        std::vector<std::uint8_t> file;
+        const unsigned format = image.texture.loadDef ? static_cast<unsigned>(image.texture.loadDef->format) : 0;
+        Put(format);
+        Put(static_cast<std::uint16_t>(image.width));
+        Put(static_cast<std::uint16_t>(image.height));
+        // (the .iwi of version 27: "IWi" 27, then its header, then its mips from the smallest up)
+        constexpr std::size_t HEADER = 4 + 1 + 1 + 6 + 4 + 16 + 32;
+        if (!ReadEntry(image, file) || file.size() < HEADER || std::memcmp(file.data(), "IWi\x1b", 4) != 0 ||
+            MipSize(format, image.width, image.height) == 0)
+        {
+            Put(static_cast<std::uint8_t>(0));
+            ++imagesMissing;
+            return;
+        }
+        const std::uint8_t flags = file[5];
+        const bool mips = !(flags & 2);
+        unsigned count = 1;
+        if (mips)
+            for (unsigned size = std::max<unsigned>(image.width, image.height); size > 1; size >>= 1)
+                ++count;
+        std::size_t total = 0;
+        for (unsigned m = 0; m < count; ++m)
+            total += MipSize(format, std::max(1u, static_cast<unsigned>(image.width) >> m), std::max(1u, static_cast<unsigned>(image.height) >> m));
+        if (flags & 12 || HEADER + total != file.size())
+        {
+            std::fprintf(stderr, "%s: the file is %zu bytes, %zu expected (flags %x): left out\n", image.name,
+                         file.size(), HEADER + total, static_cast<unsigned>(flags));
+            Put(static_cast<std::uint8_t>(0));
+            ++imagesMissing;
+            return;
+        }
+        ++imagesFound;
+        Put(static_cast<std::uint8_t>(1));
+        Put(static_cast<std::uint8_t>(count));
+        // (the smallest mip is first in the file)
+        std::vector<std::size_t> at(count);
+        std::size_t cursor = HEADER;
+        for (int m = static_cast<int>(count) - 1; m >= 0; --m)
+        {
+            at[m] = cursor;
+            cursor += MipSize(format, std::max(1u, static_cast<unsigned>(image.width) >> m), std::max(1u, static_cast<unsigned>(image.height) >> m));
+        }
+        for (unsigned m = 0; m < count; ++m)
+        {
+            const auto size = MipSize(format, std::max(1u, static_cast<unsigned>(image.width) >> m), std::max(1u, static_cast<unsigned>(image.height) >> m));
+            Put(static_cast<std::uint32_t>(size));
+            PutBytes(file.data() + at[m], size);
+        }
+    }
+
     void WriteModel(const Zone& zone, const XModel& model, const Skeleton& donor)
     {
         const auto source = ReadSkeleton(zone, model);
@@ -346,6 +448,19 @@ namespace
         Put(static_cast<std::uint32_t>(toWrite.size()));
         for (const auto* material : toWrite)
             WriteMaterial(*material);
+        std::vector<const GfxImage*> images;
+        for (const auto* material : toWrite)
+            for (int t = 0; t < material->textureCount; ++t)
+                if (const auto* image = material->textureTable[t].image;
+                    image && image->name && writtenImages.insert(image->name).second)
+                    images.push_back(image);
+        Put(static_cast<std::uint32_t>(images.size()));
+        for (const auto* image : images)
+        {
+            const auto before = out.size();
+            WriteImage(*image);
+            (void)before;
+        }
         std::printf("%s: %zu bones (%zu of the donor's + %zu more), %d surfaces, %zu materials\n", model.name,
                     skeleton.bones.size(), donor.bones.size(), skeleton.bones.size() - donor.bones.size(),
                     static_cast<int>(model.numsurfs), toWrite.size());
@@ -354,9 +469,9 @@ namespace
 
 int main(int argc, char** argv)
 {
-    if (argc < 6)
+    if (argc < 7)
     {
-        std::fprintf(stderr, "usage: t6xmodelpack out.bin donor.ff donorModel source.ff sourceModel...\n");
+        std::fprintf(stderr, "usage: t6xmodelpack out.bin donor.ff donorModel source.ff ipak[,ipak...] sourceModel...\n");
         return 1;
     }
     auto donorZone = ZoneLoading::LoadZone(argv[2], std::nullopt);
@@ -379,9 +494,29 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    {
+        const std::string list = argv[5];
+        for (std::size_t start = 0; start < list.size();)
+        {
+            const auto end = std::min(list.find(',', start), list.size());
+            const auto path = list.substr(start, end - start);
+            start = end + 1;
+            if (path.empty())
+                continue;
+            auto stream = std::make_unique<std::ifstream>(path, std::ios::binary);
+            auto ipak = IIPak::Create(path, std::move(stream));
+            if (!ipak || !ipak->Initialize())
+            {
+                std::fprintf(stderr, "%s isn't an ipak the tool reads\n", path.c_str());
+                return 1;
+            }
+            ipaks.push_back(std::move(ipak));
+        }
+    }
+
     PutBytes("IRISXM01", 8);
-    Put(static_cast<std::uint32_t>(argc - 5));
-    for (int a = 5; a < argc; ++a)
+    Put(static_cast<std::uint32_t>(argc - 6));
+    for (int a = 6; a < argc; ++a)
     {
         const auto* model = FindModel(**sourceZone, argv[a]);
         if (!model)
@@ -393,6 +528,6 @@ int main(int argc, char** argv)
     }
     std::ofstream file(argv[1], std::ios::binary);
     file.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
-    std::printf("%zu bytes\n", out.size());
+    std::printf("%zu images with their pixels, %zu without; %zu bytes\n", imagesFound, imagesMissing, out.size());
     return 0;
 }
