@@ -2583,6 +2583,8 @@ namespace IWXMVM::T6::Props
                 const auto techsetName = *reinterpret_cast<const char* const*>(techset);
                 if (!techsetName || IsBadReadPtr(techsetName, 1))
                     return;
+                if (const auto own = *reinterpret_cast<const char* const*>(material); own && !IsBadReadPtr(own, 1))
+                    donors.byName.try_emplace(own, material);
                 const bool character = isCharacterMaterial(name);
                 const auto known = fromCharacter.find(techsetName);
                 // (the first of a techset, a character's before others')

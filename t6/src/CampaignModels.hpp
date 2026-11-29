@@ -17,6 +17,8 @@ namespace IWXMVM::T6::CampaignModels
     {
         // the game's materials by the name of their techset (the first of each; the game's Material structure)
         std::map<std::string, const std::uint8_t*, std::less<>> byTechset;
+        // the game's materials by their own name ("mc/mtl_gen_eye_iris_blue": the eyes are the game's own, as the characters have)
+        std::map<std::string, const std::uint8_t*, std::less<>> byName;
         // the material a surface gets where none has its techset
         const std::uint8_t* standIn = nullptr;
         // SL_GetString: a script string's number (the bones' names are those)

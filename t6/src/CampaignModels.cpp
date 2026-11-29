@@ -751,26 +751,32 @@ namespace IWXMVM::T6::CampaignModels
                 std::ofstream out(file);
                 out << "refl 0.3\ndiff 0.65\nspec 0.15\n";
             }
+            std::string dump;
+            for (unsigned c = 0; c < count; ++c)
+            {
+                std::uint32_t hash;
+                std::memcpy(&hash, table + 32u * c + 12, 4);
+                float v[4];
+                std::memcpy(v, table + 32u * c + 16, 16);
+                dump += std::format(" [{} {:08x} {} {} {} {}]", std::string(reinterpret_cast<const char*>(table + 32u * c), strnlen(reinterpret_cast<const char*>(table + 32u * c), 12)), hash, v[0], v[1], v[2], v[3]);
+            }
+            LOG_INFO("T6: campaign eye material has {} numbers:{}", count, dump);
             std::ifstream in(file);
             std::string key;
             float value = 0;
             std::string applied;
             while (in >> key >> value)
             {
-                const std::uint32_t hash = key == "refl" ? 0x0ca1d014u : key == "diff" ? 0x3c5b3bf9u
-                                         : key == "spec" ? 0x4de76f9cu : 0u;
-                if (!hash)
+                const char* name = key == "refl" ? "Reflection_A" : key == "diff" ? "Diffuse_Norm"
+                                 : key == "spec" ? "Specular_Amo" : nullptr;
+                if (!name)
                     continue;
                 for (unsigned c = 0; c < count; ++c)
-                {
-                    std::uint32_t found;
-                    std::memcpy(&found, table + 32u * c + 12, 4);
-                    if (found == hash)
+                    if (std::memcmp(table + 32u * c, name, 12) == 0)
                     {
                         std::memcpy(table + 32u * c + 16, &value, 4);
                         applied += std::format(" {} {}", key, value);
                     }
-                }
             }
             LOG_INFO("T6: campaign eye numbers from {}:{}", file.string(), applied);
         }
@@ -876,6 +882,15 @@ namespace IWXMVM::T6::CampaignModels
                 auto clone = givenMaterials.find(materialName);
                 if (clone == givenMaterials.end())
                 {
+                    // an eye is the game's own material of that name, where it has one
+                    if (materialName.find("eye_") != std::string::npos)
+                        if (const auto own = donors.byName.find(materialName); own != donors.byName.end())
+                        {
+                            LOG_INFO("T6: campaign material {} is the game's own", materialName);
+                            clone = givenMaterials.emplace(materialName, const_cast<std::uint8_t*>(own->second)).first;
+                            std::memcpy(record.handles + 4 * s, &clone->second, 4);
+                            continue;
+                        }
                     const char* how = "";
                     const std::uint8_t* base = PickDonor(donors, packed->second.techset, &how);
                     const char* donorName = "?";
@@ -889,7 +904,7 @@ namespace IWXMVM::T6::CampaignModels
                     clone = givenMaterials.emplace(materialName, CloneMaterial(packed->second, base)).first;
                     ++materialsMade;
                 }
-                if (materialName.find("eye_iris") != std::string::npos)
+                if (false && materialName.find("eye_iris") != std::string::npos)
                     TuneEye(clone->second, zoneFolder.parent_path().parent_path() / "T6iris-eye.txt");
                 std::memcpy(record.handles + 4 * s, &clone->second, 4);
             }
