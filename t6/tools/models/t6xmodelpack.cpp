@@ -229,11 +229,9 @@ namespace
             std::fprintf(stderr, "a vertex references bone %zu, which has no new place\n", old);
             std::exit(3);
         }
-        if (skeleton.bones[map[old]].name != source.bones[old].name)
-        {
-            std::fprintf(stderr, "bone %zu changed its name\n", old);
-            std::exit(3);
-        }
+        // (the bone may be another than the source's: see "skin" in WriteModel)
+        (void)skeleton;
+        (void)source;
         return static_cast<std::uint16_t>(map[old] * 64);
     }
 
@@ -341,6 +339,20 @@ namespace
             std::fprintf(stderr, "%s: %zu bones, the game has 160 at most\n", model.name, skeleton.bones.size());
             std::exit(2);
         }
+        // The bones the source has and the donor hasn't (the extra face rig) are in no multiplayer animation, and the game
+        // doesn't pose them (the face fell apart): what is weighted to one is weighted to its closest bone the donor has,
+        // which moves rigidly with it (the bone stays in the skeleton, unused)
+        auto skin = map;
+        for (std::size_t i = 0; i < skin.size(); ++i)
+        {
+            int bone = skin[i];
+            while (bone >= static_cast<int>(donor.bones.size()))
+                bone = skeleton.bones[bone].parent;
+            if (bone != skin[i])
+                std::fprintf(stderr, "%s: weights of %s go to %s\n", model.name, source.bones[i].name.c_str(),
+                             skeleton.bones[bone].name.c_str());
+            skin[i] = bone;
+        }
         PutString(model.name);
         Put(static_cast<std::uint8_t>(skeleton.bones.size()));
         Put(static_cast<std::uint8_t>(skeleton.roots));
@@ -382,7 +394,7 @@ namespace
             if (l < model.numLods)
                 lod = model.lodInfo[l];
             unsigned bits[5];
-            RemapPartBits(lod.partBits, bits, map);
+            RemapPartBits(lod.partBits, bits, skin);
             Put(lod.dist);
             Put(lod.numsurfs);
             Put(lod.surfIndex);
@@ -406,7 +418,7 @@ namespace
             Put(surface.triCount);
             Put(surface.baseVertIndex);
             unsigned bits[5];
-            RemapPartBits(surface.partBits, bits, map);
+            RemapPartBits(surface.partBits, bits, skin);
             PutBytes(bits, sizeof(bits));
             PutBytes(surface.vertInfo.vertCount, 8);
             const bool blend = surface.vertInfo.vertsBlend != nullptr;
@@ -418,7 +430,7 @@ namespace
             for (int v = 0; v < surface.vertListCount; ++v)
             {
                 const auto& list = surface.vertList[v];
-                Put(Remap16(list.boneOffset, map, skeleton, source));
+                Put(Remap16(list.boneOffset, skin, skeleton, source));
                 Put(list.vertCount);
                 Put(list.triOffset);
                 Put(list.triCount);
@@ -432,10 +444,10 @@ namespace
                     // (n bones: the offsets of the first, the second and its weight, ...: 1, 3, 5, 7 values)
                     for (int vert = 0; vert < surface.vertInfo.vertCount[count]; ++vert)
                     {
-                        Put(Remap16(v[at], map, skeleton, source));
+                        Put(Remap16(v[at], skin, skeleton, source));
                         for (int extra = 1; extra <= count; ++extra)
                         {
-                            Put(Remap16(v[at + extra * 2 - 1], map, skeleton, source));
+                            Put(Remap16(v[at + extra * 2 - 1], skin, skeleton, source));
                             Put(v[at + extra * 2]);
                         }
                         at += 1 + count * 2;
