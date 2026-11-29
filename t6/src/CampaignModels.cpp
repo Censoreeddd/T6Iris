@@ -217,6 +217,15 @@ namespace IWXMVM::T6::CampaignModels
                 return nullptr;
             };
             const std::uint8_t* found = nullptr;
+            // hair: the game's alpha-tested cloth of a person (a backpack's flap), colour and normal and specular like the
+            // hair's, whose strands the colour's alpha cuts out
+            if (techset.find("hair") != std::string::npos || techset.find("lit_sm_t0") != std::string::npos)
+                if (const auto cloth = donors.byTechset.find("mc_sw4_3d_char_cloth_51771697");
+                    cloth != donors.byTechset.end())
+                {
+                    set("an alpha-tested cloth of the game's");
+                    return cloth->second;
+                }
             // the same techset but for its last part (the campaign's variant of an alpha-tested colour and normal map:
             // the multiplayer game's hedges and cords have it, so the milcas hair is one of those)
             if (const auto cut = techset.rfind('_'); cut != std::string::npos && techset.find("lit_sm") != std::string::npos)
@@ -752,11 +761,25 @@ namespace IWXMVM::T6::CampaignModels
                     continue;
                 if (packedImage == packImages.end())
                     continue;
+                // (a world material's colour and normal maps (a0ab1041, 59d30d0f) are a character material's
+                // f039ec2d and 942cbff0: the hair has the first)
+                std::uint32_t want = texture.nameHash;
+                {
+                    bool direct = false;
+                    for (unsigned slot = 0; slot < count; ++slot)
+                    {
+                        std::uint32_t hash;
+                        std::memcpy(&hash, copy + 16u * slot, 4);
+                        direct = direct || hash == want;
+                    }
+                    if (!direct)
+                        want = want == 0xa0ab1041u ? 0xf039ec2du : want == 0x59d30d0fu ? 0x942cbff0u : want;
+                }
                 for (unsigned slot = 0; slot < count; ++slot)
                 {
                     std::uint32_t hash;
                     std::memcpy(&hash, copy + 16u * slot, 4);
-                    if (hash != texture.nameHash)
+                    if (hash != want)
                         continue;
                     const auto* donorImage = *reinterpret_cast<const std::uint8_t* const*>(copy + 16u * slot + 12);
                     auto* image = Allocate(0x50);
