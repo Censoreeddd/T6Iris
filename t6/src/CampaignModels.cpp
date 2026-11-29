@@ -498,7 +498,10 @@ namespace IWXMVM::T6::CampaignModels
                 const char* how = "";
                 material = PickDonor(donors, techset, &how);
                 // (the cornea, the eye's shiny shell, is left out like the hair for now: drawn over the iris it hid it)
-                withStandIn[s] = std::string_view(how) == "the stand-in" || techset.find("eye_cornea") != std::string::npos;
+                // (the hair cards are left out: the head's own picture has the short hair, and the game has no material that
+                // draws the cards well: the corneas' blended them as white blobs, the skinned ones' bones aren't posed)
+                withStandIn[s] = std::string_view(how) == "the stand-in" || techset.find("eye_cornea") != std::string::npos ||
+                                 techset.find("hair") != std::string::npos || techset.find("lit_sm_t0") != std::string::npos;
                 if (!material)
                 {
                     why = std::format("{}: no material for surface {}", name, s);
