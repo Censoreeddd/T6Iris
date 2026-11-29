@@ -372,7 +372,10 @@ namespace IWXMVM::T6::CampaignModels
                 }
                 Store(surface, 0xC, tris);
                 Store(surface, 0x18, blend);
-                Store(surface, 0x1C, tension);
+                // (the tension data is left out: the game's skin shaders here are the plain ones, and a surface with it
+                // may be drawn a way the multiplayer game has none of)
+                (void)tension;
+                Store<std::uint8_t*>(surface, 0x1C, nullptr);
                 Store(surface, 0x20, verts);
                 Store(surface, 0x28, listCount ? lists : nullptr);
                 // (the buffers: one pair for each surface, as the game's)
@@ -432,8 +435,7 @@ namespace IWXMVM::T6::CampaignModels
                         techset = packed.techset;
                 const char* how = "";
                 material = PickDonor(donors, techset, &how);
-                // the skin with tension is a second copy of the head drawn over it: with the plain skin it fights the head
-                withStandIn[s] = std::string_view(how) == "the stand-in" || std::string_view(how) == "the head's skin";
+                withStandIn[s] = std::string_view(how) == "the stand-in";
                 if (!material)
                 {
                     why = std::format("{}: no material for surface {}", name, s);
@@ -445,7 +447,7 @@ namespace IWXMVM::T6::CampaignModels
                 Store(handles, 4u * s, material);
             }
 
-            // A surface with only a stand-in's material (the hair, the tension skin: the game has no shader for it) would be drawn as
+            // A surface with only a stand-in's material (the hair: the game has no shader for it) would be drawn as
             // whatever the stand-in is, over the face: those of the first level of detail are moved to its end and left
             // out of it (its count), until they have a material
             {

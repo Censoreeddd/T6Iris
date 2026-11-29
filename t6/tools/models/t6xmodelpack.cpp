@@ -41,6 +41,8 @@
 #include "ZoneLoading.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -141,6 +143,18 @@ namespace
                 sourceToNew[i] = found->second;
                 // (the mesh is the source's: its bones' base pose is too, as the vertices lie on it)
                 auto& mine = result.bones[found->second];
+                if (std::getenv("T6_BONE_DIAG") && bone.parent >= 0 && mine.parent >= 0 &&
+                    source.bones[bone.parent].name == result.bones[mine.parent].name)
+                {
+                    const double dot = std::abs(mine.quat.v[0] * bone.quat.v[0] + mine.quat.v[1] * bone.quat.v[1] +
+                                                mine.quat.v[2] * bone.quat.v[2] + mine.quat.v[3] * bone.quat.v[3]) /
+                                       (32768.0 * 32768.0);
+                    const double dist = std::hypot(mine.trans[0] - bone.trans[0], mine.trans[1] - bone.trans[1],
+                                                   mine.trans[2] - bone.trans[2]);
+                    if (dist > 0.01 || dot < 0.9999)
+                        std::fprintf(stderr, "bone %s: donor's rest differs from the source's: %.3f apart, quat dot %.4f\n",
+                                     bone.name.c_str(), dist, dot);
+                }
                 mine.base = bone.base;
                 mine.info = bone.info;
                 continue;
