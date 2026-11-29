@@ -1,0 +1,398 @@
+// Writes a character of a BO2 zone (.ff) to an Iris Studio model pack, rebuilt on the multiplayer skeleton, which
+// T6iris builds in memory for actors: the campaign's people, whose zones the multiplayer game can't load.
+//
+// Built against OpenAssetTools (https://github.com/Laupetin/OpenAssetTools, GPL-3.0), whose zone loading reads the
+// zones: see build.sh.
+//
+// Usage: t6xmodelpack out.bin donor.ff donorModel source.ff sourceModel [sourceModel...]
+//   donor: a multiplayer person (c_mul_mp_cordis_smg_fb of faction_cd_mp.ff) whose skeleton the models are put on.
+//
+// The campaign's and multiplayer's people are one rig (their bones the same place and way up, but for a few of the
+// face's, a unit off) with a different spine: campaign's j_spinelower is a child of j_mainroot, multiplayer's of
+// torso_stabilizer, which has back_low, back_mid, neck, pelvis and shoulder beside. So the model's skeleton is the
+// donor's, then the source's own bones the donor hasn't (the face's), each after its parent; the mesh keeps its
+// vertices (which stay where they are, the bones' base pose the source's own) and has its bone references made
+// again: the bones' offsets of the vertex lists and blends (64 bytes a bone) and the parts' bits.
+//
+// Format (little endian), "IRISXM01", then the number of models (u32), then each:
+//   string name (u16 length, bytes); u8 numBones, numRootBones, numsurfs, lodRampType; u16 numLods; i16 collLod;
+//   f32 radius, mins[3], maxs[3]; u32 flags, contents; f32 lightingOriginOffset[3], lightingOriginRange
+//   numBones strings (the bones' names); numBones - numRootBones of: u8 parent offset (bone - parent),
+//     i16 quat[4], f32 trans[3] (the bone's rest, in its parent's space)
+//   numBones of: f32 baseMat[8] (DObjAnimMat: quat[4], trans[3], transWeight); u8 partClassification
+//   numBones of: f32 boneInfo[10] (XBoneInfo: bounds[2][3], offset[3], radiusSquared), u8 collmap
+//   4 of (XModelLodInfo): f32 dist, u16 numsurfs, u16 surfIndex, u32 partBits[5]
+//   numsurfs of (XSurface): u8 tileMode, u8 vertListCount, u16 flags, vertCount, triCount, baseVertIndex;
+//     u32 partBits[5]; i16 vertCount[4] (by weights); u8 hasBlend, hasTension
+//     vertCount of 32 bytes (GfxPackedVertex); triCount of u16[3]
+//     vertListCount of (XRigidVertList): u16 boneOffset, vertCount, triOffset, triCount
+//     if hasBlend: u16 blends[count] (count = n1 + 3 n2 + 5 n3 + 7 n4: bone offsets and weights as the game has);
+//     if hasTension: f32 tension[n1 + n2 + n3 + n4]
+//     string material, u8 same for himipInvSqRadii: f32 himipInvSqRadii
+//   the materials, one for each surface, by name (an equal one is written once): see WriteMaterial
+#include "Game/T6/T6.h"
+#include "Zone/Zone.h"
+#include "ZoneLoading.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+using namespace T6;
+
+namespace
+{
+    std::vector<std::uint8_t> out;
+
+    template<typename T> void Put(const T& value)
+    {
+        const auto bytes = reinterpret_cast<const std::uint8_t*>(&value);
+        out.insert(out.end(), bytes, bytes + sizeof(T));
+    }
+    void PutBytes(const void* data, std::size_t size)
+    {
+        const auto bytes = static_cast<const std::uint8_t*>(data);
+        out.insert(out.end(), bytes, bytes + size);
+    }
+    void PutString(const std::string& text)
+    {
+        Put(static_cast<std::uint16_t>(text.size()));
+        PutBytes(text.data(), text.size());
+    }
+
+    struct Bone
+    {
+        std::string name;
+        int parent = -1;  // an index in the list, -1 for a root
+        XModelQuat quat{};
+        float trans[3]{};
+        DObjAnimMat base{};
+        unsigned char classification = 0;
+        XBoneInfo info{};
+    };
+
+    struct Skeleton
+    {
+        std::vector<Bone> bones;
+        int roots = 0;
+    };
+
+    Skeleton ReadSkeleton(const Zone& zone, const XModel& model)
+    {
+        Skeleton skeleton;
+        skeleton.roots = model.numRootBones;
+        for (int b = 0; b < model.numBones; ++b)
+        {
+            Bone bone;
+            bone.name = zone.m_script_strings[model.boneNames[b]];
+            if (b >= model.numRootBones)
+            {
+                const int local = b - model.numRootBones;
+                bone.parent = b - model.parentList[local];
+                bone.quat = model.quats[local];
+                // (the game keeps them four floats apart: see XModel.txt)
+                bone.trans[0] = model.trans[local * 4 + 0];
+                bone.trans[1] = model.trans[local * 4 + 1];
+                bone.trans[2] = model.trans[local * 4 + 2];
+            }
+            bone.base = model.baseMat[b];
+            bone.classification = model.partClassification[b];
+            bone.info = model.boneInfo[b];
+            skeleton.bones.push_back(bone);
+        }
+        return skeleton;
+    }
+
+    const XModel* FindModel(const Zone& zone, const std::string& name)
+    {
+        for (const auto* asset : zone.m_pools.PoolAssets<AssetXModel>())
+            if (asset->m_name == name)
+                return asset->Asset();
+        return nullptr;
+    }
+
+    // The donor's bones, then the source's the donor has not
+    Skeleton Rebuild(const Skeleton& donor, const Skeleton& source, std::vector<int>& sourceToNew)
+    {
+        Skeleton result = donor;
+        std::map<std::string, int> byName;
+        for (std::size_t i = 0; i < result.bones.size(); ++i)
+            byName[result.bones[i].name] = static_cast<int>(i);
+        sourceToNew.assign(source.bones.size(), -1);
+        for (std::size_t i = 0; i < source.bones.size(); ++i)
+        {
+            const auto& bone = source.bones[i];
+            if (const auto found = byName.find(bone.name); found != byName.end())
+            {
+                sourceToNew[i] = found->second;
+                // (the mesh is the source's: its bones' base pose is too, as the vertices lie on it)
+                auto& mine = result.bones[found->second];
+                mine.base = bone.base;
+                mine.info = bone.info;
+                continue;
+            }
+            Bone added = bone;
+            added.parent = bone.parent < 0 ? -1 : sourceToNew[bone.parent];
+            if (added.parent < 0)
+            {
+                std::fprintf(stderr, "bone %s has no parent in the rebuilt skeleton\n", bone.name.c_str());
+                std::exit(2);
+            }
+            sourceToNew[i] = static_cast<int>(result.bones.size());
+            byName[bone.name] = sourceToNew[i];
+            result.bones.push_back(added);
+        }
+        return result;
+    }
+
+    // a bone bit (in a surface's or a lod's partBits) of the source's, as the new bone has it
+    void RemapPartBits(const unsigned (&from)[5], unsigned (&to)[5], const std::vector<int>& map)
+    {
+        std::memset(to, 0, sizeof(to));
+        for (std::size_t bone = 0; bone < map.size() && bone < 160; ++bone)
+            if (from[bone / 32] & (1u << (31 - bone % 32)))
+                if (map[bone] >= 0 && map[bone] < 160)
+                    to[map[bone] / 32] |= 1u << (31 - map[bone] % 32);
+    }
+
+    std::set<std::string> writtenMaterials;
+    std::vector<const Material*> materialQueue;
+
+    void WriteMaterial(const Material& material)
+    {
+        PutString(material.info.name);
+        PutString(material.techniqueSet && material.techniqueSet->name ? material.techniqueSet->name : "");
+        Put(material.info.gameFlags);
+        Put(material.info.sortKey);
+        Put(material.info.textureAtlasRowCount);
+        Put(material.info.textureAtlasColumnCount);
+        Put(material.info.surfaceTypeBits);
+        Put(material.info.layeredSurfaceTypes);
+        Put(material.info.surfaceFlags);
+        Put(material.info.contents);
+        PutBytes(material.stateBitsEntry, sizeof(material.stateBitsEntry));
+        Put(material.textureCount);
+        Put(material.constantCount);
+        Put(material.stateBitsCount);
+        Put(material.stateFlags);
+        Put(material.cameraRegion);
+        Put(material.probeMipBits);
+        for (int t = 0; t < material.textureCount; ++t)
+        {
+            const auto& texture = material.textureTable[t];
+            Put(texture.nameHash);
+            Put(texture.nameStart);
+            Put(texture.nameEnd);
+            PutBytes(&texture.samplerState, 1);
+            Put(texture.semantic);
+            Put(static_cast<std::uint8_t>(texture.isMatureContent));
+            PutString(texture.image && texture.image->name ? texture.image->name : "");
+        }
+        for (int c = 0; c < material.constantCount; ++c)
+            PutBytes(&material.constantTable[c], sizeof(MaterialConstantDef));
+    }
+
+    std::uint16_t Remap16(std::uint16_t offset, const std::vector<int>& map, const Skeleton& skeleton,
+                          const Skeleton& source)
+    {
+        const std::size_t old = offset / 64u;
+        if (old >= map.size() || map[old] < 0)
+        {
+            std::fprintf(stderr, "a vertex references bone %zu, which has no new place\n", old);
+            std::exit(3);
+        }
+        if (skeleton.bones[map[old]].name != source.bones[old].name)
+        {
+            std::fprintf(stderr, "bone %zu changed its name\n", old);
+            std::exit(3);
+        }
+        return static_cast<std::uint16_t>(map[old] * 64);
+    }
+
+    void WriteModel(const Zone& zone, const XModel& model, const Skeleton& donor)
+    {
+        const auto source = ReadSkeleton(zone, model);
+        std::vector<int> map;
+        const auto skeleton = Rebuild(donor, source, map);
+        if (skeleton.bones.size() > 160)
+        {
+            std::fprintf(stderr, "%s: %zu bones, the game has 160 at most\n", model.name, skeleton.bones.size());
+            std::exit(2);
+        }
+        PutString(model.name);
+        Put(static_cast<std::uint8_t>(skeleton.bones.size()));
+        Put(static_cast<std::uint8_t>(skeleton.roots));
+        Put(model.numsurfs);
+        Put(static_cast<std::uint8_t>(model.lodRampType));
+        Put(model.numLods);
+        Put(model.collLod);
+        Put(model.radius);
+        PutBytes(&model.mins, 12);
+        PutBytes(&model.maxs, 12);
+        Put(model.flags);
+        Put(static_cast<std::uint32_t>(model.contents));
+        PutBytes(&model.lightingOriginOffset, 12);
+        Put(model.lightingOriginRange);
+
+        for (const auto& bone : skeleton.bones)
+            PutString(bone.name);
+        for (std::size_t b = skeleton.roots; b < skeleton.bones.size(); ++b)
+        {
+            const auto& bone = skeleton.bones[b];
+            Put(static_cast<std::uint8_t>(b - bone.parent));
+            PutBytes(bone.quat.v, 8);
+            PutBytes(bone.trans, 12);
+        }
+        for (const auto& bone : skeleton.bones)
+        {
+            PutBytes(&bone.base, sizeof(DObjAnimMat));
+            Put(bone.classification);
+        }
+        for (const auto& bone : skeleton.bones)
+        {
+            PutBytes(&bone.info, 10 * 4);
+            Put(static_cast<std::uint8_t>(bone.info.collmap));
+        }
+
+        for (int l = 0; l < 4; ++l)
+        {
+            XModelLodInfo lod{};
+            if (l < model.numLods)
+                lod = model.lodInfo[l];
+            unsigned bits[5];
+            RemapPartBits(lod.partBits, bits, map);
+            Put(lod.dist);
+            Put(lod.numsurfs);
+            Put(lod.surfIndex);
+            PutBytes(bits, sizeof(bits));
+        }
+
+        std::vector<const Material*> materials;
+        for (int s = 0; s < model.numsurfs; ++s)
+        {
+            const XSurface& surface = model.surfs[s];
+            if (!surface.verts0)
+            {
+                std::fprintf(stderr, "%s: surface %d has no vertices in the zone (flags %x)\n", model.name, s,
+                             static_cast<unsigned>(surface.flags));
+                std::exit(2);
+            }
+            Put(surface.tileMode);
+            Put(surface.vertListCount);
+            Put(surface.flags);
+            Put(surface.vertCount);
+            Put(surface.triCount);
+            Put(surface.baseVertIndex);
+            unsigned bits[5];
+            RemapPartBits(surface.partBits, bits, map);
+            PutBytes(bits, sizeof(bits));
+            PutBytes(surface.vertInfo.vertCount, 8);
+            const bool blend = surface.vertInfo.vertsBlend != nullptr;
+            const bool tension = surface.vertInfo.tensionData != nullptr;
+            Put(static_cast<std::uint8_t>(blend));
+            Put(static_cast<std::uint8_t>(tension));
+            PutBytes(surface.verts0, 32u * surface.vertCount);
+            PutBytes(surface.triIndices, 6u * surface.triCount);
+            for (int v = 0; v < surface.vertListCount; ++v)
+            {
+                const auto& list = surface.vertList[v];
+                Put(Remap16(list.boneOffset, map, skeleton, source));
+                Put(list.vertCount);
+                Put(list.triOffset);
+                Put(list.triCount);
+            }
+            if (blend)
+            {
+                const auto* v = surface.vertInfo.vertsBlend;
+                std::size_t at = 0;
+                for (int count = 0; count < 4; ++count)
+                {
+                    // (n bones: the offsets of the first, the second and its weight, ...: 1, 3, 5, 7 values)
+                    for (int vert = 0; vert < surface.vertInfo.vertCount[count]; ++vert)
+                    {
+                        Put(Remap16(v[at], map, skeleton, source));
+                        for (int extra = 1; extra <= count; ++extra)
+                        {
+                            Put(Remap16(v[at + extra * 2 - 1], map, skeleton, source));
+                            Put(v[at + extra * 2]);
+                        }
+                        at += 1 + count * 2;
+                    }
+                }
+            }
+            if (tension)
+            {
+                const int total = surface.vertInfo.vertCount[0] + surface.vertInfo.vertCount[1] +
+                                  surface.vertInfo.vertCount[2] + surface.vertInfo.vertCount[3];
+                PutBytes(surface.vertInfo.tensionData, 4u * total);
+            }
+            const Material* material = model.materialHandles[s];
+            PutString(material ? material->info.name : "");
+            Put(model.himipInvSqRadii ? model.himipInvSqRadii[s] : 0.0f);
+            if (material)
+                materials.push_back(material);
+        }
+
+        std::vector<const Material*> toWrite;
+        for (const auto* material : materials)
+            if (writtenMaterials.insert(material->info.name).second)
+                toWrite.push_back(material);
+        Put(static_cast<std::uint32_t>(toWrite.size()));
+        for (const auto* material : toWrite)
+            WriteMaterial(*material);
+        std::printf("%s: %zu bones (%zu of the donor's + %zu more), %d surfaces, %zu materials\n", model.name,
+                    skeleton.bones.size(), donor.bones.size(), skeleton.bones.size() - donor.bones.size(),
+                    static_cast<int>(model.numsurfs), toWrite.size());
+    }
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc < 6)
+    {
+        std::fprintf(stderr, "usage: t6xmodelpack out.bin donor.ff donorModel source.ff sourceModel...\n");
+        return 1;
+    }
+    auto donorZone = ZoneLoading::LoadZone(argv[2], std::nullopt);
+    if (!donorZone)
+    {
+        std::cerr << argv[2] << ": " << donorZone.error() << "\n";
+        return 1;
+    }
+    const auto* donorModel = FindModel(**donorZone, argv[3]);
+    if (!donorModel)
+    {
+        std::fprintf(stderr, "%s isn't in %s\n", argv[3], argv[2]);
+        return 1;
+    }
+    const auto donor = ReadSkeleton(**donorZone, *donorModel);
+    auto sourceZone = ZoneLoading::LoadZone(argv[4], std::nullopt);
+    if (!sourceZone)
+    {
+        std::cerr << argv[4] << ": " << sourceZone.error() << "\n";
+        return 1;
+    }
+
+    PutBytes("IRISXM01", 8);
+    Put(static_cast<std::uint32_t>(argc - 5));
+    for (int a = 5; a < argc; ++a)
+    {
+        const auto* model = FindModel(**sourceZone, argv[a]);
+        if (!model)
+        {
+            std::fprintf(stderr, "%s isn't in %s\n", argv[a], argv[4]);
+            return 1;
+        }
+        WriteModel(**sourceZone, *model, donor);
+    }
+    std::ofstream file(argv[1], std::ios::binary);
+    file.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    std::printf("%zu bytes\n", out.size());
+    return 0;
+}
