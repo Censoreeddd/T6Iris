@@ -2127,39 +2127,11 @@ namespace IWXMVM::T6::Props
                                                           const float* lightingOrigin, const float* a, const float* b,
                                                           int c, int d, void* e, float f, float scale, int g);
         R_AddDObjToSceneHooked_t R_AddDObjToScene_Trampoline = nullptr;
-        // The first person gun's DObj's models and how many versions each has, told once each (the log: whether there
-        // is anything simpler to draw it with)
-        void ReportViewModels(const void* obj)
-        {
-            constexpr std::size_t DOBJ_NUM_MODELS = 9, DOBJ_MODELS = 0x78, XMODEL_NUM_LODS = 0xC4;
-            const auto bytes = static_cast<const std::uint8_t*>(obj);
-            const auto count = bytes[DOBJ_NUM_MODELS];
-            const auto models = *reinterpret_cast<const std::uint8_t* const* const*>(bytes + DOBJ_MODELS);
-            if (!models || count == 0 || count > 16)
-                return;
-            std::string text;
-            for (std::uint32_t m = 0; m < count; ++m)
-            {
-                const auto model = models[m];
-                const auto name = model ? *reinterpret_cast<const char* const*>(model) : nullptr;
-                if (!name)
-                    continue;
-                text += std::format(" {} ({} versions)", std::string_view(name, strnlen(name, 64)),
-                                    *reinterpret_cast<const std::int16_t*>(model + XMODEL_NUM_LODS));
-            }
-            static std::mutex toldMutex;
-            static std::set<std::string> told;
-            std::lock_guard lock(toldMutex);
-            if (told.size() < 40 && told.insert(text).second)
-                LOG_DEBUG("T6: the first person gun is drawn with:{}", text);
-        }
         void __cdecl R_AddDObjToScene_Hook(void* obj, void* pose, int entnum, std::uint32_t renderFlags,
                                            const float* lightingOrigin, const float* a, const float* b, int c, int d,
                                            void* e, float f, float scale, int g)
         {
             const auto flags = Components::Rendering::GetRenderingFlags();
-            if (entnum == 1023 && drawing == Drawing::Game && obj)
-                ReportViewModels(obj);
             // (for finding why a pass shows what it shouldn't: what it draws and leaves out, by entity, every 2 s)
             static std::map<int, std::pair<int, int>> seen;  // entnum: drawn, left out
             static ULONGLONG lastReport = 0;
