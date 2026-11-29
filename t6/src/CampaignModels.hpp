@@ -34,10 +34,10 @@ namespace IWXMVM::T6::CampaignModels
     // log: what was built, or why it wasn't.
     std::string Load(const std::filesystem::path& file, const Donors& donors);
 
-    // The built models' textures: each image of the pack read from the game's sp.ipak, made a Direct3D texture, and
+    // The built models' textures: each image of the pack read from the game's archives (sp.ipak, base.ipak, ...: where they are), made a Direct3D texture, and
     // each surface's material made again from the game's own of its techset with those textures. Game's thread, after
     // Load. Returns a line for the log.
-    std::string GiveTextures(const Donors& donors, const std::filesystem::path& ipakFile);
+    std::string GiveTextures(const Donors& donors, const std::filesystem::path& zoneFolder);
 
     // a built model by name; null for none. Any thread.
     const std::uint8_t* Find(std::string_view name);

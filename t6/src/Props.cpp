@@ -2619,7 +2619,7 @@ namespace IWXMVM::T6::Props
         {
             const auto donors = CollectDonors();
             LOG_INFO("T6: campaign textures: {}",
-                     CampaignModels::GiveTextures(donors, GameFolder() / "zone" / "all" / "sp.ipak"));
+                     CampaignModels::GiveTextures(donors, GameFolder() / "zone" / "all"));
         }
 
         // (Developer tools: how the renderer finds a material from a draw surface's sorted index, to make a material

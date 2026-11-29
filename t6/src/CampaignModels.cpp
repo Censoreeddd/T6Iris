@@ -1,6 +1,7 @@
 #include "StdInclude.hpp"
 #include "CampaignModels.hpp"
 
+#include <array>
 #include <d3d11.h>
 #include <fstream>
 #include <functional>
@@ -623,18 +624,39 @@ namespace IWXMVM::T6::CampaignModels
         }
     }  // namespace
 
-    std::string GiveTextures(const Donors& donors, const std::filesystem::path& ipakFile)
+    std::string GiveTextures(const Donors& donors, const std::filesystem::path& zoneFolder)
     {
         const auto device = D3D11::GetDevice();
         if (!device)
             return "the game's Direct3D device isn't there yet";
-        IPak::File ipak;
-        if (!ipak.Open(ipakFile))
-            return std::format("{} isn't there or isn't an archive this reads", ipakFile.string());
+        // every archive of the game's zone folder, the campaign's and the shared ones first: an image is in one of them
+        std::vector<std::filesystem::path> files;
+        std::error_code error;
+        for (const auto& entry : std::filesystem::directory_iterator(zoneFolder, error))
+            if (entry.is_regular_file(error) && entry.path().extension() == ".ipak")
+                files.push_back(entry.path());
+        constexpr std::array FIRST{"sp.ipak", "base.ipak", "patch.ipak"};
+        std::ranges::stable_sort(files, {}, [&](const std::filesystem::path& file) {
+            const auto name = file.filename().string();
+            for (std::size_t i = 0; i < FIRST.size(); ++i)
+                if (name == FIRST[i])
+                    return i;
+            return FIRST.size();
+        });
+        std::vector<std::pair<std::string, std::unique_ptr<IPak::File>>> archives;
+        for (const auto& file : files)
+        {
+            auto archive = std::make_unique<IPak::File>();
+            if (archive->Open(file))
+                archives.emplace_back(file.filename().string(), std::move(archive));
+        }
+        if (archives.empty())
+            return std::format("no archive this reads in {}", zoneFolder.string());
         std::lock_guard lock(builtMutex);
         if (records.empty())
             return "no campaign model is built yet";
         std::size_t made = 0, missing = 0, failed = 0;
+        std::map<std::string, std::size_t> fromArchive;
         for (const auto& [name, image] : packImages)
         {
             if (textures.contains(name))
@@ -642,10 +664,17 @@ namespace IWXMVM::T6::CampaignModels
             if (image.hash == 0 && image.dataHash == 0)
                 continue;  // (the default image the pack's eye material had: the game's stays)
             std::vector<std::uint8_t> file;
-            if (!ipak.Read(image.hash, image.dataHash, file))
+            const std::string* where = nullptr;
+            for (const auto& [archiveName, archive] : archives)
+                if (archive->Read(image.hash, image.dataHash, file))
+                {
+                    where = &archiveName;
+                    break;
+                }
+            if (!where)
             {
                 ++missing;
-                LOG_INFO("T6: campaign image {} ({:08x} {:08x}) isn't in the archive", name, image.hash, image.dataHash);
+                LOG_INFO("T6: campaign image {} ({:08x} {:08x}) isn't in any archive", name, image.hash, image.dataHash);
                 continue;
             }
             std::string why;
@@ -653,13 +682,17 @@ namespace IWXMVM::T6::CampaignModels
             if (!view)
             {
                 ++failed;
-                LOG_INFO("T6: campaign image {} ({}x{}, format {}, {} bytes): {}", name, image.width, image.height,
-                         image.format, file.size(), why);
+                LOG_INFO("T6: campaign image {} ({}x{}, format {}, {} bytes, in {}): {}", name, image.width,
+                         image.height, image.format, file.size(), *where, why);
                 continue;
             }
             textures[name] = view;
+            ++fromArchive[*where];
             ++made;
         }
+        std::string where;
+        for (const auto& [archiveName, count] : fromArchive)
+            where += std::format(" {}: {};", archiveName, count);
         std::size_t materialsMade = 0;
         for (const auto& record : records)
         {
@@ -682,8 +715,8 @@ namespace IWXMVM::T6::CampaignModels
                 std::memcpy(record.handles + 4 * s, &clone->second, 4);
             }
         }
-        return std::format("{} textures made from {} ({} not in it, {} not made), {} materials with them",
-                           made, ipakFile.filename().string(), missing, failed, materialsMade);
+        return std::format("{} textures made ({}), {} in no archive, {} not made, {} materials with them", made,
+                           where, missing, failed, materialsMade);
     }
 
     const std::uint8_t* Find(std::string_view name)
