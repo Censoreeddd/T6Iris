@@ -1,5 +1,7 @@
 #include "StdInclude.hpp"
 #include <map>
+#include <set>
+#include <tuple>
 #include <shared_mutex>
 #include <unordered_map>
 #include "UI/Toasts.hpp"
@@ -2047,7 +2049,8 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                 sampler->Release();
             }
             for (const auto& [key, copy] : retroCapped)
-                copy->Release();
+                if (copy != key.first)
+                    copy->Release();
             retroSamplers.clear();
             retroSamplersOf.clear();
             retroCapped.clear();
@@ -2110,9 +2113,12 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
         }
 
         // The sampler for a texture of a given size: `limit` the furthest down its copies are read (RETRO_NO_LIMIT:
-        // as far as the look says). `original` gets the game's own sampler, when what was given was one of our copies.
+        // as far as the look says). `small`: a texture with copies of its own and not a big one, which is read the
+        // same way through a sampler that clamps (the particles', the decals': the game's full-screen steps read
+        // pictures with one copy, and bigger ones). `original` gets the game's own sampler, when what was given was
+        // one of our copies. (A sampler that has no copy for its texture is its own entry in retroCapped.)
         ID3D11SamplerState* RetroSamplerFor(ID3D11DeviceContext* of, ID3D11SamplerState* sampler, int textures,
-                                            int limit, ID3D11SamplerState** original = nullptr)
+                                            int limit, bool small, ID3D11SamplerState** original = nullptr)
         {
             if (original)
                 *original = sampler;
@@ -2131,7 +2137,8 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                     }
                     if (const auto found = retroSamplers.find(sampler); found != retroSamplers.end())
                     {
-                        if (found->second == sampler || lod >= textures - 1)
+                        const bool swapped = found->second != sampler;
+                        if (swapped ? lod >= textures - 1 : !small)
                             return found->second;
                         if (const auto capped = retroCapped.find({sampler, lod}); capped != retroCapped.end())
                             return capped->second;
@@ -2139,18 +2146,35 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                 }
             }
             const auto base = RetroSampler(of, sampler, textures);
-            if (base == sampler || lod >= textures - 1)
+            const bool swapped = base != sampler;
+            if (swapped ? lod >= textures - 1 : !small)
                 return base;
             D3D11_SAMPLER_DESC desc{};
-            base->GetDesc(&desc);
-            desc.MinLOD = desc.MaxLOD = static_cast<float>(lod);
             ID3D11SamplerState* made = nullptr;
-            ID3D11Device* owner = nullptr;
-            of->GetDevice(&owner);
-            if (!owner || FAILED(owner->CreateSamplerState(&desc, &made)))
-                made = nullptr;
-            SafeRelease(owner);
-            if (!made)
+            if (swapped)
+                base->GetDesc(&desc);
+            else
+            {
+                sampler->GetDesc(&desc);
+                if (desc.AddressU == D3D11_TEXTURE_ADDRESS_CLAMP && desc.Filter < D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT)
+                {
+                    desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+                    desc.MaxAnisotropy = 1;
+                    desc.MipLODBias = 0.0f;
+                }
+                else
+                    desc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT;  // (none: marked below)
+            }
+            if (swapped || desc.Filter == D3D11_FILTER_MIN_MAG_MIP_POINT)
+            {
+                desc.MinLOD = desc.MaxLOD = static_cast<float>(lod);
+                ID3D11Device* owner = nullptr;
+                of->GetDevice(&owner);
+                if (!owner || FAILED(owner->CreateSamplerState(&desc, &made)))
+                    made = nullptr;
+                SafeRelease(owner);
+            }
+            if (swapped && !made)
                 return base;
             std::unique_lock lock(retroMutex);
             if (retroSamplersFor != textures)
@@ -2163,8 +2187,9 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                 SafeRelease(made);
                 return capped->second;
             }
-            retroSamplersOf[made] = sampler;
-            return retroCapped[{sampler, lod}] = made;
+            if (made)
+                retroSamplersOf[made] = sampler;
+            return retroCapped[{sampler, lod}] = made ? made : base;
         }
 
         // What each context of a thread has set at the first sampler slots (a texture is read with the sampler of the
@@ -2178,6 +2203,7 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             ID3D11SamplerState* original[RETRO_SLOTS] = {};
             ID3D11SamplerState* set[RETRO_SLOTS] = {};
             int limit[RETRO_SLOTS];
+            bool small[RETRO_SLOTS] = {};
             RetroSlots()
             {
                 std::fill(std::begin(limit), std::end(limit), RETRO_NO_LIMIT);
@@ -2200,12 +2226,20 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
         }
 
         // How far down a texture may be read: where its copies are RETRO_SMALLEST_SIDE_LOG2 squared texels, the
-        // same however it is bound (so an actor's, a wall's, are as before). Remembered a while by the view.
-        int RetroViewLimit(ID3D11ShaderResourceView* view)
+        // same however it is bound (so an actor's, a wall's, are as before). `small` is set for a texture that has
+        // copies and isn't wider than RETRO_SMALL_SIDE. Remembered a while by the view.
+        constexpr UINT RETRO_SMALL_SIDE = 512;
+        int RetroViewLimit(ID3D11ShaderResourceView* view, bool& small)
         {
+            small = false;
             if (!view)
                 return RETRO_NO_LIMIT;
-            thread_local std::unordered_map<ID3D11ShaderResourceView*, int> known;
+            struct Known
+            {
+                int limit;
+                bool small;
+            };
+            thread_local std::unordered_map<ID3D11ShaderResourceView*, Known> known;
             thread_local std::uint64_t cleared = 0;
             const auto now = GetTickCount64();
             if (now - cleared > 2000 || known.size() > 16384)
@@ -2214,7 +2248,10 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                 cleared = now;
             }
             if (const auto found = known.find(view); found != known.end())
-                return found->second;
+            {
+                small = found->second.small;
+                return found->second.limit;
+            }
             int limit = RETRO_NO_LIMIT;
             D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
             view->GetDesc(&desc);
@@ -2232,16 +2269,26 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                     {
                         // (the view's own top: the texture's mips below it)
                         UINT side = std::min(size.Width, size.Height) >> std::min(desc.Texture2D.MostDetailedMip, 31u);
+                        small = side <= RETRO_SMALL_SIDE && !(size.BindFlags & D3D11_BIND_RENDER_TARGET);
                         int levels = 0;
-                        for (; side > 1; side >>= 1)
+                        for (UINT s = side; s > 1; s >>= 1)
                             ++levels;
                         limit = std::clamp(levels - RETRO_SMALLEST_SIDE_LOG2, 0, RETRO_NO_LIMIT);
                     }
+                    // (what the look meets, told once each, for finding what a thing is drawn with)
+                    static std::mutex toldMutex;
+                    static std::set<std::tuple<UINT, UINT, UINT, int, UINT>> told;
+                    std::lock_guard lock(toldMutex);
+                    if (told.size() < 160 &&
+                        told.insert({size.Width, size.Height, size.MipLevels, static_cast<int>(size.Format), size.BindFlags}).second)
+                        LOG_DEBUG("D3D11: the Retro look meets a texture {}x{}, {} mips, format {}, bind {:#x}{}", size.Width,
+                                  size.Height, size.MipLevels, static_cast<int>(size.Format), size.BindFlags,
+                                  small ? " (small)" : "");
                 }
                 SafeRelease(texture);
                 SafeRelease(resource);
             }
-            known[view] = limit;
+            known[view] = {limit, small};
             return limit;
         }
 
@@ -2268,7 +2315,7 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                     const bool tracked = slot < RETRO_SLOTS;
                     ID3D11SamplerState* game = samplers[i];
                     swapped[i] = RetroSamplerFor(of, samplers[i], textures, tracked ? slots.limit[slot] : RETRO_NO_LIMIT,
-                                                 &game);
+                                                 tracked && slots.small[slot], &game);
                     if (tracked)
                     {
                         slots.original[slot] = game;
@@ -2354,13 +2401,15 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                 const UINT slot = start + k;
                 if (slot >= RETRO_SLOTS)
                     break;
-                const int limit = RetroViewLimit(views[k]);
-                if (limit == slots.limit[slot])
+                bool small = false;
+                const int limit = RetroViewLimit(views[k], small);
+                if (limit == slots.limit[slot] && small == slots.small[slot])
                     continue;
                 slots.limit[slot] = limit;
+                slots.small[slot] = small;
                 if (!slots.original[slot] || !slots.set[slot])
                     continue;
-                ID3D11SamplerState* wanted = RetroSamplerFor(of, slots.original[slot], textures, limit);
+                ID3D11SamplerState* wanted = RetroSamplerFor(of, slots.original[slot], textures, limit, small);
                 if (wanted == slots.set[slot])
                     continue;
                 // (only while the context still has what was set: a context cleared, or one that's another's now,
@@ -2446,7 +2495,9 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             of->PSGetShaderResources(0, MOST, views);
             for (UINT i = 0; i < MOST; ++i)
             {
-                slots.limit[i] = textures ? RetroViewLimit(views[i]) : RETRO_NO_LIMIT;
+                bool small = false;
+                slots.limit[i] = textures ? RetroViewLimit(views[i], small) : RETRO_NO_LIMIT;
+                slots.small[i] = small;
                 SafeRelease(views[i]);
             }
             ID3D11SamplerState* has[MOST]{};
@@ -2461,7 +2512,7 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                     const auto found = retroSamplersOf.find(has[i]);
                     own[i] = found != retroSamplersOf.end() ? found->second : has[i];
                 }
-                wanted[i] = textures ? RetroSamplerFor(of, own[i], textures, slots.limit[i]) : own[i];
+                wanted[i] = textures ? RetroSamplerFor(of, own[i], textures, slots.limit[i], slots.small[i]) : own[i];
                 differs = differs || wanted[i] != has[i];
                 slots.original[i] = own[i];
                 slots.set[i] = wanted[i];

@@ -2,6 +2,8 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Props.hpp"
 
+#include <mutex>
+#include <set>
 #include <shared_mutex>
 
 #include "Addresses.hpp"
@@ -2254,11 +2256,25 @@ namespace IWXMVM::T6::Props
         {
             // (the game reads the model and its name as it picks: valid)
             const auto name = *reinterpret_cast<const char* const*>(model);
-            if (!name || std::string_view(name, strnlen(name, 64)).find("wpn_") == std::string_view::npos)
+            if (!name)
                 return 0;
+            const std::string_view text(name, strnlen(name, 64));
+            const bool gun = text.find("wpn_") != text.npos || text.find("viewmodel") != text.npos;
             constexpr std::size_t XMODEL_NUM_LODS = 0xC4;
             const int count = *reinterpret_cast<const std::int16_t*>(model + XMODEL_NUM_LODS);
-            if (count < 2)
+            {
+                // (what is asked for, told once each: which of the game's models are a gun's, for the log)
+                static std::mutex toldMutex;
+                static std::set<std::string, std::less<>> told;
+                if (gun || text.find("view") != text.npos || text.find("weapon") != text.npos)
+                {
+                    std::lock_guard lock(toldMutex);
+                    if (told.size() < 120 && told.emplace(text).second)
+                        LOG_DEBUG("T6: simple models asked for {} ({} versions){}", text, count,
+                                  gun ? ", a gun" : ", not taken for one");
+                }
+            }
+            if (!gun || count < 2)
                 return 0;
             const int steps = static_cast<int>(std::floor(std::log2(std::max(simpler, 1.0f)) + 0.01f));
             const int last = simpler >= 7.99f || count < 3 ? count - 1 : count - 2;
