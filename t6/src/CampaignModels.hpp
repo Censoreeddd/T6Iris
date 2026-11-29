@@ -1,0 +1,41 @@
+#pragma once
+#include "StdInclude.hpp"
+
+// People of the campaign (Woods, ...) as models of the multiplayer game: a model pack (t6xmodelpack, "T6iris-campaign-
+// models.bin" in the game's folder) read and rebuilt in memory as the game lays an XModel out (OpenAssetTools'
+// T6_Assets.h at 32 bits), each surface's vertices and triangles in Direct3D buffers of its own, as the game's models
+// have them (the game's log showed: one buffer each, exactly vertCount * 32 and triCount * 6 bytes, default usage).
+// The people's zones can't be loaded by the multiplayer game (it hung), so their meshes are built here instead; they
+// stand on the multiplayer skeleton (plus the face's bones), whose animations they play.
+//
+// Their materials are the game's own, found by the techset the campaign's has (or the stand-in the caller gives where
+// the multiplayer game has none): the textures come later.
+namespace IWXMVM::T6::CampaignModels
+{
+    // What the game has, for the models' materials. Game's thread.
+    struct Donors
+    {
+        // the game's materials by the name of their techset (the first of each; the game's Material structure)
+        std::map<std::string, const std::uint8_t*, std::less<>> byTechset;
+        // the material a surface gets where none has its techset
+        const std::uint8_t* standIn = nullptr;
+        // SL_GetString: a script string's number (the bones' names are those)
+        std::function<std::uint16_t(const char*)> scriptString;
+    };
+
+    struct Model
+    {
+        std::string name;
+        const std::uint8_t* xmodel = nullptr;  // the game's XModel structure, kept for good
+        std::uint32_t bones = 0;
+    };
+
+    // Reads the pack and builds its models (those already built by name are left as they are). Returns a line for the
+    // log: what was built, or why it wasn't.
+    std::string Load(const std::filesystem::path& file, const Donors& donors);
+
+    // a built model by name; null for none. Any thread.
+    const std::uint8_t* Find(std::string_view name);
+    // every built model. Any thread.
+    std::vector<Model> GetAll();
+}  // namespace IWXMVM::T6::CampaignModels

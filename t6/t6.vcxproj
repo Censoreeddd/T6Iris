@@ -125,6 +125,7 @@
     <ClCompile Include="src\Camera.cpp" />
     <ClCompile Include="src\Lights.cpp" />
     <ClCompile Include="src\Props.cpp" />
+    <ClCompile Include="src\CampaignModels.cpp" />
     <ClCompile Include="src\Cursor.cpp" />
     <ClCompile Include="src\Filmtweaks.cpp" />
     <ClCompile Include="src\RenderSize.cpp" />
@@ -143,6 +144,7 @@
     <ClInclude Include="src\Camera.hpp" />
     <ClInclude Include="src\Lights.hpp" />
     <ClInclude Include="src\Props.hpp" />
+    <ClInclude Include="src\CampaignModels.hpp" />
     <ClInclude Include="src\Cursor.hpp" />
     <ClInclude Include="src\Filmtweaks.hpp" />
     <ClInclude Include="src\RenderSize.hpp" />

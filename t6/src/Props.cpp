@@ -1,6 +1,7 @@
 #include "StdInclude.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Props.hpp"
+#include "CampaignModels.hpp"
 
 #include <mutex>
 #include <set>
@@ -38,6 +39,7 @@ namespace IWXMVM::T6::Props
         // the assets (T6's XAssetType: xmodelpieces, physpreset, physconstraints, destructibledef, xanim, xmodel, ...
         // col_map_mp at 12, from the names at 0xD4A8F0)
         constexpr std::int32_t ASSET_TYPE_XMODEL = 5;
+        constexpr std::int32_t ASSET_TYPE_MATERIAL = 6;
         constexpr std::int32_t ASSET_TYPE_CLIPMAP_MP = 12;
         constexpr std::size_t DB_HASH_TABLE_SIZE = 0x9600;
         struct XAssetEntry
@@ -1057,6 +1059,9 @@ namespace IWXMVM::T6::Props
 
         const void* FindModel(const std::string& name)
         {
+            // (the campaign's people, built from their pack)
+            if (const auto built = CampaignModels::Find(name))
+                return built;
             const void* found = nullptr;
             ForEachAsset([&](const XAssetEntry& entry) {
                 if (found || entry.type != ASSET_TYPE_XMODEL)
@@ -2455,6 +2460,8 @@ namespace IWXMVM::T6::Props
         // (Developer tools: what the game's own models' surfaces hold, to build another's the same way: the log has
         // each surface's counts, its vertex and index buffers' own descriptions, and its first indices)
         std::atomic<bool> probeBuffersAsked = false;
+        // (Developer tools: the campaign's people, built from the model pack in the game's folder)
+        std::atomic<bool> campaignModelsAsked = false;
 
         // A Direct3D buffer's description as text, "none" for a null, "not a buffer" for what isn't one (guarded: the
         // game's own handles, whatever they are)
@@ -2532,6 +2539,56 @@ namespace IWXMVM::T6::Props
             }
         }
 
+        // The campaign's people built from "T6iris-campaign-models.bin" (game's thread, a film loaded: their materials
+        // are the game's, found by their techset, a character's where one has it)
+        void BuildCampaignModels()
+        {
+            CampaignModels::Donors donors;
+            donors.scriptString = [](const char* text) {
+                typedef std::uint32_t(__cdecl * SL_GetString_t)(const char* text);
+                return static_cast<std::uint16_t>(
+                    reinterpret_cast<SL_GetString_t>(GetGameAddresses().SL_GetString())(text) & 0xFFFF);
+            };
+            const auto isCharacterMaterial = [](const char* name) {
+                return std::string_view(name).starts_with("mtl_c_") || std::string_view(name).starts_with("c_");
+            };
+            std::map<std::string, bool, std::less<>> fromCharacter;
+            ForEachAsset([&](const XAssetEntry& entry) {
+                if (entry.type != ASSET_TYPE_MATERIAL || !entry.header)
+                    return;
+                const auto material = static_cast<const std::uint8_t*>(entry.header);
+                const auto name = GetAssetName(entry);
+                const auto techset = *reinterpret_cast<const std::uint8_t* const*>(material + 92);
+                if (!name || !techset || IsBadReadPtr(techset, 4))
+                    return;
+                const auto techsetName = *reinterpret_cast<const char* const*>(techset);
+                if (!techsetName || IsBadReadPtr(techsetName, 1))
+                    return;
+                const bool character = isCharacterMaterial(name);
+                const auto known = fromCharacter.find(techsetName);
+                // (the first of a techset, a character's before others')
+                if (known == fromCharacter.end() || (character && !known->second))
+                {
+                    fromCharacter[techsetName] = character;
+                    donors.byTechset[techsetName] = material;
+                }
+            });
+            // the stand-in: the first surface of a character with a face
+            ForEachAsset([&](const XAssetEntry& entry) {
+                if (donors.standIn || entry.type != ASSET_TYPE_XMODEL || !entry.header)
+                    return;
+                const auto name = GetAssetName(entry);
+                const auto model = static_cast<const std::uint8_t*>(entry.header);
+                if (!name || model[4] < 60 || !IsCharacterModel(name))
+                    return;
+                const auto handles = *reinterpret_cast<const std::uint8_t* const* const*>(model + 0x24);
+                if (handles && !IsBadReadPtr(handles, 4) && handles[0])
+                    donors.standIn = handles[0];
+            });
+            LOG_INFO("T6: campaign models: {}", CampaignModels::Load(GameFolder() / "T6iris-campaign-models.bin", donors));
+            BuildCatalog();
+        }
+
         void ProbeBuffers()
         {
             int characters = 0, others = 0;
@@ -2561,6 +2618,11 @@ namespace IWXMVM::T6::Props
             probeBuffersAsked = true;
             return;
         }
+        if (zone == "test:campaign")
+        {
+            campaignModelsAsked = true;
+            return;
+        }
         LOG_INFO("T6: the pack {} is asked for, but packs are left out for now", zone);
     }
 
@@ -2568,6 +2630,8 @@ namespace IWXMVM::T6::Props
     {
         if (probeBuffersAsked.exchange(false))
             ProbeBuffers();
+        if (campaignModelsAsked.exchange(false))
+            BuildCampaignModels();
         // (the Retro look's simple models, for the game's threads that pick each model's version)
         {
             const auto& retro = Components::DvarControls::GetRetro();
@@ -4208,6 +4272,13 @@ namespace IWXMVM::T6::Props
             if (mapZone && entry.zoneIndex == *mapZone)
                 mapNames.emplace(name);
         });
+        // (the campaign's people built from their pack: models of the game as any other from here)
+        for (const auto& built : CampaignModels::GetAll())
+        {
+            names.emplace(built.name);
+            bonesOf[built.name] = built.bones;
+            modelPointers[built.name] = built.xmodel;
+        }
         catalog->props.assign(names.begin(), names.end());
         {
             std::unique_lock lock(meshModelsMutex);

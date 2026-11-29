@@ -256,6 +256,9 @@ namespace IWXMVM::UI
                 if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
                     ImGui::MenuItem("Log the game's model buffers"))
                     Mod::GetGameInterface()->LoadContentPack("test:buffers");
+                if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+                    ImGui::MenuItem("Build the campaign models (test)"))
+                    Mod::GetGameInterface()->LoadContentPack("test:campaign");
                 ImGui::EndMenu();
             }
         }
