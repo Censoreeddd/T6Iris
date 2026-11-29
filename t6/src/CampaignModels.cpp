@@ -797,6 +797,17 @@ namespace IWXMVM::T6::CampaignModels
                 LOG_INFO("T6: campaign image {} ({:08x} {:08x}) isn't in any archive", name, image.hash, image.dataHash);
                 continue;
             }
+            // (the eyes' images, as the archive has them, next to the archives' folder for a look: the eyes come out wrong)
+            if (name.find("eye") != std::string::npos)
+            {
+                const auto folder = zoneFolder.parent_path().parent_path() / "T6iris-campaign-debug";
+                std::error_code made;
+                std::filesystem::create_directories(folder, made);
+                std::ofstream out(folder / std::format("{:08x}_{:08x}_{}x{}_f{}.iwi", image.hash, image.dataHash,
+                                                       image.width, image.height, image.format),
+                                  std::ios::binary);
+                out.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+            }
             std::string why;
             const auto view = MakeTexture(device, image, file, why);
             if (!view)
