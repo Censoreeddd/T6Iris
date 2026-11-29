@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include <random>
+#include <unordered_map>
 #include "Renderer.hpp"
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "VisualsMenu.hpp"
@@ -2851,12 +2852,41 @@ namespace IWXMVM::UI
 
         // A value of an effect as a row: its diamond, label and control, keyed as the other rows are; changed
         // without keys, the preset's own value changes, as in ReShade's menu (D1)
+        // What a row last set, until ReShade reads back as set (its values reach the editor a frame or more late: a
+        // control that began each frame from the stale value it read would not move, but flicker back to it)
+        struct AskedValue
+        {
+            ReShade::Value value{};
+            std::chrono::steady_clock::time_point at;
+        };
+        std::unordered_map<std::string, AskedValue> askedValues;
+
         void DrawReShadeValue(const ReShade::Uniform& uniform, const Types::KeyframeableProperty& property,
-                              const ReShade::Value& preset, const std::string& effectName)
+                              const ReShade::Value& read, const std::string& effectName)
         {
             using namespace Components;
             auto& keyframeManager = KeyframeManager::Get();
             const bool keyed = !keyframeManager.GetKeyframes(property).empty();
+            // (the value the row works from: what it set last while ReShade hasn't read it back as set yet)
+            auto preset = read;
+            bool waiting = false;
+            if (const auto asked = askedValues.find(uniform.id); asked != askedValues.end())
+            {
+                const bool settled = asked->second.value == read || keyed;
+                const bool lapsed = std::chrono::steady_clock::now() - asked->second.at > std::chrono::milliseconds(750);
+                if (settled || lapsed)
+                {
+                    if (lapsed && !settled)
+                        LOG_DEBUG("ReShade: {} was set to {:.3f} and reads {:.3f} {:.3f} {:.3f} {:.3f}", uniform.id,
+                                  asked->second.value[0], read[0], read[1], read[2], read[3]);
+                    askedValues.erase(asked);
+                }
+                else
+                {
+                    preset = asked->second.value;
+                    waiting = true;
+                }
+            }
             const auto shown = keyed ? ReShadeLogic::FromKey(
                                            uniform, keyframeManager.Interpolate(property, Playback::GetTimelineTick()),
                                            preset)
@@ -2953,7 +2983,15 @@ namespace IWXMVM::UI
 
             // (with keys the row keyed it at the playhead)
             if (!keyed && value != preset)
-                ReShadeKeys::ChangePreset(uniform.id, false, preset, value, "change " + name);
+            {
+                ReShadeKeys::ChangePreset(uniform.id, false, read, value, "change " + name);
+                askedValues[uniform.id] = {value, std::chrono::steady_clock::now()};
+            }
+            else if (!keyed && waiting && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+            {
+                // (held on, not moved: asked again, in case what ReShade read was before the last was applied)
+                ReShadeKeys::ChangePreset(uniform.id, false, read, preset, "change " + name);
+            }
         }
     }  // namespace
 
