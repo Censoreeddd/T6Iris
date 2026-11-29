@@ -259,6 +259,12 @@ namespace IWXMVM::UI
                 if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
                     ImGui::MenuItem("Build the campaign models (test)"))
                     Mod::GetGameInterface()->LoadContentPack("test:campaign");
+                if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+                    ImGui::MenuItem("Give the campaign models their textures (test)"))
+                    Mod::GetGameInterface()->LoadContentPack("test:textures");
+                if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+                    ImGui::MenuItem("Log how the game finds its materials"))
+                    Mod::GetGameInterface()->LoadContentPack("test:materials");
                 ImGui::EndMenu();
             }
         }

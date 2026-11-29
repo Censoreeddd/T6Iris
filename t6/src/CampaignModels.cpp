@@ -9,6 +9,7 @@
 #include <mutex>
 
 #include "D3D11.hpp"
+#include "IPakReader.hpp"
 
 namespace IWXMVM::T6::CampaignModels
 {
@@ -106,14 +107,30 @@ namespace IWXMVM::T6::CampaignModels
             return reinterpret_cast<const char*>(memory);
         }
 
+        struct PackedTexture
+        {
+            std::uint32_t nameHash = 0;  // the sampler's name's hash (colorMap, normalMap, ...): the same in the game's
+            std::uint8_t semantic = 0;
+            std::uint8_t sampler = 0;
+            std::string image;
+        };
         struct PackedMaterial
         {
             std::string name;
             std::string techset;
             std::uint8_t textureCount = 0;
+            std::vector<PackedTexture> textures;
+        };
+        struct PackedImage
+        {
+            std::string name;
+            std::uint32_t hash = 0, dataHash = 0;
+            std::uint8_t streaming = 0;
+            std::uint32_t format = 0;
+            std::uint16_t width = 0, height = 0;
         };
 
-        // (what the pack's material says that this build doesn't use yet is skipped, as WriteMaterial writes it)
+        // (what the pack's material says that this build doesn't use is skipped, as WriteMaterial writes it)
         bool ReadMaterial(Reader& reader, PackedMaterial& material)
         {
             material.name = reader.String();
@@ -125,19 +142,31 @@ namespace IWXMVM::T6::CampaignModels
             reader.Take(4);  // stateBitsCount, stateFlags, cameraRegion, probeMipBits
             for (unsigned t = 0; t < material.textureCount && reader.ok; ++t)
             {
-                reader.Take(4 + 1 + 1 + 1 + 1 + 1);  // nameHash, nameStart, nameEnd, samplerState, semantic, mature
-                reader.String();                     // the image's name
+                PackedTexture texture;
+                texture.nameHash = reader.Get<std::uint32_t>();
+                reader.Take(2);  // nameStart, nameEnd
+                texture.sampler = reader.Get<std::uint8_t>();
+                texture.semantic = reader.Get<std::uint8_t>();
+                reader.Take(1);  // isMatureContent
+                texture.image = reader.String();
+                material.textures.push_back(std::move(texture));
             }
             reader.Take(32u * constants);
             return reader.ok;
         }
 
-        bool SkipImage(Reader& reader)
+        bool ReadImage(Reader& reader, PackedImage& image)
         {
-            reader.String();
-            reader.Take(4 + 4 + 1 + 4 + 2 + 2);  // hash, dataHash, streaming, format, width, height
+            image.name = reader.String();
+            image.hash = reader.Get<std::uint32_t>();
+            image.dataHash = reader.Get<std::uint32_t>();
+            image.streaming = reader.Get<std::uint8_t>();
+            image.format = reader.Get<std::uint32_t>();
+            image.width = reader.Get<std::uint16_t>();
+            image.height = reader.Get<std::uint16_t>();
             if (reader.Get<std::uint8_t>())
             {
+                // (pixels the tool had: not used, T6iris reads sp.ipak itself)
                 const auto mips = reader.Get<std::uint8_t>();
                 for (unsigned m = 0; m < mips && reader.ok; ++m)
                     reader.Take(reader.Get<std::uint32_t>());
@@ -150,6 +179,20 @@ namespace IWXMVM::T6::CampaignModels
             std::string material;
             float himip = 0.0f;
         };
+
+        // what each built model needs to be given its textures later: where its surfaces' materials are, and their names
+        struct Record
+        {
+            std::string name;
+            std::uint8_t* handles = nullptr;
+            std::vector<std::string> materials;
+        };
+        std::vector<Record> records;
+        std::map<std::string, PackedMaterial> packMaterials;
+        std::map<std::string, PackedImage> packImages;
+        // the textures made (by the image's name), and the materials made of the game's with them (by name)
+        std::map<std::string, ID3D11ShaderResourceView*> textures;
+        std::map<std::string, std::uint8_t*> givenMaterials;
 
         // A buffer of the game's device from bytes, null when it couldn't be made
         ID3D11Buffer* MakeBuffer(ID3D11Device* device, const void* bytes, std::size_t size, UINT bind)
@@ -168,7 +211,8 @@ namespace IWXMVM::T6::CampaignModels
 
         // One model of the pack, built; null (with the reason) when it can't be
         std::uint8_t* BuildModel(Reader& reader, const Donors& donors, std::vector<PackedMaterial>& materialsOut,
-                                 std::string& why, std::vector<SurfaceInfo>& surfaceInfos, ID3D11Device* device)
+                                 std::vector<PackedImage>& imagesOut, std::string& why,
+                                 std::vector<SurfaceInfo>& surfaceInfos, ID3D11Device* device)
         {
             auto* model = Allocate(XMODEL_SIZE);
             const auto name = reader.String();
@@ -323,7 +367,12 @@ namespace IWXMVM::T6::CampaignModels
             }
             const auto imageCount = reader.Get<std::uint32_t>();
             for (std::uint32_t i = 0; i < imageCount && reader.ok; ++i)
-                SkipImage(reader);
+            {
+                PackedImage image;
+                if (!ReadImage(reader, image))
+                    break;
+                imagesOut.push_back(std::move(image));
+            }
             if (!reader.ok)
             {
                 why = std::format("{}: its materials or images are cut short", name);
@@ -403,6 +452,7 @@ namespace IWXMVM::T6::CampaignModels
         std::string notes;
         // (a material of the pack is written once, with the first model that has it: the later models look it up)
         std::vector<PackedMaterial> materials;
+        std::vector<PackedImage> images;
         for (std::uint32_t m = 0; m < count && reader.ok; ++m)
         {
             std::vector<SurfaceInfo> surfaces;
@@ -410,7 +460,7 @@ namespace IWXMVM::T6::CampaignModels
             // (the name is read inside: a copy of the reader's place tells it before the model is built)
             Reader peek = reader;
             const auto name = peek.String();
-            const auto model = BuildModel(reader, donors, materials, why, surfaces, device);
+            const auto model = BuildModel(reader, donors, materials, images, why, surfaces, device);
             if (!model)
             {
                 notes += std::format(" {} not built: {};", name, why);
@@ -422,6 +472,14 @@ namespace IWXMVM::T6::CampaignModels
                 {
                     byName[name] = model;
                     built.push_back({name, model, model[4]});
+                    Record record{name, *reinterpret_cast<std::uint8_t**>(model + 0x24), {}};
+                    for (const auto& surface : surfaces)
+                        record.materials.push_back(surface.material);
+                    records.push_back(std::move(record));
+                    for (const auto& material : materials)
+                        packMaterials.try_emplace(material.name, material);
+                    for (const auto& image : images)
+                        packImages.try_emplace(image.name, image);
                     ++made;
                 }
             }
@@ -429,6 +487,203 @@ namespace IWXMVM::T6::CampaignModels
                      static_cast<int>(model[6]));
         }
         return std::format("{} of {} campaign models built from {}{}", made, count, file.filename().string(), notes);
+    }
+
+    namespace
+    {
+        // An image's .iwi (version 27: "IWi" 27, then a header 64 bytes in all, then its mips from the smallest up) as a
+        // Direct3D texture; null with the reason. The formats are DXGI's, as the game's own images have: block
+        // compressed (71 BC1, 74 BC2, 77 BC3, 83 BC5) and the plain ones the characters' images use.
+        ID3D11ShaderResourceView* MakeTexture(ID3D11Device* device, const PackedImage& image,
+                                              const std::vector<std::uint8_t>& file, std::string& why)
+        {
+            constexpr std::size_t HEADER = 4 + 1 + 1 + 6 + 4 + 16 + 32;
+            if (file.size() < HEADER || std::memcmp(file.data(), "IWi\x1b", 4) != 0)
+            {
+                why = "not an .iwi of version 27";
+                return nullptr;
+            }
+            std::size_t blockBytes = 0, pixelBytes = 0;
+            switch (image.format)
+            {
+                case 71: blockBytes = 8; break;
+                case 74:
+                case 77:
+                case 83: blockBytes = 16; break;
+                case 28: pixelBytes = 4; break;
+                case 61:
+                case 65: pixelBytes = 1; break;
+                default:
+                    why = std::format("format {} isn't one it makes", image.format);
+                    return nullptr;
+            }
+            const bool mips = !(file[5] & 2);
+            unsigned count = 1;
+            if (mips)
+                for (unsigned size = std::max<unsigned>(image.width, image.height); size > 1; size >>= 1)
+                    ++count;
+            const auto pitchOf = [&](unsigned width) {
+                return blockBytes ? std::max<std::size_t>(1, (width + 3) / 4) * blockBytes : width * pixelBytes;
+            };
+            const auto sizeOf = [&](unsigned mip) {
+                const unsigned w = std::max(1u, static_cast<unsigned>(image.width) >> mip);
+                const unsigned h = std::max(1u, static_cast<unsigned>(image.height) >> mip);
+                return pitchOf(w) * (blockBytes ? std::max<std::size_t>(1, (h + 3) / 4) : h);
+            };
+            std::size_t total = 0;
+            for (unsigned m = 0; m < count; ++m)
+                total += sizeOf(m);
+            if (file.size() < HEADER + total)
+            {
+                why = std::format("the file is {} bytes, {} expected", file.size(), HEADER + total);
+                return nullptr;
+            }
+            std::vector<D3D11_SUBRESOURCE_DATA> data(count);
+            std::size_t cursor = HEADER;
+            for (int m = static_cast<int>(count) - 1; m >= 0; --m)
+            {
+                data[m].pSysMem = file.data() + cursor;
+                data[m].SysMemPitch = static_cast<UINT>(pitchOf(std::max(1u, static_cast<unsigned>(image.width) >> m)));
+                cursor += sizeOf(m);
+            }
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = image.width;
+            desc.Height = image.height;
+            desc.MipLevels = count;
+            desc.ArraySize = 1;
+            desc.Format = static_cast<DXGI_FORMAT>(image.format);
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_IMMUTABLE;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            ID3D11Texture2D* texture = nullptr;
+            if (FAILED(device->CreateTexture2D(&desc, data.data(), &texture)) || !texture)
+            {
+                why = "Direct3D wouldn't make the texture";
+                return nullptr;
+            }
+            ID3D11ShaderResourceView* view = nullptr;
+            const auto result = device->CreateShaderResourceView(texture, nullptr, &view);
+            texture->Release();
+            if (FAILED(result) || !view)
+            {
+                why = "Direct3D wouldn't make its view";
+                return nullptr;
+            }
+            return view;
+        }
+
+        // Material (0x70): info.name +0, textureCount +0x54, techniqueSet +0x5C, textureTable +0x60 (MaterialTextureDef,
+        // 16 bytes: nameHash +0, the image +0xC); GfxImage (0x50): the view +0, width +0x14, height +0x16,
+        // levelCount +0x1A, streaming +0x1B, pixels +0x20, streamedPartCount +0x3C, name +0x48, hash +0x4C.
+        // A copy of a game material of the same techset with the pack's textures where it has the same sampler.
+        std::uint8_t* CloneMaterial(const PackedMaterial& packed, const std::uint8_t* donor)
+        {
+            auto* clone = Allocate(0x70);
+            std::memcpy(clone, donor, 0x70);
+            Store(clone, 0, KeepString(packed.name));
+            const auto count = donor[0x54];
+            const auto* table = *reinterpret_cast<const std::uint8_t* const*>(donor + 0x60);
+            if (!table || count == 0)
+                return clone;
+            auto* copy = Allocate(16u * count);
+            std::memcpy(copy, table, 16u * count);
+            for (const auto& texture : packed.textures)
+            {
+                const auto view = textures.find(texture.image);
+                if (view == textures.end() || !view->second)
+                    continue;
+                const auto packedImage = packImages.find(texture.image);
+                if (packedImage == packImages.end())
+                    continue;
+                for (unsigned slot = 0; slot < count; ++slot)
+                {
+                    std::uint32_t hash;
+                    std::memcpy(&hash, copy + 16u * slot, 4);
+                    if (hash != texture.nameHash)
+                        continue;
+                    const auto* donorImage = *reinterpret_cast<const std::uint8_t* const*>(copy + 16u * slot + 12);
+                    auto* image = Allocate(0x50);
+                    if (donorImage)
+                        std::memcpy(image, donorImage, 0x50);
+                    Store<void*>(image, 0, view->second);
+                    Store(image, 0x14, packedImage->second.width);
+                    Store(image, 0x16, packedImage->second.height);
+                    Store<std::uint8_t>(image, 0x1A, 0);  // levelCount: the pack's pyramid's
+                    Store<std::uint8_t>(image, 0x1B, 0);  // not streamed: it's all there
+                    Store<void*>(image, 0x20, nullptr);
+                    Store<std::uint8_t>(image, 0x3C, 0);
+                    Store(image, 0x48, KeepString(packedImage->second.name));
+                    Store(image, 0x4C, packedImage->second.hash);
+                    Store(copy, 16u * slot + 12, image);
+                    break;
+                }
+            }
+            Store(clone, 0x60, copy);
+            return clone;
+        }
+    }  // namespace
+
+    std::string GiveTextures(const Donors& donors, const std::filesystem::path& ipakFile)
+    {
+        const auto device = D3D11::GetDevice();
+        if (!device)
+            return "the game's Direct3D device isn't there yet";
+        IPak::File ipak;
+        if (!ipak.Open(ipakFile))
+            return std::format("{} isn't there or isn't an archive this reads", ipakFile.string());
+        std::lock_guard lock(builtMutex);
+        if (records.empty())
+            return "no campaign model is built yet";
+        std::size_t made = 0, missing = 0, failed = 0;
+        for (const auto& [name, image] : packImages)
+        {
+            if (textures.contains(name))
+                continue;
+            if (image.hash == 0 && image.dataHash == 0)
+                continue;  // (the default image the pack's eye material had: the game's stays)
+            std::vector<std::uint8_t> file;
+            if (!ipak.Read(image.hash, image.dataHash, file))
+            {
+                ++missing;
+                LOG_INFO("T6: campaign image {} ({:08x} {:08x}) isn't in the archive", name, image.hash, image.dataHash);
+                continue;
+            }
+            std::string why;
+            const auto view = MakeTexture(device, image, file, why);
+            if (!view)
+            {
+                ++failed;
+                LOG_INFO("T6: campaign image {} ({}x{}, format {}, {} bytes): {}", name, image.width, image.height,
+                         image.format, file.size(), why);
+                continue;
+            }
+            textures[name] = view;
+            ++made;
+        }
+        std::size_t materialsMade = 0;
+        for (const auto& record : records)
+        {
+            for (std::size_t s = 0; s < record.materials.size(); ++s)
+            {
+                const auto& materialName = record.materials[s];
+                const auto packed = packMaterials.find(materialName);
+                if (packed == packMaterials.end())
+                    continue;
+                auto clone = givenMaterials.find(materialName);
+                if (clone == givenMaterials.end())
+                {
+                    const auto donor = donors.byTechset.find(packed->second.techset);
+                    const std::uint8_t* base = donor != donors.byTechset.end() ? donor->second : donors.standIn;
+                    if (!base)
+                        continue;
+                    clone = givenMaterials.emplace(materialName, CloneMaterial(packed->second, base)).first;
+                    ++materialsMade;
+                }
+                std::memcpy(record.handles + 4 * s, &clone->second, 4);
+            }
+        }
+        return std::format("{} textures made from {} ({} not in it, {} not made), {} materials with them",
+                           made, ipakFile.filename().string(), missing, failed, materialsMade);
     }
 
     const std::uint8_t* Find(std::string_view name)

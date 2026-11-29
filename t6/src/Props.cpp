@@ -2462,6 +2462,8 @@ namespace IWXMVM::T6::Props
         std::atomic<bool> probeBuffersAsked = false;
         // (Developer tools: the campaign's people, built from the model pack in the game's folder)
         std::atomic<bool> campaignModelsAsked = false;
+        std::atomic<bool> campaignTexturesAsked = false;
+        std::atomic<bool> materialTableAsked = false;
 
         // A Direct3D buffer's description as text, "none" for a null, "not a buffer" for what isn't one (guarded: the
         // game's own handles, whatever they are)
@@ -2541,7 +2543,24 @@ namespace IWXMVM::T6::Props
 
         // The campaign's people built from "T6iris-campaign-models.bin" (game's thread, a film loaded: their materials
         // are the game's, found by their techset, a character's where one has it)
-        void BuildCampaignModels()
+        // Where a region of memory holds a 4 byte value (up to max places), read under a guard
+        void ScanForPointer(std::uintptr_t start, std::uintptr_t end, std::uintptr_t value, std::uintptr_t* found,
+                            std::size_t max, std::size_t& count)
+        {
+            count = 0;
+            __try
+            {
+                for (auto position = (start + 3) & ~std::uintptr_t(3); position + 4 <= end && count < max;
+                     position += 4)
+                    if (*reinterpret_cast<const std::uintptr_t*>(position) == value)
+                        found[count++] = position;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+        }
+
+        CampaignModels::Donors CollectDonors()
         {
             CampaignModels::Donors donors;
             donors.scriptString = [](const char* text) {
@@ -2585,8 +2604,118 @@ namespace IWXMVM::T6::Props
                 if (handles && !IsBadReadPtr(handles, 4) && handles[0])
                     donors.standIn = handles[0];
             });
+            return donors;
+        }
+
+        void BuildCampaignModels()
+        {
+            const auto donors = CollectDonors();
             LOG_INFO("T6: campaign models: {}", CampaignModels::Load(GameFolder() / "T6iris-campaign-models.bin", donors));
             BuildCatalog();
+        }
+
+        // The campaign models' textures from the game's sp.ipak (in zone/all), and their materials made with them
+        void GiveCampaignTextures()
+        {
+            const auto donors = CollectDonors();
+            LOG_INFO("T6: campaign textures: {}",
+                     CampaignModels::GiveTextures(donors, GameFolder() / "zone" / "all" / "sp.ipak"));
+        }
+
+        // (Developer tools: how the renderer finds a material from a draw surface's sorted index, to make a material
+        // of our own findable)
+        void ProbeMaterialTable()
+        {
+            struct Item
+            {
+                const std::uint8_t* material;
+                std::uint32_t index;
+            };
+            std::vector<Item> items;
+            std::set<std::uint32_t> indices;
+            ForEachAsset([&](const XAssetEntry& entry) {
+                if (entry.type != ASSET_TYPE_MATERIAL || !entry.header || items.size() >= 400)
+                    return;
+                const auto material = static_cast<const std::uint8_t*>(entry.header);
+                std::uint32_t low, high;
+                std::memcpy(&low, material + 16, 4);
+                std::memcpy(&high, material + 20, 4);
+                // (GfxDrawSurf: objectId 16, customIndex 9, reflectionProbeIndex 5, dlightMask 2, then the sorted index
+                // of 12 bits at the 32nd)
+                const auto index = high & 0xFFFu;
+                if (items.size() < 12)
+                    LOG_INFO("T6: PROBE material {}: drawSurf {:08x} {:08x}, sorted index {}, sortKey {}, hashIndex {}",
+                             GetAssetName(entry) ? GetAssetName(entry) : "?", low, high, index,
+                             static_cast<int>(material[9]), *reinterpret_cast<const std::uint16_t*>(material + 40));
+                items.push_back({material, index});
+                indices.insert(index);
+            });
+            LOG_INFO("T6: PROBE materials: {} of them, {} sorted indices, from {} to {}", items.size(), indices.size(),
+                     indices.empty() ? 0 : *indices.begin(), indices.empty() ? 0 : *indices.rbegin());
+            // an array with each material at its index: found as the memory holds a material's pointer where its index
+            // puts it, for the others too
+            std::vector<Item> usable;
+            for (const auto& item : items)
+                if (item.index > 0)
+                    usable.push_back(item);
+            if (usable.size() < 8)
+            {
+                LOG_INFO("T6: PROBE: too few materials with an index to look for the table");
+                return;
+            }
+            std::ranges::sort(usable, {}, &Item::index);
+            const auto& anchor = usable[usable.size() / 2];
+            // where memory holds the anchor's pointer (guarded: the game's threads change what's mapped)
+            std::vector<std::uintptr_t> hits;
+            {
+                MEMORY_BASIC_INFORMATION region{};
+                for (std::uintptr_t at = 0x10000; at < 0xFFFF0000u && hits.size() < 65536;)
+                {
+                    if (!VirtualQuery(reinterpret_cast<void*>(at), &region, sizeof(region)))
+                        break;
+                    const auto start = reinterpret_cast<std::uintptr_t>(region.BaseAddress);
+                    const auto end = start + region.RegionSize;
+                    at = end;
+                    constexpr DWORD READABLE = PAGE_READWRITE | PAGE_READONLY | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+                                               PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+                    if (region.State != MEM_COMMIT || (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) ||
+                        !(region.Protect & READABLE))
+                        continue;
+                    std::uintptr_t found[256];
+                    std::size_t count = 0;
+                    ScanForPointer(start, end, reinterpret_cast<std::uintptr_t>(anchor.material), found, 256, count);
+                    hits.insert(hits.end(), found, found + count);
+                }
+            }
+            LOG_INFO("T6: PROBE: the anchor material's pointer is in memory {} times", hits.size());
+            std::size_t found = 0;
+            for (const std::size_t stride : {4u, 8u, 12u, 16u, 20u, 24u, 32u})
+            {
+                for (const auto position : hits)
+                {
+                    const auto base = position - stride * anchor.index;
+                    std::size_t matching = 0, checked = 0;
+                    for (const auto& item : usable)
+                    {
+                        const auto place = base + stride * item.index;
+                        if (IsBadReadPtr(reinterpret_cast<void*>(place), 4))
+                            continue;
+                        ++checked;
+                        if (*reinterpret_cast<const std::uintptr_t*>(place) ==
+                            reinterpret_cast<std::uintptr_t>(item.material))
+                            ++matching;
+                    }
+                    if (checked >= 8 && matching * 10 >= checked * 9)
+                    {
+                        LOG_INFO("T6: PROBE: a table at {:#x}, {} bytes a material, {} of {} materials where their "
+                                 "index puts them",
+                                 base, stride, matching, checked);
+                        ++found;
+                    }
+                }
+            }
+            if (!found)
+                LOG_INFO("T6: PROBE: no table of materials by their index found");
         }
 
         void ProbeBuffers()
@@ -2623,6 +2752,16 @@ namespace IWXMVM::T6::Props
             campaignModelsAsked = true;
             return;
         }
+        if (zone == "test:textures")
+        {
+            campaignTexturesAsked = true;
+            return;
+        }
+        if (zone == "test:materials")
+        {
+            materialTableAsked = true;
+            return;
+        }
         LOG_INFO("T6: the pack {} is asked for, but packs are left out for now", zone);
     }
 
@@ -2632,6 +2771,10 @@ namespace IWXMVM::T6::Props
             ProbeBuffers();
         if (campaignModelsAsked.exchange(false))
             BuildCampaignModels();
+        if (campaignTexturesAsked.exchange(false))
+            GiveCampaignTextures();
+        if (materialTableAsked.exchange(false))
+            ProbeMaterialTable();
         // (the Retro look's simple models, for the game's threads that pick each model's version)
         {
             const auto& retro = Components::DvarControls::GetRetro();
