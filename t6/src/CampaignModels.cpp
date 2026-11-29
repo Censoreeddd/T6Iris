@@ -292,6 +292,50 @@ namespace IWXMVM::T6::CampaignModels
             return buffer;
         }
 
+        // The hair's tries, from a small text file next to the game's executable ("T6iris-hair.txt"), so they can be
+        // changed without a build: "show 1" (the hair and beard cards drawn at all: read as the models are built),
+        // "donor mc/mtl_name" (the game's material the hair is made of: auto for the game's pick), "beard" (the same for the
+        // beard) and "inplace 1" (not a copy
+        // of the donor but the donor itself, its images changed: for a donor whose copies show its own images)
+        struct HairSettings
+        {
+            bool show = true;
+            std::string donor = "mc/mtl_hologram_keypad";
+            std::string beard = "mc/mtl_fxanim_gp_seagull";
+            bool inplace = true;
+        };
+        std::filesystem::path settingsFolder;
+        HairSettings ReadHairSettings()
+        {
+            HairSettings settings;
+            if (settingsFolder.empty())
+                return settings;
+            const auto file = settingsFolder / "T6iris-hair.txt";
+            std::error_code error;
+            if (!std::filesystem::exists(file, error))
+            {
+                std::ofstream out(file);
+                out << "show 1\ndonor mc/mtl_hologram_keypad\nbeard mc/mtl_fxanim_gp_seagull\ninplace 1\n";
+                return settings;
+            }
+            std::ifstream in(file);
+            std::string key, value;
+            while (in >> key >> value)
+            {
+                if (key == "show")
+                    settings.show = value != "0";
+                else if (key == "donor")
+                    settings.donor = value;
+                else if (key == "beard")
+                    settings.beard = value;
+                else if (key == "inplace")
+                    settings.inplace = value != "0";
+            }
+            return settings;
+        }
+        // the images a donor's slots had before an "inplace" try changed them: the image and its view
+        std::map<std::uint8_t*, void*> changedImages;
+
         // (the face bones of the model BuildModel made last, which Load keeps with it)
         FaceRig lastRig;
         std::map<const void*, FaceRig> faceRigs;
@@ -500,8 +544,10 @@ namespace IWXMVM::T6::CampaignModels
                 // (the cornea, the eye's shiny shell, is left out like the hair for now: drawn over the iris it hid it)
                 // (the hair cards are left out: the head's own picture has the short hair, and the game has no material that
                 // draws the cards well: the corneas' blended them as white blobs, the skinned ones' bones aren't posed)
-                withStandIn[s] = std::string_view(how) == "the stand-in" || techset.find("eye_cornea") != std::string::npos ||
-                                 techset.find("hair") != std::string::npos || techset.find("lit_sm_t0") != std::string::npos;
+                const bool hairCard = techset.find("hair") != std::string::npos ||
+                                      techset.find("lit_sm_t0") != std::string::npos;
+                withStandIn[s] = techset.find("eye_cornea") != std::string::npos ||
+                                 (hairCard ? !ReadHairSettings().show : std::string_view(how) == "the stand-in");
                 if (!material)
                 {
                     why = std::format("{}: no material for surface {}", name, s);
@@ -579,6 +625,7 @@ namespace IWXMVM::T6::CampaignModels
 
     std::string Load(const std::filesystem::path& file, const Donors& donors)
     {
+        settingsFolder = file.parent_path();
         std::ifstream stream(file, std::ios::binary);
         if (!stream)
             return std::format("{} isn't in the game's folder", file.filename().string());
@@ -864,6 +911,53 @@ namespace IWXMVM::T6::CampaignModels
             }
             LOG_INFO("T6: campaign eye numbers from {}:{}", file.string(), applied);
         }
+
+        // The donor itself with the pack's images in its slots (its own images' views swapped: put back first when this
+        // is made again): where a copy of a world material is drawn with the donor's images, the donor is what the
+        // renderer finds. What else draws it shows the hair's images meanwhile.
+        std::uint8_t* ChangeInPlace(const PackedMaterial& packed, std::uint8_t* donor)
+        {
+            const auto count = donor[0x54];
+            const auto* table = *reinterpret_cast<const std::uint8_t* const*>(donor + 0x60);
+            if (!table || !count)
+                return donor;
+            for (const auto& texture : packed.textures)
+            {
+                const auto view = textures.find(texture.image);
+                if (view == textures.end() || !view->second)
+                    continue;
+                const auto has = [&](std::uint32_t wanted) {
+                    for (unsigned slot = 0; slot < count; ++slot)
+                    {
+                        std::uint32_t hash;
+                        std::memcpy(&hash, table + 16u * slot, 4);
+                        if (hash == wanted)
+                            return true;
+                    }
+                    return false;
+                };
+                std::uint32_t want = texture.nameHash;
+                if (!has(want) && want == 0xa0ab1041u)
+                    want = has(0xf039ec2du) ? 0xf039ec2du : 0x003d4f14u;
+                else if (!has(want) && want == 0x59d30d0fu)
+                    want = has(0x942cbff0u) ? 0x942cbff0u : 0x0b39189au;
+                for (unsigned slot = 0; slot < count; ++slot)
+                {
+                    std::uint32_t hash;
+                    std::memcpy(&hash, table + 16u * slot, 4);
+                    if (hash != want)
+                        continue;
+                    auto* image = *reinterpret_cast<std::uint8_t* const*>(table + 16u * slot + 12);
+                    if (!image)
+                        break;
+                    changedImages.try_emplace(image, *reinterpret_cast<void**>(image));
+                    Store<void*>(image, 0, view->second);
+                    LOG_INFO("T6: campaign hair: the donor's slot {:08x} now has {}", hash, texture.image);
+                    break;
+                }
+            }
+            return donor;
+        }
     }  // namespace
 
     std::string GiveTextures(const Donors& donors, const std::filesystem::path& zoneFolder)
@@ -955,6 +1049,10 @@ namespace IWXMVM::T6::CampaignModels
         for (const auto& [archiveName, count] : fromArchive)
             where += std::format(" {}: {};", archiveName, count);
         std::size_t materialsMade = 0;
+        // (what an earlier "inplace" try changed, put back)
+        for (const auto& [image, view] : changedImages)
+            Store<void*>(image, 0, view);
+        changedImages.clear();
         for (const auto& record : records)
         {
             for (std::size_t s = 0; s < record.materials.size(); ++s)
@@ -963,6 +1061,9 @@ namespace IWXMVM::T6::CampaignModels
                 const auto packed = packMaterials.find(materialName);
                 if (packed == packMaterials.end())
                     continue;
+                const bool hairMaterial = materialName.find("hair") != std::string::npos;
+                if (hairMaterial)
+                    givenMaterials.erase(materialName);
                 auto clone = givenMaterials.find(materialName);
                 if (clone == givenMaterials.end())
                 {
@@ -977,6 +1078,20 @@ namespace IWXMVM::T6::CampaignModels
                         }
                     const char* how = "";
                     const std::uint8_t* base = PickDonor(donors, packed->second.techset, &how);
+                    HairSettings hair;
+                    if (hairMaterial)
+                    {
+                        hair = ReadHairSettings();
+                        const auto& wanted = materialName.find("afghan") != std::string::npos ? hair.beard : hair.donor;
+                        if (wanted != "auto")
+                            if (const auto named = donors.byName.find(wanted); named != donors.byName.end())
+                            {
+                                base = named->second;
+                                how = "the one the hair file names";
+                            }
+                            else
+                                LOG_INFO("T6: campaign hair: the game has no material {}", wanted);
+                    }
                     const char* donorName = "?";
                     if (base)
                         if (const auto* text = *reinterpret_cast<const char* const*>(base); text)
@@ -985,7 +1100,12 @@ namespace IWXMVM::T6::CampaignModels
                              packed->second.techset, how, donorName);
                     if (!base)
                         continue;
-                    clone = givenMaterials.emplace(materialName, CloneMaterial(packed->second, base)).first;
+                    if (hairMaterial && hair.inplace)
+                        clone = givenMaterials
+                                    .emplace(materialName, ChangeInPlace(packed->second, const_cast<std::uint8_t*>(base)))
+                                    .first;
+                    else
+                        clone = givenMaterials.emplace(materialName, CloneMaterial(packed->second, base)).first;
                     ++materialsMade;
                 }
                 if (false && materialName.find("eye_iris") != std::string::npos)
