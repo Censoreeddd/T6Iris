@@ -2450,13 +2450,124 @@ namespace IWXMVM::T6::Props
         return std::abs(apart) <= 250 ? std::optional(found->second.second) : std::nullopt;
     }
 
+    namespace
+    {
+        // (Developer tools: what the game's own models' surfaces hold, to build another's the same way: the log has
+        // each surface's counts, its vertex and index buffers' own descriptions, and its first indices)
+        std::atomic<bool> probeBuffersAsked = false;
+
+        // A Direct3D buffer's description as text, "none" for a null, "not a buffer" for what isn't one (guarded: the
+        // game's own handles, whatever they are)
+        bool DescribeBuffer(void* pointer, char* text, std::size_t size)
+        {
+            if (!pointer)
+            {
+                std::snprintf(text, size, "none");
+                return true;
+            }
+            __try
+            {
+                ID3D11Buffer* buffer = nullptr;
+                if (FAILED(static_cast<IUnknown*>(pointer)->QueryInterface(__uuidof(ID3D11Buffer),
+                                                                              reinterpret_cast<void**>(&buffer))) ||
+                    !buffer)
+                {
+                    std::snprintf(text, size, "%p, not a buffer", pointer);
+                    return true;
+                }
+                D3D11_BUFFER_DESC desc{};
+                buffer->GetDesc(&desc);
+                std::snprintf(text, size,
+                              "%p: bytes %u, usage %d, bind %x, cpu %x, misc %x, stride %u", pointer, desc.ByteWidth,
+                              static_cast<int>(desc.Usage), desc.BindFlags, desc.CPUAccessFlags, desc.MiscFlags,
+                              desc.StructureByteStride);
+                buffer->Release();
+                return true;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                std::snprintf(text, size, "%p, unreadable", pointer);
+                return false;
+            }
+        }
+
+        // One model's first level of detail: XModel's surfaces at +0x20, its first lod's surface count and first at
+        // +0x2C and +0x2E; XSurface (0x44): tileMode +0, vertListCount +1, flags +2, vertCount +4, triCount +6,
+        // baseVertIndex +8, triIndices +0xC, vertsBlend +0x18, verts0 +0x20, vb0 +0x24, vertList +0x28,
+        // indexBuffer +0x2C
+        void ProbeModel(const char* name, const std::uint8_t* model)
+        {
+            const auto surfs = *reinterpret_cast<const std::uint8_t* const*>(model + 0x20);
+            const auto count = *reinterpret_cast<const std::uint16_t*>(model + 0x2C);
+            const auto first = *reinterpret_cast<const std::uint16_t*>(model + 0x2E);
+            LOG_INFO("T6: PROBE {}: {} bones, {} surfaces, {} lods, first lod {} surfaces from {}", name,
+                     static_cast<int>(model[4]), static_cast<int>(model[6]),
+                     static_cast<int>(*reinterpret_cast<const std::uint16_t*>(model + 0xC4)), count, first);
+            for (std::uint32_t i = 0; surfs && i < std::min<std::uint32_t>(count, 6); ++i)
+            {
+                const auto surface = surfs + (first + i) * 0x44;
+                const auto at16 = [&](std::size_t offset) { return *reinterpret_cast<const std::uint16_t*>(surface + offset); };
+                const auto atPointer = [&](std::size_t offset) {
+                    return *reinterpret_cast<void* const*>(surface + offset);
+                };
+                char vertexBuffer[160], indexBuffer[160];
+                DescribeBuffer(atPointer(0x24), vertexBuffer, sizeof(vertexBuffer));
+                DescribeBuffer(atPointer(0x2C), indexBuffer, sizeof(indexBuffer));
+                LOG_INFO("T6: PROBE   surface {}: tile {}, vertLists {}, flags {:x}, verts {}, tris {}, base {}, "
+                         "blend {}, verts0 {}",
+                         first + i, static_cast<int>(surface[0]), static_cast<int>(surface[1]), at16(2), at16(4),
+                         at16(6), at16(8), atPointer(0x18) != nullptr, atPointer(0x20) != nullptr);
+                LOG_INFO("T6: PROBE     vb0 {}", vertexBuffer);
+                LOG_INFO("T6: PROBE     index {}", indexBuffer);
+                if (const auto indices = static_cast<const std::uint16_t*>(atPointer(0xC)); indices && at16(6))
+                    LOG_INFO("T6: PROBE     indices {} {} {} ... {} {} {}", indices[0], indices[1], indices[2],
+                             indices[at16(6) * 3 - 3], indices[at16(6) * 3 - 2], indices[at16(6) * 3 - 1]);
+                const auto lists = static_cast<const std::uint8_t*>(atPointer(0x28));
+                for (std::uint32_t l = 0; lists && l < std::min<std::uint32_t>(surface[1], 3); ++l)
+                    LOG_INFO("T6: PROBE     vertList {}: bone {}, verts {}, from tri {}, tris {}", l,
+                             *reinterpret_cast<const std::uint16_t*>(lists + l * 12) / 64,
+                             *reinterpret_cast<const std::uint16_t*>(lists + l * 12 + 2),
+                             *reinterpret_cast<const std::uint16_t*>(lists + l * 12 + 6),
+                             *reinterpret_cast<const std::uint16_t*>(lists + l * 12 + 4));
+            }
+        }
+
+        void ProbeBuffers()
+        {
+            int characters = 0, others = 0;
+            LOG_INFO("T6: PROBE: Direct3D device {}", static_cast<void*>(D3D11::GetDevice()));
+            ForEachAsset([&](const XAssetEntry& entry) {
+                if (entry.type != ASSET_TYPE_XMODEL || !entry.header)
+                    return;
+                const auto name = GetAssetName(entry);
+                if (!name)
+                    return;
+                const auto model = static_cast<const std::uint8_t*>(entry.header);
+                // (a few people, with their face and rigid parts, and a few things: what fits one is the other's)
+                const bool person = model[4] >= 60 && std::string_view(name).starts_with("c_");
+                if (person ? characters >= 3 : (others >= 2 || model[4] != 1))
+                    return;
+                (person ? characters : others)++;
+                ProbeModel(name, model);
+            });
+            LOG_INFO("T6: PROBE: done");
+        }
+    }  // namespace
+
     void LoadPack(const std::string& zone)
     {
+        if (zone == "test:buffers")
+        {
+            probeBuffersAsked = true;
+            return;
+        }
         LOG_INFO("T6: the pack {} is asked for, but packs are left out for now", zone);
     }
 
     void Update()
     {
+        if (probeBuffersAsked.exchange(false))
+            ProbeBuffers();
         // (the Retro look's simple models, for the game's threads that pick each model's version)
         {
             const auto& retro = Components::DvarControls::GetRetro();

@@ -252,6 +252,10 @@ namespace IWXMVM::UI
             {
                 CommandMenuItem("developer.imguiDemo", std::nullopt, UIManager::Get().IsImGuiDemoShown());
                 CommandMenuItem("developer.debugPanel", std::nullopt, UIManager::Get().IsDebugPanelShown());
+                // (BO2: what the game's own models' surfaces hold, in the log, to build the campaign's the same way)
+                if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+                    ImGui::MenuItem("Log the game's model buffers"))
+                    Mod::GetGameInterface()->LoadContentPack("test:buffers");
                 ImGui::EndMenu();
             }
         }
