@@ -279,8 +279,14 @@ namespace IWXMVM::T6::CampaignModels
             std::string name;
             std::uint8_t* handles = nullptr;
             std::vector<std::string> materials;
+            // the model itself and its bones' names, to give the bones script strings again when the game's are new
+            std::uint8_t* model = nullptr;
+            std::vector<std::string> bones;
         };
         std::vector<Record> records;
+        std::vector<std::string> lastBoneNames;
+        // (the game's material a refresh compares: whether the materials the models were made of are still the game's)
+        const std::uint8_t* lastCloth = nullptr;
         std::map<std::string, PackedMaterial> packMaterials;
         std::map<std::string, PackedImage> packImages;
         // the textures made (by the image's name), and the materials made of the game's with them (by name)
@@ -384,9 +390,11 @@ namespace IWXMVM::T6::CampaignModels
             // the bones' names as script strings
             auto* boneNames = Allocate(2u * bones);
             lastRig = {};
+            lastBoneNames.clear();
             for (unsigned b = 0; b < bones; ++b)
             {
                 const auto text = reader.String();
+                lastBoneNames.push_back(text);
                 Store<std::uint16_t>(boneNames, 2u * b, donors.scriptString(text.c_str()));
                 const int at = static_cast<int>(b);
                 if (text == "j_head")
@@ -675,7 +683,8 @@ namespace IWXMVM::T6::CampaignModels
                     byName[name] = model;
                     faceRigs[model] = lastRig;
                     built.push_back({name, model, model[4]});
-                    Record record{name, *reinterpret_cast<std::uint8_t**>(model + 0x24), {}};
+                    Record record{name, *reinterpret_cast<std::uint8_t**>(model + 0x24), {}, const_cast<std::uint8_t*>(model),
+                                  lastBoneNames};
                     for (const auto& surface : surfaces)
                         record.materials.push_back(surface.material);
                     records.push_back(std::move(record));
@@ -970,6 +979,57 @@ namespace IWXMVM::T6::CampaignModels
         }
     }  // namespace
 
+    namespace
+    {
+        const std::uint8_t* ClothKey(const Donors& donors)
+        {
+            if (const auto found = donors.byTechset.find("mc_sw4_3d_char_cloth_4z8fq5wu"); found != donors.byTechset.end())
+                return found->second;
+            return donors.standIn;
+        }
+    }  // namespace
+
+    bool NeedsRefresh(const Donors& donors)
+    {
+        std::lock_guard lock(builtMutex);
+        if (records.empty() || !donors.scriptString)
+            return false;
+        // a new film: the game's script strings were made again (the bones' names in the models are numbers of the old
+        // ones), and its materials are others
+        const auto& record = records.front();
+        for (std::size_t b = 0; b < record.bones.size(); ++b)
+            if (record.bones[b] == "j_head")
+            {
+                std::uint16_t before = 0;
+                const auto* names = *reinterpret_cast<const std::uint8_t* const*>(record.model + 0x08);
+                std::memcpy(&before, names + 2 * b, 2);
+                if (donors.scriptString("j_head") != before)
+                    return true;
+                break;
+            }
+        return lastCloth && ClothKey(donors) != lastCloth;
+    }
+
+    void Refresh(const Donors& donors)
+    {
+        std::lock_guard lock(builtMutex);
+        if (!donors.scriptString)
+            return;
+        for (const auto& record : records)
+        {
+            auto* names = *reinterpret_cast<std::uint8_t**>(record.model + 0x08);
+            for (std::size_t b = 0; b < record.bones.size(); ++b)
+            {
+                const auto index = donors.scriptString(record.bones[b].c_str());
+                std::memcpy(names + 2 * b, &index, 2);
+            }
+        }
+        // (the materials made of the old film's: made again from this one's by the next GiveTextures; the images an in
+        // place change had are the old film's too, and gone)
+        givenMaterials.clear();
+        changedImages.clear();
+    }
+
     std::string GiveTextures(const Donors& donors, const std::filesystem::path& zoneFolder)
     {
         const auto device = D3D11::GetDevice();
@@ -1001,6 +1061,7 @@ namespace IWXMVM::T6::CampaignModels
         std::lock_guard lock(builtMutex);
         if (records.empty())
             return "no campaign model is built yet";
+        lastCloth = ClothKey(donors);
         {
             std::string names;
             for (const auto& [techset, material] : donors.byTechset)

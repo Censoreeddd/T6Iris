@@ -2588,7 +2588,7 @@ namespace IWXMVM::T6::Props
         std::atomic<bool> campaignModelsAsked = false;
         std::atomic<bool> campaignTexturesAsked = false;
         bool characterPackDone = false;
-        int characterPackWait = 0, characterPackTries = 0;
+        int characterDemoFrames = 0, characterPackTries = 0;
         std::atomic<bool> materialTableAsked = false;
 
         // A Direct3D buffer's description as text, "none" for a null, "not a buffer" for what isn't one (guarded: the
@@ -2913,13 +2913,14 @@ namespace IWXMVM::T6::Props
         if (campaignTexturesAsked.exchange(false))
             GiveCampaignTextures();
         // (the other factions' characters: built a few seconds into a film, when the game's materials are there; again
-        // a few times if they weren't, and their textures in the frame after)
-        if (kCampaignModels && !characterPackDone && loadingPack.empty() &&
-            Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
+        // a few times if they weren't, and their textures in the frame after. A film loaded again has new script strings
+        // and materials: the built models are given theirs again, a few seconds in and then now and then)
+        if (kCampaignModels && loadingPack.empty())
         {
-            if (++characterPackWait >= 180)
+            characterDemoFrames =
+                Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo ? characterDemoFrames + 1 : 0;
+            if (!characterPackDone && characterDemoFrames >= 180 && characterDemoFrames % 180 == 0)
             {
-                characterPackWait = 0;
                 std::error_code error;
                 if (!std::filesystem::is_regular_file(GameFolder() / CHARACTER_PACK, error) || ++characterPackTries > 5)
                     characterPackDone = true;
@@ -2931,6 +2932,16 @@ namespace IWXMVM::T6::Props
                         characterPackDone = true;
                         campaignTexturesAsked = true;
                     }
+                }
+            }
+            else if (characterPackDone && characterDemoFrames >= 120 && characterDemoFrames % 120 == 0)
+            {
+                const auto donors = CollectDonors();
+                if (CampaignModels::NeedsRefresh(donors))
+                {
+                    LOG_INFO("T6: a new film: the characters' bones and materials are given again");
+                    CampaignModels::Refresh(donors);
+                    campaignTexturesAsked = true;
                 }
             }
         }

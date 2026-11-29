@@ -41,6 +41,12 @@ namespace IWXMVM::T6::CampaignModels
     // Load. Returns a line for the log.
     std::string GiveTextures(const Donors& donors, const std::filesystem::path& zoneFolder);
 
+    // Whether the game's script strings or materials are new since the models were built or last refreshed (a film was
+    // loaded again), and giving the models the bones' names as the game has them now and forgetting their materials,
+    // which GiveTextures makes again. Game's thread.
+    bool NeedsRefresh(const Donors& donors);
+    void Refresh(const Donors& donors);
+
     // The bones of a built model's face that T6iris poses itself (the eyes turn and the lids blink: the multiplayer
     // animations don't move them): their indices in its skeleton, -1 where it hasn't one
     struct FaceRig

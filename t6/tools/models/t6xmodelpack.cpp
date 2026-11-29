@@ -43,6 +43,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -157,6 +158,15 @@ namespace
                 }
                 mine.base = bone.base;
                 mine.info = bone.info;
+                // (the rest of the model's own bones too, where the bone has the same parent: its rest chains to the base
+                // pose the vertices lie on, as the game's own model has it, and the animations turn it from there; a model
+                // whose shoulders sit a little apart from the donor's had its arms drawn into its chest)
+                if (bone.parent >= 0 && mine.parent >= 0 && source.bones[bone.parent].name == result.bones[mine.parent].name &&
+                    !std::getenv("T6_DONOR_REST"))
+                {
+                    mine.quat = bone.quat;
+                    std::memcpy(mine.trans, bone.trans, sizeof(mine.trans));
+                }
                 continue;
             }
             Bone added = bone;
