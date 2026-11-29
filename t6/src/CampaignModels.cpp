@@ -226,6 +226,14 @@ namespace IWXMVM::T6::CampaignModels
                     set("an alpha-tested cloth of the game's");
                     return cloth->second;
                 }
+            // (or, where no map has one, the corneas': a character's too, which blends by its colour's alpha)
+            if (techset.find("hair") != std::string::npos || techset.find("lit_sm_t0") != std::string::npos)
+                if (const auto cornea = donors.byTechset.find("mc_sw4_3d_char_eye_cornea_2eww29wu");
+                    cornea != donors.byTechset.end())
+                {
+                    set("the corneas' material, as it blends");
+                    return cornea->second;
+                }
             // the same techset but for its last part (the campaign's variant of an alpha-tested colour and normal map:
             // the multiplayer game's hedges and cords have it, so the milcas hair is one of those)
             if (const auto cut = techset.rfind('_'); cut != std::string::npos && techset.find("lit_sm") != std::string::npos)
@@ -765,15 +773,21 @@ namespace IWXMVM::T6::CampaignModels
                 // f039ec2d and 942cbff0: the hair has the first)
                 std::uint32_t want = texture.nameHash;
                 {
-                    bool direct = false;
-                    for (unsigned slot = 0; slot < count; ++slot)
-                    {
-                        std::uint32_t hash;
-                        std::memcpy(&hash, copy + 16u * slot, 4);
-                        direct = direct || hash == want;
-                    }
-                    if (!direct)
-                        want = want == 0xa0ab1041u ? 0xf039ec2du : want == 0x59d30d0fu ? 0x942cbff0u : want;
+                    const auto has = [&](std::uint32_t wanted) {
+                        for (unsigned slot = 0; slot < count; ++slot)
+                        {
+                            std::uint32_t hash;
+                            std::memcpy(&hash, copy + 16u * slot, 4);
+                            if (hash == wanted)
+                                return true;
+                        }
+                        return false;
+                    };
+                    // (the corneas' material has colour and normal maps of other names: 003d4f14 and 0b39189a)
+                    if (!has(want) && want == 0xa0ab1041u)
+                        want = has(0xf039ec2du) ? 0xf039ec2du : 0x003d4f14u;
+                    else if (!has(want) && want == 0x59d30d0fu)
+                        want = has(0x942cbff0u) ? 0x942cbff0u : 0x0b39189au;
                 }
                 for (unsigned slot = 0; slot < count; ++slot)
                 {
