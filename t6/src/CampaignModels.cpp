@@ -451,7 +451,8 @@ namespace IWXMVM::T6::CampaignModels
                         techset = packed.techset;
                 const char* how = "";
                 material = PickDonor(donors, techset, &how);
-                withStandIn[s] = std::string_view(how) == "the stand-in";
+                // (the cornea, the eye's shiny shell, is left out like the hair for now: drawn over the iris it hid it)
+                withStandIn[s] = std::string_view(how) == "the stand-in" || techset.find("eye_cornea") != std::string::npos;
                 if (!material)
                 {
                     why = std::format("{}: no material for surface {}", name, s);
@@ -491,7 +492,7 @@ namespace IWXMVM::T6::CampaignModels
                             surfaceInfos[to] = oldInfos[from];
                         }
                         Store<std::uint16_t>(model, 0x28 + 4, static_cast<std::uint16_t>(order.size() - hidden.size()));
-                        LOG_INFO("T6: campaign model {}: {} surfaces with only a stand-in's material left out of its "
+                        LOG_INFO("T6: campaign model {}: {} surfaces (the hair, the corneas) left out of its "
                                  "first level of detail",
                                  name, hidden.size());
                     }
