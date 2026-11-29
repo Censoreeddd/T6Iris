@@ -348,6 +348,14 @@ namespace
             int bone = skin[i];
             while (bone >= static_cast<int>(donor.bones.size()))
                 bone = skeleton.bones[bone].parent;
+            // (the face's bones the donor has are no better off: its animations don't pose them either, the eyes
+            // were buried in the head: the whole face, from j_head down, follows j_head)
+            for (int up = bone, steps = 0; up >= 0 && steps < 64; up = skeleton.bones[up].parent, ++steps)
+                if (up != bone && skeleton.bones[up].name == "j_head")
+                {
+                    bone = up;
+                    break;
+                }
             if (bone != skin[i])
                 std::fprintf(stderr, "%s: weights of %s go to %s\n", model.name, source.bones[i].name.c_str(),
                              skeleton.bones[bone].name.c_str());
