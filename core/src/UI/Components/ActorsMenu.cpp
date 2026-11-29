@@ -5851,7 +5851,9 @@ namespace IWXMVM::UI
                             actor.movement == Movement::Keyframes
                                 ? "Keys it on the ground where the camera looks, facing the camera, at the playhead"
                                 : "Puts it on the ground where the camera looks, facing the camera"},
-                           {ICON_FA_ARROW_DOWN, "Drop to ground", "Puts it on the ground below it"}});
+                           {ICON_FA_ARROW_DOWN, "Clip to nearest ground",
+                            "Puts it on the map's ground nearest it, a floor it has sunk into as well as one below "
+                            "it, keeping its facing"}});
             if (place)
             {
                 const auto placement = Components::Actors::EvaluatePlacement(actor, tick);
@@ -5859,8 +5861,7 @@ namespace IWXMVM::UI
                 if (place == 0)
                     PlaceInFrontOfCamera(actor);
                 else
-                    Components::Actors::RequestPlacement(actor.id, placement.position + glm::vec3(0, 0, 40),
-                                                         glm::vec3(0, 0, -1));
+                    Components::Actors::RequestClipToGround(actor.id, placement.position);
                 actor = *Components::Actors::GetActor(actor.id);
                 return;
             }
@@ -6126,6 +6127,21 @@ namespace IWXMVM::UI
             ImGui::EndDisabled();
             ImGui::SetItemTooltip("%s", WithKey("Deletes the point", "edit.delete").c_str());
         }
+
+        // the selected point, else every point of the path, put on the ground nearest it
+        Label("");
+        if (ImGui::Button(ICON_FA_ARROW_DOWN " Clip to nearest ground##pathGround", ImVec2(-FLT_MIN, 0)))
+        {
+            Components::Actors::Update(actor);
+            if (selectedPoint)
+                Components::Actors::RequestClipToGround(actor.id, actor.path[*selectedPoint], selectedPoint);
+            else
+                for (std::size_t i = 0; i < actor.path.size(); ++i)
+                    Components::Actors::RequestClipToGround(actor.id, actor.path[i], i);
+        }
+        ImGuiEx::Keyframeable::Record("actors.path.ground");
+        ImGui::SetItemTooltip(selectedPoint ? "Puts the selected point on the map's ground nearest it"
+                                            : "Puts every point of the path on the map's ground nearest it");
 
         if (!IsAdvanced(Page::Movement))
             return;

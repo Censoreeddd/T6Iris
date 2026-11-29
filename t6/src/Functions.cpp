@@ -258,6 +258,22 @@ namespace IWXMVM::T6::Functions
         return start + (end - start) * fraction;
     }
 
+    std::optional<glm::vec3> FindNearestGround(glm::vec3 from)
+    {
+        // (a little above first: feet stand on the ground or a little in it; a start inside something solid ends
+        // where it began, so that isn't ground, and the next is from higher)
+        constexpr std::array LIFTS{24.0f, 72.0f, 160.0f, 320.0f};
+        constexpr float REACH = 4096.0f;
+        for (const auto lift : LIFTS)
+        {
+            const auto start = from + glm::vec3(0.0f, 0.0f, lift);
+            const auto hit = TraceMapSurface(start, start - glm::vec3(0.0f, 0.0f, REACH));
+            if (hit && hit->point.z < start.z - 0.5f)
+                return hit->point;
+        }
+        return std::nullopt;
+    }
+
     glm::vec3 FindPlace(glm::vec3 origin, glm::vec3 direction, float ahead, float reach)
     {
         const auto along = glm::length(direction) > 0.0f ? glm::normalize(direction) : glm::vec3(1.0f, 0.0f, 0.0f);

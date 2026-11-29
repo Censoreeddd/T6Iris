@@ -1854,6 +1854,21 @@ namespace IWXMVM::Components::Actors
                                                 (actor->effect || actor->light || actor->placedProp || actor->mortar)});
     }
 
+    void RequestClipToGround(std::uint32_t id, glm::vec3 position, std::optional<std::size_t> waypoint)
+    {
+        const auto tick = Components::Playback::GetActorTick();
+        std::lock_guard lock(mutex);
+        std::erase_if(placementRequests, [&](const PlacementRequest& request) {
+            return request.id == id && request.waypoint == waypoint;
+        });
+        placementRequests.push_back({.id = id,
+                                     .origin = position,
+                                     .direction = glm::vec3(0.0f, 0.0f, -1.0f),
+                                     .tick = tick,
+                                     .waypoint = waypoint,
+                                     .clip = true});
+    }
+
     void RequestAim(std::uint32_t id, glm::vec3 origin, glm::vec3 direction)
     {
         std::lock_guard lock(mutex);

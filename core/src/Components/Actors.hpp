@@ -268,11 +268,17 @@ namespace IWXMVM::Components::Actors
         bool surface = false;
         // a spot's: it stays where it is and points at the surface the ray hits
         bool aim = false;
+        // the ground nearest the origin, up or down (Clip to nearest ground), not where a ray from it hits first:
+        // the game looks from a little above, and from higher while that is inside something solid
+        bool clip = false;
     };
     // (where it stands at the timeline's tick, or the tick given)
     void RequestPlacement(std::uint32_t id, glm::vec3 origin, glm::vec3 direction,
                           std::optional<std::size_t> waypoint = std::nullopt, std::optional<float> yaw = std::nullopt,
                           std::optional<std::uint32_t> tick = std::nullopt);
+    // Clip to nearest ground: the actor (or the point of its path) at a place goes to the map's ground nearest it, a
+    // floor it has sunk into as well as one below it, keeping its facing; where the game finds none it stays
+    void RequestClipToGround(std::uint32_t id, glm::vec3 position, std::optional<std::size_t> waypoint = std::nullopt);
     // a spot points at the surface the ray hits
     void RequestAim(std::uint32_t id, glm::vec3 origin, glm::vec3 direction);
     // the actor walks (or runs) from where it stands at the timeline's tick to the ground the ray hits, and stands there

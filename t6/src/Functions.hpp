@@ -36,6 +36,10 @@ namespace IWXMVM::T6::Functions
         glm::vec3 normal{0.0f, 0.0f, 1.0f};  // of the surface, out of it
     };
     std::optional<MapHit> TraceMapSurface(glm::vec3 start, glm::vec3 end);
+    // The map's ground nearest a place: looked for straight down from a little above it, and from higher while
+    // that is inside something solid (a floor it has sunk into); none when there is none within reach. On the
+    // game's thread.
+    std::optional<glm::vec3> FindNearestGround(glm::vec3 from);
     // where something put in the scene goes: on what's along the direction from the origin (as far as reach), else
     // that far ahead
     glm::vec3 FindPlace(glm::vec3 origin, glm::vec3 direction, float ahead, float reach = 8192.0f);

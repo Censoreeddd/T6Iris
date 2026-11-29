@@ -92,6 +92,13 @@ namespace IWXMVM::T6::Lights
         // Components::Actors::Place)
         for (const auto& request : Components::Actors::TakePlacementRequests())
         {
+            // (Clip to nearest ground: where the game finds none, it stays)
+            if (request.clip)
+            {
+                if (const auto ground = Functions::FindNearestGround(request.origin))
+                    Components::Actors::Place(request, *ground);
+                continue;
+            }
             const auto actor = Components::Actors::GetActor(request.id);
             const bool light = actor && actor->light;
             // (a picture lies flat on what the line hits: which way that faces, from two more lines just beside it;
