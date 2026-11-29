@@ -2311,6 +2311,13 @@ namespace IWXMVM::UI
         EndSection(Section::Sky);
     }
 
+    namespace
+    {
+        // the Sun section's shine and its gloss (not kept with the look)
+        float sunShine = 0.0f;
+        float sunShineGloss = 0.5f;
+    }  // namespace
+
     void VisualsMenu::RenderSun()
     {
         using Components::VisualsLogic::Section;
@@ -2323,8 +2330,9 @@ namespace IWXMVM::UI
             visuals.sunColor = defaultVisuals.sunColor;
             visuals.sunDirection = defaultVisuals.sunDirection;
             visuals.skyRotation = defaultVisuals.skyRotation;
-            Components::DvarControls::Release("r_specularMap");
-            Components::DvarControls::Release("r_glossMap");
+            sunShine = 0.0f;
+            sunShineGloss = 0.5f;
+            D3D11::SetShine(sunShine, sunShineGloss);
             NameChange("reset the Sun", "The Sun back to the map's");
         }
         if (!open)
@@ -2428,46 +2436,29 @@ namespace IWXMVM::UI
                                                       {.resetValue = defaultVisuals.sunBrightness}, "Sun Strength") ||
                    modified;
 
-        // (T6) the shine of every material at once, through the game's own debug switches for its maps: all the spec
-        // maps (the colour of a highlight) and all the gloss maps (how tight it is) replaced by one value: its black,
-        // grey or white, or left as they are. The options are the game's, by its own list. A game that hasn't them
-        // gets no rows.
-        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+        // The shine: the sun's highlights added to every surface in view (worked out of the depth buffer, so any
+        // game's: a surface with no spec map of its own too), the strength and how tight they are. Not kept with the
+        // look; a Reset below puts it back to none.
         {
-            namespace DvarControls = Components::DvarControls;
-            const auto game = Mod::GetGameInterface();
-            const auto row = [&](const char* text, const char* id, std::string_view dvar, const char* tooltip) {
-                const auto info = game->GetDvarInfo(dvar);
-                if (!info || info->kind != Types::DvarInfo::Kind::Enum || info->options.empty())
-                    return;
-                const int count = static_cast<int>(info->options.size());
-                const auto held = DvarControls::GetHeld(dvar);
-                const int own = std::clamp(static_cast<int>(info->reset[0]), 0, count - 1);
-                int current = std::clamp(static_cast<int>(held ? (*held)[0] : info->value[0]), 0, count - 1);
+            const auto row = [&](const char* text, const char* id, const char* tooltip, float* value, float most) {
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextUnformatted(text);
                 ImGui::SetItemTooltip("%s", tooltip);
                 ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
                 ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::BeginCombo(id, info->options[current].c_str()))
-                {
-                    for (int i = 0; i < count; ++i)
-                        if (ImGui::Selectable(info->options[i].c_str(), i == current))
-                        {
-                            if (i == own)
-                                DvarControls::Release(dvar);
-                            else
-                                DvarControls::Hold(dvar, {static_cast<float>(i), 0.0f, 0.0f, 0.0f});
-                        }
-                    ImGui::EndCombo();
-                }
+                return ImGuiEx::DragSlider(id, value, 0.0f, most, "%.2f", {.resetValue = value == &sunShine ? 0.0f : 0.5f});
             };
-            row("Specular", "##materialSpecular", "r_specularMap",
-                "Every material's specular map (the colour of its highlight) replaced by one value: White shines "
-                "everywhere, Black not at all, Gray in between, Unchanged as the game has it");
-            row("Gloss", "##materialGloss", "r_glossMap",
-                "Every material's gloss map (how tight its highlight is) replaced by one value: White a tight, "
-                "bright highlight, Black a wide, dull one, Unchanged as the game has it");
+            bool changed = row("Shine", "##sunShine",
+                               "The sun's highlights added to every surface in view, as if all of them were a little "
+                               "glossy. It reads the shape of what's there from the depth buffer, so a surface with "
+                               "no shine of its own gets it too, and shadows stay dark",
+                               &sunShine, 2.0f);
+            changed = row("Shine Gloss", "##sunShineGloss",
+                          "How tight the highlights are: low a broad sheen, high a small bright glint", &sunShineGloss,
+                          1.0f) ||
+                      changed;
+            if (changed)
+                D3D11::SetShine(sunShine, sunShineGloss);
         }
 
         // the direction as elevation (above the horizon) and rotation (round it), as Blender's sun is aimed

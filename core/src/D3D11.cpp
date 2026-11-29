@@ -23,6 +23,7 @@
 #include "Components/Lens.hpp"
 #include "Components/Rendering.hpp"
 #include "Utilities/HdrImage.hpp"
+#include "Utilities/MathUtils.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Components/CaptureMenu.hpp"
 #include "Utilities/HookManager.hpp"
@@ -137,6 +138,15 @@ namespace IWXMVM::D3D11
         std::optional<glm::vec2> trackedFocus;
         float trackedFocusDepth = 0.0f;
         ID3D11SamplerState* pointSampler = nullptr;
+
+        // The shine (SetShine): the sun's highlights added to what the depth buffer has in front, as every surface
+        // were a little glossy. Its shader and what it reads with
+        std::atomic<float> shineStrength = 0.0f;
+        std::atomic<float> shineGloss = 0.5f;
+        bool shineTried = false;
+        ID3D11VertexShader* shineVertexShader = nullptr;
+        ID3D11PixelShader* shinePixelShader = nullptr;
+        ID3D11Buffer* shineConstants = nullptr;
 
         // The sky (Components::SkyReplace): its shader, and the image loaded (again when its path changes)
         bool skyTried = false;
@@ -393,6 +403,14 @@ namespace IWXMVM::D3D11
             shutterTried = false;
         }
 
+        void ReleaseShine()
+        {
+            SafeRelease(shineVertexShader);
+            SafeRelease(shinePixelShader);
+            SafeRelease(shineConstants);
+            shineTried = false;
+        }
+
         void ReleaseSky()
         {
             SafeRelease(skyVertexShader);
@@ -464,6 +482,7 @@ namespace IWXMVM::D3D11
             ReleaseShutter();
             ReleaseFlare();
             ReleaseSky();
+            ReleaseShine();
             ReleaseDirt();
             ReleaseLens();
             SafeRelease(opaqueBlendState);
@@ -3994,6 +4013,221 @@ float4 sky(VS_OUTPUT input) : SV_Target
             state.Restore();
         }
 
+        // The shine: the sun's highlight (Blinn-Phong, from a normal worked out of the depth buffer) added to the
+        // frame where something is in front of the sky, more the brighter the picture is there (so the shadows stay
+        // shadows), a little of the surface's own colour in it (a metal's tint)
+        constexpr char SHINE_SHADER[] = R"(
+cbuffer Shine : register(b0)
+{
+    float3 forward; float tanX;
+    float3 left; float tanY;
+    float3 up; float strength;
+    float3 toSun; float power;
+    float3 sunColor; float zNear;
+    float2 pixel; float depthMode; float unused0;
+};
+Texture2D frame : register(t0);
+Texture2D<float> depthBuffer : register(t1);
+SamplerState pointSampler : register(s0);
+struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+VS_OUTPUT vs(uint id : SV_VertexID)
+{
+    VS_OUTPUT output;
+    output.uv = float2((id << 1) & 2, id & 2);
+    output.pos = float4(output.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return output;
+}
+// how far along the view a pixel's surface is, 0 for the sky
+float viewDepth(float2 uv)
+{
+    float z = depthBuffer.SampleLevel(pointSampler, saturate(uv), 0);
+    if (z >= 1.0f || z <= 0.0f)
+        return 0.0f;
+    return depthMode > 1.5f ? zNear / z : zNear / max(1.0f - z, 0.000001f);
+}
+float3 rayOf(float2 uv)
+{
+    return forward - (uv.x * 2.0f - 1.0f) * tanX * left + (1.0f - uv.y * 2.0f) * tanY * up;
+}
+float4 shine(VS_OUTPUT input) : SV_Target
+{
+    float3 original = frame.SampleLevel(pointSampler, input.uv, 0).rgb;
+    float d = viewDepth(input.uv);
+    if (d <= 0.0f)
+        return float4(original, 1.0f);
+    float2 du = float2(pixel.x, 0.0f);
+    float2 dv = float2(0.0f, pixel.y);
+    float dr = viewDepth(input.uv + du), dl = viewDepth(input.uv - du);
+    float dd = viewDepth(input.uv + dv), dup = viewDepth(input.uv - dv);
+    // (the neighbour on each side that is nearer in depth, so an edge isn't taken as a slope; none in the sky)
+    bool useRight = dr > 0.0f && (dl <= 0.0f || abs(dr - d) < abs(dl - d));
+    bool useDown = dd > 0.0f && (dup <= 0.0f || abs(dd - d) < abs(dup - d));
+    if ((!useRight && dl <= 0.0f) || (!useDown && dup <= 0.0f))
+        return float4(original, 1.0f);
+    float3 p = rayOf(input.uv) * d;
+    float3 tx = useRight ? rayOf(input.uv + du) * dr - p : p - rayOf(input.uv - du) * dl;
+    float3 ty = useDown ? rayOf(input.uv + dv) * dd - p : p - rayOf(input.uv - dv) * dup;
+    float3 normal = normalize(cross(ty, tx));
+    float3 toEye = normalize(-p);
+    if (dot(normal, toEye) < 0.0f)
+        normal = -normal;
+    float3 halfway = normalize(toSun + toEye);
+    float facing = saturate(dot(normal, toSun));
+    float highlight = pow(saturate(dot(normal, halfway)), power) * facing;
+    float level = dot(original, float3(0.2126f, 0.7152f, 0.0722f));
+    float gate = smoothstep(0.05f, 0.4f, level);
+    float3 surface = saturate(original / max(level, 0.05f));
+    float3 color = lerp(sunColor, surface, 0.35f);
+    float3 added = saturate(highlight * gate * strength) * color;
+    // (screen blended, so a bright picture isn't clipped)
+    return float4(1.0f - (1.0f - original) * (1.0f - added), 1.0f);
+}
+)";
+
+        struct ShineConstants
+        {
+            float forward[3];
+            float tanX;
+            float left[3];
+            float tanY;
+            float up[3];
+            float strength;
+            float toSun[3];
+            float power;
+            float sunColor[3];
+            float zNear;
+            float pixel[2];
+            float depthMode;
+            float unused0;
+        };
+        static_assert(sizeof(ShineConstants) % 16 == 0);
+
+        bool MakeShine()
+        {
+            if (std::exchange(shineTried, true))
+                return shinePixelShader != nullptr;
+            const auto compile = [](const char* entry, const char* target, ID3DBlob*& code) {
+                ID3DBlob* errors = nullptr;
+                const auto result = D3DCompile(SHINE_SHADER, sizeof(SHINE_SHADER) - 1, "Shine", nullptr, nullptr, entry,
+                                               target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                if (FAILED(result))
+                    LOG_ERROR("Couldn't compile the shine's {} ({})", entry,
+                              errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+                SafeRelease(errors);
+                return SUCCEEDED(result);
+            };
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* pixelCode = nullptr;
+            bool made = compile("vs", "vs_4_0", vertexCode) && compile("shine", "ps_4_0", pixelCode);
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &shineVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(),
+                                                               nullptr, &shinePixelShader));
+            SafeRelease(vertexCode);
+            SafeRelease(pixelCode);
+            D3D11_BUFFER_DESC constantsDesc{};
+            constantsDesc.ByteWidth = sizeof(ShineConstants);
+            constantsDesc.Usage = D3D11_USAGE_DYNAMIC;
+            constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            constantsDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &shineConstants));
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make the shine; it isn't drawn");
+                ReleaseShine();
+                shineTried = true;
+                return false;
+            }
+            LOG_DEBUG("D3D11: the shine's shader is made");
+            return true;
+        }
+
+        void DrawShine(IDXGISwapChain* swapChain)
+        {
+            const auto strength = shineStrength.load();
+            if (strength <= 0.0f || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            const auto view = Components::Tracking::GetView();
+            const auto [depthWhere, zNear] = Components::LensFlare::GetDepthBuffer();
+            ID3D11ShaderResourceView* depthView = UsableDepth(depthWhere, "depth buffer");
+            if (!view || !depthView)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur() || !MakeShine())
+                return;
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied)
+                return;
+            const float width = static_cast<float>(blurFrameDesc.Width);
+            const float height = static_cast<float>(std::max(blurFrameDesc.Height, 1u));
+
+            // (the sun as the game has it: its angles, the way to it above the horizon)
+            const auto sun = Mod::GetGameInterface()->GetSun();
+            auto toSun = MathUtils::AnglesToAxis(sun.direction)[0];
+            if (toSun.z < 0.0f)
+                toSun = -toSun;
+            auto color = glm::max(sun.color, glm::vec3(0.0f));
+            const float brightest = std::max({color.x, color.y, color.z, 0.0001f});
+            color = glm::mix(color / brightest, glm::vec3(1.0f), 0.3f);
+
+            ShineConstants constants{};
+            for (int i = 0; i < 3; ++i)
+            {
+                constants.forward[i] = view->axis[0][i];
+                constants.left[i] = view->axis[1][i];
+                constants.up[i] = view->axis[2][i];
+                constants.toSun[i] = toSun[i];
+                constants.sunColor[i] = color[i];
+            }
+            constants.tanX = view->tanHalfFovX;
+            constants.tanY = view->tanHalfFovY;
+            constants.strength = strength;
+            // (the gloss as a tightness: a broad highlight to a pin point's)
+            constants.power =
+                std::exp(glm::mix(std::log(6.0f), std::log(300.0f), std::clamp(shineGloss.load(), 0.0f, 1.0f)));
+            constants.zNear = std::max(zNear, 0.001f);
+            constants.pixel[0] = 1.0f / width;
+            constants.pixel[1] = 1.0f / height;
+            constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(shineConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(shineConstants, 0);
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            const float factor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, factor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(shineVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetShader(shinePixelShader, nullptr, 0);
+            context->PSSetSamplers(0, 1, &pointSampler);
+            context->PSSetConstantBuffers(0, 1, &shineConstants);
+            ID3D11ShaderResourceView* views[2] = {blurFrameView, depthView};
+            context->PSSetShaderResources(0, 2, views);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[2] = {};
+            context->PSSetShaderResources(0, 2, none);
+            state.Restore();
+        }
+
         // The lens dirt: the dirt (made here, from a few layers of scattered soft specks and of noise, or the image's),
         // times the light on it (the blurred frame's bright parts, and the flare's light around where it is unless
         // something's in front of it), added to the frame
@@ -5706,10 +5940,11 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
                     ProbeRequestedDepth();
                 DrawSky(swapChain);
+                DrawShine(swapChain);
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("Drawing the sky failed: {}", e.what());
+                LOG_ERROR("Drawing the sky or the shine failed: {}", e.what());
             }
             // (after ReShade's effects only while it draws them: its stage after them doesn't come otherwise)
             effectsPending = beforeReShade && PreferencesConfiguration::Get().effectsAfterReShade &&
@@ -6231,6 +6466,12 @@ float4 main(PS_INPUT input) : SV_Target
     {
         retroPixelSize = std::clamp(retro.pixelSize, 1, 16);
         retroTextures = retro.blockyTextures ? 1 + std::clamp(retro.textureDetail, 0, 6) : 0;
+    }
+
+    void SetShine(float strength, float gloss)
+    {
+        shineStrength = std::max(strength, 0.0f);
+        shineGloss = std::clamp(gloss, 0.0f, 1.0f);
     }
 
     void SetScreenBlur(const ScreenBlur& blur)

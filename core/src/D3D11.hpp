@@ -108,6 +108,9 @@ namespace IWXMVM::D3D11
         ID3D11ShaderResourceView* const* hardwareDepth = nullptr;
         float zNear = 4.0f;
     };
+    // The shine: the sun's highlights added to every surface the depth buffer has in front of the sky (0 strength: none),
+    // the gloss 0 (broad) to 1 (tight). Before the depth of field and the rest. Any thread.
+    void SetShine(float strength, float gloss);
     void SetScreenBlur(const ScreenBlur& blur);
     // Pictures of the user's own standing in the world this frame (a prop that is an image): each one's file, where
     // its centre is, the way its right edge and its top are from there, how wide it is (as high as the picture's
