@@ -143,6 +143,11 @@ namespace IWXMVM::D3D11
         // were a little glossy. Its shader and what it reads with
         std::atomic<float> shineStrength = 0.0f;
         std::atomic<float> shineGloss = 0.5f;
+        // (the picture's own detail brought out, the sun not in it: sharpening, relief from its brightness, and the
+        // forms' light and dark from the depth)
+        std::atomic<float> detailSharpen = 0.0f;
+        std::atomic<float> detailRelief = 0.0f;
+        std::atomic<float> detailForm = 0.0f;
         bool shineTried = false;
         ID3D11VertexShader* shineVertexShader = nullptr;
         ID3D11PixelShader* shinePixelShader = nullptr;
@@ -4025,6 +4030,7 @@ cbuffer Shine : register(b0)
     float3 toSun; float power;
     float3 sunColor; float zNear;
     float2 pixel; float depthMode; float spread;   // spread: pixels between the normals averaged
+    float sharpen; float relief; float form; float unused0;
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -4067,14 +4073,70 @@ bool normalAt(float2 uv, float d, out float3 n)
         n = -n;
     return true;
 }
+float luma(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
 float4 shine(VS_OUTPUT input) : SV_Target
 {
     float3 original = frame.SampleLevel(pointSampler, input.uv, 0).rgb;
+    float3 picture = original;
     float d = viewDepth(input.uv);
+
+    // sharpening: the picture away from the average of its four neighbours, not past what they are (no halos)
+    if (sharpen > 0.0f)
+    {
+        float3 n = frame.SampleLevel(pointSampler, input.uv + float2(0.0f, -pixel.y), 0).rgb;
+        float3 s = frame.SampleLevel(pointSampler, input.uv + float2(0.0f, pixel.y), 0).rgb;
+        float3 e = frame.SampleLevel(pointSampler, input.uv + float2(pixel.x, 0.0f), 0).rgb;
+        float3 w = frame.SampleLevel(pointSampler, input.uv + float2(-pixel.x, 0.0f), 0).rgb;
+        float3 average = (n + s + e + w) * 0.25f;
+        float3 low = min(original, min(min(n, s), min(e, w)));
+        float3 high = max(original, max(max(n, s), max(e, w)));
+        picture = clamp(original + (original - average) * sharpen * 2.0f, low - 0.04f, high + 0.04f);
+    }
     if (d <= 0.0f)
-        return float4(original, 1.0f);
-    // the normal averaged over the pixels round it (a disc some 10 pixels across at 1080: the flat faces of a model
-    // run into one another and the highlight is smooth, not a patch to a face), not over an edge
+        return float4(picture, 1.0f);
+
+    // relief: the picture's brightness taken as a height, lit from above left, so a texture's grain and cracks stand
+    // out (the same on any surface: no depth, no sun in it)
+    if (relief > 0.0f)
+    {
+        float above = luma(frame.SampleLevel(pointSampler, input.uv + float2(0.0f, -pixel.y), 0).rgb);
+        float below = luma(frame.SampleLevel(pointSampler, input.uv + float2(0.0f, pixel.y), 0).rgb);
+        float rightL = luma(frame.SampleLevel(pointSampler, input.uv + float2(pixel.x, 0.0f), 0).rgb);
+        float leftL = luma(frame.SampleLevel(pointSampler, input.uv + float2(-pixel.x, 0.0f), 0).rgb);
+        float slope = (rightL - leftL) + (below - above);
+        picture *= 1.0f + clamp(slope * relief * 1.5f, -0.4f, 0.4f);
+    }
+
+    // form: what is nearer than what is round it lighter, what is farther darker (the depth's curvature, taken on
+    // the reciprocal of it, which a plane keeps straight), so the shapes read
+    if (form > 0.0f)
+    {
+        float2 reach = pixel * spread * 1.5f;
+        float sum = 0.0f;
+        float count = 0.0f;
+        float2 taps[4] = {float2(reach.x, 0.0f), float2(-reach.x, 0.0f), float2(0.0f, reach.y), float2(0.0f, -reach.y)};
+        [unroll] for (int i = 0; i < 4; ++i)
+        {
+            float dt = viewDepth(input.uv + taps[i]);
+            if (dt > 0.0f && abs(dt - d) < 0.1f * d)
+            {
+                sum += 1.0f / dt;
+                count += 1.0f;
+            }
+        }
+        if (count > 0.0f)
+        {
+            float here = 1.0f / d;
+            float curve = clamp((here - sum / count) / (0.01f * here), -1.0f, 1.0f);
+            picture *= 1.0f + curve * form * 0.35f;
+        }
+    }
+
+    if (strength <= 0.0f)
+        return float4(saturate(picture), 1.0f);
+
+    // the sun's shine: the normal averaged over the pixels round it (a disc some 10 pixels across at 1080: the flat
+    // faces of a model run into one another and the highlight is smooth, not a patch to a face), not over an edge
     float3 sum = 0.0f.xxx;
     float total = 0.0f;
     [unroll] for (int y = -2; y <= 2; ++y)
@@ -4095,20 +4157,21 @@ float4 shine(VS_OUTPUT input) : SV_Target
         }
     }
     if (total <= 0.0f)
-        return float4(original, 1.0f);
+        return float4(saturate(picture), 1.0f);
     float3 normal = normalize(sum);
     float3 p = rayOf(input.uv) * d;
     float3 toEye = normalize(-p);
     float3 halfway = normalize(toSun + toEye);
     float facing = saturate(dot(normal, toSun));
     float highlight = pow(saturate(dot(normal, halfway)), power) * facing;
-    float level = dot(original, float3(0.2126f, 0.7152f, 0.0722f));
+    float level = luma(original);
     float gate = smoothstep(0.06f, 0.55f, level);
     float3 surface = saturate(original / max(level, 0.05f));
     float3 color = lerp(sunColor, surface, 0.55f);
     float3 added = saturate(highlight * gate * strength) * color;
+    picture = saturate(picture);
     // (screen blended, so a bright picture isn't clipped)
-    return float4(1.0f - (1.0f - original) * (1.0f - added), 1.0f);
+    return float4(1.0f - (1.0f - picture) * (1.0f - added), 1.0f);
 }
 )";
 
@@ -4127,6 +4190,10 @@ float4 shine(VS_OUTPUT input) : SV_Target
             float pixel[2];
             float depthMode;
             float spread;
+            float sharpen;
+            float relief;
+            float form;
+            float unused0;
         };
         static_assert(sizeof(ShineConstants) % 16 == 0);
 
@@ -4174,7 +4241,11 @@ float4 shine(VS_OUTPUT input) : SV_Target
         void DrawShine(IDXGISwapChain* swapChain)
         {
             const auto strength = shineStrength.load();
-            if (strength <= 0.0f || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+            const auto sharpen = detailSharpen.load();
+            const auto relief = detailRelief.load();
+            const auto form = detailForm.load();
+            if ((strength <= 0.0f && sharpen <= 0.0f && relief <= 0.0f && form <= 0.0f) ||
+                Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
             const auto view = Components::Tracking::GetView();
             const auto [depthWhere, zNear] = Components::LensFlare::GetDepthBuffer();
@@ -4224,6 +4295,9 @@ float4 shine(VS_OUTPUT input) : SV_Target
             constants.pixel[1] = 1.0f / height;
             constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
             constants.spread = std::max(3.0f, height / 200.0f);
+            constants.sharpen = sharpen;
+            constants.relief = relief;
+            constants.form = form;
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(shineConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
                 return;
@@ -6497,10 +6571,13 @@ float4 main(PS_INPUT input) : SV_Target
         retroTextures = retro.blockyTextures ? 1 + std::clamp(retro.textureDetail, 0, 6) : 0;
     }
 
-    void SetShine(float strength, float gloss)
+    void SetShine(float strength, float gloss, float sharpen, float relief, float form)
     {
         shineStrength = std::max(strength, 0.0f);
         shineGloss = std::clamp(gloss, 0.0f, 1.0f);
+        detailSharpen = std::max(sharpen, 0.0f);
+        detailRelief = std::max(relief, 0.0f);
+        detailForm = std::max(form, 0.0f);
     }
 
     void SetScreenBlur(const ScreenBlur& blur)

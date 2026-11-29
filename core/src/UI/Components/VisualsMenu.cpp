@@ -2316,6 +2316,10 @@ namespace IWXMVM::UI
         // the Sun section's shine and its gloss (not kept with the look)
         float sunShine = 0.0f;
         float sunShineGloss = 0.5f;
+        // the picture's own detail brought out, the sun not in it
+        float sunSharpen = 0.0f;
+        float sunRelief = 0.0f;
+        float sunForm = 0.0f;
     }  // namespace
 
     void VisualsMenu::RenderSun()
@@ -2332,7 +2336,8 @@ namespace IWXMVM::UI
             visuals.skyRotation = defaultVisuals.skyRotation;
             sunShine = 0.0f;
             sunShineGloss = 0.5f;
-            D3D11::SetShine(sunShine, sunShineGloss);
+            sunSharpen = sunRelief = sunForm = 0.0f;
+            D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief, sunForm);
             NameChange("reset the Sun", "The Sun back to the map's");
         }
         if (!open)
@@ -2446,7 +2451,7 @@ namespace IWXMVM::UI
                 ImGui::SetItemTooltip("%s", tooltip);
                 ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
                 ImGui::SetNextItemWidth(-FLT_MIN);
-                return ImGuiEx::DragSlider(id, value, 0.0f, most, "%.2f", {.resetValue = value == &sunShine ? 0.0f : 0.5f});
+                return ImGuiEx::DragSlider(id, value, 0.0f, most, "%.2f", {.resetValue = value == &sunShineGloss ? 0.5f : 0.0f});
             };
             bool changed = row("Shine", "##sunShine",
                                "The sun's highlights added to every surface in view, as if all of them were a little "
@@ -2457,8 +2462,25 @@ namespace IWXMVM::UI
                           "How tight the highlights are: low a broad sheen, high a small bright glint", &sunShineGloss,
                           1.0f) ||
                       changed;
+            // detail, none of it the sun's: a little upscaler for a game's flat textures, with no new texture
+            changed = row("Sharpen", "##sunSharpen",
+                          "Brings out the picture's fine detail (a texture's grain, an edge) by pushing each pixel "
+                          "away from its neighbours' average, never past them, so no halos. Doesn't add detail "
+                          "the texture doesn't have",
+                          &sunSharpen, 2.0f) ||
+                      changed;
+            changed = row("Relief", "##sunRelief",
+                          "Takes the picture's brightness as a height, lit from above left, so a texture's cracks, "
+                          "grain and mortar stand out a little, as a normal map would. A look, not the true shape",
+                          &sunRelief, 2.0f) ||
+                      changed;
+            changed = row("Form", "##sunForm",
+                          "What is nearer than what is round it lighter and what is farther darker (read from the "
+                          "depth buffer), so corners, edges and objects read as shapes",
+                          &sunForm, 2.0f) ||
+                      changed;
             if (changed)
-                D3D11::SetShine(sunShine, sunShineGloss);
+                D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief, sunForm);
         }
 
         // the direction as elevation (above the horizon) and rotation (round it), as Blender's sun is aimed
