@@ -186,9 +186,20 @@ namespace
     std::set<std::string> writtenMaterials;
     std::vector<const Material*> materialQueue;
 
+    // (the multiplayer game has the plain blue iris and not the bloodshot one: the model's is written as the game's own,
+    // by that name, which T6iris finds in the game)
+    std::string MaterialName(const char* name)
+    {
+        std::string text = name ? name : "";
+        const auto at = text.find("eye_bloodshot_iris");
+        if (at != std::string::npos)
+            text.erase(at + 4, 10);
+        return text;
+    }
+
     void WriteMaterial(const Material& material)
     {
-        PutString(material.info.name);
+        PutString(MaterialName(material.info.name));
         PutString(material.techniqueSet && material.techniqueSet->name ? material.techniqueSet->name : "");
         Put(material.info.gameFlags);
         Put(material.info.sortKey);
@@ -499,7 +510,7 @@ namespace
                 PutBytes(surface.vertInfo.tensionData, 4u * total);
             }
             const Material* material = model.materialHandles[s];
-            PutString(material ? material->info.name : "");
+            PutString(material ? MaterialName(material->info.name) : "");
             Put(model.himipInvSqRadii ? model.himipInvSqRadii[s] : 0.0f);
             if (material)
                 materials.push_back(material);
@@ -507,7 +518,7 @@ namespace
 
         std::vector<const Material*> toWrite;
         for (const auto* material : materials)
-            if (writtenMaterials.insert(material->info.name).second)
+            if (writtenMaterials.insert(MaterialName(material->info.name)).second)
                 toWrite.push_back(material);
         Put(static_cast<std::uint32_t>(toWrite.size()));
         for (const auto* material : toWrite)
