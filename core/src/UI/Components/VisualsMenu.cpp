@@ -2323,6 +2323,8 @@ namespace IWXMVM::UI
             visuals.sunColor = defaultVisuals.sunColor;
             visuals.sunDirection = defaultVisuals.sunDirection;
             visuals.skyRotation = defaultVisuals.skyRotation;
+            Components::DvarControls::Release("r_primaryLightTweakSpecularStrength");
+            Components::DvarControls::Release("r_primaryLightUseTweaks");
             NameChange("reset the Sun", "The Sun back to the map's");
         }
         if (!open)
@@ -2425,6 +2427,44 @@ namespace IWXMVM::UI
                                                       Types::KeyframeablePropertyType::SunLightBrightness, "%.2f",
                                                       {.resetValue = defaultVisuals.sunBrightness}, "Sun Strength") ||
                    modified;
+
+        // (T6) how strong the sun's highlights are on the materials that have a spec map: the game's own tweak for
+        // it (r_primaryLightTweakSpecularStrength, taken only while r_primaryLightUseTweaks is on, which is held
+        // for as long as the value isn't the game's own). A game that hasn't them gets no row.
+        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+        {
+            namespace DvarControls = Components::DvarControls;
+            constexpr std::string_view STRENGTH = "r_primaryLightTweakSpecularStrength";
+            constexpr std::string_view USE = "r_primaryLightUseTweaks";
+            const auto game = Mod::GetGameInterface();
+            const auto info = game->GetDvarInfo(STRENGTH);
+            if (info && info->kind == Types::DvarInfo::Kind::Float && game->GetDvarInfo(USE))
+            {
+                const float own = info->reset[0];
+                const auto held = DvarControls::GetHeld(STRENGTH);
+                float strength = held ? (*held)[0] : own;
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Specular");
+                ImGui::SetItemTooltip("How strong the sun's shine (highlights) is on materials that have a spec map: "
+                                      "metal, wet surfaces, plastic. Right-click for the game's own");
+                ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                const float most = std::clamp(std::max(info->max, own), own, 8.0f);
+                if (ImGuiEx::DragSlider("##sunSpecular", &strength, 0.0f, most, "%.2f", {.resetValue = own}))
+                {
+                    if (std::abs(strength - own) < 0.005f)
+                    {
+                        DvarControls::Release(STRENGTH);
+                        DvarControls::Release(USE);
+                    }
+                    else
+                    {
+                        DvarControls::Hold(USE, {1.0f, 0.0f, 0.0f, 0.0f});
+                        DvarControls::Hold(STRENGTH, {strength, 0.0f, 0.0f, 0.0f});
+                    }
+                }
+            }
+        }
 
         // the direction as elevation (above the horizon) and rotation (round it), as Blender's sun is aimed
         {
