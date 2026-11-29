@@ -4108,32 +4108,31 @@ float4 shine(VS_OUTPUT input) : SV_Target
     }
 
     // form: what is nearer than what is round it lighter, what is farther darker (the depth's curvature, taken on
-    // the reciprocal of it, which a plane keeps straight), so the shapes read
+    // the reciprocal of it, which a plane keeps straight), so the shapes read. Each way takes its two sides or none:
+    // with one side only, an edge's step in depth reads as a curve and draws a dark band along every outline
     if (form > 0.0f)
     {
-        float2 reach = pixel * spread * 1.5f;
-        float sum = 0.0f;
+        float2 reach = pixel * spread;
+        float2 ways[2] = {float2(reach.x, 0.0f), float2(0.0f, reach.y)};
+        float here = 1.0f / d;
+        float bend = 0.0f;
         float count = 0.0f;
-        float2 taps[4] = {float2(reach.x, 0.0f), float2(-reach.x, 0.0f), float2(0.0f, reach.y), float2(0.0f, -reach.y)};
-        [unroll] for (int i = 0; i < 4; ++i)
+        [unroll] for (int i = 0; i < 2; ++i)
         {
-            float dt = viewDepth(input.uv + taps[i]);
-            if (dt > 0.0f && abs(dt - d) < 0.1f * d)
+            float da = viewDepth(input.uv + ways[i]);
+            float db = viewDepth(input.uv - ways[i]);
+            if (da > 0.0f && db > 0.0f && abs(da - d) < 0.04f * d && abs(db - d) < 0.04f * d)
             {
-                sum += 1.0f / dt;
+                bend += here - 0.5f * (1.0f / da + 1.0f / db);
                 count += 1.0f;
             }
         }
         if (count > 0.0f)
         {
-            float here = 1.0f / d;
-            float curve = clamp((here - sum / count) / (0.01f * here), -1.0f, 1.0f);
-            picture *= 1.0f + curve * form * 0.35f;
+            float curve = clamp(bend / count / (0.004f * here), -1.0f, 1.0f);
+            picture *= 1.0f + curve * form * 0.25f;
         }
     }
-
-    if (strength <= 0.0f)
-        return float4(saturate(picture), 1.0f);
 
     // the sun's shine: the normal averaged over the pixels round it (a disc some 10 pixels across at 1080: the flat
     // faces of a model run into one another and the highlight is smooth, not a patch to a face), not over an edge
