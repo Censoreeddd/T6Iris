@@ -107,10 +107,11 @@ namespace
                 const int local = b - model.numRootBones;
                 bone.parent = b - model.parentList[local];
                 bone.quat = model.quats[local];
-                // (the game keeps them four floats apart: see XModel.txt)
-                bone.trans[0] = model.trans[local * 4 + 0];
-                bone.trans[1] = model.trans[local * 4 + 1];
-                bone.trans[2] = model.trans[local * 4 + 2];
+                // (three floats a bone: XModel.txt counts four a bone, as the memory is made, but the game reads
+                // them as vec3s, which was found by standing the bones up on the base pose: stride 3 does to 1e-5)
+                bone.trans[0] = model.trans[local * 3 + 0];
+                bone.trans[1] = model.trans[local * 3 + 1];
+                bone.trans[2] = model.trans[local * 3 + 2];
             }
             bone.base = model.baseMat[b];
             bone.classification = model.partClassification[b];

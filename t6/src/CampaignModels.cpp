@@ -19,7 +19,7 @@ namespace IWXMVM::T6::CampaignModels
         // The game's structures at 32 bits, as OpenAssetTools' T6_Assets.h lays them out (sizes and offsets from a
         // compile at 32 bits); only what's written here is read by the game.
         //   XModel (0xF8): name +0, numBones +4, numRootBones +5, numsurfs +6, lodRampType +7, boneNames +8,
-        //   parentList +0xC, quats +0x10, trans +0x14 (four floats a bone), partClassification +0x18, baseMat +0x1C,
+        //   parentList +0xC, quats +0x10, trans +0x14 (three floats a bone, as the game reads them), partClassification +0x18, baseMat +0x1C,
         //   surfs +0x20, materialHandles +0x24, lodInfo[4] +0x28 (0x1C each), collSurfs +0x98, numCollSurfs +0x9C,
         //   contents +0xA0, boneInfo +0xA4, radius +0xA8, mins +0xAC, maxs +0xB8, numLods +0xC4, collLod +0xC6,
         //   himipInvSqRadii +0xC8, memUsage +0xCC, flags +0xD0, bad +0xD4, physPreset +0xD8, numCollmaps +0xDC,
@@ -422,7 +422,7 @@ namespace IWXMVM::T6::CampaignModels
                 if (const auto* q = reader.Take(8))
                     std::memcpy(quats + 8u * b, q, 8);
                 if (const auto* t = reader.Take(12))
-                    std::memcpy(trans + 16u * b, t, 12);
+                    std::memcpy(trans + 12u * b, t, 12);
             }
             auto* baseMat = Allocate(MAT_SIZE * bones);
             auto* classification = Allocate(bones);
