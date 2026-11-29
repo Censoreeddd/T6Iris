@@ -4024,7 +4024,7 @@ cbuffer Shine : register(b0)
     float3 up; float strength;
     float3 toSun; float power;
     float3 sunColor; float zNear;
-    float2 pixel; float depthMode; float unused0;
+    float2 pixel; float depthMode; float spread;   // spread: pixels between the normals averaged
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -4049,28 +4049,56 @@ float3 rayOf(float2 uv)
 {
     return forward - (uv.x * 2.0f - 1.0f) * tanX * left + (1.0f - uv.y * 2.0f) * tanY * up;
 }
+// the surface's normal at a pixel from the pixel to its right and below it, none across an edge (a depth that jumps)
+bool normalAt(float2 uv, float d, out float3 n)
+{
+    n = float3(0.0f, 0.0f, 1.0f);
+    float2 right = uv + float2(pixel.x, 0.0f);
+    float2 below = uv + float2(0.0f, pixel.y);
+    float dr = viewDepth(right);
+    float dd = viewDepth(below);
+    if (dr <= 0.0f || dd <= 0.0f || abs(dr - d) > 0.05f * d || abs(dd - d) > 0.05f * d)
+        return false;
+    float3 p = rayOf(uv) * d;
+    float3 tx = rayOf(right) * dr - p;
+    float3 ty = rayOf(below) * dd - p;
+    n = normalize(cross(ty, tx));
+    if (dot(n, -p) < 0.0f)
+        n = -n;
+    return true;
+}
 float4 shine(VS_OUTPUT input) : SV_Target
 {
     float3 original = frame.SampleLevel(pointSampler, input.uv, 0).rgb;
     float d = viewDepth(input.uv);
     if (d <= 0.0f)
         return float4(original, 1.0f);
-    float2 du = float2(pixel.x, 0.0f);
-    float2 dv = float2(0.0f, pixel.y);
-    float dr = viewDepth(input.uv + du), dl = viewDepth(input.uv - du);
-    float dd = viewDepth(input.uv + dv), dup = viewDepth(input.uv - dv);
-    // (the neighbour on each side that is nearer in depth, so an edge isn't taken as a slope; none in the sky)
-    bool useRight = dr > 0.0f && (dl <= 0.0f || abs(dr - d) < abs(dl - d));
-    bool useDown = dd > 0.0f && (dup <= 0.0f || abs(dd - d) < abs(dup - d));
-    if ((!useRight && dl <= 0.0f) || (!useDown && dup <= 0.0f))
+    // the normal averaged over the pixels round it (a disc some 10 pixels across at 1080: the flat faces of a model
+    // run into one another and the highlight is smooth, not a patch to a face), not over an edge
+    float3 sum = 0.0f.xxx;
+    float total = 0.0f;
+    [unroll] for (int y = -2; y <= 2; ++y)
+    {
+        [unroll] for (int x = -2; x <= 2; ++x)
+        {
+            if (abs(x) == 2 && abs(y) == 2)
+                continue;
+            float2 at = input.uv + float2(x, y) * pixel * spread;
+            float dt = viewDepth(at);
+            float3 n;
+            if (dt > 0.0f && normalAt(at, dt, n))
+            {
+                float w = exp(-abs(dt - d) / (0.04f * d));
+                sum += n * w;
+                total += w;
+            }
+        }
+    }
+    if (total <= 0.0f)
         return float4(original, 1.0f);
+    float3 normal = normalize(sum);
     float3 p = rayOf(input.uv) * d;
-    float3 tx = useRight ? rayOf(input.uv + du) * dr - p : p - rayOf(input.uv - du) * dl;
-    float3 ty = useDown ? rayOf(input.uv + dv) * dd - p : p - rayOf(input.uv - dv) * dup;
-    float3 normal = normalize(cross(ty, tx));
     float3 toEye = normalize(-p);
-    if (dot(normal, toEye) < 0.0f)
-        normal = -normal;
     float3 halfway = normalize(toSun + toEye);
     float facing = saturate(dot(normal, toSun));
     float highlight = pow(saturate(dot(normal, halfway)), power) * facing;
@@ -4098,7 +4126,7 @@ float4 shine(VS_OUTPUT input) : SV_Target
             float zNear;
             float pixel[2];
             float depthMode;
-            float unused0;
+            float spread;
         };
         static_assert(sizeof(ShineConstants) % 16 == 0);
 
@@ -4195,6 +4223,7 @@ float4 shine(VS_OUTPUT input) : SV_Target
             constants.pixel[0] = 1.0f / width;
             constants.pixel[1] = 1.0f / height;
             constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
+            constants.spread = std::max(3.0f, height / 200.0f);
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(shineConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
                 return;
