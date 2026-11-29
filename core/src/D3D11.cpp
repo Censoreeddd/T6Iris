@@ -2040,7 +2040,7 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
         constexpr int RETRO_SMALLEST_SIDE_LOG2 = 4;  // 16 texels
         // (the same for what is read through a sampler that clamps, the particles' and the decals': blood, smoke,
         // sparks. Those keep far more of their texels, or their shapes are lost to squares the size of their pieces)
-        constexpr int RETRO_CLAMP_SIDE_LOG2 = 6;  // 64 texels
+        constexpr int RETRO_CLAMP_SIDE_LOG2 = 5;  // 32 texels
 
         void RetroForget()
         {
