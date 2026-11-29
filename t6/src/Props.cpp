@@ -2587,6 +2587,8 @@ namespace IWXMVM::T6::Props
         // (Developer tools: the campaign's people, built from the model pack in the game's folder)
         std::atomic<bool> campaignModelsAsked = false;
         std::atomic<bool> campaignTexturesAsked = false;
+        bool characterPackDone = false;
+        int characterPackWait = 0, characterPackTries = 0;
         std::atomic<bool> materialTableAsked = false;
 
         // A Direct3D buffer's description as text, "none" for a null, "not a buffer" for what isn't one (guarded: the
@@ -2733,15 +2735,19 @@ namespace IWXMVM::T6::Props
             return donors;
         }
 
-        // The campaign people are switched off for now (set true to bring them back: the pack, the textures, the Actors tab)
-        constexpr bool kCampaignModels = false;
+        // The characters of the multiplayer game's other factions (their zones aren't loaded in a match): built from a pack
+        // (T6iris-mp-characters.bin, next to the game's .exe) in a film, as the models of the game, with the textures
+        // read from the game's archives. The campaign's people (Woods...) are switched off for now: same pack format,
+        // and the file they used is "T6iris-campaign-models.bin".
+        constexpr bool kCampaignModels = true;
+        constexpr const char* CHARACTER_PACK = "T6iris-mp-characters.bin";
 
         void BuildCampaignModels()
         {
             if (!kCampaignModels)
                 return;
             const auto donors = CollectDonors();
-            LOG_INFO("T6: campaign models: {}", CampaignModels::Load(GameFolder() / "T6iris-campaign-models.bin", donors));
+            LOG_INFO("T6: character pack: {}", CampaignModels::Load(GameFolder() / CHARACTER_PACK, donors));
             BuildCatalog();
         }
 
@@ -2906,6 +2912,28 @@ namespace IWXMVM::T6::Props
             BuildCampaignModels();
         if (campaignTexturesAsked.exchange(false))
             GiveCampaignTextures();
+        // (the other factions' characters: built a few seconds into a film, when the game's materials are there; again
+        // a few times if they weren't, and their textures in the frame after)
+        if (kCampaignModels && !characterPackDone && loadingPack.empty() &&
+            Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
+        {
+            if (++characterPackWait >= 180)
+            {
+                characterPackWait = 0;
+                std::error_code error;
+                if (!std::filesystem::is_regular_file(GameFolder() / CHARACTER_PACK, error) || ++characterPackTries > 5)
+                    characterPackDone = true;
+                else
+                {
+                    BuildCampaignModels();
+                    if (!CampaignModels::GetAll().empty())
+                    {
+                        characterPackDone = true;
+                        campaignTexturesAsked = true;
+                    }
+                }
+            }
+        }
         if (materialTableAsked.exchange(false))
             ProbeMaterialTable();
         // (the Retro look's simple models, for the game's threads that pick each model's version)
@@ -4551,6 +4579,9 @@ namespace IWXMVM::T6::Props
         // (the campaign's people built from their pack: models of the game as any other from here)
         for (const auto& built : CampaignModels::GetAll())
         {
+            // (a model the game has loaded itself stays the game's own)
+            if (names.contains(built.name))
+                continue;
             names.emplace(built.name);
             bonesOf[built.name] = built.bones;
             modelPointers[built.name] = built.xmodel;

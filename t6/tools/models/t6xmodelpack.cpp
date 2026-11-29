@@ -562,13 +562,6 @@ int main(int argc, char** argv)
         return 1;
     }
     const auto donor = ReadSkeleton(**donorZone, *donorModel);
-    auto sourceZone = ZoneLoading::LoadZone(argv[4], std::nullopt);
-    if (!sourceZone)
-    {
-        std::cerr << argv[4] << ": " << sourceZone.error() << "\n";
-        return 1;
-    }
-
     {
         const std::string list = argv[5];
         for (std::size_t start = 0; start < list.size();)
@@ -589,17 +582,43 @@ int main(int argc, char** argv)
         }
     }
 
-    PutBytes("IRISXM01", 8);
-    Put(static_cast<std::uint32_t>(argc - 6));
+    // (the models are in one zone or more: "source.ff" and the models of it, then "--zone other.ff" and its models, ...)
+    struct Group
+    {
+        std::string zone;
+        std::vector<std::string> models;
+    };
+    std::vector<Group> groups{{argv[4], {}}};
     for (int a = 6; a < argc; ++a)
     {
-        const auto* model = FindModel(**sourceZone, argv[a]);
-        if (!model)
+        if (std::string(argv[a]) == "--zone" && a + 1 < argc)
+            groups.push_back({argv[++a], {}});
+        else
+            groups.back().models.push_back(argv[a]);
+    }
+    std::uint32_t total = 0;
+    for (const auto& group : groups)
+        total += static_cast<std::uint32_t>(group.models.size());
+    PutBytes("IRISXM01", 8);
+    Put(total);
+    for (const auto& group : groups)
+    {
+        auto sourceZone = ZoneLoading::LoadZone(group.zone, std::nullopt);
+        if (!sourceZone)
         {
-            std::fprintf(stderr, "%s isn't in %s\n", argv[a], argv[4]);
+            std::cerr << group.zone << ": " << sourceZone.error() << "\n";
             return 1;
         }
-        WriteModel(**sourceZone, *model, donor);
+        for (const auto& name : group.models)
+        {
+            const auto* model = FindModel(**sourceZone, name.c_str());
+            if (!model)
+            {
+                std::fprintf(stderr, "%s isn't in %s\n", name.c_str(), group.zone.c_str());
+                return 1;
+            }
+            WriteModel(**sourceZone, *model, donor);
+        }
     }
     std::ofstream file(argv[1], std::ios::binary);
     file.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
