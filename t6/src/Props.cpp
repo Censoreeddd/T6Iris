@@ -2733,8 +2733,13 @@ namespace IWXMVM::T6::Props
             return donors;
         }
 
+        // The campaign people are switched off for now (set true to bring them back: the pack, the textures, the Actors tab)
+        constexpr bool kCampaignModels = false;
+
         void BuildCampaignModels()
         {
+            if (!kCampaignModels)
+                return;
             const auto donors = CollectDonors();
             LOG_INFO("T6: campaign models: {}", CampaignModels::Load(GameFolder() / "T6iris-campaign-models.bin", donors));
             BuildCatalog();
@@ -2743,6 +2748,8 @@ namespace IWXMVM::T6::Props
         // The campaign models' textures from the game's sp.ipak (in zone/all), and their materials made with them
         void GiveCampaignTextures()
         {
+            if (!kCampaignModels)
+                return;
             const auto donors = CollectDonors();
             LOG_INFO("T6: campaign textures: {}",
                      CampaignModels::GiveTextures(donors, GameFolder() / "zone" / "all"));
