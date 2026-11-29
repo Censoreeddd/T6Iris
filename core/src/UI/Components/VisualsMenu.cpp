@@ -3064,8 +3064,11 @@ namespace IWXMVM::UI
         }
         const ImGuiEx::Keyframeable::LabelColumn labels(LOOK_COLUMN);
         ShowRequestedRow();
-        // (its own tab: open, whatever it was in the Look tab)
-        SetSectionOpen(Components::VisualsLogic::Section::ReShade, true);
+        // (its own tab: open when it is first shown, whatever it was in the Look tab; after that the header's own to
+        // close and open, as forcing it open every frame left it a button that did nothing)
+        static bool shownOnce = false;
+        if (!std::exchange(shownOnce, true))
+            SetSectionOpen(Components::VisualsLogic::Section::ReShade, true);
         RenderReShade();
         ImGui::End();
     }
