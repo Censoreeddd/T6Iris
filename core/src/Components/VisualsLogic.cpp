@@ -259,8 +259,6 @@ namespace IWXMVM::Components::VisualsLogic
                 return "mapeffects";
             case Section::Sun:
                 return "sun";
-            case Section::Detail:
-                return "detail";
             case Section::Quality:
                 return "quality";
             case Section::Filmtweaks:

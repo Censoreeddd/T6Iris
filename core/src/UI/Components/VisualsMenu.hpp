@@ -90,7 +90,6 @@ namespace IWXMVM::UI
         // Track's pick on the picture (a player, or a spot of the map once its depth is read)
         TrackPicker focusPicker;
         void RenderSun();
-        void RenderDetail();
         // The sun aimed on the picture as Blender's is in its view: where it is drawn (a marker, or an arrow at the
         // edge toward it), and while aiming, dragged to where it should be
         void DrawSunAim();

@@ -225,7 +225,6 @@ namespace IWXMVM::UI
             RenderHud();
             RenderMapEffects();
             RenderSun();
-            RenderDetail();
             RenderQuality();
             RenderFilmtweaks();
             // (no ReShade section: not used here, RenderReShade kept for another build)
@@ -2317,9 +2316,6 @@ namespace IWXMVM::UI
         // the Sun section's shine and its gloss (not kept with the look)
         float sunShine = 0.0f;
         float sunShineGloss = 0.5f;
-        // the picture's own detail brought out, the sun not in it
-        float sunSharpen = 0.0f;
-        float sunRelief = 0.0f;
     }  // namespace
 
     void VisualsMenu::RenderSun()
@@ -2336,7 +2332,7 @@ namespace IWXMVM::UI
             visuals.skyRotation = defaultVisuals.skyRotation;
             sunShine = 0.0f;
             sunShineGloss = 0.5f;
-            D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief);
+            D3D11::SetShine(sunShine, sunShineGloss);
             NameChange("reset the Sun", "The Sun back to the map's");
         }
         if (!open)
@@ -2462,7 +2458,7 @@ namespace IWXMVM::UI
                           1.0f) ||
                       changed;
             if (changed)
-                D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief);
+                D3D11::SetShine(sunShine, sunShineGloss);
         }
 
         // the direction as elevation (above the horizon) and rotation (round it), as Blender's sun is aimed
@@ -2544,47 +2540,6 @@ namespace IWXMVM::UI
         }
 
         EndSection(Section::Sun);
-    }
-
-    // The Detail section: the picture's own detail brought out over every texture and mesh, none of it the sun's (a
-    // little upscaler for flat textures, with no new texture). Not kept with the look; a Reset puts it back to none.
-    void VisualsMenu::RenderDetail()
-    {
-        using Components::VisualsLogic::Section;
-        bool modified = false;
-
-        const bool open = DrawSection(Section::Detail, ICON_FA_WAND_MAGIC_SPARKLES "  Detail", "Back to none", &modified);
-        if (modified)
-        {
-            sunSharpen = sunRelief = 0.0f;
-            D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief);
-            NameChange("reset the Detail", "The Detail back to none");
-        }
-        if (!open)
-            return;
-
-        const auto row = [&](const char* text, const char* id, const char* tooltip, float* value) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(text);
-            ImGui::SetItemTooltip("%s", tooltip);
-            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            return ImGuiEx::DragSlider(id, value, 0.0f, 2.0f, "%.2f", {.resetValue = 0.0f});
-        };
-        bool changed = row("Sharpen", "##detailSharpen",
-                           "Brings out the fine detail of every texture and mesh (grain, edges) by pushing each pixel "
-                           "away from its neighbours' average, never past them, so no halos. Doesn't add detail the "
-                           "texture doesn't have",
-                           &sunSharpen);
-        changed = row("Relief", "##detailRelief",
-                      "Takes the picture's brightness as a height, lit from above left, so cracks, grain and mortar "
-                      "stand out a little, as a normal map would. A look, not the true shape",
-                      &sunRelief) ||
-                  changed;
-        if (changed)
-            D3D11::SetShine(sunShine, sunShineGloss, sunSharpen, sunRelief);
-
-        EndSection(Section::Detail);
     }
 
     namespace
