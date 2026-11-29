@@ -261,6 +261,14 @@ namespace IWXMVM::T6::CampaignModels
                     return found;
                 }
             }
+            // a cloth of another techset the game hasn't loaded (a backpack's alpha-tested flap): the plain cloth, whose
+            // pieces show instead of nothing
+            if (techset.starts_with("mc_sw4_3d_char_cloth"))
+                if (const auto cloth = donors.byTechset.find("mc_sw4_3d_char_cloth_4z8fq5wu"); cloth != donors.byTechset.end())
+                {
+                    set("the game's plain cloth");
+                    return cloth->second;
+                }
             set("the stand-in");
             return donors.standIn;
         }
