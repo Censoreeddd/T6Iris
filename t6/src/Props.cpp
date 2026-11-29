@@ -1385,6 +1385,129 @@ namespace IWXMVM::T6::Props
             return std::nullopt;
         }
 
+        // How shut an actor's lids are at a tick, 0 to 1: a blink of LENGTH ms somewhere in each BLOCK ms, where a hash
+        // of the actor's key and the block puts it, so a film seeks to the same blinks
+        float BlinkAmount(std::uint32_t key, std::uint32_t tick)
+        {
+            constexpr std::uint32_t BLOCK = 4500, LENGTH = 240, LEAD = 300;
+            const std::uint32_t block = tick / BLOCK;
+            std::uint32_t h = block * 2654435761u ^ (key + 1) * 40503u;
+            h ^= h >> 15;
+            h *= 2246822519u;
+            h ^= h >> 13;
+            const std::uint32_t start = block * BLOCK + LEAD + h % (BLOCK - LEAD - LENGTH);
+            if (tick < start || tick >= start + LENGTH)
+                return 0.0f;
+            const float p = static_cast<float>(tick - start) / LENGTH;
+            const float shut = p < 0.3f ? p / 0.3f : 1.0f - (p - 0.3f) / 0.7f;
+            return shut * shut * (3.0f - 2.0f * shut);
+        }
+
+        // The eyes and lids of a campaign person (CampaignModels::FaceRig), posed as the game draws it. The multiplayer
+        // animations don't move them and the game leaves them unposed, so each is worked out from the head's pose as
+        // it rides on the head (its base pose carried along), then turned: the eyes toward the camera (as far as an
+        // eye turns), the lids shut for a blink. A bone's pose is a DObjAnimMat in the DObj's skeleton (at +0x54):
+        // a quaternion, then where it is, in the model's own space. The bones are asked for first, so the game has
+        // worked them out and leaves what is put here (as HidePlayerGun's are).
+        void PoseFace(std::uint32_t key, void* obj, void* pose, glm::vec3 origin, glm::vec3 angles, float scale)
+        {
+            constexpr std::size_t DOBJ_NUM_MODELS = 9, DOBJ_SKEL = 0x54, DOBJ_MODELS = 0x78, MODEL_BASE_MATS = 0x1C;
+            struct SkelBone
+            {
+                float quat[4];
+                float trans[3];
+                float transWeight;
+            };
+            if (!obj || !pose)
+                return;
+            const auto bytes = static_cast<const std::uint8_t*>(obj);
+            if (bytes[DOBJ_NUM_MODELS] == 0)
+                return;
+            const auto models = *reinterpret_cast<const std::uint8_t* const* const*>(bytes + DOBJ_MODELS);
+            if (!models || IsBadReadPtr(models, sizeof(void*)) || !models[0])
+                return;
+            const auto rig = CampaignModels::GetFaceRig(models[0]);
+            if (!rig || rig->head < 0)
+                return;
+            const auto baseMats = *reinterpret_cast<const float* const*>(models[0] + MODEL_BASE_MATS);
+            if (!baseMats)
+                return;
+            int highest = rig->head;
+            const int posed[] = {rig->eye[0], rig->eye[1], rig->lidTop[0], rig->lidTop[1], rig->lidBottom[0],
+                                 rig->lidBottom[1]};
+            for (const auto bone : posed)
+                highest = std::max(highest, bone);
+            float axis[3][3]{}, at[3]{};
+            if (!Bones::GetWorldBoneByIndex(pose, obj, static_cast<std::uint8_t>(rig->head), axis, at))
+                return;
+            for (const auto bone : posed)
+                if (bone >= 0 && !Bones::GetWorldBoneByIndex(pose, obj, static_cast<std::uint8_t>(bone), axis, at))
+                    return;
+            const auto skel = *reinterpret_cast<SkelBone* const*>(bytes + DOBJ_SKEL);
+            if (!skel || IsBadWritePtr(skel, (highest + 1) * sizeof(SkelBone)))
+                return;
+            const auto quatOf = [](const float* q) { return glm::normalize(glm::quat(q[3], q[0], q[1], q[2])); };
+            const auto base = [&](int bone) { return baseMats + 8 * bone; };
+            const auto headNow = quatOf(skel[rig->head].quat);
+            const glm::vec3 headAt(skel[rig->head].trans[0], skel[rig->head].trans[1], skel[rig->head].trans[2]);
+            const auto headBase = quatOf(base(rig->head));
+            const glm::vec3 headBaseAt(base(rig->head)[4], base(rig->head)[5], base(rig->head)[6]);
+            // (how far the head has moved from its base pose: what its eyes and lids are carried by)
+            const glm::quat carry = headNow * glm::inverse(headBase);
+            const auto put = [&](int bone, glm::quat q, const glm::vec3& t) {
+                q = glm::normalize(q);
+                skel[bone].quat[0] = q.x;
+                skel[bone].quat[1] = q.y;
+                skel[bone].quat[2] = q.z;
+                skel[bone].quat[3] = q.w;
+                skel[bone].trans[0] = t.x;
+                skel[bone].trans[1] = t.y;
+                skel[bone].trans[2] = t.z;
+                skel[bone].transWeight = 2.0f;
+            };
+            const auto carriedAt = [&](int bone) {
+                const glm::vec3 at(base(bone)[4], base(bone)[5], base(bone)[6]);
+                return headAt + carry * (at - headBaseAt);
+            };
+            const auto carriedQuat = [&](int bone) { return carry * quatOf(base(bone)); };
+
+            // where the camera is in the model's space (it faces along x, yaw about z, in a scale)
+            std::optional<glm::vec3> target;
+            if (const auto& camera = Components::CameraManager::Get().GetActiveCamera())
+            {
+                const glm::vec3 d = camera->GetPosition() - origin;
+                const float yaw = glm::radians(angles.y);
+                target = glm::vec3(d.x * std::cos(yaw) + d.y * std::sin(yaw), -d.x * std::sin(yaw) + d.y * std::cos(yaw),
+                                   d.z) / std::max(scale, 0.01f);
+            }
+            constexpr float EYE_TURN = glm::radians(28.0f), EYE_BEHIND = glm::radians(100.0f);
+            const glm::vec3 forward = carry * glm::vec3(1.0f, 0.0f, 0.0f);
+            for (int side = 0; side < 2; ++side)
+            {
+                if (const int bone = rig->eye[side]; bone >= 0)
+                {
+                    const auto place = carriedAt(bone);
+                    auto turn = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                    if (target)
+                    {
+                        const auto toward = glm::normalize(*target - place);
+                        const auto cross = glm::cross(forward, toward);
+                        const float length = glm::length(cross);
+                        const float angle = std::atan2(length, glm::dot(forward, toward));
+                        if (length > 1e-5f && angle < EYE_BEHIND)
+                            turn = glm::angleAxis(std::min(angle, EYE_TURN), cross / length);
+                    }
+                    put(bone, turn * carriedQuat(bone), place);
+                }
+                const float shut = BlinkAmount(key, Components::Playback::GetActorTick());
+                const glm::vec3 sideways = carry * glm::vec3(0.0f, 1.0f, 0.0f);
+                if (const int bone = rig->lidTop[side]; bone >= 0)
+                    put(bone, glm::angleAxis(shut * glm::radians(48.0f), sideways) * carriedQuat(bone), carriedAt(bone));
+                if (const int bone = rig->lidBottom[side]; bone >= 0)
+                    put(bone, glm::angleAxis(-shut * glm::radians(12.0f), sideways) * carriedQuat(bone), carriedAt(bone));
+            }
+        }
+
         // Draws models (the first the body, the others sharing its bones) at a place, their DObj made the first time
         // (and again once the game has freed it, as it frees the client's DObjs with a map)
         void Draw(std::uint32_t key, const std::vector<std::string>& names, glm::vec3 origin, glm::vec3 angles,
@@ -1843,6 +1966,7 @@ namespace IWXMVM::T6::Props
                 const auto values = reinterpret_cast<const float*>(set + 8);
                 constOverride(camo.mask, 0xB5, values[0], values[1], values[2], 1.0f, &overrides);
             }
+            PoseFace(key, drawn.obj, entity, origin, angles, scale);
             reinterpret_cast<R_AddDObjToScene_t>(GetGameAddresses().R_AddDObjToScene())(
                 drawn.obj, entity, drawn.handle, 0, &lighting.x, &zeros[0], &zeros[1], -1, overrides, nullptr, 0.0f,
                 std::max(scale, 0.01f), 0);

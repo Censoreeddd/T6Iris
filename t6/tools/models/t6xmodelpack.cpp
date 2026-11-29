@@ -349,8 +349,12 @@ namespace
             while (bone >= static_cast<int>(donor.bones.size()))
                 bone = skeleton.bones[bone].parent;
             // (the face's bones the donor has are no better off: its animations don't pose them either, the eyes
-            // were buried in the head: the whole face, from j_head down, follows j_head)
-            for (int up = bone, steps = 0; up >= 0 && steps < 64; up = skeleton.bones[up].parent, ++steps)
+            // were buried in the head: the whole face, from j_head down, follows j_head; but for the eyeballs and the
+            // lids, which T6iris poses itself, as the eyes turn and blink)
+            const auto& own = skeleton.bones[bone].name;
+            const bool posed = own == "j_eyeball_le" || own == "j_eyeball_ri" || own == "j_eye_lid_top_le" ||
+                               own == "j_eye_lid_top_ri" || own == "j_eye_lid_bot_le" || own == "j_eye_lid_bot_ri";
+            for (int up = bone, steps = 0; !posed && up >= 0 && steps < 64; up = skeleton.bones[up].parent, ++steps)
                 if (up != bone && skeleton.bones[up].name == "j_head")
                 {
                     bone = up;

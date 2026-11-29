@@ -41,6 +41,18 @@ namespace IWXMVM::T6::CampaignModels
     // Load. Returns a line for the log.
     std::string GiveTextures(const Donors& donors, const std::filesystem::path& zoneFolder);
 
+    // The bones of a built model's face that T6iris poses itself (the eyes turn and the lids blink: the multiplayer
+    // animations don't move them): their indices in its skeleton, -1 where it hasn't one
+    struct FaceRig
+    {
+        int head = -1;
+        int eye[2] = {-1, -1};     // left, right
+        int lidTop[2] = {-1, -1};  // left, right
+        int lidBottom[2] = {-1, -1};
+    };
+    // the face rig of a built model (its XModel); null for any other. Any thread.
+    const FaceRig* GetFaceRig(const void* xmodel);
+
     // a built model by name; null for none. Any thread.
     const std::uint8_t* Find(std::string_view name);
     // every built model. Any thread.

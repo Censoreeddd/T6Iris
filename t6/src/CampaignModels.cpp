@@ -275,6 +275,10 @@ namespace IWXMVM::T6::CampaignModels
             return buffer;
         }
 
+        // (the face bones of the model BuildModel made last, which Load keeps with it)
+        FaceRig lastRig;
+        std::map<const void*, FaceRig> faceRigs;
+
         // One model of the pack, built; null (with the reason) when it can't be
         std::uint8_t* BuildModel(Reader& reader, const Donors& donors, std::vector<PackedMaterial>& materialsOut,
                                  std::vector<PackedImage>& imagesOut, std::string& why,
@@ -308,10 +312,26 @@ namespace IWXMVM::T6::CampaignModels
 
             // the bones' names as script strings
             auto* boneNames = Allocate(2u * bones);
+            lastRig = {};
             for (unsigned b = 0; b < bones; ++b)
             {
                 const auto text = reader.String();
                 Store<std::uint16_t>(boneNames, 2u * b, donors.scriptString(text.c_str()));
+                const int at = static_cast<int>(b);
+                if (text == "j_head")
+                    lastRig.head = at;
+                else if (text == "j_eyeball_le")
+                    lastRig.eye[0] = at;
+                else if (text == "j_eyeball_ri")
+                    lastRig.eye[1] = at;
+                else if (text == "j_eye_lid_top_le")
+                    lastRig.lidTop[0] = at;
+                else if (text == "j_eye_lid_top_ri")
+                    lastRig.lidTop[1] = at;
+                else if (text == "j_eye_lid_bot_le")
+                    lastRig.lidBottom[0] = at;
+                else if (text == "j_eye_lid_bot_ri")
+                    lastRig.lidBottom[1] = at;
             }
             const unsigned moving = bones - roots;
             auto* parentList = Allocate(moving);
@@ -576,6 +596,7 @@ namespace IWXMVM::T6::CampaignModels
                 if (!byName.contains(name))
                 {
                     byName[name] = model;
+                    faceRigs[model] = lastRig;
                     built.push_back({name, model, model[4]});
                     Record record{name, *reinterpret_cast<std::uint8_t**>(model + 0x24), {}};
                     for (const auto& surface : surfaces)
@@ -920,6 +941,13 @@ namespace IWXMVM::T6::CampaignModels
         }
         return std::format("{} textures made ({}), {} in no archive, {} not made, {} materials with them", made,
                            where, missing, failed, materialsMade);
+    }
+
+    const FaceRig* GetFaceRig(const void* xmodel)
+    {
+        std::lock_guard lock(builtMutex);
+        const auto found = faceRigs.find(xmodel);
+        return found == faceRigs.end() ? nullptr : &found->second;
     }
 
     const std::uint8_t* Find(std::string_view name)
