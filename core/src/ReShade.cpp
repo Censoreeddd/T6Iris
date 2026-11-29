@@ -94,6 +94,18 @@ namespace IWXMVM::ReShade
         std::uint64_t frame = 0;
         std::chrono::steady_clock::time_point savedAt{};
 
+        // What ReShade's menu left unsaved, by id, through a reload of its effects. A 4K capture's render size resets the
+        // device, and ReShade loads the preset's file again, the last save's values, so the tweaks made since (a depth
+        // of field set for the 2K picture) went back to the file's. Taken in Read from the frame before, put back in
+        // ApplyFrame once the new effects are made.
+        struct Carry
+        {
+            std::string preset;
+            std::unordered_map<std::string, Value> uniforms;
+            std::unordered_map<std::string, bool> techniques;
+        };
+        Carry carry;
+
         // the frames ReShade drew its effects in (see GetReload), and whether they're on (its effects' toggle key
         // turns them all off)
         std::atomic<std::uint32_t> effectFrames = 0;
@@ -285,12 +297,30 @@ namespace IWXMVM::ReShade
             // keeps its values and states): kept, with the preset's own values, but for another preset's
             std::unordered_map<std::string, UniformState> heldUniforms;
             std::unordered_map<std::string, TechniqueState> heldTechniques;
-            if (!std::exchange(presetChanged, false))
+            if (std::exchange(presetChanged, false))
+            {
+                // (another preset's own values are the ones to have)
+                carry = {};
+            }
+            else
             {
                 std::shared_ptr<const Effects> before;
+                Values last;
                 {
                     std::lock_guard lock(mutex);
                     before = effects;
+                    last = values;
+                }
+                // (a load that hasn't made the effects yet has none: what the one before it took stays)
+                if (before && last.generation == before->generation &&
+                    (!before->uniforms.empty() || !before->techniques.empty()))
+                {
+                    carry = {};
+                    carry.preset = before->presetPath;
+                    for (std::size_t i = 0; i < before->uniforms.size() && i < last.preset.size(); ++i)
+                        carry.uniforms[before->uniforms[i].id] = last.preset[i];
+                    for (std::size_t i = 0; i < before->techniques.size() && i < last.presetOn.size(); ++i)
+                        carry.techniques[before->techniques[i].id] = last.presetOn[i];
                 }
                 if (before)
                 {
@@ -548,6 +578,47 @@ namespace IWXMVM::ReShade
             }
         }
 
+        // The values the menu left unsaved before a reload of the effects, in ReShade again (see Carry). What the file
+        // has the same is left alone, and what keys hold goes by the keys.
+        void ApplyCarried(const Effects& now)
+        {
+            if (carry.uniforms.empty() && carry.techniques.empty())
+                return;
+            // (a load that hasn't made them yet)
+            if (now.uniforms.empty() && now.techniques.empty())
+                return;
+            const auto kept = std::exchange(carry, {});
+            if (kept.preset != now.presetPath)
+                return;
+
+            std::size_t restored = 0;
+            for (std::size_t i = 0; i < uniforms.size() && i < now.uniforms.size(); ++i)
+            {
+                const auto found = kept.uniforms.find(now.uniforms[i].id);
+                if (found == kept.uniforms.end() || uniforms[i].wasHeld)
+                    continue;
+                const auto components = now.uniforms[i].components;
+                const auto current = GetUniform(uniforms[i], components);
+                if (std::equal(current.begin(), current.begin() + components, found->second.begin()))
+                    continue;
+                SetUniform(uniforms[i], components, found->second);
+                ++restored;
+            }
+            for (std::size_t i = 0; i < techniques.size() && i < now.techniques.size(); ++i)
+            {
+                const auto found = kept.techniques.find(now.techniques[i].id);
+                if (found == kept.techniques.end() || techniques[i].wasHeld ||
+                    runtime->get_technique_state(techniques[i].handle) == found->second)
+                    continue;
+                SetTechnique(techniques[i], found->second);
+                ++restored;
+            }
+            if (restored)
+                LOG_INFO("ReShade: gave {} values back that its menu had set and not saved, through the reload of its "
+                         "effects",
+                         restored);
+        }
+
         // The frame's values, at its EndScene, before ReShade draws its effects in Present: setting a technique's
         // state in reshade_begin_effects, in the middle of ReShade drawing them, left ReShade waiting forever for one
         // turned on (its permutation is made after it's on)
@@ -579,6 +650,8 @@ namespace IWXMVM::ReShade
             }
             if (!now || status != Status::Ready)
                 return;
+
+            ApplyCarried(*now);
 
             // the preset's own values asked for: of those keys hold, the value they get back
             for (const auto& [id, value] : askedValues)
