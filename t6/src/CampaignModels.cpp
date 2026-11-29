@@ -432,7 +432,8 @@ namespace IWXMVM::T6::CampaignModels
                         techset = packed.techset;
                 const char* how = "";
                 material = PickDonor(donors, techset, &how);
-                withStandIn[s] = std::string_view(how) == "the stand-in";
+                // the skin with tension is a second copy of the head drawn over it: with the plain skin it fights the head
+                withStandIn[s] = std::string_view(how) == "the stand-in" || std::string_view(how) == "the head's skin";
                 if (!material)
                 {
                     why = std::format("{}: no material for surface {}", name, s);
@@ -444,7 +445,7 @@ namespace IWXMVM::T6::CampaignModels
                 Store(handles, 4u * s, material);
             }
 
-            // A surface with only a stand-in's material (the hair: the game has no shader for it) would be drawn as
+            // A surface with only a stand-in's material (the hair, the tension skin: the game has no shader for it) would be drawn as
             // whatever the stand-in is, over the face: those of the first level of detail are moved to its end and left
             // out of it (its count), until they have a material
             {
