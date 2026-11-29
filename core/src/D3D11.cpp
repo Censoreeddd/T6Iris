@@ -2037,7 +2037,7 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
         // (the copies are held by retroSamplers' entries of their originals' likeness, and in retroSamplersOf)
         std::map<std::pair<ID3D11SamplerState*, int>, ID3D11SamplerState*> retroCapped;
         constexpr int RETRO_NO_LIMIT = 15;
-        constexpr int RETRO_SMALLEST_SIDE_LOG2 = 3;  // 8 texels
+        constexpr int RETRO_SMALLEST_SIDE_LOG2 = 4;  // 16 texels
 
         void RetroForget()
         {
