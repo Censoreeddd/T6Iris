@@ -4778,7 +4778,9 @@ namespace IWXMVM::T6::Props
                 std::memcpy(beam.begin, &begin.x, sizeof(beam.begin));
                 std::memcpy(beam.end, &end.x, sizeof(beam.end));
                 // (as the game's: whole at the gun, its alpha none at the far end)
-                beam.endColor = color & 0xFFFFFF;
+                // (the game's colours are bytes in the order red, green, blue, alpha: a dword's low byte is the red, so
+                // the colour's 0xRRGGBB has its red and blue swapped; yellow came out blue otherwise)
+                beam.endColor = ((color & 0xFF) << 16) | (color & 0xFF00) | ((color >> 16) & 0xFF);
                 beam.beginColor = 0xFF000000u | beam.endColor;
                 // (under the plain white image, until the laser's own picture is made, the whole width shows: thin)
                 const auto radius = laserPictureMade || material != laserRayMaterials[0] ? RADIUS : RADIUS * 0.25f;
