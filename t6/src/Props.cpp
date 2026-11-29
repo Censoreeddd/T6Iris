@@ -2749,6 +2749,9 @@ namespace IWXMVM::T6::Props
             const auto donors = CollectDonors();
             LOG_INFO("T6: character pack: {}", CampaignModels::Load(GameFolder() / CHARACTER_PACK, donors));
             BuildCatalog();
+            // (an actor whose character wasn't in the catalog when the film loaded, the pack's not built yet, tried and
+            // gave up on it: it looks again now)
+            failedModels.clear();
         }
 
         // The campaign models' textures from the game's sp.ipak (in zone/all), and their materials made with them
@@ -2941,6 +2944,7 @@ namespace IWXMVM::T6::Props
                 {
                     LOG_INFO("T6: a new film: the characters' bones and materials are given again");
                     CampaignModels::Refresh(donors);
+                    failedModels.clear();
                     campaignTexturesAsked = true;
                 }
             }
