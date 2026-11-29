@@ -199,8 +199,10 @@ namespace IWXMVM::T6::CampaignModels
 
         // The game's material a surface of this techset borrows: the one with the same techset; where the game has none,
         // the closest kind (the skin with tension is the head's skin, hair is any hair), else the stand-in
-        const std::uint8_t* PickDonor(const Donors& donors, const std::string& techset, const char** how = nullptr)
+        const std::uint8_t* PickDonor(const Donors& donors, const std::string& packTechset, const char** how = nullptr)
         {
+            // (a techset the multiplayer zones' models name with a ',' first is the game's copy of its own: the same one)
+            const std::string techset = packTechset.starts_with(',') ? packTechset.substr(1) : packTechset;
             const auto set = [&](const char* text) {
                 if (how)
                     *how = text;
@@ -1067,9 +1069,12 @@ namespace IWXMVM::T6::CampaignModels
                 auto clone = givenMaterials.find(materialName);
                 if (clone == givenMaterials.end())
                 {
-                    // an eye is the game's own material of that name, where it has one
-                    if (materialName.find("eye_") != std::string::npos)
-                        if (const auto own = donors.byName.find(materialName); own != donors.byName.end())
+                    // an eye is the game's own material of that name, where it has one; so is a material the multiplayer
+                    // zones' models name with a ',' first (the game's copy of one it has in common_mp: the same material)
+                    const bool copyOfOwn = materialName.starts_with(',');
+                    const std::string ownName = copyOfOwn ? materialName.substr(1) : materialName;
+                    if (copyOfOwn || materialName.find("eye_") != std::string::npos)
+                        if (const auto own = donors.byName.find(ownName); own != donors.byName.end())
                         {
                             LOG_INFO("T6: campaign material {} is the game's own", materialName);
                             clone = givenMaterials.emplace(materialName, const_cast<std::uint8_t*>(own->second)).first;
