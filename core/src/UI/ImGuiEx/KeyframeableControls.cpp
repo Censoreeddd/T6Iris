@@ -350,6 +350,9 @@ namespace ImGuiEx::Keyframeable
                     ImGui::SetScrollHereY(0.25f);
             }
             ImGui::PushID(typesName.c_str());
+            // (and the label's: two rows of one property, as the Sun's Elevation and Rotation, shared their control's
+            // id, so one drag moved both)
+            ImGui::PushID(label);
             const auto size = ImGui::GetFontSize() * 1.5f;
             if (types.size() == 1)
                 Diamond(*properties.front(), values.front(), shown.c_str(), size);
@@ -389,6 +392,7 @@ namespace ImGuiEx::Keyframeable
                         KeyValueHere(*properties[i], values[i], shown.c_str(), step ? step() : std::string());
                 }
             }
+            ImGui::PopID();
             ImGui::PopID();
             EndEditWhenIdle();
             return changed || std::ranges::any_of(keyed, std::identity{});

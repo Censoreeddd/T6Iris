@@ -4103,9 +4103,9 @@ float4 shine(VS_OUTPUT input) : SV_Target
     float facing = saturate(dot(normal, toSun));
     float highlight = pow(saturate(dot(normal, halfway)), power) * facing;
     float level = dot(original, float3(0.2126f, 0.7152f, 0.0722f));
-    float gate = smoothstep(0.05f, 0.4f, level);
+    float gate = smoothstep(0.06f, 0.55f, level);
     float3 surface = saturate(original / max(level, 0.05f));
-    float3 color = lerp(sunColor, surface, 0.35f);
+    float3 color = lerp(sunColor, surface, 0.55f);
     float3 added = saturate(highlight * gate * strength) * color;
     // (screen blended, so a bright picture isn't clipped)
     return float4(1.0f - (1.0f - original) * (1.0f - added), 1.0f);
@@ -4215,10 +4215,10 @@ float4 shine(VS_OUTPUT input) : SV_Target
             }
             constants.tanX = view->tanHalfFovX;
             constants.tanY = view->tanHalfFovY;
-            constants.strength = strength;
+            constants.strength = strength * 0.6f;
             // (the gloss as a tightness: a broad highlight to a pin point's)
             constants.power =
-                std::exp(glm::mix(std::log(6.0f), std::log(300.0f), std::clamp(shineGloss.load(), 0.0f, 1.0f)));
+                std::exp(glm::mix(std::log(4.0f), std::log(120.0f), std::clamp(shineGloss.load(), 0.0f, 1.0f)));
             constants.zNear = std::max(zNear, 0.001f);
             constants.pixel[0] = 1.0f / width;
             constants.pixel[1] = 1.0f / height;
