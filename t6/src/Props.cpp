@@ -2492,7 +2492,7 @@ namespace IWXMVM::T6::Props
         }
 
         // One model's first level of detail: XModel's surfaces at +0x20, its first lod's surface count and first at
-        // +0x2C and +0x2E; XSurface (0x44): tileMode +0, vertListCount +1, flags +2, vertCount +4, triCount +6,
+        // +0x2C and +0x2E; XSurface (0x50 apart, the game's log showed it): tileMode +0, vertListCount +1, flags +2, vertCount +4, triCount +6,
         // baseVertIndex +8, triIndices +0xC, vertsBlend +0x18, verts0 +0x20, vb0 +0x24, vertList +0x28,
         // indexBuffer +0x2C
         void ProbeModel(const char* name, const std::uint8_t* model)
@@ -2505,7 +2505,7 @@ namespace IWXMVM::T6::Props
                      static_cast<int>(*reinterpret_cast<const std::uint16_t*>(model + 0xC4)), count, first);
             for (std::uint32_t i = 0; surfs && i < std::min<std::uint32_t>(count, 6); ++i)
             {
-                const auto surface = surfs + (first + i) * 0x44;
+                const auto surface = surfs + (first + i) * 0x50;
                 const auto at16 = [&](std::size_t offset) { return *reinterpret_cast<const std::uint16_t*>(surface + offset); };
                 const auto atPointer = [&](std::size_t offset) {
                     return *reinterpret_cast<void* const*>(surface + offset);
@@ -2527,8 +2527,8 @@ namespace IWXMVM::T6::Props
                     LOG_INFO("T6: PROBE     vertList {}: bone {}, verts {}, from tri {}, tris {}", l,
                              *reinterpret_cast<const std::uint16_t*>(lists + l * 12) / 64,
                              *reinterpret_cast<const std::uint16_t*>(lists + l * 12 + 2),
-                             *reinterpret_cast<const std::uint16_t*>(lists + l * 12 + 6),
-                             *reinterpret_cast<const std::uint16_t*>(lists + l * 12 + 4));
+                             *reinterpret_cast<const std::uint16_t*>(lists + l * 12 + 4),
+                             *reinterpret_cast<const std::uint16_t*>(lists + l * 12 + 6));
             }
         }
 
@@ -4986,8 +4986,8 @@ namespace IWXMVM::T6::Props
         // ---- The prop browser's pictures of models -----------------------------------------------------------------
         //
         // A model's shape, read from the game's XModel as OpenAssetTools lays BO2's out at 32 bits: its bones' base
-        // pose (DObjAnimMat, 32 bytes each: a quaternion, then where it is) at +0x1C, its surfaces (XSurface, 0x44
-        // each) at +0x20 and their materials at +0x24, its first level of detail's surfaces' count and first at +0x2C
+        // pose (DObjAnimMat, 32 bytes each: a quaternion, then where it is) at +0x1C, its surfaces (XSurface, 0x50
+        // each: 0x44 of fields, then padding to its 16 byte alignment) at +0x20 and their materials at +0x24, its first level of detail's surfaces' count and first at +0x2C
         // and +0x2E (XModelLodInfo at +0x28). A surface's rigid parts (XRigidVertList, 12 bytes: the bone's offset (64
         // a bone), how many vertices and triangles, from which triangle) at +0x28, as many as +1 says; its vertices'
         // and triangles' counts at +4 and +6, its triangles (three u16s each) at +0xC and its vertices (GfxPackedVertex,
@@ -4996,7 +4996,7 @@ namespace IWXMVM::T6::Props
         // is made); read under a guard, as a map may be going meanwhile.
         constexpr std::size_t XMODEL_BASE_MATS = 0x1C, XMODEL_SURFS = 0x20, XMODEL_MATERIALS = 0x24,
                               XMODEL_LOD0_SURF_COUNT = 0x2C, XMODEL_LOD0_SURF_INDEX = 0x2E;
-        constexpr std::size_t XSURFACE_SIZE = 0x44, XSURFACE_VERT_LIST_COUNT = 1, XSURFACE_VERT_COUNT = 4,
+        constexpr std::size_t XSURFACE_SIZE = 0x50, XSURFACE_VERT_LIST_COUNT = 1, XSURFACE_VERT_COUNT = 4,
                               XSURFACE_TRI_COUNT = 6, XSURFACE_TRI_INDICES = 0xC, XSURFACE_VERTS = 0x20,
                               XSURFACE_VERT_LIST = 0x28;
         constexpr std::size_t RIGID_LIST_SIZE = 12, PACKED_VERTEX_SIZE = 32, PACKED_VERTEX_UV = 20;
