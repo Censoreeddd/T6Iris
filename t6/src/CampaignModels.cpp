@@ -217,6 +217,15 @@ namespace IWXMVM::T6::CampaignModels
                 return nullptr;
             };
             const std::uint8_t* found = nullptr;
+            // the same techset but for its last part (the campaign's variant of an alpha-tested colour and normal map:
+            // the multiplayer game's hedges and cords have it, so the milcas hair is one of those)
+            if (const auto cut = techset.rfind('_'); cut != std::string::npos && techset.find("lit_sm") != std::string::npos)
+                for (const auto& [name, material] : donors.byTechset)
+                    if (name.size() > cut && name.compare(0, cut + 1, techset, 0, cut + 1) == 0)
+                    {
+                        set("a variant of the game's techset");
+                        return material;
+                    }
             if (techset.find("tension") != std::string::npos)
             {
                 if ((found = contains("skin_hero")) || (found = contains("char_skin")))
@@ -817,7 +826,7 @@ namespace IWXMVM::T6::CampaignModels
             std::string names;
             for (const auto& [techset, material] : donors.byTechset)
                 if (techset.find("char") != std::string::npos || techset.find("alpha") != std::string::npos ||
-                    techset.find("hair") != std::string::npos)
+                    techset.find("hair") != std::string::npos || techset.find("lit_sm_t0") != std::string::npos)
                     names += " " + techset;
             LOG_INFO("T6: campaign: the game's techsets of characters or alpha:{}", names);
         }
