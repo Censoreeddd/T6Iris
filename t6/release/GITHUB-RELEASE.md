@@ -1,4 +1,4 @@
-# T6Iris 1.3.12
+# T6Iris 1.3.13
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,7 +6,7 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.3.12.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.3.13.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
@@ -49,6 +49,22 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ![The Normals pass: surfaces coloured by which way they face, with the list of streams](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/normals.webp)
 
 **Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **Depth**, **Normals** and **Wireframe**.
+
+## New in 1.3.13
+
+- **Sun: Shine.** The Look tab's Sun has Shine and Shine Gloss: the sun's highlights added to every surface in view, as if all of them were a little glossy, worked out of the depth buffer so a surface with no shine of its own gets it too (shadows stay dark). Shine Gloss sets how tight they are, from a broad sheen to a small glint.
+- **Clip to nearest ground.** An actor's Clip to nearest ground (and its path's points') puts it on the map's ground nearest it, a floor it has sunk into as well as one below it, keeping its facing.
+- **Wireframe streams show only what you pick.** A Wireframe stream has Map, Players, Actors, Props and Guns ticks, the rest left out (lines on black), to combine with the Full frame or another stream in your editor. A Wireframe can be added more than once, and a stream that shows only some is named for them, files too.
+- **Low Poly.** Simple Models now takes the guns down to simpler versions too (a gun held up to the camera never got far enough away before), and blood, smoke and sparks are soft shapes of a low resolution picture, no longer squares.
+- **ReShade tab.** Values you set in ReShade's menu and don't save survive the reload a Render at size change causes (4K capture), the section's header can be closed and opened again, and a row you drag no longer flickers back to its old value.
+- **Anti-aliasing.** With the game's anti-aliasing on, the Depth and Normals streams, Shine and the rest that read the depth buffer work (it is a multisampled texture).
+- **Call of Duty 4 animations.** Moving an actor that one of them carries along no longer takes seconds a frame.
+- **The animation packer.** The plugin no longer carries the animation packer (iwxanimpack.exe) inside itself and writes it out as it runs, which security software mistook for a dropper's pattern: the release ships it as a file, and the plugin has a version resource saying what it is.
+
+Fixed:
+
+- A Laser Sight's beam colour had its red and blue swapped (a yellow one came out blue).
+- A clip whose animation isn't loaded now says why in IWXMVM.log.
 
 ## New in 1.3.12
 
