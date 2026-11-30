@@ -148,6 +148,29 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* shinePixelShader = nullptr;
         ID3D11Buffer* shineConstants = nullptr;
 
+        // The ambient occlusion (SetOcclusion): the dark where surfaces meet, from the depth buffer. Its shaders, the
+        // map its first pass draws (made again for a new size) and what it reads with
+        std::atomic<float> occlusionStrength = 0.0f;
+        std::atomic<float> occlusionRadius = 40.0f;
+        bool occlusionTried = false;
+        ID3D11VertexShader* occlusionVertexShader = nullptr;
+        ID3D11PixelShader* occlusionPixelShader = nullptr;
+        ID3D11PixelShader* occlusionApplyShader = nullptr;
+        ID3D11Buffer* occlusionConstants = nullptr;
+        ID3D11Texture2D* occlusionMap = nullptr;
+        ID3D11RenderTargetView* occlusionTarget = nullptr;
+        ID3D11ShaderResourceView* occlusionView = nullptr;
+        UINT occlusionWidth = 0, occlusionHeight = 0;
+
+        // The volumetric light (SetVolumetrics): the sun's shafts through the air, from the depth buffer
+        std::atomic<float> volumetricsStrength = 0.0f;
+        std::atomic<float> volumetricsReach = 0.8f;
+        std::atomic<float> volumetricsHaze = 1.0f;
+        bool volumetricsTried = false;
+        ID3D11VertexShader* volumetricsVertexShader = nullptr;
+        ID3D11PixelShader* volumetricsPixelShader = nullptr;
+        ID3D11Buffer* volumetricsConstants = nullptr;
+
         // The sky (Components::SkyReplace): its shader, and the image loaded (again when its path changes)
         bool skyTried = false;
         ID3D11VertexShader* skyVertexShader = nullptr;
@@ -411,6 +434,27 @@ namespace IWXMVM::D3D11
             shineTried = false;
         }
 
+        void ReleaseOcclusion()
+        {
+            SafeRelease(occlusionVertexShader);
+            SafeRelease(occlusionPixelShader);
+            SafeRelease(occlusionApplyShader);
+            SafeRelease(occlusionConstants);
+            SafeRelease(occlusionView);
+            SafeRelease(occlusionTarget);
+            SafeRelease(occlusionMap);
+            occlusionWidth = occlusionHeight = 0;
+            occlusionTried = false;
+        }
+
+        void ReleaseVolumetrics()
+        {
+            SafeRelease(volumetricsVertexShader);
+            SafeRelease(volumetricsPixelShader);
+            SafeRelease(volumetricsConstants);
+            volumetricsTried = false;
+        }
+
         void ReleaseSky()
         {
             SafeRelease(skyVertexShader);
@@ -483,6 +527,8 @@ namespace IWXMVM::D3D11
             ReleaseFlare();
             ReleaseSky();
             ReleaseShine();
+            ReleaseOcclusion();
+            ReleaseVolumetrics();
             ReleaseDirt();
             ReleaseLens();
             SafeRelease(opaqueBlendState);
@@ -4268,6 +4314,532 @@ float4 shine(VS_OUTPUT input) : SV_Target
             state.Restore();
         }
 
+        // The ambient occlusion (SetOcclusion): the dark where surfaces meet, worked out of the depth buffer. A first
+        // pass finds, for each pixel, how much of the space round it (a half ball above its surface, a few of the
+        // game's units across) the surfaces in front of it fill; a second blurs that across a surface (not over an
+        // edge) and darkens the frame with it
+        constexpr char OCCLUSION_SHADER[] = R"(
+cbuffer Occlusion : register(b0)
+{
+    float3 forward; float tanX;
+    float3 left; float tanY;
+    float3 up; float strength;
+    float2 pixel; float radius; float zNear;
+    float depthMode; float unused0; float unused1; float unused2;
+};
+Texture2D frame : register(t0);
+Texture2D<float> depthBuffer : register(t1);
+Texture2D<float> occlusionMap : register(t2);
+SamplerState pointSampler : register(s0);
+struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+VS_OUTPUT vs(uint id : SV_VertexID)
+{
+    VS_OUTPUT output;
+    output.uv = float2((id << 1) & 2, id & 2);
+    output.pos = float4(output.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return output;
+}
+float viewDepth(float2 uv)
+{
+    float z = depthBuffer.SampleLevel(pointSampler, saturate(uv), 0);
+    if (z >= 1.0f || z <= 0.0f)
+        return 0.0f;
+    return depthMode > 1.5f ? zNear / z : zNear / max(1.0f - z, 0.000001f);
+}
+float3 rayOf(float2 uv)
+{
+    return forward - (uv.x * 2.0f - 1.0f) * tanX * left + (1.0f - uv.y * 2.0f) * tanY * up;
+}
+bool normalAt(float2 uv, float d, out float3 n)
+{
+    n = float3(0.0f, 0.0f, 1.0f);
+    float2 right = uv + float2(pixel.x, 0.0f);
+    float2 below = uv + float2(0.0f, pixel.y);
+    float dr = viewDepth(right);
+    float dd = viewDepth(below);
+    if (dr <= 0.0f || dd <= 0.0f || abs(dr - d) > 0.05f * d || abs(dd - d) > 0.05f * d)
+        return false;
+    float3 p = rayOf(uv) * d;
+    float3 tx = rayOf(right) * dr - p;
+    float3 ty = rayOf(below) * dd - p;
+    n = normalize(cross(ty, tx));
+    if (dot(n, -p) < 0.0f)
+        n = -n;
+    return true;
+}
+// a different number from 0 to 1 at each pixel (interleaved gradient noise)
+float noise(float2 p) { return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f)))); }
+// 1 where nothing is near, down to 0 where the space round the pixel is full
+float4 occlusion(VS_OUTPUT input) : SV_Target
+{
+    float d = viewDepth(input.uv);
+    if (d <= 0.0f)
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+    float3 p = rayOf(input.uv) * d;
+    float3 n;
+    if (!normalAt(input.uv, d, n))
+        n = normalize(-p);
+    float turn = noise(input.pos.xy) * 6.2831853f;
+    float spread = noise(input.pos.yx + 17.0f);
+    float3 helper = abs(n.z) < 0.9f ? float3(0.0f, 0.0f, 1.0f) : float3(1.0f, 0.0f, 0.0f);
+    float3 tangent = normalize(cross(helper, n));
+    float3 bitangent = cross(n, tangent);
+    float bias = max(1.0f, 0.004f * d);
+    float blocked = 0.0f;
+    [loop] for (int i = 0; i < 16; ++i)
+    {
+        float k = (i + 0.5f) / 16.0f;
+        float phi = i * 2.39996323f + turn;
+        float up2 = lerp(0.12f, 1.0f, k);
+        float round2 = sqrt(1.0f - up2 * up2);
+        float3 direction = tangent * (cos(phi) * round2) + bitangent * (sin(phi) * round2) + n * up2;
+        float3 s = p + direction * (radius * lerp(0.2f, 1.0f, frac(k * 7.3f + spread)));
+        float f = dot(s, forward);
+        if (f <= 0.01f)
+            continue;
+        float2 uv = float2(0.5f - 0.5f * dot(s, left) / (f * tanX), 0.5f - 0.5f * dot(s, up) / (f * tanY));
+        if (uv.x < 0.0f || uv.x > 1.0f || uv.y < 0.0f || uv.y > 1.0f)
+            continue;
+        float scene = viewDepth(uv);
+        if (scene <= 0.0f)
+            continue;
+        // (the point is behind what the picture shows there: and not so far behind that it's another thing's)
+        if (f - scene > bias)
+            blocked += smoothstep(0.0f, 1.0f, radius / max(abs(d - scene), 0.001f));
+    }
+    float visible = saturate(1.0f - blocked / 16.0f);
+    return float4(visible, visible, visible, 1.0f);
+}
+float4 apply(VS_OUTPUT input) : SV_Target
+{
+    float3 picture = frame.SampleLevel(pointSampler, input.uv, 0).rgb;
+    float d = viewDepth(input.uv);
+    if (d <= 0.0f)
+        return float4(picture, 1.0f);
+    // the occlusion averaged over the pixels round this one that are at its depth
+    float sum = 0.0f;
+    float total = 0.0f;
+    [unroll] for (int y = -2; y <= 2; ++y)
+    {
+        [unroll] for (int x = -2; x <= 2; ++x)
+        {
+            float2 at = input.uv + float2(x, y) * pixel;
+            float dt = viewDepth(at);
+            if (dt <= 0.0f)
+                continue;
+            float w = exp(-abs(dt - d) / (0.02f * d + 1.0f));
+            sum += occlusionMap.SampleLevel(pointSampler, saturate(at), 0) * w;
+            total += w;
+        }
+    }
+    float visible = total > 0.0f ? sum / total : 1.0f;
+    // (far things take none: a pixel there holds more than the sample's radius)
+    float fade = 1.0f - smoothstep(4000.0f, 9000.0f, d);
+    return float4(picture * pow(saturate(visible), strength * fade), 1.0f);
+}
+)";
+
+        // The volumetric light (SetVolumetrics): shafts of the sun through gaps in what stands before it, as dust in
+        // the air shows them. Each pixel looks along the picture towards the sun's place and counts how much of the
+        // way is open sky (the depth buffer's far end); that, the more where the view looks towards the sun and
+        // the more air there is between the eye and the surface, is added to the frame in the sun's colour
+        constexpr char VOLUMETRIC_SHADER[] = R"(
+cbuffer Volumetric : register(b0)
+{
+    float3 forward; float tanX;
+    float3 left; float tanY;
+    float3 up; float strength;
+    float3 toSun; float reach;
+    float3 sunColor; float haze;
+    float2 sunUV; float zNear; float depthMode;
+    float2 pixel; float facing; float unused0;
+};
+Texture2D frame : register(t0);
+Texture2D<float> depthBuffer : register(t1);
+SamplerState pointSampler : register(s0);
+struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+VS_OUTPUT vs(uint id : SV_VertexID)
+{
+    VS_OUTPUT output;
+    output.uv = float2((id << 1) & 2, id & 2);
+    output.pos = float4(output.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return output;
+}
+float viewDepth(float2 uv)
+{
+    float z = depthBuffer.SampleLevel(pointSampler, saturate(uv), 0);
+    if (z >= 1.0f || z <= 0.0f)
+        return 0.0f;
+    return depthMode > 1.5f ? zNear / z : zNear / max(1.0f - z, 0.000001f);
+}
+float3 rayOf(float2 uv)
+{
+    return forward - (uv.x * 2.0f - 1.0f) * tanX * left + (1.0f - uv.y * 2.0f) * tanY * up;
+}
+float noise(float2 p) { return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f)))); }
+float4 volumetric(VS_OUTPUT input) : SV_Target
+{
+    float3 picture = saturate(frame.SampleLevel(pointSampler, input.uv, 0).rgb);
+    // (the view's direction against the sun's: the light scatters towards the eye the most when they meet)
+    float3 view = normalize(rayOf(input.uv));
+    float phase = pow(saturate(dot(view, toSun)), 5.0f);
+    if (phase <= 0.001f || facing <= 0.0f)
+        return float4(picture, 1.0f);
+    float2 toward = sunUV - input.uv;
+    float gap = length(toward);
+    float2 dir = toward / max(gap, 0.0001f);
+    float2 stride = dir * min(gap, reach) / 40.0f;
+    float2 at = input.uv + stride * noise(input.pos.xy);
+    float lit = 0.0f;
+    float weight = 1.0f;
+    float total = 0.0f;
+    [loop] for (int i = 0; i < 40; ++i)
+    {
+        lit += (viewDepth(at) <= 0.0f ? 1.0f : 0.0f) * weight;
+        total += weight;
+        weight *= 0.96f;
+        at += stride;
+    }
+    lit /= total;
+    // (the air between the eye and the surface: none at the eye, the sky all of it)
+    float d = viewDepth(input.uv);
+    float air = d <= 0.0f ? 1.0f : 1.0f - exp(-d * haze * 0.0006f);
+    float3 added = saturate(sunColor * (lit * phase * air * strength * facing));
+    return float4(1.0f - (1.0f - picture) * (1.0f - added), 1.0f);
+}
+)";
+
+        struct OcclusionConstants
+        {
+            float forward[3];
+            float tanX;
+            float left[3];
+            float tanY;
+            float up[3];
+            float strength;
+            float pixel[2];
+            float radius;
+            float zNear;
+            float depthMode;
+            float unused0;
+            float unused1;
+            float unused2;
+        };
+        static_assert(sizeof(OcclusionConstants) % 16 == 0);
+
+        struct VolumetricConstants
+        {
+            float forward[3];
+            float tanX;
+            float left[3];
+            float tanY;
+            float up[3];
+            float strength;
+            float toSun[3];
+            float reach;
+            float sunColor[3];
+            float haze;
+            float sunUV[2];
+            float zNear;
+            float depthMode;
+            float pixel[2];
+            float facing;
+            float unused0;
+        };
+        static_assert(sizeof(VolumetricConstants) % 16 == 0);
+
+        // Compiles one of these shaders' entries
+        bool CompileScreenShader(const char* source, size_t size, const char* name, const char* entry,
+                                 const char* target, ID3DBlob*& code)
+        {
+            ID3DBlob* errors = nullptr;
+            const auto result = D3DCompile(source, size, name, nullptr, nullptr, entry, target,
+                                           D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+            if (FAILED(result))
+                LOG_ERROR("Couldn't compile the {}'s {} ({})", name, entry,
+                          errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+            SafeRelease(errors);
+            return SUCCEEDED(result);
+        }
+
+        bool MakeConstantBuffer(UINT size, ID3D11Buffer*& buffer)
+        {
+            D3D11_BUFFER_DESC desc{};
+            desc.ByteWidth = size;
+            desc.Usage = D3D11_USAGE_DYNAMIC;
+            desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            return SUCCEEDED(device->CreateBuffer(&desc, nullptr, &buffer));
+        }
+
+        template <typename T>
+        bool WriteConstants(ID3D11Buffer* buffer, const T& constants)
+        {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return false;
+            std::memcpy(mapped.pData, &constants, sizeof(T));
+            context->Unmap(buffer, 0);
+            return true;
+        }
+
+        // The state a full screen triangle over the back buffer needs (the caller saved the game's, and puts it back)
+        void BeginScreenTriangle(ID3D11RenderTargetView* target, float width, float height, ID3D11VertexShader* vertex,
+                                 ID3D11PixelShader* pixel)
+        {
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            const float factor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, factor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->OMSetRenderTargets(1, &target, nullptr);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(vertex, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetShader(pixel, nullptr, 0);
+            context->PSSetSamplers(0, 1, &pointSampler);
+        }
+
+        bool MakeOcclusion()
+        {
+            if (std::exchange(occlusionTried, true))
+                return occlusionApplyShader != nullptr;
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* occlusionCode = nullptr;
+            ID3DBlob* applyCode = nullptr;
+            const auto size = sizeof(OCCLUSION_SHADER) - 1;
+            bool made = CompileScreenShader(OCCLUSION_SHADER, size, "ambient occlusion", "vs", "vs_4_0", vertexCode) &&
+                        CompileScreenShader(OCCLUSION_SHADER, size, "ambient occlusion", "occlusion", "ps_4_0",
+                                            occlusionCode) &&
+                        CompileScreenShader(OCCLUSION_SHADER, size, "ambient occlusion", "apply", "ps_4_0", applyCode);
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &occlusionVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(occlusionCode->GetBufferPointer(),
+                                                               occlusionCode->GetBufferSize(), nullptr,
+                                                               &occlusionPixelShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(applyCode->GetBufferPointer(),
+                                                               applyCode->GetBufferSize(), nullptr,
+                                                               &occlusionApplyShader));
+            SafeRelease(vertexCode);
+            SafeRelease(occlusionCode);
+            SafeRelease(applyCode);
+            made = made && MakeConstantBuffer(sizeof(OcclusionConstants), occlusionConstants);
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make the ambient occlusion; it isn't drawn");
+                ReleaseOcclusion();
+                occlusionTried = true;
+                return false;
+            }
+            LOG_DEBUG("D3D11: the ambient occlusion's shaders are made");
+            return true;
+        }
+
+        // the map the first pass draws, made again when the frame's size changes
+        bool MakeOcclusionMap(UINT width, UINT height)
+        {
+            if (occlusionMap && occlusionWidth == width && occlusionHeight == height)
+                return true;
+            SafeRelease(occlusionView);
+            SafeRelease(occlusionTarget);
+            SafeRelease(occlusionMap);
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = width;
+            desc.Height = height;
+            desc.MipLevels = 1;
+            desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_R8_UNORM;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            if (FAILED(device->CreateTexture2D(&desc, nullptr, &occlusionMap)) ||
+                FAILED(device->CreateRenderTargetView(occlusionMap, nullptr, &occlusionTarget)) ||
+                FAILED(device->CreateShaderResourceView(occlusionMap, nullptr, &occlusionView)))
+            {
+                LOG_ERROR("Couldn't make the ambient occlusion's {}x{} map", width, height);
+                SafeRelease(occlusionView);
+                SafeRelease(occlusionTarget);
+                SafeRelease(occlusionMap);
+                return false;
+            }
+            occlusionWidth = width;
+            occlusionHeight = height;
+            return true;
+        }
+
+        void DrawOcclusion(IDXGISwapChain* swapChain)
+        {
+            const auto strength = occlusionStrength.load();
+            if (strength <= 0.0f || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            const auto view = Components::Tracking::GetView();
+            const auto [depthWhere, zNear] = Components::LensFlare::GetDepthBuffer();
+            ID3D11ShaderResourceView* depthView = UsableDepth(depthWhere, "depth buffer");
+            if (!view || !depthView)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur() || !MakeOcclusion())
+                return;
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied || !MakeOcclusionMap(blurFrameDesc.Width, std::max(blurFrameDesc.Height, 1u)))
+                return;
+            const float width = static_cast<float>(blurFrameDesc.Width);
+            const float height = static_cast<float>(std::max(blurFrameDesc.Height, 1u));
+
+            OcclusionConstants constants{};
+            for (int i = 0; i < 3; ++i)
+            {
+                constants.forward[i] = view->axis[0][i];
+                constants.left[i] = view->axis[1][i];
+                constants.up[i] = view->axis[2][i];
+            }
+            constants.tanX = view->tanHalfFovX;
+            constants.tanY = view->tanHalfFovY;
+            constants.strength = strength;
+            constants.pixel[0] = 1.0f / width;
+            constants.pixel[1] = 1.0f / height;
+            constants.radius = std::max(occlusionRadius.load(), 1.0f);
+            constants.zNear = std::max(zNear, 0.001f);
+            constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
+            if (!WriteConstants(occlusionConstants, constants))
+                return;
+
+            ContextState state;
+            state.Save();
+            // the map: the space round each pixel that is free
+            BeginScreenTriangle(occlusionTarget, width, height, occlusionVertexShader, occlusionPixelShader);
+            context->PSSetConstantBuffers(0, 1, &occlusionConstants);
+            ID3D11ShaderResourceView* views[3] = {blurFrameView, depthView, nullptr};
+            context->PSSetShaderResources(0, 3, views);
+            context->Draw(3, 0);
+            // the frame darkened by it
+            BeginScreenTriangle(backBufferView, width, height, occlusionVertexShader, occlusionApplyShader);
+            context->PSSetConstantBuffers(0, 1, &occlusionConstants);
+            views[2] = occlusionView;
+            context->PSSetShaderResources(0, 3, views);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[3] = {};
+            context->PSSetShaderResources(0, 3, none);
+            state.Restore();
+        }
+
+        bool MakeVolumetrics()
+        {
+            if (std::exchange(volumetricsTried, true))
+                return volumetricsPixelShader != nullptr;
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* pixelCode = nullptr;
+            const auto size = sizeof(VOLUMETRIC_SHADER) - 1;
+            bool made = CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "vs", "vs_4_0", vertexCode) &&
+                        CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "volumetric", "ps_4_0",
+                                            pixelCode);
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &volumetricsVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(),
+                                                               pixelCode->GetBufferSize(), nullptr,
+                                                               &volumetricsPixelShader));
+            SafeRelease(vertexCode);
+            SafeRelease(pixelCode);
+            made = made && MakeConstantBuffer(sizeof(VolumetricConstants), volumetricsConstants);
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make the volumetric light; it isn't drawn");
+                ReleaseVolumetrics();
+                volumetricsTried = true;
+                return false;
+            }
+            LOG_DEBUG("D3D11: the volumetric light's shader is made");
+            return true;
+        }
+
+        void DrawVolumetrics(IDXGISwapChain* swapChain)
+        {
+            const auto strength = volumetricsStrength.load();
+            if (strength <= 0.0f || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            const auto view = Components::Tracking::GetView();
+            const auto [depthWhere, zNear] = Components::LensFlare::GetDepthBuffer();
+            ID3D11ShaderResourceView* depthView = UsableDepth(depthWhere, "depth buffer");
+            if (!view || !depthView)
+                return;
+
+            // (the sun as the game has it, and where it is on the picture: off it, or behind the camera, it still
+            // lights the air in front of the lens, fading as it turns away)
+            const auto sun = Mod::GetGameInterface()->GetSun();
+            auto toSun = MathUtils::AnglesToAxis(sun.direction)[0];
+            if (toSun.z < 0.0f)
+                toSun = -toSun;
+            const float ahead = glm::dot(toSun, view->axis[0]);
+            const float facing = glm::smoothstep(-0.1f, 0.35f, ahead);
+            if (facing <= 0.0f)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur() || !MakeVolumetrics())
+                return;
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied)
+                return;
+            const float width = static_cast<float>(blurFrameDesc.Width);
+            const float height = static_cast<float>(std::max(blurFrameDesc.Height, 1u));
+
+            auto color = glm::max(sun.color, glm::vec3(0.0f));
+            const float brightest = std::max({color.x, color.y, color.z, 0.0001f});
+            color = glm::mix(color / brightest, glm::vec3(1.0f), 0.3f);
+
+            VolumetricConstants constants{};
+            for (int i = 0; i < 3; ++i)
+            {
+                constants.forward[i] = view->axis[0][i];
+                constants.left[i] = view->axis[1][i];
+                constants.up[i] = view->axis[2][i];
+                constants.toSun[i] = toSun[i];
+                constants.sunColor[i] = color[i];
+            }
+            constants.tanX = view->tanHalfFovX;
+            constants.tanY = view->tanHalfFovY;
+            constants.strength = strength * 0.5f;
+            constants.reach = std::clamp(volumetricsReach.load(), 0.05f, 2.0f);
+            constants.haze = std::max(volumetricsHaze.load(), 0.0f);
+            const float along = std::max(ahead, 0.05f);
+            constants.sunUV[0] = 0.5f - 0.5f * glm::dot(toSun, view->axis[1]) / (along * view->tanHalfFovX);
+            constants.sunUV[1] = 0.5f - 0.5f * glm::dot(toSun, view->axis[2]) / (along * view->tanHalfFovY);
+            constants.zNear = std::max(zNear, 0.001f);
+            constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
+            constants.pixel[0] = 1.0f / width;
+            constants.pixel[1] = 1.0f / height;
+            constants.facing = facing;
+            if (!WriteConstants(volumetricsConstants, constants))
+                return;
+
+            ContextState state;
+            state.Save();
+            BeginScreenTriangle(backBufferView, width, height, volumetricsVertexShader, volumetricsPixelShader);
+            context->PSSetConstantBuffers(0, 1, &volumetricsConstants);
+            ID3D11ShaderResourceView* views[2] = {blurFrameView, depthView};
+            context->PSSetShaderResources(0, 2, views);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[2] = {};
+            context->PSSetShaderResources(0, 2, none);
+            state.Restore();
+        }
+
         // The lens dirt: the dirt (made here, from a few layers of scattered soft specks and of noise, or the image's),
         // times the light on it (the blurred frame's bright parts, and the flare's light around where it is unless
         // something's in front of it), added to the frame
@@ -5980,11 +6552,13 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
                     ProbeRequestedDepth();
                 DrawSky(swapChain);
+                DrawOcclusion(swapChain);
                 DrawShine(swapChain);
+                DrawVolumetrics(swapChain);
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("Drawing the sky or the shine failed: {}", e.what());
+                LOG_ERROR("Drawing the sky, the occlusion, the shine or the volumetric light failed: {}", e.what());
             }
             // (after ReShade's effects only while it draws them: its stage after them doesn't come otherwise)
             effectsPending = beforeReShade && PreferencesConfiguration::Get().effectsAfterReShade &&
@@ -6512,6 +7086,19 @@ float4 main(PS_INPUT input) : SV_Target
     {
         shineStrength = std::max(strength, 0.0f);
         shineGloss = std::clamp(gloss, 0.0f, 1.0f);
+    }
+
+    void SetOcclusion(float strength, float radius)
+    {
+        occlusionStrength = std::clamp(strength, 0.0f, 4.0f);
+        occlusionRadius = std::clamp(radius, 1.0f, 500.0f);
+    }
+
+    void SetVolumetrics(float strength, float reach, float haze)
+    {
+        volumetricsStrength = std::clamp(strength, 0.0f, 4.0f);
+        volumetricsReach = std::clamp(reach, 0.05f, 2.0f);
+        volumetricsHaze = std::clamp(haze, 0.0f, 10.0f);
     }
 
     void SetScreenBlur(const ScreenBlur& blur)

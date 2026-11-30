@@ -70,6 +70,7 @@ namespace IWXMVM::Components::VisualsLogic
         Hud,
         MapEffects,
         Sun,
+        Lighting,  // ambient occlusion and volumetric light (D3D11 passes: Black Ops II)
         Quality,
         Filmtweaks,
         ReShade,
@@ -80,9 +81,9 @@ namespace IWXMVM::Components::VisualsLogic
         Dvars, // the dvars the user added by name (Components::DvarControls)
     };
     inline constexpr std::array SECTIONS = {Section::Hud,          Section::MapEffects, Section::Sun,
-                                            Section::Quality,      Section::Filmtweaks, Section::ReShade,
-                                            Section::DepthOfField, Section::Blur,       Section::Sky,
-                                            Section::Fog,          Section::Dvars};
+                                            Section::Lighting,     Section::Quality,    Section::Filmtweaks,
+                                            Section::ReShade,      Section::DepthOfField, Section::Blur,
+                                            Section::Sky,          Section::Fog,        Section::Dvars};
     // as config.json keeps it and the harness names it (visuals.section.<name>)
     std::string_view GetSectionName(Section section);
     // the section that shows a property's row, none for a property that isn't the tab's

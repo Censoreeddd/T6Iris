@@ -111,6 +111,14 @@ namespace IWXMVM::D3D11
     // The shine: the sun's highlights added to every surface the depth buffer has in front of the sky (0 strength: none),
     // the gloss 0 (broad) to 1 (tight). Before the depth of field and the rest. Any thread.
     void SetShine(float strength, float gloss);
+    // The ambient occlusion: the dark where surfaces meet (a corner, under a prop, a foot on the floor), worked out of
+    // the depth buffer and darkening the frame (0 strength: none, 1 the ordinary, up to 4); the radius, in the game's
+    // units, of the space round each point it looks at. Before the shine. Any thread.
+    void SetOcclusion(float strength, float radius);
+    // The volumetric light: shafts of the sun through gaps in what stands before it, seen in the air. Strength (0: none),
+    // reach (0.05 to 2: how far along the picture towards the sun each pixel looks, in pictures) and haze (0 to 10: how
+    // much air the light shows in). After the shine. Any thread.
+    void SetVolumetrics(float strength, float reach, float haze);
     void SetScreenBlur(const ScreenBlur& blur);
     // Pictures of the user's own standing in the world this frame (a prop that is an image): each one's file, where
     // its centre is, the way its right edge and its top are from there, how wide it is (as high as the picture's

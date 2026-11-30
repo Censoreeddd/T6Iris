@@ -226,6 +226,7 @@ namespace IWXMVM::UI
             RenderHud();
             RenderMapEffects();
             RenderSun();
+            RenderLighting();
             RenderQuality();
             RenderFilmtweaks();
             // (no ReShade section: not used here, RenderReShade kept for another build)
@@ -2545,6 +2546,90 @@ namespace IWXMVM::UI
 
     namespace
     {
+        // the Lighting section's ambient occlusion and volumetric light (not kept with the look)
+        float occlusionStrength = 0.0f;
+        float occlusionRadius = 40.0f;
+        float volumetricStrength = 0.0f;
+        float volumetricReach = 0.8f;
+        float volumetricHaze = 1.0f;
+
+        bool LightingChanged()
+        {
+            return occlusionStrength != 0.0f || occlusionRadius != 40.0f || volumetricStrength != 0.0f ||
+                   volumetricReach != 0.8f || volumetricHaze != 1.0f;
+        }
+    }  // namespace
+
+    void VisualsMenu::RenderLighting()
+    {
+        using Components::VisualsLogic::Section;
+        // (the passes are Direct3D 11's: Black Ops II's)
+        if (Mod::GetGameInterface()->GetGame() != Types::Game::T6)
+            return;
+        bool reset = false;
+        const bool open = DrawSection(Section::Lighting, ICON_FA_LIGHTBULB "  Occlusion and Rays",
+                                      "Ambient occlusion and volumetric light off", &reset);
+        if (reset)
+        {
+            occlusionStrength = 0.0f;
+            occlusionRadius = 40.0f;
+            volumetricStrength = 0.0f;
+            volumetricReach = 0.8f;
+            volumetricHaze = 1.0f;
+            D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
+            D3D11::SetVolumetrics(volumetricStrength, volumetricReach, volumetricHaze);
+            NameChange("reset the lighting", "Ambient occlusion and volumetric light off");
+        }
+        if (!open)
+            return;
+
+        const auto row = [&](const char* text, const char* id, const char* tooltip, float* value, float least,
+                             float most, float resetValue, const char* format) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(text);
+            ImGui::SetItemTooltip("%s", tooltip);
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            return ImGuiEx::DragSlider(id, value, least, most, format, {.resetValue = resetValue});
+        };
+
+        ImGui::TextDisabled("Ambient occlusion");
+        bool occlusionChanged = row("Strength", "##occlusionStrength",
+                                    "The dark where surfaces meet: a corner, under a prop, a foot on the floor. It "
+                                    "reads the shape of what's there from the depth buffer. 0 is off",
+                                    &occlusionStrength, 0.0f, 3.0f, 0.0f, "%.2f");
+        occlusionChanged = row("Radius", "##occlusionRadius",
+                               "How far from a surface things darken it (game units): small for creases, large for "
+                               "a shadow round a whole prop",
+                               &occlusionRadius, 5.0f, 200.0f, 40.0f, "%.0f") ||
+                           occlusionChanged;
+        if (occlusionChanged)
+            D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
+
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        ImGui::TextDisabled("Volumetric light");
+        bool rayChanged = row("Strength", "##volumetricStrength",
+                              "Shafts of the sun through gaps in what stands before it, seen in the air. Look "
+                              "towards the sun past trees, buildings or a prop. 0 is off",
+                              &volumetricStrength, 0.0f, 3.0f, 0.0f, "%.2f");
+        rayChanged = row("Reach", "##volumetricReach",
+                         "How far along the picture towards the sun the shafts are found: short for a glow "
+                         "round it, long for rays right across",
+                         &volumetricReach, 0.1f, 2.0f, 0.8f, "%.2f") ||
+                     rayChanged;
+        rayChanged = row("Haze", "##volumetricHaze",
+                         "How much air there is for the light to show in: low for a clear day, high for a "
+                         "dusty or misty one",
+                         &volumetricHaze, 0.0f, 5.0f, 1.0f, "%.2f") ||
+                     rayChanged;
+        if (rayChanged)
+            D3D11::SetVolumetrics(volumetricStrength, volumetricReach, volumetricHaze);
+
+        EndSection(Section::Lighting);
+    }
+
+    namespace
+    {
         // the shadow qualities side by side in a column, the chosen one selected; the one clicked
         std::optional<Components::QualityLogic::ShadowQuality> DrawShadowQualities(
             const char* id, Components::QualityLogic::ShadowQuality chosen, float width)
@@ -3173,7 +3258,9 @@ namespace IWXMVM::UI
         };
         auto marks = VisualsLogic::GetMarks(section, visuals, defaultVisuals, keyed);
         // (what isn't a setting of the tab: this PC's Quality, ReShade's keys, the level's effects)
-        if (section == Section::Quality)
+        if (section == Section::Lighting)
+            marks.changed = LightingChanged();
+        else if (section == Section::Quality)
             marks.changed = marks.changed || quality != QualityLogic::Settings{};
         else if (section == Section::ReShade)
             marks.keyed = !GetKeyedReShadeIds().empty();
