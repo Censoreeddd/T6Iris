@@ -291,9 +291,8 @@ namespace IWXMVM::T6::CampaignModels
         std::map<std::string, PackedImage> packImages;
         // the textures made (by the image's name), and the materials made of the game's with them (by name)
         std::map<std::string, ID3D11ShaderResourceView*> textures;
-        // (the dark colour and the flat normal of a head's crown, which the pack writes as the head's material with
-        // "__crown" after its name: made once from the game's device)
-        ID3D11ShaderResourceView* crownColor = nullptr;
+        // (the flat normal of a head's crown, which the pack writes as the head's material with "__crown" after its
+        // name: made once from the game's device)
         ID3D11ShaderResourceView* crownNormal = nullptr;
         std::map<std::string, std::uint8_t*> givenMaterials;
 
@@ -927,8 +926,9 @@ namespace IWXMVM::T6::CampaignModels
                              packedImage->second.width, packedImage->second.height,
                              placed ? "is in the donor's slot of that name" : "has no slot in the donor's table");
             }
-            // a head's crown (the hair): the head's own material, but of a dark colour and a flat normal
-            if (packed.name.ends_with("__crown") && crownColor && crownNormal)
+            // a head's crown: the head's own material with a flat normal (the bald skull is smooth: its normal map's
+            // margin made lobes and black wedges of it)
+            if (packed.name.ends_with("__crown") && crownNormal)
             {
                 const auto put = [&](std::uint32_t wanted, ID3D11ShaderResourceView* view, const char* name) {
                     for (unsigned slot = 0; slot < count; ++slot)
@@ -953,7 +953,6 @@ namespace IWXMVM::T6::CampaignModels
                         Store(copy, 16u * slot + 12, image);
                     }
                 };
-                put(0xf039ec2du, crownColor, "t6iris_crown_c");
                 put(0x942cbff0u, crownNormal, "t6iris_crown_n");
             }
             Store(clone, 0x60, copy);
@@ -1136,8 +1135,6 @@ namespace IWXMVM::T6::CampaignModels
         std::lock_guard lock(builtMutex);
         if (records.empty())
             return "no campaign model is built yet";
-        if (!crownColor)
-            crownColor = MakeSolid(device, 30, 22, 16);
         if (!crownNormal)
             crownNormal = MakeSolid(device, 128, 128, 255);
         lastCloth = ClothKey(donors);
