@@ -1117,7 +1117,8 @@ namespace IWXMVM::T6::CampaignModels
                 name.find("shoes_1_c") != std::string::npos || name.find("shoes_2_c") != std::string::npos ||
                 name.find("glass") != std::string::npos || name.find("visor") != std::string::npos ||
                 name.find("goggle") != std::string::npos || name.find("balaclava") != std::string::npos ||
-                name.find("hoodie") != std::string::npos || name.find("helmet") != std::string::npos)
+                name.find("hoodie") != std::string::npos || name.find("helmet") != std::string::npos ||
+                name.find("head_n") != std::string::npos || name.find("head_s") != std::string::npos)
             {
                 const auto folder = zoneFolder.parent_path().parent_path() / "T6iris-campaign-debug";
                 std::error_code made;
