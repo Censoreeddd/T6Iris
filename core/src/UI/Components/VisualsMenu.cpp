@@ -59,7 +59,7 @@ namespace IWXMVM::UI
         }
     }  // namespace
 
-    // the Light and Reflections section's values (and the sun's shine), put back from the preferences at start
+    // the Light section's values (and the sun's shine), put back from the preferences at start
     void LoadLightingSettings();
 
     void VisualsMenu::Initialize()
@@ -76,7 +76,6 @@ namespace IWXMVM::UI
         Events::RegisterListener(EventType::OnRenderGameView, [this]() {
             DrawFocusPin();
             DrawSunAim();
-            DrawSurfacePick();
         });
 
         quality = Components::QualityLogic::FromJson(PreferencesConfiguration::Get().quality);
@@ -2323,7 +2322,7 @@ namespace IWXMVM::UI
         // the Sun section's shine and its gloss (not kept with the look)
         float sunShine = 0.0f;
         float sunShineGloss = 0.5f;
-        // a Light and Reflections or Shine value changed, to be kept once the mouse is let go
+        // a Light or Shine value changed, to be kept once the mouse is let go
         bool lightingDirty = false;
     }  // namespace
 
@@ -2568,25 +2567,19 @@ namespace IWXMVM::UI
         float fogDensity = 0.0f;
         float fogHeight = 500.0f;
         float fogLevel = 0.0f;
-        float reflectionStrength = 0.0f;
-        float reflectionGloss = 0.7f;
-        float reflectionReach = 1500.0f;
-        float reflectionQuality = 0.5f;
 
         bool LightingChanged()
         {
             return occlusionStrength != 0.0f || occlusionRadius != 40.0f || volumetricSun != 0.0f ||
                    volumetricLights != 0.0f || volumetricGlow != 0.0f || volumetricReach != 0.8f ||
-                   volumetricHaze != 1.0f || fogDensity != 0.0f || fogHeight != 500.0f || fogLevel != 0.0f ||
-                   reflectionStrength != 0.0f || reflectionGloss != 0.7f || reflectionReach != 1500.0f ||
-                   reflectionQuality != 0.5f;
+                   volumetricHaze != 1.0f || fogDensity != 0.0f || fogHeight != 500.0f || fogLevel != 0.0f;
         }
     }  // namespace
 
     namespace
     {
         // every value kept by name, for the preferences
-        const std::array<std::pair<const char*, float*>, 16> LIGHTING_VALUES{{
+        const std::array<std::pair<const char*, float*>, 12> LIGHTING_VALUES{{
             {"occlusionStrength", &occlusionStrength},
             {"occlusionRadius", &occlusionRadius},
             {"volumetricSun", &volumetricSun},
@@ -2597,45 +2590,15 @@ namespace IWXMVM::UI
             {"fogDensity", &fogDensity},
             {"fogHeight", &fogHeight},
             {"fogLevel", &fogLevel},
-            {"reflectionStrength", &reflectionStrength},
-            {"reflectionGloss", &reflectionGloss},
-            {"reflectionReach", &reflectionReach},
-            {"reflectionQuality", &reflectionQuality},
             {"sunShine", &sunShine},
             {"sunShineGloss", &sunShineGloss},
         }};
-
-        // Which surfaces reflect: all that are glossy, or only the flat planes picked on the picture (a floor, a window,
-        // water). Not kept between sessions: the planes are of one map
-        bool reflectionPickedOnly = true;
-        std::vector<D3D11::ReflectionSurface> reflectionSurfaces;
-
-        void ApplyReflectionSurfaces()
-        {
-            D3D11::SetReflectionSurfaces(reflectionPickedOnly, reflectionSurfaces);
-        }
-
-        // what a picked plane is, in words
-        std::string DescribeSurface(const D3D11::ReflectionSurface& surface)
-        {
-            if (surface.bounded)
-                return std::format("{} {:.0f} x {:.0f}", std::abs(surface.normal.z) > 0.9f ? "Pane, flat," : "Window or screen,",
-                                   surface.uMost - surface.uLeast, surface.vMost - surface.vLeast);
-            if (surface.normal.z > 0.9f)
-                return std::format("Floor or water, height {:.0f}", surface.distance);
-            if (surface.normal.z < -0.9f)
-                return std::format("Ceiling, height {:.0f}", -surface.distance);
-            if (std::abs(surface.normal.z) < 0.3f)
-                return "Whole wall plane";
-            return "Slope";
-        }
 
         void ApplyLightingSettings()
         {
             D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
             D3D11::SetVolumetrics(volumetricSun, volumetricLights, volumetricGlow, volumetricReach, volumetricHaze);
             D3D11::SetFog(fogDensity, fogHeight, fogLevel);
-            D3D11::SetReflections(reflectionStrength, reflectionGloss, reflectionReach, reflectionQuality);
             D3D11::SetShine(sunShine, sunShineGloss);
         }
 
@@ -2664,186 +2627,6 @@ namespace IWXMVM::UI
         ApplyLightingSettings();
     }
 
-    void VisualsMenu::DrawSurfacePick()
-    {
-        const bool shown = ImGui::GetFrameCount() - surfaceRowsShownAt <= 2;
-        if (!shown || !reflectionPickedOnly || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
-        {
-            pickingSurface = readingSurface = false;
-            return;
-        }
-
-        // the three spots being read (a spot, and one across and one down from it): what the plane is
-        if (readingSurface)
-        {
-            if (GetTickCount64() - surfaceStartedAt > 5000)
-            {
-                readingSurface = false;
-                Toasts::Show("Couldn't read that surface");
-                return;
-            }
-            if (const auto got = surfacePicker.Poll())
-            {
-                surfacePoints[surfaceStage++] = got->point;
-                if (surfaceStage < surfacePoints.size())
-                {
-                    surfacePicker.Begin(surfaceSpots[surfaceStage], "", true);
-                    return;
-                }
-                readingSurface = false;
-                const auto view = Components::Tracking::GetView();
-                const auto across = surfacePoints[1] - surfacePoints[0];
-                const auto down = surfacePoints[2] - surfacePoints[0];
-                auto normal = glm::cross(across, down);
-                const float size = glm::length(across) * glm::length(down);
-                if (!view || size < 0.001f || glm::length(normal) < 0.05f * size)
-                {
-                    Toasts::Show("Couldn't read that surface: try a flatter spot");
-                    return;
-                }
-                normal = glm::normalize(normal);
-                // (the side the camera is on; a floor, near enough straight up, made exactly so)
-                if (glm::dot(normal, view->position - surfacePoints[0]) < 0.0f)
-                    normal = -normal;
-                if (std::abs(normal.z) > 0.96f)
-                    normal = glm::vec3(0.0f, 0.0f, normal.z > 0.0f ? 1.0f : -1.0f);
-                const auto middle = (surfacePoints[0] + surfacePoints[1] + surfacePoints[2]) / 3.0f;
-                D3D11::ReflectionSurface surface;
-                surface.normal = normal;
-                surface.distance = glm::dot(normal, middle);
-                if (surfaceBounded)
-                {
-                    // the pane: where the box's corners are on the plane, along two axes across it (a little over)
-                    const auto worldUp = std::abs(normal.z) > 0.9f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
-                    surface.axisU = glm::normalize(glm::cross(worldUp, normal));
-                    surface.axisV = glm::cross(normal, surface.axisU);
-                    float uLeast = FLT_MAX, uMost = -FLT_MAX, vLeast = FLT_MAX, vMost = -FLT_MAX;
-                    bool onPlane = true;
-                    for (int corner = 0; corner < 4; ++corner)
-                    {
-                        const auto where = Components::Lens::PictureToRender(
-                            glm::vec2(corner & 1 ? surfaceBox.z : surfaceBox.x, corner & 2 ? surfaceBox.w : surfaceBox.y));
-                        const float x = (where.x - 0.5f) * 2.0f * view->tanHalfFovX;
-                        const float y = (0.5f - where.y) * 2.0f * view->tanHalfFovY;
-                        const auto direction = view->axis[0] - x * view->axis[1] + y * view->axis[2];
-                        const float facing = glm::dot(normal, direction);
-                        const float along = (surface.distance - glm::dot(normal, view->position)) / (std::abs(facing) > 0.0001f ? facing : 0.0001f);
-                        if (along <= 0.0f)
-                        {
-                            onPlane = false;
-                            break;
-                        }
-                        const auto point = view->position + direction * along;
-                        uLeast = std::min(uLeast, glm::dot(surface.axisU, point));
-                        uMost = std::max(uMost, glm::dot(surface.axisU, point));
-                        vLeast = std::min(vLeast, glm::dot(surface.axisV, point));
-                        vMost = std::max(vMost, glm::dot(surface.axisV, point));
-                    }
-                    if (!onPlane)
-                    {
-                        Toasts::Show("Couldn't bound that surface: drag the box over it from the front");
-                        return;
-                    }
-                    const float overU = 0.04f * (uMost - uLeast) + 3.0f;
-                    const float overV = 0.04f * (vMost - vLeast) + 3.0f;
-                    surface.bounded = true;
-                    surface.uLeast = uLeast - overU;
-                    surface.uMost = uMost + overU;
-                    surface.vLeast = vLeast - overV;
-                    surface.vMost = vMost + overV;
-                }
-                if (reflectionSurfaces.size() >= 4)
-                    reflectionSurfaces.erase(reflectionSurfaces.begin());
-                reflectionSurfaces.push_back(surface);
-                ApplyReflectionSurfaces();
-                Toasts::Show(std::format("Picked: {}", DescribeSurface(reflectionSurfaces.back())));
-            }
-            else if (!surfacePicker.IsWaiting())
-            {
-                // (nothing drawn there: the sky)
-                readingSurface = false;
-                Toasts::Show("Nothing to pick there");
-            }
-            return;
-        }
-
-        if (!pickingSurface)
-        {
-            draggingSurface = false;
-            return;
-        }
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape))
-        {
-            pickingSurface = draggingSurface = false;
-            return;
-        }
-        const auto gameView = UIManager::Get().GetUIComponent<GameView>(Component::Component::GameView);
-        const auto position = gameView->GetViewportPosition();
-        const auto size = gameView->GetViewportSize();
-        if (size.x <= 0 || size.y <= 0)
-            return;
-        const auto mouse = ImGui::GetIO().MousePos;
-        const bool over = mouse.x >= position.x && mouse.y >= position.y && mouse.x < position.x + size.x &&
-                          mouse.y < position.y + size.y && !gameView->IsMouseOverOverlay();
-        if (!over && !draggingSurface)
-            return;
-        auto* drawList = ImGui::GetForegroundDrawList();
-        const auto color = IM_COL32(255, 255, 255, 230);
-        const auto fraction = [&](ImVec2 at) {
-            return glm::vec2(std::clamp((at.x - position.x) / size.x, 0.01f, 0.99f),
-                             std::clamp((at.y - position.y) / size.y, 0.01f, 0.99f));
-        };
-        if (!draggingSurface)
-        {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_None);
-            drawList->AddLine(mouse - ImVec2(14, 0), mouse + ImVec2(15, 0), color, 1.5f);
-            drawList->AddLine(mouse - ImVec2(0, 14), mouse + ImVec2(0, 15), color, 1.5f);
-            drawList->AddText(mouse + ImVec2(12, 10), color,
-                              "drag a box over a window or screen, or click a floor or water");
-            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-            {
-                draggingSurface = true;
-                surfaceDragFrom = mouse;
-            }
-            return;
-        }
-
-        // the box being dragged (let go: a click if hardly moved)
-        const ImVec2 least(std::min(surfaceDragFrom.x, mouse.x), std::min(surfaceDragFrom.y, mouse.y));
-        const ImVec2 most(std::max(surfaceDragFrom.x, mouse.x), std::max(surfaceDragFrom.y, mouse.y));
-        drawList->AddRectFilled(least, most, IM_COL32(255, 255, 255, 30));
-        drawList->AddRect(least, most, color, 0.0f, 0, 1.5f);
-        if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left))
-            return;
-        draggingSurface = pickingSurface = false;
-        surfaceBounded = most.x - least.x >= 10.0f && most.y - least.y >= 10.0f;
-        glm::vec2 at;
-        if (surfaceBounded)
-        {
-            const auto from = fraction(least);
-            const auto to = fraction(most);
-            surfaceBox = glm::vec4(from.x, from.y, to.x, to.y);
-            at = (from + to) * 0.5f;
-            // (three spots well apart inside the box: the plane is read the more truly)
-            surfaceSpots[0] = at;
-            surfaceSpots[1] = at + glm::vec2(0.25f * (to.x - from.x), 0.0f);
-            surfaceSpots[2] = at + glm::vec2(0.0f, 0.25f * (to.y - from.y));
-        }
-        else
-        {
-            at = fraction(surfaceDragFrom);
-            const float across = 0.03f;
-            const float down = 0.03f * size.x / size.y;
-            surfaceSpots[0] = at;
-            surfaceSpots[1] = at + glm::vec2(at.x < 0.9f ? across : -across, 0.0f);
-            surfaceSpots[2] = at + glm::vec2(0.0f, at.y < 0.85f ? down : -down);
-        }
-        surfaceStage = 0;
-        surfaceStartedAt = GetTickCount64();
-        readingSurface = true;
-        surfacePicker.Begin(surfaceSpots[0], "", true);
-    }
-
     void VisualsMenu::RenderLighting()
     {
         using Components::VisualsLogic::Section;
@@ -2852,8 +2635,8 @@ namespace IWXMVM::UI
             return;
         KeepLightingSettings();
         bool reset = false;
-        const bool open = DrawSection(Section::Lighting, ICON_FA_LIGHTBULB "  Light and Reflections",
-                                      "Ambient occlusion, volumetric light, fog and reflections off", &reset);
+        const bool open = DrawSection(Section::Lighting, ICON_FA_LIGHTBULB "  Light",
+                                      "Ambient occlusion, volumetric light, and fog off", &reset);
         if (reset)
         {
             occlusionStrength = 0.0f;
@@ -2867,19 +2650,10 @@ namespace IWXMVM::UI
             fogHeight = 500.0f;
             fogLevel = 0.0f;
             D3D11::SetFog(fogDensity, fogHeight, fogLevel);
-            reflectionStrength = 0.0f;
-            reflectionGloss = 0.7f;
-            reflectionReach = 1500.0f;
-            reflectionQuality = 0.5f;
-            reflectionPickedOnly = true;
-            reflectionSurfaces.clear();
-            ApplyReflectionSurfaces();
-            pickingSurface = false;
-            D3D11::SetReflections(reflectionStrength, reflectionGloss, reflectionReach, reflectionQuality);
             D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
             D3D11::SetVolumetrics(volumetricSun, volumetricLights, volumetricGlow, volumetricReach, volumetricHaze);
             lightingDirty = true;
-            NameChange("reset the lighting", "Ambient occlusion, volumetric light, fog and reflections off");
+            NameChange("reset the lighting", "Ambient occlusion, volumetric light, and fog off");
         }
         if (!open)
             return;
@@ -2961,84 +2735,6 @@ namespace IWXMVM::UI
         if (fogChanged)
         {
             D3D11::SetFog(fogDensity, fogHeight, fogLevel);
-            lightingDirty = true;
-        }
-
-        ImGui::Dummy(ImVec2(0.0f, 2.0f));
-        ImGui::TextDisabled("Reflections");
-        surfaceRowsShownAt = ImGui::GetFrameCount();
-        {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Surfaces");
-            ImGui::SetItemTooltip("What reflects. Only picked: just the windows, screens, glass or water you pick on "
-                                  "the picture, each as a flat mirror, steady as the camera moves. All glossy: every "
-                                  "surface that looks polished, a guess from its angle and colour, rougher");
-            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            constexpr std::array SURFACE_MODES = {"Only picked", "All glossy"};
-            int mode = reflectionPickedOnly ? 0 : 1;
-            if (ImGui::Combo("##reflectionSurfaces", &mode, SURFACE_MODES.data(),
-                             static_cast<int>(SURFACE_MODES.size())))
-            {
-                reflectionPickedOnly = mode == 0;
-                if (!reflectionPickedOnly)
-                    pickingSurface = false;
-                ApplyReflectionSurfaces();
-            }
-            if (reflectionPickedOnly)
-            {
-                const char* label = readingSurface  ? ICON_FA_CROSSHAIRS " Reading the surface..."
-                                    : pickingSurface ? ICON_FA_CROSSHAIRS " Click the Picture..."
-                                                     : ICON_FA_CROSSHAIRS " Pick a Surface";
-                if (ImGui::Button(label, ImVec2(-FLT_MIN, 0.0f)) && !readingSurface)
-                    pickingSurface = !pickingSurface;
-                ImGui::SetItemTooltip("Then, on the picture: drag a box over a window, a glass screen or a TV (it reflects "
-                                      "only inside the box), or click a floor or water (the whole surface). Keep the "
-                                      "camera still while it reads. Up to four");
-                for (std::size_t i = 0; i < reflectionSurfaces.size(); ++i)
-                {
-                    ImGui::PushID(static_cast<int>(i));
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextDisabled("%s", DescribeSurface(reflectionSurfaces[i]).c_str());
-                    ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() -
-                                    ImGui::GetFrameHeight());
-                    const bool removed = ImGui::Button(ICON_FA_XMARK, ImVec2(ImGui::GetFrameHeight(), 0.0f));
-                    ImGui::SetItemTooltip("Take this surface out");
-                    ImGui::PopID();
-                    if (removed)
-                    {
-                        reflectionSurfaces.erase(reflectionSurfaces.begin() + static_cast<std::ptrdiff_t>(i));
-                        ApplyReflectionSurfaces();
-                        break;
-                    }
-                }
-                if (reflectionSurfaces.empty())
-                    ImGui::TextDisabled("Nothing reflects until a surface is picked");
-            }
-        }
-        bool reflectionChanged = row("Strength", "##reflectionStrength",
-                                     "Glossy surfaces reflecting what's on screen: lamps, neon and walls in a polished "
-                                     "floor, wet deck or tiles, the sky in a shiny top. More at a glancing angle, more "
-                                     "on floors than walls. 0 is off",
-                                     &reflectionStrength, 0.0f, 3.0f, 0.0f, "%.2f");
-        reflectionChanged = row("Gloss", "##reflectionGloss",
-                                "How sharp and how strong the reflections are: low for a rough, soft, faint surface, high for polished "
-                                "stone (never a perfect mirror)",
-                                &reflectionGloss, 0.0f, 1.0f, 0.7f, "%.2f") ||
-                            reflectionChanged;
-        reflectionChanged = row("Reach", "##reflectionReach",
-                                "How far from a surface a reflection looks for what it shows (game units): short is "
-                                "quicker and reflects what is close, long finds what is far",
-                                &reflectionReach, 200.0f, 5000.0f, 1500.0f, "%.0f") ||
-                            reflectionChanged;
-        reflectionChanged = row("Quality", "##reflectionQuality",
-                                "How carefully each reflection is followed (steps along it): low is quick and may "
-                                "miss thin things, high is slower and finds them",
-                                &reflectionQuality, 0.0f, 1.0f, 0.5f, "%.2f") ||
-                            reflectionChanged;
-        if (reflectionChanged)
-        {
-            D3D11::SetReflections(reflectionStrength, reflectionGloss, reflectionReach, reflectionQuality);
             lightingDirty = true;
         }
 

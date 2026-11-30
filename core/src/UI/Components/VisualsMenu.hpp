@@ -91,21 +91,6 @@ namespace IWXMVM::UI
         TrackPicker focusPicker;
         void RenderSun();
         void RenderLighting();
-        // Picking a surface for the reflections to be limited to: a click on the picture (DrawSurfacePick, from
-        // OnRenderGameView) reads the depth at three spots round it, which give the plane it is on
-        void DrawSurfacePick();
-        int surfaceRowsShownAt = -100;  // the frame the Reflections' surface rows were drawn last
-        bool pickingSurface = false;    // waiting for the click
-        bool readingSurface = false;    // the three spots being read
-        bool draggingSurface = false;   // a box being dragged over a pane (a window, a screen)
-        ImVec2 surfaceDragFrom{};
-        bool surfaceBounded = false;    // the pick is a pane: its box, as the picture's fractions (left, top, right, bottom)
-        glm::vec4 surfaceBox{0.0f};
-        std::array<glm::vec2, 3> surfaceSpots{};
-        std::array<glm::vec3, 3> surfacePoints{};
-        std::size_t surfaceStage = 0;
-        std::uint64_t surfaceStartedAt = 0;
-        TrackPicker surfacePicker;
         // The sun aimed on the picture as Blender's is in its view: where it is drawn (a marker, or an arrow at the
         // edge toward it), and while aiming, dragged to where it should be
         void DrawSunAim();
