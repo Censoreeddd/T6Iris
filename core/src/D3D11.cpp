@@ -4669,7 +4669,8 @@ float4 reflection(VS_OUTPUT input) : SV_Target
         finish = 1.0f;
         gain = 1.0f;
     }
-    float amount = saturate(fresnel * flat * finish * strength * gain * calm) * onSurface;
+    // (a rougher surface gives back less: the gloss is how much of the picture it keeps, as well as how sharp)
+    float amount = saturate(fresnel * flat * finish * strength * gain * calm * lerp(0.35f, 1.0f, gloss)) * onSurface;
     // (the lights' own glint on the surface: more on dark and polished finishes, the way a wet floor or armour has it)
     float3 sheenOf = lightCount > 0.5f ? lightSheen(p, normal, -incident, gloss) * lerp(0.5f, 1.0f, finish) * lerp(0.6f, 1.0f, flat) * calm * onSurface : 0.0f.xxx;
     // (a line that goes towards the eye meets nothing the picture has)
@@ -4727,11 +4728,18 @@ float4 reflection(VS_OUTPUT input) : SV_Target
             float3 colour = frame.SampleLevel(linearSampler, uv, 0).rgb;
             if (radius > 0.6f)
             {
-                colour += frame.SampleLevel(linearSampler, uv + float2(radius, 0.0f) * pixel, 0).rgb;
-                colour += frame.SampleLevel(linearSampler, uv - float2(radius, 0.0f) * pixel, 0).rgb;
-                colour += frame.SampleLevel(linearSampler, uv + float2(0.0f, radius) * pixel, 0).rgb;
-                colour += frame.SampleLevel(linearSampler, uv - float2(0.0f, radius) * pixel, 0).rgb;
-                colour *= 0.2f;
+                // (a ring and a smaller one inside it: a smear, not a few copies of what is reflected)
+                [unroll] for (int b = 0; b < 8; ++b)
+                {
+                    float a = b * 0.78539816f + 0.3f;
+                    colour += frame.SampleLevel(linearSampler, uv + float2(cos(a), sin(a)) * radius * pixel, 0).rgb;
+                }
+                [unroll] for (int c = 0; c < 4; ++c)
+                {
+                    float a = c * 1.57079633f + 0.9f;
+                    colour += frame.SampleLevel(linearSampler, uv + float2(cos(a), sin(a)) * radius * 0.5f * pixel, 0).rgb;
+                }
+                colour *= (1.0f / 13.0f);
             }
             found = colour;
             sure = edgeFade(uv) * (1.0f - smoothstep(0.5f, 1.0f, hitAt / reach));
@@ -4859,7 +4867,9 @@ float4 reflection(VS_OUTPUT input) : SV_Target
             constants.strength = strength;
             constants.pixel[0] = 1.0f / width;
             constants.pixel[1] = 1.0f / height;
-            constants.gloss = std::clamp(reflectionGloss.load(), 0.0f, 1.0f);
+            // (the slider's top is a polished stone, not a mirror: squared and halved, so most of its range is rough)
+            const float gloss = std::clamp(reflectionGloss.load(), 0.0f, 1.0f);
+            constants.gloss = gloss * gloss * 0.5f;
             constants.zNear = std::max(zNear, 0.001f);
             constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
             constants.reach = std::clamp(reflectionReach.load(), 100.0f, 10000.0f);

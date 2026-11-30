@@ -3022,7 +3022,8 @@ namespace IWXMVM::UI
                                      "on floors than walls. 0 is off",
                                      &reflectionStrength, 0.0f, 3.0f, 0.0f, "%.2f");
         reflectionChanged = row("Gloss", "##reflectionGloss",
-                                "How sharp the reflections are: low for a smeared, rough surface, high for a mirror",
+                                "How sharp and how strong the reflections are: low for a rough, soft, faint surface, high for polished "
+                                "stone (never a perfect mirror)",
                                 &reflectionGloss, 0.0f, 1.0f, 0.7f, "%.2f") ||
                             reflectionChanged;
         reflectionChanged = row("Reach", "##reflectionReach",
