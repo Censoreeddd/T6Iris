@@ -14,13 +14,19 @@ namespace IWXMVM::ExrSequence
     {
         Colour,  // the picture: display (sRGB) values made linear, as an EXR is read by compositing software
         Matte,   // a white and black mask: its average over the pixel is the pixel's coverage, kept as it is
-        Data     // another stream's values (Depth, Normals), kept as they are
+        Data,    // another stream's values (Depth, Normals), kept as they are
+        // values read as floats (Frame::floats, four to a pixel, from the GPU as they were worked out): always 32 bit
+        // float channels, and not made linear or shrunk by averaging
+        DepthFloat,   // the distance along the view, in the game's units, in red, green, blue and in a channel Z (as
+                      // HLAE's depth is; the After Effects tools read Z)
+        NormalFloat   // the normals, as the Normals stream's colours, but not rounded to 8 bits
     };
 
     struct Frame
     {
         std::filesystem::path path;
         std::vector<std::uint8_t> bytes;  // four bytes a pixel, the rows packed
+        std::vector<float> floats;        // DepthFloat and NormalFloat: four floats a pixel, the rows packed
         std::int32_t width = 0;
         std::int32_t height = 0;
         bool bgra = false;  // the channels' order in bytes

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <fstream>
 #include <mutex>
@@ -132,9 +133,116 @@ namespace IWXMVM::ExrSequence
             return output;
         }
 
+        // a float frame (DepthFloat, NormalFloat) as a file: 32 bit float channels A, B, G, R (and Z for a depth), at the
+        // output's size (nearest pixel for a depth, whose values between a near and a far one mean nothing; the
+        // area's average for normals)
+        bool SaveFloats(const Frame& frame, std::string& why)
+        {
+            const auto width = static_cast<std::size_t>(frame.width);
+            const auto height = static_cast<std::size_t>(frame.height);
+            const auto outWidth = static_cast<std::size_t>(frame.outWidth);
+            const auto outHeight = static_cast<std::size_t>(frame.outHeight);
+            if (frame.floats.size() < width * height * 4)
+            {
+                why = "the frame read back was empty";
+                return false;
+            }
+            const bool depth = frame.kind == Kind::DepthFloat;
+            // (planes in the file's channel order: A, B, G, R, then Z)
+            const int channels = depth ? 5 : 4;
+            std::vector<std::vector<float>> planes(static_cast<std::size_t>(channels),
+                                                   std::vector<float>(outWidth * outHeight));
+            const auto across = MakeAxis(frame.width, frame.outWidth);
+            const auto down = MakeAxis(frame.height, frame.outHeight);
+            for (std::size_t y = 0; y < outHeight; ++y)
+            {
+                for (std::size_t x = 0; x < outWidth; ++x)
+                {
+                    float value[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                    if (depth || (width == outWidth && height == outHeight))
+                    {
+                        const auto sx = std::min(width - 1, static_cast<std::size_t>(across.first[x]) +
+                                                                across.weights[x].size() / 2);
+                        const auto sy = std::min(height - 1, static_cast<std::size_t>(down.first[y]) +
+                                                                 down.weights[y].size() / 2);
+                        for (int c = 0; c < 4; ++c)
+                            value[c] = frame.floats[(sy * width + sx) * 4 + static_cast<std::size_t>(c)];
+                    }
+                    else
+                    {
+                        const auto& wy = down.weights[y];
+                        const auto& wx = across.weights[x];
+                        for (std::size_t j = 0; j < wy.size(); ++j)
+                            for (std::size_t i = 0; i < wx.size(); ++i)
+                            {
+                                const auto sx = static_cast<std::size_t>(across.first[x]) + i;
+                                const auto sy = static_cast<std::size_t>(down.first[y]) + j;
+                                for (int c = 0; c < 4; ++c)
+                                    value[c] += wx[i] * wy[j] *
+                                                frame.floats[(sy * width + sx) * 4 + static_cast<std::size_t>(c)];
+                            }
+                    }
+                    const auto at = y * outWidth + x;
+                    planes[0][at] = value[3];  // A
+                    planes[1][at] = value[2];  // B
+                    planes[2][at] = value[1];  // G
+                    planes[3][at] = value[0];  // R
+                    if (depth)
+                        planes[4][at] = value[0];  // Z
+                }
+            }
+
+            EXRHeader header;
+            InitEXRHeader(&header);
+            EXRImage image;
+            InitEXRImage(&image);
+            image.num_channels = channels;
+            std::vector<float*> pointers;
+            for (auto& plane : planes)
+                pointers.push_back(plane.data());
+            image.images = reinterpret_cast<unsigned char**>(pointers.data());
+            image.width = frame.outWidth;
+            image.height = frame.outHeight;
+            header.num_channels = channels;
+            std::vector<EXRChannelInfo> infos(static_cast<std::size_t>(channels));
+            std::vector<int> pixelTypes(static_cast<std::size_t>(channels), TINYEXR_PIXELTYPE_FLOAT);
+            const char* names[5] = {"A", "B", "G", "R", "Z"};
+            for (int c = 0; c < channels; ++c)
+            {
+                std::memset(&infos[static_cast<std::size_t>(c)], 0, sizeof(EXRChannelInfo));
+                std::strncpy(infos[static_cast<std::size_t>(c)].name, names[c], 255);
+            }
+            header.channels = infos.data();
+            header.pixel_types = pixelTypes.data();
+            header.requested_pixel_types = pixelTypes.data();
+            header.compression_type = TINYEXR_COMPRESSIONTYPE_ZIP;
+
+            unsigned char* buffer = nullptr;
+            const char* error = nullptr;
+            const size_t size = SaveEXRImageToMemory(&image, &header, &buffer, &error);
+            // (the header's and the image's pointers are ours: tinyexr must not free them)
+            if (size == 0 || !buffer)
+            {
+                why = error ? error : "tinyexr couldn't encode it";
+                if (error)
+                    FreeEXRErrorMessage(error);
+                return false;
+            }
+            std::ofstream file(frame.path, std::ios::binary | std::ios::trunc);
+            if (file)
+                file.write(reinterpret_cast<const char*>(buffer), static_cast<std::streamsize>(size));
+            const bool good = static_cast<bool>(file);
+            std::free(buffer);
+            if (!good)
+                why = "the file couldn't be written";
+            return good;
+        }
+
         // false with the reason
         bool Save(const Frame& frame, std::string& why)
         {
+            if (frame.kind == Kind::DepthFloat || frame.kind == Kind::NormalFloat)
+                return SaveFloats(frame, why);
             if (frame.width <= 0 || frame.height <= 0 || frame.outWidth <= 0 || frame.outHeight <= 0 ||
                 frame.bytes.size() < static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height) * 4)
             {

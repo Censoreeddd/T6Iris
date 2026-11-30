@@ -3,6 +3,7 @@
 #include "ExrSequence.hpp"
 
 #include "Mod.hpp"
+#include "Components/Tracking.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Components/QualityLogic.hpp"
 #include "Components/Rewinding.hpp"
@@ -39,6 +40,78 @@ namespace IWXMVM::Components
     // (a pass's files' name, below)
     std::string PassFileStem(const Components::CaptureSettings& captureSettings, std::size_t passIndex,
                              const char* separator);
+
+
+    namespace
+    {
+        // The next take's folder: take0000, take0001, ... the first that isn't there
+        std::filesystem::path NextTakeDirectory(const std::filesystem::path& base)
+        {
+            std::error_code error;
+            for (int number = 0; number < 100000; ++number)
+            {
+                auto take = base / std::format("take{:04}", number);
+                if (!std::filesystem::exists(take, error))
+                    return take;
+            }
+            return base / "take";
+        }
+
+        // An EXR stream's folder in a take: its number and name (1fullframeEXR, 6depthEXR), the number being its place in
+        // the list of streams, as hlae-ae-tool's "6depthEXR" is the sixth of its author's
+        std::string TakeStreamName(const Components::CaptureSettings& settings, std::size_t passIndex)
+        {
+            std::string plain = "fullframe";
+            if (!settings.passes.empty() && passIndex < settings.passes.size())
+            {
+                plain.clear();
+                for (const char c : Components::GetPassName(settings.passes[passIndex]))
+                    if (std::isalnum(static_cast<unsigned char>(c)))
+                        plain += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            return std::format("{}{}EXR", passIndex + 1, plain);
+        }
+
+        // A view as a row of the camera file, in HLAE's: the game's own units and axes (BO2's are Source's: x forward,
+        // y left, z up, angles in degrees), the rotations as pitch about y, yaw about z and roll about x
+        // (HLAE's yRotation, zRotation and xRotation), and the field of view as the Source engine gives it, that of a 4:3
+        // picture wide, so the view's height is kept whatever the picture's shape
+        std::array<double, 8> CameraRow(double time, const Components::Tracking::View& view)
+        {
+            const double radians = 57.29577951308232;
+            const glm::dvec3 forward(view.axis[0]);
+            const glm::dvec3 up(view.axis[2]);
+            const double yaw = std::atan2(forward.y, forward.x);
+            const double pitch = std::asin(std::clamp(-forward.z, -1.0, 1.0));
+            // (the up of a view that isn't rolled, and the left of it)
+            const glm::dvec3 plainLeft(-std::sin(yaw), std::cos(yaw), 0.0);
+            const glm::dvec3 plainUp(std::sin(pitch) * std::cos(yaw), std::sin(pitch) * std::sin(yaw), std::cos(pitch));
+            const double roll = std::atan2(-glm::dot(up, plainLeft), glm::dot(up, plainUp));
+            const double fov = 2.0 * std::atan(static_cast<double>(view.tanHalfFovY) * 4.0 / 3.0) * radians;
+            return {time,
+                    static_cast<double>(view.position.x),
+                    static_cast<double>(view.position.y),
+                    static_cast<double>(view.position.z),
+                    roll * radians,
+                    pitch * radians,
+                    yaw * radians,
+                    fov};
+        }
+
+        // HLAE's camera motion data (what mirv_camio writes, version 2): a header, then a row a frame
+        bool WriteCamFile(const std::filesystem::path& path, const std::vector<std::array<double, 8>>& rows)
+        {
+            std::ofstream file(path, std::ios::trunc);
+            if (!file)
+                return false;
+            file << "advancedfx Cam\nversion 2\nscaleFov none\n"
+                    "channels time xPosition yPosition zPosition xRotation yRotation zRotation fov\nDATA\n";
+            for (const auto& row : rows)
+                file << std::format("{:.6f} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f}\n", row[0], row[1], row[2],
+                                    row[3], row[4], row[5], row[6], row[7]);
+            return static_cast<bool>(file);
+        }
+    }  // namespace
 
     std::string_view CaptureManager::GetOutputFormatLabel(OutputFormat outputFormat)
     {
@@ -220,33 +293,61 @@ namespace IWXMVM::Components
         if (exrActive)
         {
             // an EXR capture: the frame is handed to the thread that writes the files, not piped to ffmpeg
-            const auto kind = !MultiPassEnabled()                                              ? ExrSequence::Kind::Colour
-                              : captureSettings.passes[passIndex].type == PassType::Matte       ? ExrSequence::Kind::Matte
-                              : (captureSettings.passes[passIndex].type == PassType::Depth ||
-                                 captureSettings.passes[passIndex].type == PassType::Normal)    ? ExrSequence::Kind::Data
-                                                                                                : ExrSequence::Kind::Colour;
-            const auto& outputDirectory = PreferencesConfiguration::Get().captureOutputDirectory;
-            const bool written = D3D11::ReadFrame([&](const std::uint8_t* pixels, std::uint32_t rowPitch,
-                                                       std::uint32_t width, std::uint32_t height) {
-                ExrSequence::Frame frame;
-                const auto rowBytes = static_cast<std::size_t>(width) * 4;
-                frame.bytes.resize(rowBytes * height);
-                for (std::uint32_t row = 0; row < height; ++row)
-                    std::memcpy(frame.bytes.data() + static_cast<std::size_t>(row) * rowBytes,
-                                pixels + static_cast<std::size_t>(row) * rowPitch, rowBytes);
-                frame.width = static_cast<std::int32_t>(width);
-                frame.height = static_cast<std::int32_t>(height);
-                frame.bgra = GetInputPixelFormat() == "bgra";
-                frame.outWidth = captureSettings.resolution.width;
-                frame.outHeight = captureSettings.resolution.height;
-                frame.kind = kind;
-                frame.fullFloat = captureSettings.exrFloat32;
+            const auto type = MultiPassEnabled() ? captureSettings.passes[passIndex].type : PassType::Default;
+            const auto kind = type == PassType::Matte                              ? ExrSequence::Kind::Matte
+                              : (type == PassType::Depth || type == PassType::Normal) ? ExrSequence::Kind::Data
+                                                                                      : ExrSequence::Kind::Colour;
+            // (a take's streams have a folder each, and numbers from 0 as HLAE's do; else one folder, a stream's files by name)
+            const auto nextPath = [&]() {
                 if (exrFrames.size() <= passIndex)
                     exrFrames.resize(passIndex + 1, 0);
-                frame.path = outputDirectory / std::format("{}_{:06}.exr", PassFileStem(captureSettings, passIndex, "_"),
-                                                           ++exrFrames[passIndex]);
-                ExrSequence::Write(std::move(frame));
-            });
+                const auto number = exrFrames[passIndex]++;
+                return takeActive ? captureDirectory / TakeStreamName(captureSettings, passIndex) /
+                                        std::format("{:05}.exr", number)
+                                  : captureDirectory / std::format("{}_{:06}.exr",
+                                                                   PassFileStem(captureSettings, passIndex, "_"),
+                                                                   number + 1);
+            };
+            // (Depth and Normals as the GPU worked them out, floats: when D3D11 has them, else from the picture)
+            bool written = false;
+            if (type == PassType::Depth || type == PassType::Normal)
+                written = D3D11::ReadDataFrame([&](const float* pixels, std::uint32_t rowPitch, std::uint32_t width,
+                                                   std::uint32_t height) {
+                    ExrSequence::Frame frame;
+                    const auto rowFloats = static_cast<std::size_t>(width) * 4;
+                    frame.floats.resize(rowFloats * height);
+                    for (std::uint32_t row = 0; row < height; ++row)
+                        std::memcpy(frame.floats.data() + static_cast<std::size_t>(row) * rowFloats,
+                                    reinterpret_cast<const std::uint8_t*>(pixels) + static_cast<std::size_t>(row) * rowPitch,
+                                    rowFloats * sizeof(float));
+                    frame.width = static_cast<std::int32_t>(width);
+                    frame.height = static_cast<std::int32_t>(height);
+                    frame.outWidth = captureSettings.resolution.width;
+                    frame.outHeight = captureSettings.resolution.height;
+                    frame.kind = type == PassType::Depth ? ExrSequence::Kind::DepthFloat : ExrSequence::Kind::NormalFloat;
+                    frame.fullFloat = true;
+                    frame.path = nextPath();
+                    ExrSequence::Write(std::move(frame));
+                });
+            if (!written)
+                written = D3D11::ReadFrame([&](const std::uint8_t* pixels, std::uint32_t rowPitch, std::uint32_t width,
+                                               std::uint32_t height) {
+                    ExrSequence::Frame frame;
+                    const auto rowBytes = static_cast<std::size_t>(width) * 4;
+                    frame.bytes.resize(rowBytes * height);
+                    for (std::uint32_t row = 0; row < height; ++row)
+                        std::memcpy(frame.bytes.data() + static_cast<std::size_t>(row) * rowBytes,
+                                    pixels + static_cast<std::size_t>(row) * rowPitch, rowBytes);
+                    frame.width = static_cast<std::int32_t>(width);
+                    frame.height = static_cast<std::int32_t>(height);
+                    frame.bgra = GetInputPixelFormat() == "bgra";
+                    frame.outWidth = captureSettings.resolution.width;
+                    frame.outHeight = captureSettings.resolution.height;
+                    frame.kind = kind;
+                    frame.fullFloat = captureSettings.exrFloat32;
+                    frame.path = nextPath();
+                    ExrSequence::Write(std::move(frame));
+                });
             if (!written)
             {
                 LOG_ERROR("Failed to read the frame back");
@@ -309,6 +410,21 @@ namespace IWXMVM::Components
             StopCapture();
             return;
         }
+        }
+
+        // a take's camera: the view of each frame recorded, once (by the first of its passes)
+        if (takeActive && passIndex == 0)
+        {
+            if (const auto view = Tracking::GetView())
+                camSamples.push_back(CameraRow(static_cast<double>(camSamples.size()) /
+                                                   std::max(captureSettings.framerate, 1),
+                                               *view));
+            else
+            {
+                static bool told = false;
+                if (!std::exchange(told, true))
+                    LOG_WARN("A take's camera: the game gave no view for a frame; the camera file skips such frames");
+            }
         }
 
         if (capturedFrameCount == 0)
@@ -965,6 +1081,23 @@ namespace IWXMVM::Components
             std::filesystem::create_directories(outputDirectory);
         }
 
+        // a take: a folder of its own for the files, and the camera of each frame kept for its .cam file
+        captureDirectory = outputDirectory;
+        takeActive = captureSettings.hlaeTake;
+        camSamples.clear();
+        if (takeActive)
+        {
+            captureDirectory = NextTakeDirectory(outputDirectory);
+            std::error_code error;
+            std::filesystem::create_directories(captureDirectory, error);
+            if (error)
+            {
+                LOG_ERROR("Couldn't make the take's folder {}: {}", captureDirectory.string(), error.message());
+                takeActive = false;
+                captureDirectory = outputDirectory;
+            }
+        }
+
         // skip to start tick
         auto currentTick = Playback::GetTimelineTick();
         Playback::SetTickDelta(captureSettings.startTick - currentTick, true);
@@ -1066,6 +1199,12 @@ namespace IWXMVM::Components
         {
             // (no ffmpeg: the frames are written as EXR images, see CaptureFrame)
             exrFrames.assign(std::max<std::size_t>(captureSettings.passes.size(), 1), 0);
+            if (takeActive)
+                for (std::size_t i = 0; i < std::max<std::size_t>(captureSettings.passes.size(), 1); ++i)
+                {
+                    std::error_code error;
+                    std::filesystem::create_directories(captureDirectory / TakeStreamName(captureSettings, i), error);
+                }
             ExrSequence::Begin();
             exrActive = true;
             LOG_INFO("EXR capture: {} stream(s), written at {}, {}", std::max<std::size_t>(captureSettings.passes.size(), 1),
@@ -1073,7 +1212,7 @@ namespace IWXMVM::Components
         }
         else if (captureSettings.passes.empty())
         {
-            std::string ffmpegCommand = GetFFmpegCommand(captureSettings, outputDirectory, screenDimensions, 0);
+            std::string ffmpegCommand = GetFFmpegCommand(captureSettings, captureDirectory, screenDimensions, 0);
             LOG_DEBUG("ffmpeg command: {}", ffmpegCommand);
             // (in quotes as a whole: cmd /c takes off the first and last, keeping the program's and the file's own)
             pipe = _popen(("\"" + ffmpegCommand + "\"").c_str(), "wb");
@@ -1090,7 +1229,7 @@ namespace IWXMVM::Components
             {
                 auto& pass = captureSettings.passes[i];
 
-                std::string ffmpegCommand = GetFFmpegCommand(captureSettings, outputDirectory, screenDimensions, i);
+                std::string ffmpegCommand = GetFFmpegCommand(captureSettings, captureDirectory, screenDimensions, i);
                 LOG_DEBUG("ffmpeg command: {}", ffmpegCommand);
                 pass.pipe = _popen(("\"" + ffmpegCommand + "\"").c_str(), "wb");
                 if (!pass.pipe)
@@ -1157,6 +1296,28 @@ namespace IWXMVM::Components
                 UI::Toasts::Show(std::format("{} EXR frame(s) couldn't be written ({})", result.failed,
                                              result.firstError));
             }
+        }
+
+        if (takeActive)
+        {
+            takeActive = false;
+            std::error_code error;
+            if (camSamples.empty())
+            {
+                // (nothing was recorded: no folder left behind)
+                std::filesystem::remove(captureDirectory, error);
+            }
+            else if (WriteCamFile(captureDirectory / "camera.cam", camSamples))
+            {
+                LOG_INFO("Take saved to {} (camera.cam with {} frame(s))", captureDirectory.string(), camSamples.size());
+                UI::Toasts::Show(std::format("Take saved: {}", captureDirectory.filename().string()));
+            }
+            else
+            {
+                LOG_ERROR("Couldn't write the take's camera file in {}", captureDirectory.string());
+                UI::Toasts::Show("The take's camera file couldn't be written");
+            }
+            camSamples.clear();
         }
 
         if (IsD3D11())

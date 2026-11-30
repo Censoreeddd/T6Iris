@@ -53,6 +53,11 @@ namespace IWXMVM::D3D11
     // apart. False when it couldn't be read, or isn't 8 bits a channel.
     bool ReadFrame(const std::function<void(const std::uint8_t* pixels, std::uint32_t rowPitch, std::uint32_t width,
                                             std::uint32_t height)>& use);
+    // The frame's Depth or Normals stream as it was worked out, four floats a pixel (rows rowPitch bytes apart), for a
+    // capture's EXR files: drawn along with the stream in DrawStreamPass, so only the frame just drawn, and once. False
+    // when there isn't one (the stream isn't drawn, or no float target): then the frame is read as ReadFrame does.
+    bool ReadDataFrame(const std::function<void(const float* pixels, std::uint32_t rowPitch, std::uint32_t width,
+                                                std::uint32_t height)>& use);
     void ReleaseFrameReading();
     // the channels' order in what ReadFrame hands over, as ffmpeg names it ("rgba" or "bgra"); the frame's back buffer's
     std::string_view GetFramePixelFormat();

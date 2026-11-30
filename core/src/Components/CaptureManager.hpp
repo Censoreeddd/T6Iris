@@ -186,6 +186,11 @@ namespace IWXMVM::Components
 
         // an EXR sequence's channels: 32 bit float (128 bit pixels), or 16 bit half (64 bit pixels)
         bool exrFloat32 = false;
+
+        // for the After Effects tools of HLAE (hlae-ae-tool, relighting): the capture goes in a folder of its own, a
+        // take (take0000, ...), each EXR stream in a folder of its own in it (1fullframeEXR, 6depthEXR, ...), with the
+        // camera of every frame as a .cam file (camera.cam)
+        bool hlaeTake = false;
     };
 
     // the FFmpeg captures are written with (Setup::FFmpegPlaces)
@@ -320,6 +325,12 @@ namespace IWXMVM::Components
             return { 50, 100, 125, 250, 500, 1000 };
         }
 
+        // whether the capture under way writes EXR files
+        bool IsExrCapture() const
+        {
+            return exrActive;
+        }
+
         bool IsCapturing() const
         {
             return isCapturing;
@@ -426,6 +437,12 @@ namespace IWXMVM::Components
         // an EXR capture's frames written for each pass so far (their numbers in the files' names)
         std::vector<std::int32_t> exrFrames;
         bool exrActive = false;
+
+        // a take's folder (where the capture's files go: the output folder, or a take in it), and the camera of each
+        // recorded frame: time, position, roll, pitch, yaw, fov (see WriteCamFile)
+        std::filesystem::path captureDirectory;
+        bool takeActive = false;
+        std::vector<std::array<double, 8>> camSamples;
 
         bool initialized = false;
         Resolution gameResolution = Resolution(0, 0);

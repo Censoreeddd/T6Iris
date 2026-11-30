@@ -406,8 +406,21 @@ namespace IWXMVM::UI
                                       "channel, so it adds no detail, only room to grade without banding");
                 ImGui::EndCombo();
             }
-            ImGui::TextDisabled("One file per stream and frame, with alpha. Colour is made linear. Render larger than "
-                                "the output to soften a Matte's edges");
+            ImGui::TextDisabled("One file per stream and frame, with alpha. Colour is made linear. Depth and Normals "
+                                "are always full 32 bit float, whatever the precision. Depth has a Z channel");
+        }
+
+        // a take for the After Effects tools of HLAE: its own folder, and the camera as a .cam file
+        {
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("HLAE take");
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+            ImGui::Checkbox("##captureMenuHlaeTake", &captureSettings.hlaeTake);
+            ImGui::SetItemTooltip("Records into a folder of its own (take0000, take0001, ...) with the camera of every "
+                                  "frame as camera.cam, for hlae-ae-tool and the relighting tool in After Effects. "
+                                  "EXR streams get a folder each, like 6depthEXR (the number is the stream's place "
+                                  "in the list)");
         }
 
         if (captureSettings.outputFormat == OutputFormat::Video)

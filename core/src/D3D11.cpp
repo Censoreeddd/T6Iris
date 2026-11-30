@@ -86,6 +86,15 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* greenPassShader = nullptr;
         ID3D11PixelShader* normalPassShader = nullptr;
         ID3D11PixelShader* mattePassShader = nullptr;
+        // a capture's float EXR streams (Depth, Normals): the stream drawn again into a float target and read back
+        ID3D11PixelShader* depthDataPassShader = nullptr;
+        ID3D11PixelShader* normalDataPassShader = nullptr;
+        ID3D11Texture2D* dataTexture = nullptr;
+        ID3D11RenderTargetView* dataTarget = nullptr;
+        ID3D11Texture2D* dataStaging = nullptr;
+        UINT dataWidth = 0;
+        UINT dataHeight = 0;
+        bool dataFresh = false;  // the frame drawn now was put in dataStaging, and not read yet
         ID3D11PixelShader* wirePassShader = nullptr;
         ID3D11PixelShader* retroPassShader = nullptr;
         ID3D11PixelShader* planePassShader = nullptr;
@@ -417,6 +426,13 @@ namespace IWXMVM::D3D11
             SafeRelease(greenPassShader);
             SafeRelease(normalPassShader);
             SafeRelease(mattePassShader);
+            SafeRelease(depthDataPassShader);
+            SafeRelease(normalDataPassShader);
+            SafeRelease(dataTarget);
+            SafeRelease(dataTexture);
+            SafeRelease(dataStaging);
+            dataWidth = dataHeight = 0;
+            dataFresh = false;
             SafeRelease(wirePassShader);
             SafeRelease(retroPassShader);
             SafeRelease(planePassShader);
@@ -1334,23 +1350,38 @@ float3 viewPosition(float2 uv)
     float d = sceneDepth(uv);
     return float3((uv.x * 2.0f - 1.0f) * direction.x * d, (1.0f - uv.y * 2.0f) * direction.y * d, d);
 }
-float4 normalPass(VS_OUTPUT input) : SV_Target
+float3 normalColour(float2 uv)
 {
-    float d = sceneDepth(input.uv);
+    float d = sceneDepth(uv);
     if (d >= 900000.0f)
-        return float4(0.0f, 0.0f, 0.0f, 1.0f);
-    float3 p = viewPosition(input.uv);
+        return float3(0.0f, 0.0f, 0.0f);
+    float3 p = viewPosition(uv);
     // (each way, the nearer neighbour's side: an edge's other side would bend it)
-    float3 right = viewPosition(input.uv + float2(pixel.x, 0.0f)) - p;
-    float3 left = p - viewPosition(input.uv - float2(pixel.x, 0.0f));
-    float3 down = viewPosition(input.uv + float2(0.0f, pixel.y)) - p;
-    float3 up = p - viewPosition(input.uv - float2(0.0f, pixel.y));
+    float3 right = viewPosition(uv + float2(pixel.x, 0.0f)) - p;
+    float3 left = p - viewPosition(uv - float2(pixel.x, 0.0f));
+    float3 down = viewPosition(uv + float2(0.0f, pixel.y)) - p;
+    float3 up = p - viewPosition(uv - float2(0.0f, pixel.y));
     float3 dx = abs(right.z) < abs(left.z) ? right : left;
     float3 dy = abs(down.z) < abs(up.z) ? down : up;
     float3 n = cross(dx, dy);
     float len = length(n);
     n = len > 0.0f ? n / len : float3(0.0f, 0.0f, -1.0f);
-    return float4(n.x * 0.5f + 0.5f, n.y * 0.5f + 0.5f, -n.z * 0.5f + 0.5f, 1.0f);
+    return float3(n.x * 0.5f + 0.5f, n.y * 0.5f + 0.5f, -n.z * 0.5f + 0.5f);
+}
+float4 normalPass(VS_OUTPUT input) : SV_Target
+{
+    return float4(normalColour(input.uv), 1.0f);
+}
+// The same two streams for a capture's float EXR files: drawn into a 32 bit float target, so nothing is rounded to 8
+// bits. The depth is the distance along the view in the game's units, 1000000 where nothing is drawn.
+float4 depthDataPass(VS_OUTPUT input) : SV_Target
+{
+    float d = sceneDepth(input.uv);
+    return float4(d, d, d, 1.0f);
+}
+float4 normalDataPass(VS_OUTPUT input) : SV_Target
+{
+    return float4(normalColour(input.uv), 1.0f);
 }
 // A multisampled depth buffer's nearest sample of each pixel (1 far, or 0 far in a reversed one: depthMode 2), written to
 // a single sample texture for what reads the depth buffer
@@ -2082,6 +2113,19 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                                                      &mattePassShader)))
                     mattePassShader = nullptr;
                 SafeRelease(matteCode);
+                ID3DBlob* depthDataCode = nullptr;
+                if (CompileBlurShader("depthDataPass", "ps_4_0", depthDataCode) &&
+                    FAILED(device->CreatePixelShader(depthDataCode->GetBufferPointer(),
+                                                     depthDataCode->GetBufferSize(), nullptr, &depthDataPassShader)))
+                    depthDataPassShader = nullptr;
+                SafeRelease(depthDataCode);
+                ID3DBlob* normalDataCode = nullptr;
+                if (CompileBlurShader("normalDataPass", "ps_4_0", normalDataCode) &&
+                    FAILED(device->CreatePixelShader(normalDataCode->GetBufferPointer(),
+                                                     normalDataCode->GetBufferSize(), nullptr,
+                                                     &normalDataPassShader)))
+                    normalDataPassShader = nullptr;
+                SafeRelease(normalDataCode);
                 ID3DBlob* wireCode = nullptr;
                 if (CompileBlurShader("wirePass", "ps_4_0", wireCode) &&
                     FAILED(device->CreatePixelShader(wireCode->GetBufferPointer(), wireCode->GetBufferSize(), nullptr,
@@ -2196,6 +2240,62 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             context->PSSetShaderResources(0, 4, views);
             context->PSSetShader(shader, nullptr, 0);
             context->Draw(3, 0);
+            // (a capture's float EXR files: the Depth or Normals stream drawn again with its numbers whole, into a float
+            // target, and copied to be read back by ReadDataFrame, see there)
+            dataFresh = false;
+            const auto dataShader = depthPass ? depthDataPassShader : normalPass ? normalDataPassShader : nullptr;
+            if (passes && capture.IsExrCapture() && dataShader)
+            {
+                const auto frameWidth = blurFrameDesc.Width;
+                const auto frameHeight = blurFrameDesc.Height;
+                if (!dataTarget || dataWidth != frameWidth || dataHeight != frameHeight)
+                {
+                    SafeRelease(dataTarget);
+                    SafeRelease(dataTexture);
+                    SafeRelease(dataStaging);
+                    D3D11_TEXTURE2D_DESC desc{};
+                    desc.Width = frameWidth;
+                    desc.Height = frameHeight;
+                    desc.MipLevels = 1;
+                    desc.ArraySize = 1;
+                    desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+                    desc.SampleDesc.Count = 1;
+                    desc.Usage = D3D11_USAGE_DEFAULT;
+                    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                    auto staging = desc;
+                    staging.Usage = D3D11_USAGE_STAGING;
+                    staging.BindFlags = 0;
+                    staging.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                    if (SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &dataTexture)) &&
+                        SUCCEEDED(device->CreateRenderTargetView(dataTexture, nullptr, &dataTarget)) &&
+                        SUCCEEDED(device->CreateTexture2D(&staging, nullptr, &dataStaging)))
+                    {
+                        dataWidth = frameWidth;
+                        dataHeight = frameHeight;
+                    }
+                    else
+                    {
+                        static bool told = false;
+                        if (!std::exchange(told, true))
+                            LOG_WARN("Couldn't make the float target for the Depth and Normals EXR files ({}x{}); "
+                                     "they're written from the 8 bit picture",
+                                     frameWidth, frameHeight);
+                        SafeRelease(dataTarget);
+                        SafeRelease(dataTexture);
+                        SafeRelease(dataStaging);
+                        dataWidth = dataHeight = 0;
+                    }
+                }
+                if (dataTarget && dataStaging)
+                {
+                    context->OMSetRenderTargets(1, &dataTarget, nullptr);
+                    context->PSSetShader(dataShader, nullptr, 0);
+                    context->Draw(3, 0);
+                    context->OMSetRenderTargets(0, nullptr, nullptr);
+                    context->CopyResource(dataStaging, dataTexture);
+                    dataFresh = true;
+                }
+            }
             ID3D11ShaderResourceView* none[4] = {};
             context->PSSetShaderResources(0, 4, none);
             state.Restore();
@@ -8918,6 +9018,20 @@ float4 main(PS_INPUT input) : SV_Target
         }
         use(static_cast<const std::uint8_t*>(mapped.pData), mapped.RowPitch, desc.Width, desc.Height);
         context->Unmap(readStaging, 0);
+        return true;
+    }
+
+    bool ReadDataFrame(const std::function<void(const float* pixels, std::uint32_t rowPitch, std::uint32_t width,
+                                                std::uint32_t height)>& use)
+    {
+        if (!dataFresh || !dataStaging || !context)
+            return false;
+        dataFresh = false;
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(context->Map(dataStaging, 0, D3D11_MAP_READ, 0, &mapped)))
+            return false;
+        use(static_cast<const float*>(mapped.pData), mapped.RowPitch, dataWidth, dataHeight);
+        context->Unmap(dataStaging, 0);
         return true;
     }
 
