@@ -4497,7 +4497,7 @@ float3 lightSheen(float3 p, float3 normal, float3 toEye, float gloss2)
         if (facing <= 0.0f)
             continue;
         float3 halfway = normalize(lightDir + toEye);
-        float shine = lerp(5.0f, 40.0f, gloss2);
+        float shine = lerp(3.0f, 24.0f, gloss2);
         float glint = pow(saturate(dot(normal, halfway)), shine);
         // (shade: three points on the way to the light, in the picture, in front of what is seen there)
         float visible = 1.0f;
@@ -4514,10 +4514,48 @@ float3 lightSheen(float3 p, float3 normal, float3 toEye, float gloss2)
         }
         sum += lightB[l].rgb * (glint * fall * facing * visible * min(lightB[l].w, 2.0f));
     }
-    // (held faint, softly, by its strongest channel: at most a quarter of the picture's light)
-    sum *= sheen * 0.35f;
+    // (held soft, by its strongest channel: at most two fifths of the picture's light)
+    sum *= sheen * 0.5f;
     float top = max(sum.r, max(sum.g, sum.b));
-    return top > 0.0001f ? sum * (0.25f * (1.0f - exp(-top * 4.0f)) / top) : sum;
+    return top > 0.0001f ? sum * (0.4f * (1.0f - exp(-top * 3.0f)) / top) : sum;
+}
+// the lights themselves, as a mirror has them: where the reflected line passes close to a light, a soft blob of its
+// colour (wider, and fainter, the rougher the surface and the further the light is). It needs no light in the picture,
+// so a light behind the camera or out of frame is in the floor all the same
+float3 lightMirror(float3 p, float3 r, float gloss2)
+{
+    float3 sum = 0.0f.xxx;
+    int count = (int)(lightCount + 0.5f);
+    [loop] for (int l = 0; l < 6; ++l)
+    {
+        if (l >= count)
+            break;
+        float3 toLight = lightA[l].xyz - p;
+        float along = dot(toLight, r);
+        if (along <= 1.0f)
+            continue;
+        float miss = length(toLight - r * along);
+        float source = max(10.0f, lightA[l].w * 0.08f);
+        float width = source + along * (1.0f - gloss2) * 0.12f;
+        float blob = exp(-(miss * miss) / (width * width)) * (source * source) / (width * width);
+        float reachFall = saturate(1.0f - along / (lightA[l].w * 6.0f + 600.0f));
+        sum += lightB[l].rgb * (blob * reachFall * min(lightB[l].w, 2.0f));
+    }
+    return sum;
+}
+// what a surface that turns away from the picture's view has to reflect: the picture itself, blurred wide and read as a
+// ball would show it (the line's sideways and upwards turn picking where on it)
+float3 surroundings(float3 r)
+{
+    float2 centre = float2(0.5f - 0.5f * dot(r, left), 0.5f - 0.5f * dot(r, up));
+    centre = clamp(centre, 0.06f.xx, 0.94f.xx);
+    float3 sum = 0.0f.xxx;
+    [unroll] for (int i = 0; i < 8; ++i)
+    {
+        float a = i * 0.78539816f;
+        sum += frame.SampleLevel(linearSampler, clamp(centre + float2(cos(a), sin(a)) * 0.09f, 0.0f.xx, 1.0f.xx), 0).rgb;
+    }
+    return (sum / 8.0f + frame.SampleLevel(linearSampler, centre, 0).rgb) * 0.5f;
 }
 float4 reflection(VS_OUTPUT input) : SV_Target
 {
@@ -4551,19 +4589,24 @@ float4 reflection(VS_OUTPUT input) : SV_Target
     float3 incident = normalize(p);
     float3 r = reflect(incident, normal);
     float cosView = saturate(dot(normal, -incident));
-    float fresnel = 0.04f + 0.96f * pow(1.0f - cosView, 5.0f);
+    float fresnel = 0.07f + 0.93f * pow(1.0f - cosView, 5.0f);
     // (how likely this surface is to be a polished one: floors and flat tops (the world's up is z), not walls; dark
     // finishes, not bright and diffuse ones)
-    float flat = lerp(0.3f, 1.0f, saturate(normal.z * 1.4f));
+    float flat = lerp(0.5f, 1.0f, saturate(normal.z * 1.4f));
     float finish = 1.0f - 0.7f * smoothstep(0.45f, 0.9f, luma(original));
     float amount = saturate(fresnel * flat * finish * strength * 2.0f);
+    float baseAmount = amount;
     // (the lights' own glint on the surface: more on dark and polished finishes, the way a wet floor or armour has it)
-    float3 sheenOf = lightCount > 0.5f ? lightSheen(p, normal, -incident, gloss) * lerp(0.5f, 1.0f, finish) * flat : 0.0f.xxx;
+    float3 sheenOf = lightCount > 0.5f ? lightSheen(p, normal, -incident, gloss) * lerp(0.5f, 1.0f, finish) * lerp(0.6f, 1.0f, flat) : 0.0f.xxx;
     // (a line that goes towards the eye meets nothing the picture has)
     float away = dot(r, forward);
     amount *= smoothstep(0.02f, 0.25f, away);
+    float3 mirrored = lightCount > 0.5f ? lightMirror(p, r, gloss) * (fresnel * 3.0f + 0.15f) * saturate(strength) : 0.0f.xxx;
     if (amount < 0.004f)
-        return float4(1.0f - (1.0f - original) * (1.0f - saturate(sheenOf)), 1.0f);
+    {
+        float3 only = surroundings(r) * (0.8f * baseAmount);
+        return float4(1.0f - (1.0f - original) * (1.0f - saturate(only + sheenOf + mirrored)), 1.0f);
+    }
 
     float3 found = 0.0f.xxx;
     float sure = 0.0f;
@@ -4634,7 +4677,9 @@ float4 reflection(VS_OUTPUT input) : SV_Target
             sure = 0.7f * edgeFade(uv);
         }
     }
-    float3 added = saturate(found * (sure * amount) + sheenOf);
+    // (where the line found nothing the picture has, the picture's surroundings: a model, a wall, a floor's far end)
+    float3 around = surroundings(r) * (0.8f * (1.0f - sure) * baseAmount);
+    float3 added = saturate(found * (sure * amount) + around + sheenOf + mirrored);
     // (screen blended, so a bright picture isn't clipped)
     return float4(1.0f - (1.0f - original) * (1.0f - added), 1.0f);
 }
