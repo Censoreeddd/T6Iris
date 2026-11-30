@@ -4420,9 +4420,22 @@ bool normalAt(float2 uv, float d, out float3 n)
 // and the picture holds still as the view moves, where noise that is the same on the screen would swim over it)
 static const float tileOrder[16] = {0.0f, 8.0f, 2.0f, 10.0f, 12.0f, 4.0f, 14.0f, 6.0f,
                                     3.0f, 11.0f, 1.0f, 9.0f, 15.0f, 7.0f, 13.0f, 5.0f};
-// 1 where nothing is near, down to 0 where the space round the pixel is full
+// as the picture's own axes: right, up, and along the view
+float3 toView(float3 v)
+{
+    return float3(-dot(v, left), dot(v, up), dot(v, forward));
+}
+float3 viewPosAt(float2 uv, float z)
+{
+    return toView(rayOf(uv) * z);
+}
+// Horizon based ambient occlusion (ground truth AO's way): each pixel looks along a few lines over the picture, both
+// ways, and finds on each how high the surface rises above its own plane (the horizon), within the radius; the part
+// of the hemisphere above the horizons, weighted by the cosine of the angle to the normal (what ambient light there
+// is would fall from), is how open the pixel is: 1 where nothing is near, down to 0 where the space round it is full
 float4 occlusion(VS_OUTPUT input) : SV_Target
 {
+    const float PI = 3.14159265f;
     float d = viewDepth(input.uv);
     if (d <= 0.0f)
         return float4(1.0f, 1.0f, 1.0f, 1.0f);
@@ -4430,42 +4443,80 @@ float4 occlusion(VS_OUTPUT input) : SV_Target
     float3 n;
     if (!normalAt(input.uv, d, n))
         n = normalize(-p);
+    float3 pv = toView(p);
+    float3 nv = toView(n);
+    float3 viewVec = normalize(-pv);
+    // (the radius on the picture, in pixels: none too small to see, none too big to look through)
+    float radiusPixels = radius / (2.0f * d * tanY) / pixel.y;
+    radiusPixels = min(radiusPixels, 0.3f / pixel.y);
+    if (radiusPixels < 1.5f)
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+    // (the 16 pixels of a 4x4 tile each turn their lines, and step along them, differently: the blur takes the whole
+    // tile, so the turns cancel and the picture holds still as the view moves, where noise that is the same on the
+    // screen would swim over it)
     int2 cell = int2(input.pos.xy) & 3;
-    float turn = tileOrder[cell.y * 4 + cell.x] * (6.2831853f / 16.0f);
-    float3 helper = abs(n.z) < 0.9f ? float3(0.0f, 0.0f, 1.0f) : float3(1.0f, 0.0f, 0.0f);
-    float3 tangent = normalize(cross(helper, n));
-    float3 bitangent = cross(n, tangent);
-    // (a sample has to be this far behind the surface it lands on to count: the picture's depth is not exact, and a
-    // surface seen at a slant has a lot of depth in a pixel)
-    float bias = max(1.0f, 0.004f * d) + 0.03f * radius;
-    float3 origin = p + n * (0.02f * radius);
-    float blocked = 0.0f;
-    float tested = 0.0f;
-    [loop] for (int i = 0; i < 16; ++i)
+    float turn = tileOrder[cell.y * 4 + cell.x] / 16.0f;
+    float jitter = tileOrder[cell.x * 4 + cell.y] / 16.0f + 0.03125f;
+    // (the weight of a sample falls from 1 to 0 over the last part of the radius: a far thing isn't this one's neighbour)
+    float falloffRange = 0.6f * radius;
+    float falloffMul = -1.0f / falloffRange;
+    float falloffAdd = (radius - falloffRange) / falloffRange + 1.0f;
+    float visibility = 0.0f;
+    [loop] for (int slice = 0; slice < 3; ++slice)
     {
-        float k = (i + 0.5f) / 16.0f;
-        float phi = i * 2.39996323f + turn;
-        float lift = lerp(0.1f, 1.0f, k);
-        float flat2 = sqrt(1.0f - lift * lift);
-        float3 direction = tangent * (cos(phi) * flat2) + bitangent * (sin(phi) * flat2) + n * lift;
-        float3 s = origin + direction * (radius * lerp(0.15f, 1.0f, frac(i * 0.7548777f + 0.5f)));
-        float f = dot(s, forward);
-        if (f <= 0.01f)
-            continue;
-        float2 uv = float2(0.5f - 0.5f * dot(s, left) / (f * tanX), 0.5f - 0.5f * dot(s, up) / (f * tanY));
-        if (uv.x < 0.0f || uv.x > 1.0f || uv.y < 0.0f || uv.y > 1.0f)
-            continue;
-        // (only the samples the picture can answer count: the edge of the screen doesn't lighten the corners)
-        tested += 1.0f;
-        float scene = viewDepth(uv);
-        if (scene <= 0.0f)
-            continue;
-        // (the point is behind what the picture shows there: and not so far behind that it's another thing's)
-        if (f - scene > bias)
-            blocked += smoothstep(0.0f, 1.0f, radius / max(abs(d - scene), 0.001f));
+        float phi = (slice + turn) / 3.0f * PI;
+        float2 omega = float2(cos(phi), sin(phi));
+        float3 directionVec = float3(omega.x, -omega.y, 0.0f);
+        float3 orthoDirection = directionVec - dot(directionVec, viewVec) * viewVec;
+        float3 axisVec = normalize(cross(orthoDirection, viewVec));
+        float3 projectedNormal = nv - axisVec * dot(nv, axisVec);
+        float projectedLength = max(length(projectedNormal), 0.0001f);
+        float signNorm = dot(orthoDirection, projectedNormal) < 0.0f ? -1.0f : 1.0f;
+        float cosNorm = saturate(dot(projectedNormal, viewVec) / projectedLength);
+        float angleNorm = signNorm * acos(cosNorm);
+        float lowCos0 = cos(angleNorm + PI * 0.5f);
+        float lowCos1 = cos(angleNorm - PI * 0.5f);
+        float horizon0 = lowCos0;
+        float horizon1 = lowCos1;
+        [unroll] for (int stepIndex = 0; stepIndex < 8; ++stepIndex)
+        {
+            float s = (stepIndex + jitter) / 8.0f;
+            float offset = s * s * radiusPixels + 1.0f;
+            float2 delta = omega * pixel * offset;
+            // (at the centres of the pixels the depths are of: a position worked out of the spot between would stand
+            // off its surface and darken a flat floor)
+            float2 uv0 = (floor((input.uv + delta) / pixel) + 0.5f) * pixel;
+            float2 uv1 = (floor((input.uv - delta) / pixel) + 0.5f) * pixel;
+            float z0 = viewDepth(uv0);
+            float z1 = viewDepth(uv1);
+            if (z0 > 0.0f && uv0.x > 0.0f && uv0.x < 1.0f && uv0.y > 0.0f && uv0.y < 1.0f)
+            {
+                float3 toSample = viewPosAt(uv0, z0) - pv;
+                float dist = max(length(toSample), 0.0001f);
+                float hc = lerp(lowCos0, dot(toSample, viewVec) / dist, saturate(dist * falloffMul + falloffAdd));
+                horizon0 = max(horizon0, hc);
+            }
+            if (z1 > 0.0f && uv1.x > 0.0f && uv1.x < 1.0f && uv1.y > 0.0f && uv1.y < 1.0f)
+            {
+                float3 toSample = viewPosAt(uv1, z1) - pv;
+                float dist = max(length(toSample), 0.0001f);
+                float hc = lerp(lowCos1, dot(toSample, viewVec) / dist, saturate(dist * falloffMul + falloffAdd));
+                horizon1 = max(horizon1, hc);
+            }
+        }
+        projectedLength = lerp(projectedLength, 1.0f, 0.05f);
+        float h0 = -acos(clamp(horizon1, -1.0f, 1.0f));
+        float h1 = acos(clamp(horizon0, -1.0f, 1.0f));
+        h0 = angleNorm + clamp(h0 - angleNorm, -PI * 0.5f, PI * 0.5f);
+        h1 = angleNorm + clamp(h1 - angleNorm, -PI * 0.5f, PI * 0.5f);
+        float sinNorm = sin(angleNorm);
+        float arc0 = (cosNorm + 2.0f * h0 * sinNorm - cos(2.0f * h0 - angleNorm)) * 0.25f;
+        float arc1 = (cosNorm + 2.0f * h1 * sinNorm - cos(2.0f * h1 - angleNorm)) * 0.25f;
+        visibility += projectedLength * (arc0 + arc1);
     }
-    float visible = tested > 0.5f ? saturate(1.0f - blocked / tested) : 1.0f;
-    return float4(visible, visible, visible, 1.0f);
+    // (and the little the sampling takes off a plane with nothing near it)
+    visibility = saturate(visibility / 3.0f * 1.03f);
+    return float4(visibility, visibility, visibility, 1.0f);
 }
 float4 apply(VS_OUTPUT input) : SV_Target
 {
@@ -4492,7 +4543,7 @@ float4 apply(VS_OUTPUT input) : SV_Target
     float visible = total > 0.0f ? sum / total : 1.0f;
     // (far things take none: a pixel there holds more than the sample's radius)
     float fade = 1.0f - smoothstep(4000.0f, 9000.0f, d);
-    return float4(picture * pow(saturate(visible), strength * fade), 1.0f);
+    return float4(picture * pow(saturate(visible), strength * fade * 1.5f), 1.0f);
 }
 )";
 
