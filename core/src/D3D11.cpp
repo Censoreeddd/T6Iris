@@ -4510,7 +4510,7 @@ cbuffer Volumetric : register(b0)
     float3 sunColor; float haze;
     float2 sunUV; float zNear; float depthMode;
     float2 pixel; float facing; float lightCount;
-    float lightsStrength; float glowStrength; float unused0; float unused1;
+    float lightsStrength; float glowStrength; float hazeAmount; float unused1;
     float4 lightA[8];   // where it is from the camera, its radius
     float4 lightB[8];   // its colour (as the picture's), how bright
     float4 lightC[8];   // which way a spot points, the cosine of its cone's half angle (2: no cone)
@@ -4742,6 +4742,17 @@ float3 softClip(float3 x)
     return min(x, 0.6f) + 0.4f * (1.0f - exp(-over / 0.4f));
 }
 
+// the air itself: the light of the sun scattered towards the eye along the way to a surface, a lift in the distance
+// that grows with the haze, strongest looking towards the sun. The amount is what the other lights' strengths ask
+float3 hazeOf(float d, float3 view)
+{
+    if (d <= 0.0f)
+        return 0.0f.xxx;
+    float air = 1.0f - exp(-d * haze * 0.00004f);
+    float towards = pow(saturate(dot(view, toSun)), 4.0f);
+    return sunColor * (air * (0.12f + 0.5f * towards) * hazeAmount);
+}
+
 float4 volumetric(VS_OUTPUT input) : SV_Target
 {
     float3 picture = saturate(frame.SampleLevel(pointSampler, input.uv, 0).rgb);
@@ -4754,7 +4765,14 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
     if (lightsStrength > 0.0f && lightCount > 0.5f)
         added += lightShafts(d, ray, jitter) * (lightsStrength * 0.6f * haze);
     if (glowStrength > 0.0f)
-        added += glowOf(input.uv, d) * (glowStrength * 1.0f);
+    {
+        // (the glow shows in the air: more haze, more of it; held under 1 on its own, so turning it up gives more of
+        // the glow round a lamp and not a washed out frame)
+        float g = glowOf(input.uv, d) * (glowStrength * 0.25f * max(sqrt(haze), 0.3f));
+        added += g / (1.0f + g);
+    }
+    if (haze > 0.0f)
+        added += hazeOf(d, normalize(ray));
     added = softClip(max(added, 0.0f.xxx));
     return float4(1.0f - (1.0f - picture) * (1.0f - added), 1.0f);
 }
@@ -4798,7 +4816,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             float lightCount;
             float lightsStrength;
             float glowStrength;
-            float unused0;
+            float hazeAmount;
             float unused1;
             float lightA[8][4];
             float lightB[8][4];
@@ -5192,6 +5210,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                                    MakeGlowTexture(std::max(blurFrameDesc.Width / 2, 1u),
                                                    std::max(blurFrameDesc.Height / 2, 1u));
             constants.glowStrength = glowReady ? glowStrength : 0.0f;
+            constants.hazeAmount = std::min(std::max({sunStrength, 0.5f * glowStrength, 0.5f * lightsStrength}), 1.0f);
             for (size_t i = 0; i < lights.size(); ++i)
             {
                 const auto& light = lights[i];
