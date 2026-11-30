@@ -151,7 +151,7 @@ namespace IWXMVM::D3D11
         std::atomic<float> reflectionQuality = 0.5f;
         // (SetReflectionSurfaces: which of them reflect, the world's flat planes picked or all that are glossy)
         std::mutex reflectionSurfacesMutex;
-        bool reflectionOnlyPicked = false;
+        bool reflectionOnlyPicked = true;
         std::vector<ReflectionSurface> reflectionSurfaces;
         bool reflectionTried = false;
         ID3D11VertexShader* reflectionVertexShader = nullptr;
@@ -4420,7 +4420,8 @@ cbuffer Reflection : register(b0)
     float lightCount; float sheen; float onlyPicked; float planeCount;
     float4 lightA[6];   // where it is from the camera, its radius
     float4 lightB[6];   // its colour (as the picture's), how bright
-    float4 planes[4];   // the picked surfaces: which way each faces, and where it is from the camera along that
+    float4 planes[16];  // the picked surfaces, four rows each: which way it faces and where it is from the camera along
+                        // that; across it (one axis, and the least along it); down it (the same); the most along each, bounded
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -4549,41 +4550,40 @@ float3 lightMirror(float3 p, float3 r, float gloss2)
     }
     return sum;
 }
-// what a surface that turns away from the picture's view has to reflect: the picture itself, blurred wide and read as a
-// ball would show it (the line's sideways and upwards turn picking where on it)
-float3 surroundings(float3 r)
-{
-    float2 centre = float2(0.5f - 0.5f * dot(r, left), 0.5f - 0.5f * dot(r, up));
-    centre = clamp(centre, 0.06f.xx, 0.94f.xx);
-    float3 sum = 0.0f.xxx;
-    [unroll] for (int i = 0; i < 8; ++i)
-    {
-        float a = i * 0.78539816f;
-        sum += frame.SampleLevel(linearSampler, clamp(centre + float2(cos(a), sin(a)) * 0.09f, 0.0f.xx, 1.0f.xx), 0).rgb;
-    }
-    return (sum / 8.0f + frame.SampleLevel(linearSampler, centre, 0).rgb) * 0.5f;
-}
-// how much a point is on one of the picked surfaces (0 to 1, a soft edge to how near the plane it is), which way that
-// surface faces, and where its plane is (from the camera, along that)
+// how much a point is on one of the picked surfaces (0 to 1, a soft edge to how near the plane it is, and for a pane
+// to how far in it), which way that surface faces, and where its plane is (from the camera, along that)
 float surfaceOf(float3 p, out float3 faces, out float offset)
 {
     faces = float3(0.0f, 0.0f, 1.0f);
     offset = 0.0f;
     float best = 0.0f;
-    // (as near as the depth buffer can tell a far surface from one just off it)
-    float tolerance = 3.0f + 0.004f * length(p);
+    float range = length(p);
     int count = (int)(planeCount + 0.5f);
     [unroll] for (int i = 0; i < 4; ++i)
     {
         if (i < count)
         {
-            float away = abs(dot(planes[i].xyz, p) - planes[i].w);
-            float w = 1.0f - smoothstep(tolerance * 0.5f, tolerance, away);
+            float4 plane = planes[i * 4];
+            float4 across = planes[i * 4 + 1];
+            float4 down = planes[i * 4 + 2];
+            float4 most = planes[i * 4 + 3];
+            bool pane = most.z > 0.5f;
+            // (as near as the depth buffer can tell a far surface from one just off it; a pane, set into a wall, nearer)
+            float tolerance = pane ? 1.5f + 0.003f * range : 3.0f + 0.004f * range;
+            float w = 1.0f - smoothstep(tolerance * 0.5f, tolerance, abs(dot(plane.xyz, p) - plane.w));
+            if (pane)
+            {
+                float edge = 2.0f + 0.002f * range;
+                float u = dot(across.xyz, p);
+                float v = dot(down.xyz, p);
+                w *= smoothstep(across.w - edge, across.w + edge, u) * (1.0f - smoothstep(most.x - edge, most.x + edge, u));
+                w *= smoothstep(down.w - edge, down.w + edge, v) * (1.0f - smoothstep(most.y - edge, most.y + edge, v));
+            }
             if (w > best)
             {
                 best = w;
-                faces = planes[i].xyz;
-                offset = planes[i].w;
+                faces = plane.xyz;
+                offset = plane.w;
             }
         }
     }
@@ -4660,19 +4660,16 @@ float4 reflection(VS_OUTPUT input) : SV_Target
     float flat = lerp(0.5f, 1.0f, saturate(normal.z * 1.4f));
     float finish = 1.0f - 0.7f * smoothstep(0.45f, 0.9f, luma(original));
     float gain = 2.0f;
-    float ambient = 0.8f;
     if (picked)
     {
         // (a surface picked to reflect does so at any angle, though more at a glancing one, a bright finish as much as
-        // a dark one; and its reflection has its own picture, not a blur of the surroundings' that slides about)
+        // a dark one)
         fresnel = 0.18f + 0.82f * pow(1.0f - cosView, 3.0f);
         flat = 1.0f;
         finish = 1.0f;
         gain = 1.0f;
-        ambient = 0.3f;
     }
     float amount = saturate(fresnel * flat * finish * strength * gain * calm) * onSurface;
-    float baseAmount = amount;
     // (the lights' own glint on the surface: more on dark and polished finishes, the way a wet floor or armour has it)
     float3 sheenOf = lightCount > 0.5f ? lightSheen(p, normal, -incident, gloss) * lerp(0.5f, 1.0f, finish) * lerp(0.6f, 1.0f, flat) * calm * onSurface : 0.0f.xxx;
     // (a line that goes towards the eye meets nothing the picture has)
@@ -4680,10 +4677,7 @@ float4 reflection(VS_OUTPUT input) : SV_Target
     amount *= smoothstep(0.02f, 0.25f, away);
     float3 mirrored = lightCount > 0.5f ? lightMirror(p, r, gloss) * (fresnel * 3.0f + 0.15f) * saturate(strength) * onSurface : 0.0f.xxx;
     if (amount < 0.004f)
-    {
-        float3 only = surroundings(r) * (ambient * baseAmount);
-        return float4(1.0f - (1.0f - original) * (1.0f - saturate(only + sheenOf + mirrored)), 1.0f);
-    }
+        return float4(1.0f - (1.0f - original) * (1.0f - saturate(sheenOf + mirrored)), 1.0f);
 
     float3 found = 0.0f.xxx;
     float sure = 0.0f;
@@ -4754,9 +4748,8 @@ float4 reflection(VS_OUTPUT input) : SV_Target
             sure = 0.7f * edgeFade(uv);
         }
     }
-    // (where the line found nothing the picture has, the picture's surroundings: a model, a wall, a floor's far end)
-    float3 around = surroundings(r) * (ambient * (1.0f - sure) * baseAmount);
-    float3 added = saturate(found * (sure * amount) + around + sheenOf + mirrored);
+    // (where the line found nothing the picture has, nothing: not a blur of the picture, which doubles what is there)
+    float3 added = saturate(found * (sure * amount) + sheenOf + mirrored);
     // (screen blended, so a bright picture isn't clipped)
     return float4(1.0f - (1.0f - original) * (1.0f - added), 1.0f);
 }
@@ -4783,7 +4776,7 @@ float4 reflection(VS_OUTPUT input) : SV_Target
             float planeCount;
             float lightA[6][4];
             float lightB[6][4];
-            float planes[4][4];
+            float planes[16][4];
         };
         static_assert(sizeof(ReflectionConstants) % 16 == 0);
 
@@ -4885,10 +4878,18 @@ float4 reflection(VS_OUTPUT input) : SV_Target
                 constants.planeCount = static_cast<float>(surfaces.size());
                 for (size_t i = 0; i < surfaces.size(); ++i)
                 {
-                    constants.planes[i][0] = surfaces[i].normal.x;
-                    constants.planes[i][1] = surfaces[i].normal.y;
-                    constants.planes[i][2] = surfaces[i].normal.z;
-                    constants.planes[i][3] = surfaces[i].distance - glm::dot(surfaces[i].normal, view->position);
+                    const auto& surface = surfaces[i];
+                    const auto set = [&](int row, glm::vec3 axis, float last) {
+                        for (int k = 0; k < 3; ++k)
+                            constants.planes[i * 4 + row][k] = axis[k];
+                        constants.planes[i * 4 + row][3] = last;
+                    };
+                    set(0, surface.normal, surface.distance - glm::dot(surface.normal, view->position));
+                    set(1, surface.axisU, surface.uLeast - glm::dot(surface.axisU, view->position));
+                    set(2, surface.axisV, surface.vLeast - glm::dot(surface.axisV, view->position));
+                    constants.planes[i * 4 + 3][0] = surface.uMost - glm::dot(surface.axisU, view->position);
+                    constants.planes[i * 4 + 3][1] = surface.vMost - glm::dot(surface.axisV, view->position);
+                    constants.planes[i * 4 + 3][2] = surface.bounded ? 1.0f : 0.0f;
                 }
             }
             // the scene's lights near enough to glint on a surface: the nearest six

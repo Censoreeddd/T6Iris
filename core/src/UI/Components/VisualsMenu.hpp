@@ -97,6 +97,10 @@ namespace IWXMVM::UI
         int surfaceRowsShownAt = -100;  // the frame the Reflections' surface rows were drawn last
         bool pickingSurface = false;    // waiting for the click
         bool readingSurface = false;    // the three spots being read
+        bool draggingSurface = false;   // a box being dragged over a pane (a window, a screen)
+        ImVec2 surfaceDragFrom{};
+        bool surfaceBounded = false;    // the pick is a pane: its box, as the picture's fractions (left, top, right, bottom)
+        glm::vec4 surfaceBox{0.0f};
         std::array<glm::vec2, 3> surfaceSpots{};
         std::array<glm::vec3, 3> surfacePoints{};
         std::size_t surfaceStage = 0;

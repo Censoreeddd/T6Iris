@@ -2607,7 +2607,7 @@ namespace IWXMVM::UI
 
         // Which surfaces reflect: all that are glossy, or only the flat planes picked on the picture (a floor, a window,
         // water). Not kept between sessions: the planes are of one map
-        bool reflectionPickedOnly = false;
+        bool reflectionPickedOnly = true;
         std::vector<D3D11::ReflectionSurface> reflectionSurfaces;
 
         void ApplyReflectionSurfaces()
@@ -2618,12 +2618,15 @@ namespace IWXMVM::UI
         // what a picked plane is, in words
         std::string DescribeSurface(const D3D11::ReflectionSurface& surface)
         {
+            if (surface.bounded)
+                return std::format("{} {:.0f} x {:.0f}", std::abs(surface.normal.z) > 0.9f ? "Pane, flat," : "Window or screen,",
+                                   surface.uMost - surface.uLeast, surface.vMost - surface.vLeast);
             if (surface.normal.z > 0.9f)
-                return std::format("Floor or top, height {:.0f}", surface.distance);
+                return std::format("Floor or water, height {:.0f}", surface.distance);
             if (surface.normal.z < -0.9f)
                 return std::format("Ceiling, height {:.0f}", -surface.distance);
             if (std::abs(surface.normal.z) < 0.3f)
-                return "Wall or window";
+                return "Whole wall plane";
             return "Slope";
         }
 
@@ -2705,9 +2708,53 @@ namespace IWXMVM::UI
                 if (std::abs(normal.z) > 0.96f)
                     normal = glm::vec3(0.0f, 0.0f, normal.z > 0.0f ? 1.0f : -1.0f);
                 const auto middle = (surfacePoints[0] + surfacePoints[1] + surfacePoints[2]) / 3.0f;
+                D3D11::ReflectionSurface surface;
+                surface.normal = normal;
+                surface.distance = glm::dot(normal, middle);
+                if (surfaceBounded)
+                {
+                    // the pane: where the box's corners are on the plane, along two axes across it (a little over)
+                    const auto worldUp = std::abs(normal.z) > 0.9f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
+                    surface.axisU = glm::normalize(glm::cross(worldUp, normal));
+                    surface.axisV = glm::cross(normal, surface.axisU);
+                    float uLeast = FLT_MAX, uMost = -FLT_MAX, vLeast = FLT_MAX, vMost = -FLT_MAX;
+                    bool onPlane = true;
+                    for (int corner = 0; corner < 4; ++corner)
+                    {
+                        const auto where = Components::Lens::PictureToRender(
+                            glm::vec2(corner & 1 ? surfaceBox.z : surfaceBox.x, corner & 2 ? surfaceBox.w : surfaceBox.y));
+                        const float x = (where.x - 0.5f) * 2.0f * view->tanHalfFovX;
+                        const float y = (0.5f - where.y) * 2.0f * view->tanHalfFovY;
+                        const auto direction = view->axis[0] - x * view->axis[1] + y * view->axis[2];
+                        const float facing = glm::dot(normal, direction);
+                        const float along = (surface.distance - glm::dot(normal, view->position)) / (std::abs(facing) > 0.0001f ? facing : 0.0001f);
+                        if (along <= 0.0f)
+                        {
+                            onPlane = false;
+                            break;
+                        }
+                        const auto point = view->position + direction * along;
+                        uLeast = std::min(uLeast, glm::dot(surface.axisU, point));
+                        uMost = std::max(uMost, glm::dot(surface.axisU, point));
+                        vLeast = std::min(vLeast, glm::dot(surface.axisV, point));
+                        vMost = std::max(vMost, glm::dot(surface.axisV, point));
+                    }
+                    if (!onPlane)
+                    {
+                        Toasts::Show("Couldn't bound that surface: drag the box over it from the front");
+                        return;
+                    }
+                    const float overU = 0.04f * (uMost - uLeast) + 3.0f;
+                    const float overV = 0.04f * (vMost - vLeast) + 3.0f;
+                    surface.bounded = true;
+                    surface.uLeast = uLeast - overU;
+                    surface.uMost = uMost + overU;
+                    surface.vLeast = vLeast - overV;
+                    surface.vMost = vMost + overV;
+                }
                 if (reflectionSurfaces.size() >= 4)
                     reflectionSurfaces.erase(reflectionSurfaces.begin());
-                reflectionSurfaces.push_back({normal, glm::dot(normal, middle)});
+                reflectionSurfaces.push_back(surface);
                 ApplyReflectionSurfaces();
                 Toasts::Show(std::format("Picked: {}", DescribeSurface(reflectionSurfaces.back())));
             }
@@ -2721,10 +2768,13 @@ namespace IWXMVM::UI
         }
 
         if (!pickingSurface)
+        {
+            draggingSurface = false;
             return;
+        }
         if (ImGui::IsKeyPressed(ImGuiKey_Escape))
         {
-            pickingSurface = false;
+            pickingSurface = draggingSurface = false;
             return;
         }
         const auto gameView = UIManager::Get().GetUIComponent<GameView>(Component::Component::GameView);
@@ -2735,29 +2785,63 @@ namespace IWXMVM::UI
         const auto mouse = ImGui::GetIO().MousePos;
         const bool over = mouse.x >= position.x && mouse.y >= position.y && mouse.x < position.x + size.x &&
                           mouse.y < position.y + size.y && !gameView->IsMouseOverOverlay();
-        if (!over)
+        if (!over && !draggingSurface)
             return;
         auto* drawList = ImGui::GetForegroundDrawList();
-        ImGui::SetMouseCursor(ImGuiMouseCursor_None);
         const auto color = IM_COL32(255, 255, 255, 230);
-        drawList->AddLine(mouse - ImVec2(14, 0), mouse + ImVec2(15, 0), color, 1.5f);
-        drawList->AddLine(mouse - ImVec2(0, 14), mouse + ImVec2(0, 15), color, 1.5f);
-        drawList->AddText(mouse + ImVec2(12, 10), color, "click a floor, window or water that should reflect");
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        const auto fraction = [&](ImVec2 at) {
+            return glm::vec2(std::clamp((at.x - position.x) / size.x, 0.01f, 0.99f),
+                             std::clamp((at.y - position.y) / size.y, 0.01f, 0.99f));
+        };
+        if (!draggingSurface)
         {
-            pickingSurface = false;
-            const glm::vec2 at(std::clamp((mouse.x - position.x) / size.x, 0.02f, 0.98f),
-                               std::clamp((mouse.y - position.y) / size.y, 0.02f, 0.98f));
+            ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+            drawList->AddLine(mouse - ImVec2(14, 0), mouse + ImVec2(15, 0), color, 1.5f);
+            drawList->AddLine(mouse - ImVec2(0, 14), mouse + ImVec2(0, 15), color, 1.5f);
+            drawList->AddText(mouse + ImVec2(12, 10), color,
+                              "drag a box over a window or screen, or click a floor or water");
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            {
+                draggingSurface = true;
+                surfaceDragFrom = mouse;
+            }
+            return;
+        }
+
+        // the box being dragged (let go: a click if hardly moved)
+        const ImVec2 least(std::min(surfaceDragFrom.x, mouse.x), std::min(surfaceDragFrom.y, mouse.y));
+        const ImVec2 most(std::max(surfaceDragFrom.x, mouse.x), std::max(surfaceDragFrom.y, mouse.y));
+        drawList->AddRectFilled(least, most, IM_COL32(255, 255, 255, 30));
+        drawList->AddRect(least, most, color, 0.0f, 0, 1.5f);
+        if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+            return;
+        draggingSurface = pickingSurface = false;
+        surfaceBounded = most.x - least.x >= 10.0f && most.y - least.y >= 10.0f;
+        glm::vec2 at;
+        if (surfaceBounded)
+        {
+            const auto from = fraction(least);
+            const auto to = fraction(most);
+            surfaceBox = glm::vec4(from.x, from.y, to.x, to.y);
+            at = (from + to) * 0.5f;
+            // (three spots well apart inside the box: the plane is read the more truly)
+            surfaceSpots[0] = at;
+            surfaceSpots[1] = at + glm::vec2(0.25f * (to.x - from.x), 0.0f);
+            surfaceSpots[2] = at + glm::vec2(0.0f, 0.25f * (to.y - from.y));
+        }
+        else
+        {
+            at = fraction(surfaceDragFrom);
             const float across = 0.03f;
             const float down = 0.03f * size.x / size.y;
             surfaceSpots[0] = at;
             surfaceSpots[1] = at + glm::vec2(at.x < 0.9f ? across : -across, 0.0f);
             surfaceSpots[2] = at + glm::vec2(0.0f, at.y < 0.85f ? down : -down);
-            surfaceStage = 0;
-            surfaceStartedAt = GetTickCount64();
-            readingSurface = true;
-            surfacePicker.Begin(surfaceSpots[0], "", true);
         }
+        surfaceStage = 0;
+        surfaceStartedAt = GetTickCount64();
+        readingSurface = true;
+        surfacePicker.Begin(surfaceSpots[0], "", true);
     }
 
     void VisualsMenu::RenderLighting()
@@ -2787,7 +2871,7 @@ namespace IWXMVM::UI
             reflectionGloss = 0.7f;
             reflectionReach = 1500.0f;
             reflectionQuality = 0.5f;
-            reflectionPickedOnly = false;
+            reflectionPickedOnly = true;
             reflectionSurfaces.clear();
             ApplyReflectionSurfaces();
             pickingSurface = false;
@@ -2886,17 +2970,17 @@ namespace IWXMVM::UI
         {
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted("Surfaces");
-            ImGui::SetItemTooltip("What reflects. All glossy: every surface that looks polished, a guess from its angle "
-                                  "and colour. Only picked: just the floors, windows or water you click on the picture, "
-                                  "each as a flat mirror, steady as the camera moves");
+            ImGui::SetItemTooltip("What reflects. Only picked: just the windows, screens, glass or water you pick on "
+                                  "the picture, each as a flat mirror, steady as the camera moves. All glossy: every "
+                                  "surface that looks polished, a guess from its angle and colour, rougher");
             ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
             ImGui::SetNextItemWidth(-FLT_MIN);
-            constexpr std::array SURFACE_MODES = {"All glossy", "Only picked"};
-            int mode = reflectionPickedOnly ? 1 : 0;
+            constexpr std::array SURFACE_MODES = {"Only picked", "All glossy"};
+            int mode = reflectionPickedOnly ? 0 : 1;
             if (ImGui::Combo("##reflectionSurfaces", &mode, SURFACE_MODES.data(),
                              static_cast<int>(SURFACE_MODES.size())))
             {
-                reflectionPickedOnly = mode == 1;
+                reflectionPickedOnly = mode == 0;
                 if (!reflectionPickedOnly)
                     pickingSurface = false;
                 ApplyReflectionSurfaces();
@@ -2908,8 +2992,9 @@ namespace IWXMVM::UI
                                                      : ICON_FA_CROSSHAIRS " Pick a Surface";
                 if (ImGui::Button(label, ImVec2(-FLT_MIN, 0.0f)) && !readingSurface)
                     pickingSurface = !pickingSurface;
-                ImGui::SetItemTooltip("Then click a floor, a window or water on the picture. It is read as a flat plane, "
-                                      "which reflects wherever the picture shows it, up to four of them");
+                ImGui::SetItemTooltip("Then, on the picture: drag a box over a window, a glass screen or a TV (it reflects "
+                                      "only inside the box), or click a floor or water (the whole surface). Keep the "
+                                      "camera still while it reads. Up to four");
                 for (std::size_t i = 0; i < reflectionSurfaces.size(); ++i)
                 {
                     ImGui::PushID(static_cast<int>(i));

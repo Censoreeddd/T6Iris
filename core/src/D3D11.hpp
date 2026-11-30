@@ -122,15 +122,20 @@ namespace IWXMVM::D3D11
     // before the volumetric light. Any thread.
     void SetReflections(float strength, float gloss, float reach, float quality);
     // A flat surface of the world, as the reflections can be limited to it: its normal (a unit vector, the side it
-    // faces) and where it is (dot(normal, any point of it) = distance)
+    // faces) and where it is (dot(normal, any point of it) = distance). Whole, a floor or a sheet of water; or bounded,
+    // a pane (a window, a screen on a wall) that reaches from least to most along two axes across it (dot(axis, point))
     struct ReflectionSurface
     {
         glm::vec3 normal{0.0f, 0.0f, 1.0f};
         float distance = 0.0f;
+        bool bounded = false;
+        glm::vec3 axisU{1.0f, 0.0f, 0.0f};
+        glm::vec3 axisV{0.0f, 1.0f, 0.0f};
+        float uLeast = 0.0f;
+        float uMost = 0.0f;
+        float vLeast = 0.0f;
+        float vMost = 0.0f;
     };
-    // What reflects: every surface that is glossy enough (onlyPicked false), or only the surfaces given (the first four
-    // count), each reflecting as a mirror of its own flat plane, whatever the depth buffer makes of its normal. Any
-    // thread.
     void SetReflectionSurfaces(bool onlyPicked, const std::vector<ReflectionSurface>& surfaces);
     // The volumetric light, seen in the air: the sun's shafts through gaps in what stands before it (sun), the scene's
     // own lights' (lights: the Actors tab's, point and spot, 0 none) and the glow of bright things (glow: a lamp, a
