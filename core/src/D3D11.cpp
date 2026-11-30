@@ -168,6 +168,11 @@ namespace IWXMVM::D3D11
         std::atomic<float> volumetricsGlow = 0.0f;      // bright things'
         std::atomic<float> volumetricsReach = 0.8f;
         std::atomic<float> volumetricsHaze = 1.0f;
+        // the fog (SetFog): how thick, how high it reaches, and its level against where the camera first was
+        std::atomic<float> fogDensity = 0.0f;
+        std::atomic<float> fogHeight = 500.0f;
+        std::atomic<float> fogLevel = 0.0f;
+        std::optional<float> fogBaseZ;  // (render thread: the height the fog is thickest at, kept once found)
         std::mutex volumeLightsMutex;
         std::vector<VolumeLight> volumeLights;
         bool volumetricsTried = false;
@@ -4578,11 +4583,12 @@ cbuffer Volumetric : register(b0)
     float3 sunColor; float haze;
     float2 sunUV; float zNear; float depthMode;
     float2 pixel; float facing; float lightCount;
-    float lightsStrength; float glowStrength; float hazeAmount; float unused1;
+    float lightsStrength; float glowStrength; float hazeAmount; float fogDensity;
     float4 lightA[8];   // where it is from the camera, its radius
     float4 lightB[8];   // its colour (as the picture's), how bright
     float4 lightC[8];   // which way a spot points, the cosine of its cone's half angle (2: no cone)
     float4 lightD[8];   // the cosine of its cone's solid half
+    float4 fogParams;   // 1 over the height it thins over, the height it is thickest at, the camera's height
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -4799,20 +4805,23 @@ float4 skyPass(VS_OUTPUT input) : SV_Target
 {
     float2 footprint = float2(1.0f, 1.0f) / 128.0f;
     float3 sum = 0.0f.xxx;
+    float lumaSum = 0.0f;
     [unroll] for (int j = 0; j < 4; ++j)
     {
         [unroll] for (int i = 0; i < 4; ++i)
         {
             float2 at = input.uv + (float2(i + 0.5f, j + 0.5f) / 4.0f - 0.5f) * footprint;
+            float luma = dot(frame.SampleLevel(pointSampler, saturate(at), 0).rgb, float3(0.2126f, 0.7152f, 0.0722f));
+            lumaSum += luma;
             if (viewDepth(at) > 0.0f)
                 continue;
-            float luma = dot(frame.SampleLevel(pointSampler, saturate(at), 0).rgb, float3(0.2126f, 0.7152f, 0.0722f));
             float w = saturate((luma - 0.8f) / 0.2f);
             w *= w;
             sum += float3(at * w, w);
         }
     }
-    return float4(sum / 16.0f, 0.0f);
+    // (the alpha: how bright the whole picture is, for the fog's own brightness)
+    return float4(sum / 16.0f, lumaSum / 16.0f);
 }
 
 // the sun's direction as the game's sky has it, kept between frames (the sky doesn't move with the camera): this
@@ -4821,6 +4830,13 @@ float4 skyPass(VS_OUTPUT input) : SV_Target
 // direction; w is 1 once it has one. One pixel, drawn from the pixel before it and the sky chain's one
 float4 sunStatePass(VS_OUTPUT input) : SV_Target
 {
+    // (the second pixel keeps how bright the picture is, eased frame to frame so the fog's brightness doesn't pump)
+    if (input.pos.x > 1.0f)
+    {
+        float4 lumaBefore = glowMap.Load(int3(1, 0, 0));
+        float measured = glowMap2.Load(int3(0, 0, 0)).a;
+        return float4(lumaBefore.w > 0.5f ? lerp(lumaBefore.x, measured, 0.06f) : measured, 0.0f, 0.0f, 1.0f);
+    }
     float4 before = glowMap.Load(int3(0, 0, 0));
     float4 sky = glowMap2.Load(int3(0, 0, 0));
     float sure = smoothstep(0.0001f, 0.001f, sky.b);
@@ -4855,6 +4871,32 @@ float3 softClip(float3 x)
     return min(x, 0.6f) + 0.4f * (1.0f - exp(-over / 0.4f));
 }
 
+// The fog: thickest at a height and thinning above it as an exponential; how much of the way to a surface (or, for the
+// sky, a far way) it covers, from the integral of its density along the line of sight
+float fogAmountOf(float d, float3 ray)
+{
+    float along = d <= 0.0f ? 7000.0f : d;
+    float k = fogParams.x;
+    float dz = ray.z * along;
+    float aboveBase = fogParams.z - fogParams.y;
+    float atCamera = min(exp(-k * aboveBase), 6.0f);
+    float kd = k * dz;
+    float shape = abs(kd) < 0.001f ? 1.0f : (1.0f - exp(-kd)) / kd;
+    float tau = fogDensity * 0.00012f * length(ray) * along * atCamera * shape;
+    return (1.0f - exp(-max(tau, 0.0f))) * (d <= 0.0f ? 0.7f : 1.0f);
+}
+
+// What the fog is made of, to the eye: the light of the day (as bright as the picture is, tinted by the sun's colour),
+// the sun's own scattered in it (most looking towards the sun), and nothing of what isn't lit: the lights' and the
+// glow's, in the air, are added over it
+float3 fogColorOf(float3 view, float3 sunDir, float brightness, float sunFacing)
+{
+    float3 ambient = lerp(float3(0.62f, 0.68f, 0.78f), sunColor, 0.4f) * min(0.04f + 1.1f * brightness, 0.8f);
+    float towards = pow(saturate(dot(view, sunDir)), 3.0f);
+    float3 fromSun = sunColor * (min(sunStrength, 1.5f) * sunFacing * (0.1f + 0.5f * towards) * 0.5f);
+    return ambient + fromSun;
+}
+
 // the air itself: the light of the sun scattered towards the eye along the way to a surface, a lift in the distance
 // that grows with the haze, strongest looking towards the sun. The amount is what the other lights' strengths ask
 float3 hazeOf(float d, float3 view, float3 sunDir)
@@ -4880,15 +4922,19 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
     float2 sunAt = float2(0.5f - 0.5f * dot(sunDir, left) / (max(along, 0.05f) * tanX),
                           0.5f - 0.5f * dot(sunDir, up) / (max(along, 0.05f) * tanY));
     float sunFacing = smoothstep(-0.5f, 0.2f, along);
+    float pictureBrightness = glowMap2.Load(int3(1, 0, 0)).x;
+    float fog = fogDensity > 0.0f ? fogAmountOf(d, ray) : 0.0f;
+    if (fog > 0.0f)
+        picture = lerp(picture, saturate(fogColorOf(normalize(ray), sunDir, pictureBrightness, sunFacing)), fog);
     if (sunStrength > 0.0f && sunFacing > 0.0f)
         added += sunShafts(input.uv, d, normalize(ray), jitter, sunAt, sunDir, sunFacing);
     if (lightsStrength > 0.0f && lightCount > 0.5f)
-        added += lightShafts(d, ray, jitter) * (lightsStrength * 0.6f * haze);
+        added += lightShafts(d, ray, jitter) * (lightsStrength * 0.6f * (haze + 2.0f * fogDensity));
     if (glowStrength > 0.0f)
     {
         // (the glow shows in the air: more haze, more of it; held under 1 on its own, so turning it up gives more of
         // the glow round a lamp and not a washed out frame)
-        float g = glowOf(input.uv, d) * (glowStrength * 0.25f * max(sqrt(haze), 0.3f));
+        float g = glowOf(input.uv, d) * (glowStrength * 0.25f * max(sqrt(haze + 2.0f * fogDensity), 0.3f) * (1.0f + 1.5f * fog));
         added += g / (1.0f + g);
     }
     if (haze > 0.0f)
@@ -4937,11 +4983,12 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             float lightsStrength;
             float glowStrength;
             float hazeAmount;
-            float unused1;
+            float fogDensity;
             float lightA[8][4];
             float lightB[8][4];
             float lightC[8][4];
             float lightD[8][4];
+            float fogParams[4];
         };
         static_assert(sizeof(VolumetricConstants) % 16 == 0);
 
@@ -5263,7 +5310,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                 SafeRelease(sunStateTarget[i]);
                 SafeRelease(sunStateTexture[i]);
                 D3D11_TEXTURE2D_DESC desc{};
-                desc.Width = 1;
+                desc.Width = 2;  // (the sun's direction, and how bright the picture is)
                 desc.Height = 1;
                 desc.MipLevels = 1;
                 desc.ArraySize = 1;
@@ -5271,8 +5318,8 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                 desc.SampleDesc.Count = 1;
                 desc.Usage = D3D11_USAGE_DEFAULT;
                 desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-                const float zero[4]{};
-                D3D11_SUBRESOURCE_DATA initial{zero, 16, 16};
+                const float zero[8]{};
+                D3D11_SUBRESOURCE_DATA initial{zero, 32, 32};
                 if (FAILED(device->CreateTexture2D(&desc, &initial, &sunStateTexture[i])) ||
                     FAILED(device->CreateRenderTargetView(sunStateTexture[i], nullptr, &sunStateTarget[i])) ||
                     FAILED(device->CreateShaderResourceView(sunStateTexture[i], nullptr, &sunStateView[i])))
@@ -5295,7 +5342,8 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             const auto sunStrength = volumetricsStrength.load();
             const auto lightsStrength = volumetricsLights.load();
             const auto glowStrength = volumetricsGlow.load();
-            if ((sunStrength <= 0.0f && lightsStrength <= 0.0f && glowStrength <= 0.0f) ||
+            const auto fogThickness = fogDensity.load();
+            if ((sunStrength <= 0.0f && lightsStrength <= 0.0f && glowStrength <= 0.0f && fogThickness <= 0.0f) ||
                 Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
             const auto view = Components::Tracking::GetView();
@@ -5332,7 +5380,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                     lights.resize(8);
             }
             // (the sun as the game's sky has it may be in front where the editor's is behind: its own check is in the shader)
-            if (sunStrength <= 0.0f && lights.empty() && glowStrength <= 0.0f)
+            if (sunStrength <= 0.0f && lights.empty() && glowStrength <= 0.0f && fogThickness <= 0.0f)
                 return;
             if (!backBufferView && !CreateBackBufferView(swapChain))
                 return;
@@ -5382,6 +5430,19 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                                                    std::max(blurFrameDesc.Height / 2, 1u));
             constants.glowStrength = glowReady ? glowStrength : 0.0f;
             constants.hazeAmount = std::min(sunStrength, 1.0f);  // (the sun's air: other lights have theirs)
+            // the fog: thickest at the height the camera was when it was turned on (a little below it, and moved by
+            // the level), thinning over its height above that
+            if (fogThickness > 0.0f)
+            {
+                if (!fogBaseZ)
+                    fogBaseZ = view->position.z - 80.0f;
+            }
+            else
+                fogBaseZ.reset();
+            constants.fogDensity = fogThickness;
+            constants.fogParams[0] = 1.0f / std::clamp(fogHeight.load(), 20.0f, 20000.0f);
+            constants.fogParams[1] = fogBaseZ.value_or(0.0f) + fogLevel.load();
+            constants.fogParams[2] = view->position.z;
             for (size_t i = 0; i < lights.size(); ++i)
             {
                 const auto& light = lights[i];
@@ -5413,7 +5474,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             state.Save();
             ID3D11ShaderResourceView* views[4] = {blurFrameView, depthView, nullptr, nullptr};
             // the sky, to find the sun the game draws in it: its bright part at 128 square, averaged down to a pixel
-            if (sunStrength > 0.0f && (skyChain.texture || MakeGlowChain(skyChain, 128, 128)) &&
+            if ((sunStrength > 0.0f || fogThickness > 0.0f) && (skyChain.texture || MakeGlowChain(skyChain, 128, 128)) &&
                 skyChain.levels == GLOW_LEVELS)
             {
                 BeginScreenTriangle(skyChain.targets[0], static_cast<float>(skyChain.widths[0]),
@@ -5450,7 +5511,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                 if (MakeSunState())
                 {
                     const int next = 1 - sunStateCurrent;
-                    BeginScreenTriangle(sunStateTarget[next], 1.0f, 1.0f, volumetricsVertexShader,
+                    BeginScreenTriangle(sunStateTarget[next], 2.0f, 1.0f, volumetricsVertexShader,
                                         volumetricsSunStateShader);
                     context->PSSetConstantBuffers(0, 1, &volumetricsConstants);
                     ID3D11ShaderResourceView* inputs[2] = {sunStateView[sunStateCurrent],
@@ -7800,6 +7861,13 @@ float4 main(PS_INPUT input) : SV_Target
         volumetricsGlow = std::clamp(glow, 0.0f, 4.0f);
         volumetricsReach = std::clamp(reach, 0.05f, 2.0f);
         volumetricsHaze = std::clamp(haze, 0.0f, 10.0f);
+    }
+
+    void SetFog(float density, float height, float level)
+    {
+        fogDensity = std::clamp(density, 0.0f, 10.0f);
+        fogHeight = std::clamp(height, 20.0f, 20000.0f);
+        fogLevel = std::clamp(level, -20000.0f, 20000.0f);
     }
 
     void SetVolumeLights(std::vector<VolumeLight> lights)

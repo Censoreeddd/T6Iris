@@ -2554,12 +2554,15 @@ namespace IWXMVM::UI
         float volumetricGlow = 0.0f;
         float volumetricReach = 0.8f;
         float volumetricHaze = 1.0f;
+        float fogDensity = 0.0f;
+        float fogHeight = 500.0f;
+        float fogLevel = 0.0f;
 
         bool LightingChanged()
         {
             return occlusionStrength != 0.0f || occlusionRadius != 40.0f || volumetricSun != 0.0f ||
                    volumetricLights != 0.0f || volumetricGlow != 0.0f || volumetricReach != 0.8f ||
-                   volumetricHaze != 1.0f;
+                   volumetricHaze != 1.0f || fogDensity != 0.0f || fogHeight != 500.0f || fogLevel != 0.0f;
         }
     }  // namespace
 
@@ -2570,8 +2573,8 @@ namespace IWXMVM::UI
         if (Mod::GetGameInterface()->GetGame() != Types::Game::T6)
             return;
         bool reset = false;
-        const bool open = DrawSection(Section::Lighting, ICON_FA_LIGHTBULB "  Occlusion and Rays",
-                                      "Ambient occlusion and volumetric light off", &reset);
+        const bool open = DrawSection(Section::Lighting, ICON_FA_LIGHTBULB "  Occlusion, Rays and Fog",
+                                      "Ambient occlusion, volumetric light and fog off", &reset);
         if (reset)
         {
             occlusionStrength = 0.0f;
@@ -2581,9 +2584,13 @@ namespace IWXMVM::UI
             volumetricGlow = 0.0f;
             volumetricReach = 0.8f;
             volumetricHaze = 1.0f;
+            fogDensity = 0.0f;
+            fogHeight = 500.0f;
+            fogLevel = 0.0f;
+            D3D11::SetFog(fogDensity, fogHeight, fogLevel);
             D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
             D3D11::SetVolumetrics(volumetricSun, volumetricLights, volumetricGlow, volumetricReach, volumetricHaze);
-            NameChange("reset the lighting", "Ambient occlusion and volumetric light off");
+            NameChange("reset the lighting", "Ambient occlusion, volumetric light and fog off");
         }
         if (!open)
             return;
@@ -2639,6 +2646,25 @@ namespace IWXMVM::UI
                      rayChanged;
         if (rayChanged)
             D3D11::SetVolumetrics(volumetricSun, volumetricLights, volumetricGlow, volumetricReach, volumetricHaze);
+
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        ImGui::TextDisabled("Fog");
+        bool fogChanged = row("Density", "##fogDensity",
+                              "How thick the fog is. It hides the distance and is lit by the sun, the lights you "
+                              "place and what glows (set those above to show them in it). 0 is off",
+                              &fogDensity, 0.0f, 5.0f, 0.0f, "%.2f");
+        fogChanged = row("Height", "##fogHeight",
+                         "How high the fog reaches (game units): low for mist lying on the ground, high for fog "
+                         "that fills the air",
+                         &fogHeight, 50.0f, 3000.0f, 500.0f, "%.0f") ||
+                     fogChanged;
+        fogChanged = row("Level", "##fogLevel",
+                         "Moves the fog up or down from where it is thickest, which is just below where the "
+                         "camera was when the fog was turned on",
+                         &fogLevel, -1500.0f, 1500.0f, 0.0f, "%.0f") ||
+                     fogChanged;
+        if (fogChanged)
+            D3D11::SetFog(fogDensity, fogHeight, fogLevel);
 
         EndSection(Section::Lighting);
     }

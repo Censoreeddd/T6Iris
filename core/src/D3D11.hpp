@@ -121,6 +121,11 @@ namespace IWXMVM::D3D11
     // shafts and the glow are looked for, in pictures) and haze (0 to 10: how much air the light shows in). After the
     // shine. Any thread.
     void SetVolumetrics(float sun, float lights, float glow, float reach, float haze);
+    // The fog: air thick enough to see, thickest at the height the camera was when it was turned on (moved by level, in
+    // the game's units) and thinning over height (the distance up it takes to thin by a factor of 2.7), lit by the
+    // sun, by the lights and by what glows (their strengths above) so it shows them. 0 density is none, up to 10.
+    // Before the shine's and the rest's. Any thread.
+    void SetFog(float density, float height, float level);
     // A light of the scene as the volumetric light sees it: where it is, how far it reaches, its colour (linear, at its
     // brightest channel 1) and how bright, and for a spot which way it points, its cone (the whole angle in degrees; 0
     // for a point light) and how soft its edge is (0 to 1). Handed over each frame of a film by the game, with every
