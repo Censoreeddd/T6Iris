@@ -1405,11 +1405,11 @@ namespace IWXMVM::T6::Props
 
         // The eyes and lids of a campaign person (CampaignModels::FaceRig), posed as the game draws it. The multiplayer
         // animations don't move them and the game leaves them unposed, so each is worked out from the head's pose as
-        // it rides on the head (its base pose carried along), then turned: the eyes toward the camera (as far as an
-        // eye turns), the lids shut for a blink. A bone's pose is a DObjAnimMat in the DObj's skeleton (at +0x54):
+        // it rides on the head (its base pose carried along), then the lids shut for a blink (the eyes look straight
+        // ahead). A bone's pose is a DObjAnimMat in the DObj's skeleton (at +0x54):
         // a quaternion, then where it is, in the model's own space. The bones are asked for first, so the game has
         // worked them out and leaves what is put here (as HidePlayerGun's are).
-        void PoseFace(std::uint32_t key, void* obj, void* pose, glm::vec3 origin, glm::vec3 angles, float scale)
+        void PoseFace(std::uint32_t key, void* obj, void* pose, glm::vec3, glm::vec3, float)
         {
             constexpr std::size_t DOBJ_NUM_MODELS = 9, DOBJ_SKEL = 0x54, DOBJ_MODELS = 0x78, MODEL_BASE_MATS = 0x1C;
             struct SkelBone
@@ -1471,33 +1471,12 @@ namespace IWXMVM::T6::Props
             };
             const auto carriedQuat = [&](int bone) { return carry * quatOf(base(bone)); };
 
-            // where the camera is in the model's space (it faces along x, yaw about z, in a scale)
-            std::optional<glm::vec3> target;
-            if (const auto& camera = Components::CameraManager::Get().GetActiveCamera())
-            {
-                const glm::vec3 d = camera->GetPosition() - origin;
-                const float yaw = glm::radians(angles.y);
-                target = glm::vec3(d.x * std::cos(yaw) + d.y * std::sin(yaw), -d.x * std::sin(yaw) + d.y * std::cos(yaw),
-                                   d.z) / std::max(scale, 0.01f);
-            }
-            constexpr float EYE_TURN = glm::radians(28.0f), EYE_BEHIND = glm::radians(100.0f);
-            const glm::vec3 forward = carry * glm::vec3(1.0f, 0.0f, 0.0f);
             for (int side = 0; side < 2; ++side)
             {
                 if (const int bone = rig->eye[side]; bone >= 0)
                 {
-                    const auto place = carriedAt(bone);
-                    auto turn = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-                    if (target)
-                    {
-                        const auto toward = glm::normalize(*target - place);
-                        const auto cross = glm::cross(forward, toward);
-                        const float length = glm::length(cross);
-                        const float angle = std::atan2(length, glm::dot(forward, toward));
-                        if (length > 1e-5f && angle < EYE_BEHIND)
-                            turn = glm::angleAxis(std::min(angle, EYE_TURN), cross / length);
-                    }
-                    put(bone, turn * carriedQuat(bone), place);
+                    // (the eyes look straight ahead, along the head: as the model is made)
+                    put(bone, carriedQuat(bone), carriedAt(bone));
                 }
                 const float shut = BlinkAmount(key, Components::Playback::GetActorTick());
                 const glm::vec3 sideways = carry * glm::vec3(0.0f, 1.0f, 0.0f);
