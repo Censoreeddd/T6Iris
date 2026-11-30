@@ -1689,6 +1689,7 @@ namespace IWXMVM::UI
         if (!lensOn || !shown || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
         {
             pickingFocus = false;
+            pickingFocus2 = false;
             return;
         }
         const auto gameView = UIManager::Get().GetUIComponent<GameView>(Component::Component::GameView);
@@ -1697,6 +1698,44 @@ namespace IWXMVM::UI
         if (size.x <= 0 || size.y <= 0)
             return;
         auto* drawList = ImGui::GetWindowDrawList();
+
+        // the second sharp point's pick: what's clicked is followed (RenderLens takes the pick)
+        if (pickingFocus2)
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+            {
+                pickingFocus2 = false;
+                return;
+            }
+            const auto mouse = ImGui::GetIO().MousePos;
+            const bool over = mouse.x >= position.x && mouse.y >= position.y && mouse.x < position.x + size.x &&
+                              mouse.y < position.y + size.y && !gameView->IsMouseOverOverlay();
+            if (over)
+            {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+                const auto color = IM_COL32(120, 220, 255, 230);
+                drawList->AddLine(mouse - ImVec2(14, 0), mouse + ImVec2(15, 0), color, 1.5f);
+                drawList->AddLine(mouse - ImVec2(0, 14), mouse + ImVec2(0, 15), color, 1.5f);
+                drawList->AddText(mouse + ImVec2(12, 10), color, "click the second place to keep sharp");
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                {
+                    pickingFocus2 = false;
+                    focusPicker2.Begin(glm::vec2(std::clamp((mouse.x - position.x) / size.x, 0.0f, 1.0f),
+                                                 std::clamp((mouse.y - position.y) / size.y, 0.0f, 1.0f)),
+                                       Components::Tracking::GetFocusTrack2().bone);
+                }
+                return;
+            }
+        }
+
+        // the second sharp point: a ring with a dot, in blue, where it is now
+        if (const auto second = D3D11::GetTrackedFocus2())
+        {
+            const ImVec2 pin2(position.x + second->x * size.x, position.y + second->y * size.y);
+            drawList->AddCircle(pin2, 9.0f, IM_COL32(0, 0, 0, 160), 0, 3.5f);
+            drawList->AddCircle(pin2, 9.0f, IM_COL32(120, 220, 255, 255), 0, 2.0f);
+            drawList->AddCircleFilled(pin2, 2.0f, IM_COL32(120, 220, 255, 255));
+        }
 
         if (pickingFocus)
         {
@@ -1900,6 +1939,62 @@ namespace IWXMVM::UI
             else if (ImGui::GetFrameCount() - pickedAtFrame > 120)
             {
                 applyPickedDistance = false;
+            }
+        }
+
+        // a second sharp point: another place kept sharp as well (what is as far as it is, as far as the first focus),
+        // followed as the first's Track is, not keyed
+        {
+            ImGui::Dummy(ImVec2(0.0f, 5.0f));
+            auto focusTrack2 = Components::Tracking::GetFocusTrack2();
+            if (const auto picked = focusPicker2.Poll())
+            {
+                focusTrack2 = *picked;
+                Components::Tracking::SetFocusTrack2(focusTrack2);
+                Components::KeyframeSerializer::WriteRecentSoon();
+                modified = true;
+            }
+            const bool has = focusTrack2.kind != Types::TrackKind::None;
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Second sharp point");
+            if (!has)
+            {
+                if (ImGui::Button(pickingFocus2             ? ICON_FA_CROSSHAIRS " Click the Picture..."
+                                  : focusPicker2.IsWaiting() ? ICON_FA_CROSSHAIRS " Reading the depth..."
+                                                             : ICON_FA_PLUS " Add a Second Point"))
+                    pickingFocus2 = !pickingFocus2;
+                ImGui::SetItemTooltip("Keeps a second place sharp as well: click on the picture, and whatever is as far "
+                                      "away as it (a player, or a spot of the map that stays put as the camera moves) "
+                                      "is sharp too, with the blur growing away from both (Escape cancels)");
+            }
+            else
+            {
+                if (DrawTrackTarget("focusTrack2", focusTrack2))
+                {
+                    Components::Tracking::SetFocusTrack2(focusTrack2);
+                    Components::KeyframeSerializer::WriteRecentSoon();
+                    modified = true;
+                }
+                if (ImGui::Button(pickingFocus2             ? ICON_FA_CROSSHAIRS " Click the Picture..."
+                                  : focusPicker2.IsWaiting() ? ICON_FA_CROSSHAIRS " Reading the depth..."
+                                                             : ICON_FA_CROSSHAIRS " Pick on Picture"))
+                    pickingFocus2 = !pickingFocus2;
+                ImGui::SetItemTooltip("Then click a player to follow them, or a spot of the map to stay on it (Escape "
+                                      "cancels)");
+                ImGui::SameLine();
+                if (ImGui::Button(ICON_FA_XMARK " Remove"))
+                {
+                    Components::Tracking::SetFocusTrack2({});
+                    Components::KeyframeSerializer::WriteRecentSoon();
+                    pickingFocus2 = false;
+                    modified = true;
+                }
+                ImGui::SetItemTooltip("Back to one sharp point");
+                if (!D3D11::GetTrackedFocus2())
+                {
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("(not in view: its last distance kept)");
+                }
             }
         }
 

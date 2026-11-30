@@ -190,6 +190,8 @@ namespace IWXMVM::D3D11
     std::optional<float> GetPointDepth();
     // where the lens's focus follows something, the pin on the picture it's at (none while nothing or not in view)
     std::optional<glm::vec2> GetTrackedFocus();
+    // and where the lens's second sharp point (Components::Tracking's second focus track) is on the picture
+    std::optional<glm::vec2> GetTrackedFocus2();
     // The depth (the game's units, along the view) at a spot of the picture, read from the depth buffer the lens flare
     // has (Components::LensFlare::GetDepthBuffer): asked for, then there a few frames later (none until then, or
     // where nothing is drawn). Any thread.

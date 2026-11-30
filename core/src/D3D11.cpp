@@ -147,6 +147,9 @@ namespace IWXMVM::D3D11
         // the lens's focus following something: where it is on the picture, and its last depth (kept while it's gone)
         std::optional<glm::vec2> trackedFocus;
         float trackedFocusDepth = 0.0f;
+        // (and the second sharp point's, the same)
+        std::optional<glm::vec2> trackedFocus2;
+        float trackedFocus2Depth = 0.0f;
         ID3D11SamplerState* pointSampler = nullptr;
 
         // The shine (SetShine): the sun's highlights added to what the depth buffer has in front, as every surface
@@ -797,6 +800,10 @@ cbuffer Blur : register(b0)
     float swirl;       // lens: 0 to 1, the discs squeezed to cat's eyes towards the picture's edges
     float ring;        // lens: 0 to 1, the discs brighter at their rims
     float2 bokehScale; // lens: the discs' width and height, 0.1 to 1 of their size (an oval bokeh)
+    float focus2;      // lens: a second focus distance, sharp as well (0 for none)
+    float focus2Unused0;
+    float focus2Unused1;
+    float focus2Unused2;
 };
 Texture2D frame : register(t0);
 Texture2D<float> depth : register(t1);          // linear: each pixel's distance from the camera
@@ -941,6 +948,20 @@ float signedCoc(float d, float s, float scale)
     return clamp(scale * (d - s) / d, -maxRadius, maxRadius);
 }
 
+// the blur at depth d: that of the focus, or of the second focus where that is less, so both stay sharp
+float lensCoc(float d)
+{
+    float s = focusNow();
+    float c = signedCoc(d, s, lensScale(s));
+    if (focus2 > 0.0f)
+    {
+        float other = signedCoc(d, focus2, lensScale(focus2));
+        if (abs(other) < abs(c))
+            c = other;
+    }
+    return c;
+}
+
 // Highlights: a small bright spot (a light, a glint: brighter than everything a few pixels round it) made brighter for
 // the blur, as the scene's light was before the picture clipped it, so it spreads into a bright disc. Only such spots:
 // a bright sky or wall is left as it is, so it doesn't swallow the edges of what's in front of it.
@@ -984,8 +1005,6 @@ float3 fromHdr(float3 c)
 
 float4 lensPrepare(VS_OUTPUT input) : SV_Target
 {
-    float s = focusNow();
-    float scale = lensScale(s);
     // the four pixels' nearest blur (a near thing's edge keeps it), and the colour of those of them at that blur (a
     // near thing's colour isn't mixed with what's behind it)
     float2 half_ = pixel * 0.5f;
@@ -996,7 +1015,7 @@ float4 lensPrepare(VS_OUTPUT input) : SV_Target
     float nearest = 1000000.0f;
     [unroll] for (int i = 0; i < 4; ++i)
     {
-        cocs[i] = signedCoc(sceneDepth(input.uv + offsets[i]), s, scale);
+        cocs[i] = lensCoc(sceneDepth(input.uv + offsets[i]));
         colors[i] = frame.SampleLevel(pointSampler, input.uv + offsets[i], 0).rgb;
         nearest = min(nearest, cocs[i]);
     }
@@ -1151,15 +1170,15 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
                                                 R"(float4 lensComposite(VS_OUTPUT input) : SV_Target
 {
     float3 sharp = frame.SampleLevel(clampSampler, input.uv, 0).rgb;
-    float s = focusNow();
     float centreDepth = sceneDepth(input.uv);
-    float radius = abs(signedCoc(centreDepth, s, lensScale(s)));
+    float signedRadius = lensCoc(centreDepth);
+    float radius = abs(signedRadius);
     if (showFocus > 0.5f)
     {
         // green sharp, blue nearer, red farther, by how blurred
         float amount = saturate(radius / 6.0f);
         float3 tint = amount < 0.15f ? float3(0.2f, 1.0f, 0.2f)
-                                     : (centreDepth < s ? float3(0.25f, 0.45f, 1.0f) : float3(1.0f, 0.3f, 0.2f));
+                                     : (signedRadius < 0.0f ? float3(0.25f, 0.45f, 1.0f) : float3(1.0f, 0.3f, 0.2f));
         float grey = dot(sharp, float3(0.2126f, 0.7152f, 0.0722f));
         return float4(lerp(grey.xxx, tint * (0.35f + grey), 0.65f), 1.0f);
     }
@@ -1167,7 +1186,6 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
     // it was gathered from, and how much of a nearer blur is over it. A blurred pixel takes a wider, softer spread
     // of them (4 x 4, a tent), which smooths the gather's grain; a sharp one the nearest four. Those whose blur is
     // unlike this pixel's count next to nothing (a sharp thing's edge doesn't leak into the blur round it as a halo).
-    float signedRadius = signedCoc(centreDepth, s, lensScale(s));
     float width_, height_;
     halfSize.GetDimensions(width_, height_);
     float2 at = input.uv * float2(width_, height_) - 0.5f;
@@ -1404,7 +1422,10 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             float swirl;
             float ring;
             float bokehScale[2];
+            float focus2;
+            float focus2Unused[3];
         };
+        static_assert(sizeof(BlurConstants) % 16 == 0);
 
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
         {
@@ -3643,6 +3664,23 @@ float4 ps(VS_OUT input) : SV_Target
                     std::lock_guard lock(probeMutex);
                     trackedFocus.reset();
                 }
+                // the second sharp point, on what its track follows: its distance along the view (its last distance
+                // while it's out of view), and where it is on the picture
+                const auto focusTrack2 = Components::Tracking::GetFocusTrack2();
+                if (focusTrack2.kind != Types::TrackKind::None)
+                {
+                    const auto projected = Components::Tracking::Project(focusTrack2);
+                    if (projected)
+                        trackedFocus2Depth = projected->depth;
+                    std::lock_guard lock(probeMutex);
+                    trackedFocus2 = projected ? std::optional(projected->uv) : std::nullopt;
+                }
+                else
+                {
+                    trackedFocus2Depth = 0.0f;
+                    std::lock_guard lock(probeMutex);
+                    trackedFocus2.reset();
+                }
                 ReadProbe(depthView != nullptr, hardwareView != nullptr, blur.pointX, blur.pointY);
                 if (depthMode == -1)
                     depthMode = hardwareView ? 1 : 0;
@@ -3684,6 +3722,7 @@ float4 ps(VS_OUT input) : SV_Target
                 constants.focalLength = std::clamp(blur.focalLength, 1.0f, 2000.0f);
                 constants.fNumber = std::max(blur.aperture, 0.5f);
                 constants.focus = std::max(blur.focusDistance, 0.001f);
+                constants.focus2 = blur.type == ScreenBlur::LENS && trackedFocus2Depth > 0.0f ? trackedFocus2Depth : 0.0f;
                 constants.cocScale = 0.5f / 24.0f * height * std::max(blur.amount, 0.0f);
                 constants.point[0] = std::clamp(blur.pointX, 0.0f, 1.0f);
                 constants.point[1] = std::clamp(blur.pointY, 0.0f, 1.0f);
@@ -8183,6 +8222,12 @@ float4 main(PS_INPUT input) : SV_Target
     {
         std::lock_guard lock(probeMutex);
         return trackedFocus;
+    }
+
+    std::optional<glm::vec2> GetTrackedFocus2()
+    {
+        std::lock_guard lock(probeMutex);
+        return trackedFocus2;
     }
 
     void RequestDepthAt(glm::vec2 uv)

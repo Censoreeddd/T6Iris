@@ -203,6 +203,7 @@ namespace IWXMVM::Components
         {
             const auto flare = LensFlare::GetSettings();
             rootNode[NODE_TRACKING] = {{"focus", Tracking::ToJson(Tracking::GetFocusTrack())},
+                                       {"focus2", Tracking::ToJson(Tracking::GetFocusTrack2())},
                                        {"flare", Tracking::ToJson(flare.track)},
                                        {"flareLight", magic_enum::enum_name(flare.source)}};
         }
@@ -437,6 +438,7 @@ namespace IWXMVM::Components
             {
                 const auto tracking = rootNode.value(NODE_TRACKING, nlohmann::json::object());
                 Tracking::SetFocusTrack(Tracking::FromJson(tracking.value("focus", nlohmann::json())));
+                Tracking::SetFocusTrack2(Tracking::FromJson(tracking.value("focus2", nlohmann::json())));
                 auto flare = LensFlare::GetSettings();
                 flare.track = Tracking::FromJson(tracking.value("flare", nlohmann::json()));
                 // (a spot of the map only)

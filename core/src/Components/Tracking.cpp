@@ -13,6 +13,7 @@ namespace IWXMVM::Components::Tracking
         std::mutex mutex;
         std::optional<View> current;
         Types::ScreenTrack focusTrack;
+        Types::ScreenTrack focusTrack2;
     }  // namespace
 
     Types::ScreenTrack GetFocusTrack()
@@ -25,6 +26,18 @@ namespace IWXMVM::Components::Tracking
     {
         std::lock_guard lock(mutex);
         focusTrack = track;
+    }
+
+    Types::ScreenTrack GetFocusTrack2()
+    {
+        std::lock_guard lock(mutex);
+        return focusTrack2;
+    }
+
+    void SetFocusTrack2(const Types::ScreenTrack& track)
+    {
+        std::lock_guard lock(mutex);
+        focusTrack2 = track;
     }
 
     nlohmann::json ToJson(const Types::ScreenTrack& track)

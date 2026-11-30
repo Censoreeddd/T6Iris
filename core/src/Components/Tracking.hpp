@@ -38,6 +38,9 @@ namespace IWXMVM::Components::Tracking
     // What the lens's Track focus follows (saved with the keyframes): the UI's, read by the lens each frame. Any thread.
     Types::ScreenTrack GetFocusTrack();
     void SetFocusTrack(const Types::ScreenTrack& track);
+    // The second sharp point of the lens (saved with the keyframes): what it follows as well, none for no second point
+    Types::ScreenTrack GetFocusTrack2();
+    void SetFocusTrack2(const Types::ScreenTrack& track);
 
     // a track as the keyframe file has it, and back (none for a node that isn't one)
     nlohmann::json ToJson(const Types::ScreenTrack& track);

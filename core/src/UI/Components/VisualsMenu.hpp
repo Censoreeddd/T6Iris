@@ -89,6 +89,9 @@ namespace IWXMVM::UI
         int pickedAtFrame = 0;
         // Track's pick on the picture (a player, or a spot of the map once its depth is read)
         TrackPicker focusPicker;
+        // and the lens's second sharp point: its pick on the picture
+        bool pickingFocus2 = false;
+        TrackPicker focusPicker2;
         void RenderSun();
         void RenderLighting();
         // The sun aimed on the picture as Blender's is in its view: where it is drawn (a marker, or an arrow at the
