@@ -2549,14 +2549,17 @@ namespace IWXMVM::UI
         // the Lighting section's ambient occlusion and volumetric light (not kept with the look)
         float occlusionStrength = 0.0f;
         float occlusionRadius = 40.0f;
-        float volumetricStrength = 0.0f;
+        float volumetricSun = 0.0f;
+        float volumetricLights = 0.0f;
+        float volumetricGlow = 0.0f;
         float volumetricReach = 0.8f;
         float volumetricHaze = 1.0f;
 
         bool LightingChanged()
         {
-            return occlusionStrength != 0.0f || occlusionRadius != 40.0f || volumetricStrength != 0.0f ||
-                   volumetricReach != 0.8f || volumetricHaze != 1.0f;
+            return occlusionStrength != 0.0f || occlusionRadius != 40.0f || volumetricSun != 0.0f ||
+                   volumetricLights != 0.0f || volumetricGlow != 0.0f || volumetricReach != 0.8f ||
+                   volumetricHaze != 1.0f;
         }
     }  // namespace
 
@@ -2573,11 +2576,13 @@ namespace IWXMVM::UI
         {
             occlusionStrength = 0.0f;
             occlusionRadius = 40.0f;
-            volumetricStrength = 0.0f;
+            volumetricSun = 0.0f;
+            volumetricLights = 0.0f;
+            volumetricGlow = 0.0f;
             volumetricReach = 0.8f;
             volumetricHaze = 1.0f;
             D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
-            D3D11::SetVolumetrics(volumetricStrength, volumetricReach, volumetricHaze);
+            D3D11::SetVolumetrics(volumetricSun, volumetricLights, volumetricGlow, volumetricReach, volumetricHaze);
             NameChange("reset the lighting", "Ambient occlusion and volumetric light off");
         }
         if (!open)
@@ -2608,13 +2613,23 @@ namespace IWXMVM::UI
 
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::TextDisabled("Volumetric light");
-        bool rayChanged = row("Strength", "##volumetricStrength",
+        bool rayChanged = row("Sun", "##volumetricSun",
                               "Shafts of the sun through gaps in what stands before it, seen in the air. Look "
                               "towards the sun past trees, buildings or a prop. 0 is off",
-                              &volumetricStrength, 0.0f, 3.0f, 0.0f, "%.2f");
+                              &volumetricSun, 0.0f, 3.0f, 0.0f, "%.2f");
+        rayChanged = row("Lights", "##volumetricLights",
+                         "The light of the lights you place (Add > Light) seen in the air: a spot's beam, a point "
+                         "light's glow, cut off by what stands in the way. 0 is off",
+                         &volumetricLights, 0.0f, 3.0f, 0.0f, "%.2f") ||
+                     rayChanged;
+        rayChanged = row("Glow", "##volumetricGlow",
+                         "Bright things (a lamp, a screen, a muzzle flash, what a light shines on) glowing into "
+                         "the air round them, behind them and not in front. 0 is off",
+                         &volumetricGlow, 0.0f, 3.0f, 0.0f, "%.2f") ||
+                     rayChanged;
         rayChanged = row("Reach", "##volumetricReach",
-                         "How far along the picture towards the sun the shafts are found: short for a glow "
-                         "round it, long for rays right across",
+                         "How far the sun's shafts and the glow reach across the picture: short for a glow close "
+                         "round, long for rays right across",
                          &volumetricReach, 0.1f, 2.0f, 0.8f, "%.2f") ||
                      rayChanged;
         rayChanged = row("Haze", "##volumetricHaze",
@@ -2623,7 +2638,7 @@ namespace IWXMVM::UI
                          &volumetricHaze, 0.0f, 5.0f, 1.0f, "%.2f") ||
                      rayChanged;
         if (rayChanged)
-            D3D11::SetVolumetrics(volumetricStrength, volumetricReach, volumetricHaze);
+            D3D11::SetVolumetrics(volumetricSun, volumetricLights, volumetricGlow, volumetricReach, volumetricHaze);
 
         EndSection(Section::Lighting);
     }

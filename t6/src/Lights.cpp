@@ -7,6 +7,7 @@
 #include "Components/LightLogic.hpp"
 #include "Components/Lights.hpp"
 #include "Components/Playback.hpp"
+#include "D3D11.hpp"
 #include "Mod.hpp"
 
 namespace IWXMVM::T6::Lights
@@ -135,7 +136,10 @@ namespace IWXMVM::T6::Lights
             scene = Components::Actors::GetActors();
         }
         if (std::ranges::none_of(scene, [](const Types::Actor& actor) { return actor.light.has_value(); }))
+        {
+            D3D11::SetVolumeLights({});
             return;
+        }
 
         // (for finding why lights don't show: what was added, and the scene's count after, every 3 s)
         static ULONGLONG lastReport = 0;
@@ -146,6 +150,8 @@ namespace IWXMVM::T6::Lights
         // the game draws one spot light a frame (more are added to its list, but only one lights anything), so the
         // first spot is a spot and the others are drawn as point lights where their beams land, as near as it goes
         bool spotUsed = false;
+        // (each light as the volumetric light has it: all of them, their cones as set, not as the game draws them)
+        std::vector<D3D11::VolumeLight> volume;
         const auto tick = Components::Playback::GetActorTick();
         const auto timelineTick = Components::Playback::GetTimelineTick();
         const auto keys = Components::Lights::GetKeys();
@@ -213,6 +219,17 @@ namespace IWXMVM::T6::Lights
                                       actor.name, state->kind == Types::LightKind::Spot ? "spot" : "omni",
                                       placed.position.x, placed.position.y, placed.position.z, state->radius,
                                       state->color.r, state->color.g, state->color.b);
+            {
+                const bool spot = state->kind == Types::LightKind::Spot && glm::length(placed.direction) > 0.001f;
+                volume.push_back({.position = placed.position,
+                                  .radius = state->radius,
+                                  .color = glm::vec3(state->color) / std::max({state->color.r, state->color.g,
+                                                                               state->color.b, 0.0001f}),
+                                  .intensity = std::max({state->color.r, state->color.g, state->color.b}),
+                                  .direction = spot ? glm::normalize(placed.direction) : glm::vec3(0.0f, 0.0f, 1.0f),
+                                  .cone = spot ? state->cone : 0.0f,
+                                  .softness = state->softness});
+            }
             if (state->kind == Types::LightKind::Spot && !spotUsed)
             {
                 spotUsed = true;
@@ -240,6 +257,7 @@ namespace IWXMVM::T6::Lights
             else
                 AddOmni(*state, placed.position);
         }
+        D3D11::SetVolumeLights(std::move(volume));
         if (reporting)
             LOG_DEBUG("T6: lights added this frame:{}; the scene's lights now {}, r_dlightLimit {}", report,
                       *reinterpret_cast<const int*>(0x3553BFC),

@@ -163,9 +163,13 @@ namespace IWXMVM::D3D11
         UINT occlusionWidth = 0, occlusionHeight = 0;
 
         // The volumetric light (SetVolumetrics): the sun's shafts through the air, from the depth buffer
-        std::atomic<float> volumetricsStrength = 0.0f;
+        std::atomic<float> volumetricsStrength = 0.0f;  // the sun's shafts
+        std::atomic<float> volumetricsLights = 0.0f;    // the scene's lights'
+        std::atomic<float> volumetricsGlow = 0.0f;      // bright things'
         std::atomic<float> volumetricsReach = 0.8f;
         std::atomic<float> volumetricsHaze = 1.0f;
+        std::mutex volumeLightsMutex;
+        std::vector<VolumeLight> volumeLights;
         bool volumetricsTried = false;
         ID3D11VertexShader* volumetricsVertexShader = nullptr;
         ID3D11PixelShader* volumetricsPixelShader = nullptr;
@@ -4350,25 +4354,35 @@ float3 rayOf(float2 uv)
 {
     return forward - (uv.x * 2.0f - 1.0f) * tanX * left + (1.0f - uv.y * 2.0f) * tanY * up;
 }
+// the surface's normal at a pixel: along each way the neighbour (of the two) that is nearer in depth, so a pixel
+// at an edge takes its normal from its own surface; a view facing one where neither is
 bool normalAt(float2 uv, float d, out float3 n)
 {
     n = float3(0.0f, 0.0f, 1.0f);
-    float2 right = uv + float2(pixel.x, 0.0f);
-    float2 below = uv + float2(0.0f, pixel.y);
-    float dr = viewDepth(right);
-    float dd = viewDepth(below);
-    if (dr <= 0.0f || dd <= 0.0f || abs(dr - d) > 0.05f * d || abs(dd - d) > 0.05f * d)
+    float dl = viewDepth(uv - float2(pixel.x, 0.0f));
+    float dr = viewDepth(uv + float2(pixel.x, 0.0f));
+    float du = viewDepth(uv - float2(0.0f, pixel.y));
+    float dd = viewDepth(uv + float2(0.0f, pixel.y));
+    bool useRight = dl <= 0.0f || (dr > 0.0f && abs(dr - d) < abs(dl - d));
+    bool useDown = du <= 0.0f || (dd > 0.0f && abs(dd - d) < abs(du - d));
+    float dx = useRight ? dr : dl;
+    float dy = useDown ? dd : du;
+    if (dx <= 0.0f || dy <= 0.0f || abs(dx - d) > 0.1f * d || abs(dy - d) > 0.1f * d)
         return false;
     float3 p = rayOf(uv) * d;
-    float3 tx = rayOf(right) * dr - p;
-    float3 ty = rayOf(below) * dd - p;
+    float3 px = rayOf(uv + float2(useRight ? pixel.x : -pixel.x, 0.0f)) * dx;
+    float3 py = rayOf(uv + float2(0.0f, useDown ? pixel.y : -pixel.y)) * dy;
+    float3 tx = useRight ? px - p : p - px;
+    float3 ty = useDown ? py - p : p - py;
     n = normalize(cross(ty, tx));
     if (dot(n, -p) < 0.0f)
         n = -n;
     return true;
 }
-// a different number from 0 to 1 at each pixel (interleaved gradient noise)
-float noise(float2 p) { return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f)))); }
+// the order the 16 pixels of a 4x4 tile turn their samples in (the blur takes the whole tile, so the turns cancel
+// and the picture holds still as the view moves, where noise that is the same on the screen would swim over it)
+static const float tileOrder[16] = {0.0f, 8.0f, 2.0f, 10.0f, 12.0f, 4.0f, 14.0f, 6.0f,
+                                    3.0f, 11.0f, 1.0f, 9.0f, 15.0f, 7.0f, 13.0f, 5.0f};
 // 1 where nothing is near, down to 0 where the space round the pixel is full
 float4 occlusion(VS_OUTPUT input) : SV_Target
 {
@@ -4379,27 +4393,33 @@ float4 occlusion(VS_OUTPUT input) : SV_Target
     float3 n;
     if (!normalAt(input.uv, d, n))
         n = normalize(-p);
-    float turn = noise(input.pos.xy) * 6.2831853f;
-    float spread = noise(input.pos.yx + 17.0f);
+    int2 cell = int2(input.pos.xy) & 3;
+    float turn = tileOrder[cell.y * 4 + cell.x] * (6.2831853f / 16.0f);
     float3 helper = abs(n.z) < 0.9f ? float3(0.0f, 0.0f, 1.0f) : float3(1.0f, 0.0f, 0.0f);
     float3 tangent = normalize(cross(helper, n));
     float3 bitangent = cross(n, tangent);
-    float bias = max(1.0f, 0.004f * d);
+    // (a sample has to be this far behind the surface it lands on to count: the picture's depth is not exact, and a
+    // surface seen at a slant has a lot of depth in a pixel)
+    float bias = max(1.0f, 0.004f * d) + 0.03f * radius;
+    float3 origin = p + n * (0.02f * radius);
     float blocked = 0.0f;
+    float tested = 0.0f;
     [loop] for (int i = 0; i < 16; ++i)
     {
         float k = (i + 0.5f) / 16.0f;
         float phi = i * 2.39996323f + turn;
-        float up2 = lerp(0.12f, 1.0f, k);
-        float round2 = sqrt(1.0f - up2 * up2);
-        float3 direction = tangent * (cos(phi) * round2) + bitangent * (sin(phi) * round2) + n * up2;
-        float3 s = p + direction * (radius * lerp(0.2f, 1.0f, frac(k * 7.3f + spread)));
+        float lift = lerp(0.1f, 1.0f, k);
+        float flat2 = sqrt(1.0f - lift * lift);
+        float3 direction = tangent * (cos(phi) * flat2) + bitangent * (sin(phi) * flat2) + n * lift;
+        float3 s = origin + direction * (radius * lerp(0.15f, 1.0f, frac(i * 0.7548777f + 0.5f)));
         float f = dot(s, forward);
         if (f <= 0.01f)
             continue;
         float2 uv = float2(0.5f - 0.5f * dot(s, left) / (f * tanX), 0.5f - 0.5f * dot(s, up) / (f * tanY));
         if (uv.x < 0.0f || uv.x > 1.0f || uv.y < 0.0f || uv.y > 1.0f)
             continue;
+        // (only the samples the picture can answer count: the edge of the screen doesn't lighten the corners)
+        tested += 1.0f;
         float scene = viewDepth(uv);
         if (scene <= 0.0f)
             continue;
@@ -4407,7 +4427,7 @@ float4 occlusion(VS_OUTPUT input) : SV_Target
         if (f - scene > bias)
             blocked += smoothstep(0.0f, 1.0f, radius / max(abs(d - scene), 0.001f));
     }
-    float visible = saturate(1.0f - blocked / 16.0f);
+    float visible = tested > 0.5f ? saturate(1.0f - blocked / tested) : 1.0f;
     return float4(visible, visible, visible, 1.0f);
 }
 float4 apply(VS_OUTPUT input) : SV_Target
@@ -4416,12 +4436,12 @@ float4 apply(VS_OUTPUT input) : SV_Target
     float d = viewDepth(input.uv);
     if (d <= 0.0f)
         return float4(picture, 1.0f);
-    // the occlusion averaged over the pixels round this one that are at its depth
+    // the occlusion averaged over the 4x4 pixels round this one (one of each turn of the samples), those at its depth
     float sum = 0.0f;
     float total = 0.0f;
-    [unroll] for (int y = -2; y <= 2; ++y)
+    [unroll] for (int y = -2; y <= 1; ++y)
     {
-        [unroll] for (int x = -2; x <= 2; ++x)
+        [unroll] for (int x = -2; x <= 1; ++x)
         {
             float2 at = input.uv + float2(x, y) * pixel;
             float dt = viewDepth(at);
@@ -4448,11 +4468,16 @@ cbuffer Volumetric : register(b0)
 {
     float3 forward; float tanX;
     float3 left; float tanY;
-    float3 up; float strength;
+    float3 up; float sunStrength;
     float3 toSun; float reach;
     float3 sunColor; float haze;
     float2 sunUV; float zNear; float depthMode;
-    float2 pixel; float facing; float unused0;
+    float2 pixel; float facing; float lightCount;
+    float lightsStrength; float glowStrength; float unused0; float unused1;
+    float4 lightA[8];   // where it is from the camera, its radius
+    float4 lightB[8];   // its colour (as the picture's), how bright
+    float4 lightC[8];   // which way a spot points, the cosine of its cone's half angle (2: no cone)
+    float4 lightD[8];   // the cosine of its cone's solid half
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -4477,19 +4502,19 @@ float3 rayOf(float2 uv)
     return forward - (uv.x * 2.0f - 1.0f) * tanX * left + (1.0f - uv.y * 2.0f) * tanY * up;
 }
 float noise(float2 p) { return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f)))); }
-float4 volumetric(VS_OUTPUT input) : SV_Target
+
+// the sun's shafts: how much of the way along the picture towards the sun is open sky, where the view looks towards the
+// sun, in the air between the eye and the surface
+float3 sunShafts(float2 uv, float d, float3 view, float jitter)
 {
-    float3 picture = saturate(frame.SampleLevel(pointSampler, input.uv, 0).rgb);
-    // (the view's direction against the sun's: the light scatters towards the eye the most when they meet)
-    float3 view = normalize(rayOf(input.uv));
     float phase = pow(saturate(dot(view, toSun)), 5.0f);
-    if (phase <= 0.001f || facing <= 0.0f)
-        return float4(picture, 1.0f);
-    float2 toward = sunUV - input.uv;
+    if (phase <= 0.001f)
+        return 0.0f.xxx;
+    float2 toward = sunUV - uv;
     float gap = length(toward);
     float2 dir = toward / max(gap, 0.0001f);
     float2 stride = dir * min(gap, reach) / 40.0f;
-    float2 at = input.uv + stride * noise(input.pos.xy);
+    float2 at = uv + stride * jitter;
     float lit = 0.0f;
     float weight = 1.0f;
     float total = 0.0f;
@@ -4501,10 +4526,116 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
         at += stride;
     }
     lit /= total;
-    // (the air between the eye and the surface: none at the eye, the sky all of it)
-    float d = viewDepth(input.uv);
     float air = d <= 0.0f ? 1.0f : 1.0f - exp(-d * haze * 0.0006f);
-    float3 added = saturate(sunColor * (lit * phase * air * strength * facing));
+    return sunColor * (lit * phase * air * sunStrength * facing * 0.5f);
+}
+
+// the scene's lights (the ones set in the Actors tab): the light on the air along the view ray, from where the ray
+// enters the light's reach to where it ends on a surface; each step with the light's fall off, a spot's cone, how much
+// of the light scatters towards the eye, and whether the picture has something between that point and the light
+float3 lightShafts(float d, float3 ray, float jitter)
+{
+    float3 sum = 0.0f.xxx;
+    float tMax = d > 0.0f ? d : 3000.0f;
+    float3 toEye = -normalize(ray);
+    int count = (int)(lightCount + 0.5f);
+    [loop] for (int l = 0; l < 8; ++l)
+    {
+        if (l >= count)
+            break;
+        float3 center = lightA[l].xyz;
+        float radius = lightA[l].w;
+        // (where the ray is within the radius of the light)
+        float a = dot(ray, ray);
+        float b = dot(ray, center);
+        float c = dot(center, center) - radius * radius;
+        float disc = b * b - a * c;
+        if (disc <= 0.0f)
+            continue;
+        float root = sqrt(disc);
+        float t0 = max((b - root) / a, 0.0f);
+        float t1 = min((b + root) / a, tMax);
+        if (t1 <= t0)
+            continue;
+        float dt = (t1 - t0) / 12.0f;
+        float scatter = 0.0f;
+        [loop] for (int i = 0; i < 12; ++i)
+        {
+            float3 point3 = ray * (t0 + dt * (i + jitter));
+            float3 toLight = center - point3;
+            float dist = max(length(toLight), 0.001f);
+            float fall = saturate(1.0f - dist / radius);
+            fall *= fall;
+            float3 travel = -toLight / dist;
+            float cone = 1.0f;
+            if (lightC[l].w < 1.5f)
+                cone = smoothstep(lightC[l].w, lightD[l].x, dot(travel, lightC[l].xyz));
+            if (fall * cone <= 0.0f)
+                continue;
+            float cosTheta = dot(travel, toEye);
+            float phase = 0.5f * 0.84f / pow(1.16f - 0.8f * cosTheta, 1.5f);
+            // (three points on the way to the light: in the picture, in front of the surface seen there, they're in shade)
+            float visible = 1.0f;
+            [unroll] for (int k = 1; k <= 3; ++k)
+            {
+                float3 q = point3 + toLight * (k * 0.22f);
+                float f = dot(q, forward);
+                if (f <= 0.01f)
+                    continue;
+                float2 quv = float2(0.5f - 0.5f * dot(q, left) / (f * tanX), 0.5f - 0.5f * dot(q, up) / (f * tanY));
+                if (quv.x <= 0.0f || quv.x >= 1.0f || quv.y <= 0.0f || quv.y >= 1.0f)
+                    continue;
+                float seen = viewDepth(quv);
+                if (seen > 0.0f && seen < f - (4.0f + 0.01f * f))
+                    visible *= 0.3f;
+            }
+            scatter += fall * cone * phase * visible;
+        }
+        sum += lightB[l].rgb * (lightB[l].w * scatter * dt / radius);
+    }
+    return sum;
+}
+
+// bright things (a lamp, a screen, a muzzle flash, a lit window: the game's own lights and what they shine on too),
+// glowing into the air round them, on what is behind them and not over what is in front
+float3 glowOf(float2 uv, float d, float jitter)
+{
+    float3 sum = 0.0f.xxx;
+    float total = 0.0f;
+    float2 scale = float2(pixel.x / pixel.y, 1.0f) * (0.14f * reach);
+    [loop] for (int i = 0; i < 24; ++i)
+    {
+        float rr = sqrt((i + 0.5f) / 24.0f);
+        float phi = i * 2.39996323f + jitter * 6.2831853f;
+        float2 at = uv + float2(cos(phi), sin(phi)) * scale * rr;
+        float w = 1.0f / (1.0f + 9.0f * rr * rr);
+        total += w;
+        float seen = viewDepth(at);
+        if (seen <= 0.0f)
+            continue;
+        float3 color = frame.SampleLevel(pointSampler, saturate(at), 0).rgb;
+        float source = saturate((dot(color, float3(0.2126f, 0.7152f, 0.0722f)) - 0.75f) / 0.25f);
+        // (the pixel's surface is the source's or behind it)
+        float behind = d <= 0.0f ? 1.0f : smoothstep(seen * 0.93f, seen * 1.03f, d);
+        sum += color * (source * behind * w);
+    }
+    return sum / total;
+}
+
+float4 volumetric(VS_OUTPUT input) : SV_Target
+{
+    float3 picture = saturate(frame.SampleLevel(pointSampler, input.uv, 0).rgb);
+    float d = viewDepth(input.uv);
+    float3 ray = rayOf(input.uv);
+    float jitter = noise(input.pos.xy);
+    float3 added = 0.0f.xxx;
+    if (sunStrength > 0.0f && facing > 0.0f)
+        added += sunShafts(input.uv, d, normalize(ray), jitter);
+    if (lightsStrength > 0.0f && lightCount > 0.5f)
+        added += lightShafts(d, ray, jitter) * (lightsStrength * 0.6f * haze);
+    if (glowStrength > 0.0f)
+        added += glowOf(input.uv, d, jitter) * (glowStrength * 3.0f);
+    added = saturate(added);
     return float4(1.0f - (1.0f - picture) * (1.0f - added), 1.0f);
 }
 )";
@@ -4534,7 +4665,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             float left[3];
             float tanY;
             float up[3];
-            float strength;
+            float sunStrength;
             float toSun[3];
             float reach;
             float sunColor[3];
@@ -4544,7 +4675,15 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             float depthMode;
             float pixel[2];
             float facing;
+            float lightCount;
+            float lightsStrength;
+            float glowStrength;
             float unused0;
+            float unused1;
+            float lightA[8][4];
+            float lightB[8][4];
+            float lightC[8][4];
+            float lightD[8][4];
         };
         static_assert(sizeof(VolumetricConstants) % 16 == 0);
 
@@ -4766,8 +4905,11 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
 
         void DrawVolumetrics(IDXGISwapChain* swapChain)
         {
-            const auto strength = volumetricsStrength.load();
-            if (strength <= 0.0f || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+            const auto sunStrength = volumetricsStrength.load();
+            const auto lightsStrength = volumetricsLights.load();
+            const auto glowStrength = volumetricsGlow.load();
+            if ((sunStrength <= 0.0f && lightsStrength <= 0.0f && glowStrength <= 0.0f) ||
+                Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
             const auto view = Components::Tracking::GetView();
             const auto [depthWhere, zNear] = Components::LensFlare::GetDepthBuffer();
@@ -4782,8 +4924,27 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             if (toSun.z < 0.0f)
                 toSun = -toSun;
             const float ahead = glm::dot(toSun, view->axis[0]);
-            const float facing = glm::smoothstep(-0.1f, 0.35f, ahead);
-            if (facing <= 0.0f)
+            const float facing = sunStrength > 0.0f ? glm::smoothstep(-0.1f, 0.35f, ahead) : 0.0f;
+
+            // the scene's lights, the nearest eight (a light's reach counted): where they are from the camera
+            std::vector<VolumeLight> lights;
+            if (lightsStrength > 0.0f)
+            {
+                {
+                    std::lock_guard lock(volumeLightsMutex);
+                    lights = volumeLights;
+                }
+                std::erase_if(lights, [&](const VolumeLight& light) {
+                    return light.radius <= 0.0f || glm::length(light.position - view->position) > light.radius + 6000.0f;
+                });
+                std::ranges::sort(lights, [&](const VolumeLight& a, const VolumeLight& b) {
+                    return glm::length(a.position - view->position) - a.radius <
+                           glm::length(b.position - view->position) - b.radius;
+                });
+                if (lights.size() > 8)
+                    lights.resize(8);
+            }
+            if (facing <= 0.0f && lights.empty() && glowStrength <= 0.0f)
                 return;
             if (!backBufferView && !CreateBackBufferView(swapChain))
                 return;
@@ -4814,7 +4975,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             }
             constants.tanX = view->tanHalfFovX;
             constants.tanY = view->tanHalfFovY;
-            constants.strength = strength * 0.5f;
+            constants.sunStrength = sunStrength;
             constants.reach = std::clamp(volumetricsReach.load(), 0.05f, 2.0f);
             constants.haze = std::max(volumetricsHaze.load(), 0.0f);
             const float along = std::max(ahead, 0.05f);
@@ -4825,6 +4986,33 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             constants.pixel[0] = 1.0f / width;
             constants.pixel[1] = 1.0f / height;
             constants.facing = facing;
+            constants.lightCount = static_cast<float>(lights.size());
+            constants.lightsStrength = lightsStrength;
+            constants.glowStrength = glowStrength;
+            for (size_t i = 0; i < lights.size(); ++i)
+            {
+                const auto& light = lights[i];
+                const auto from = light.position - view->position;
+                constants.lightA[i][0] = from.x;
+                constants.lightA[i][1] = from.y;
+                constants.lightA[i][2] = from.z;
+                constants.lightA[i][3] = light.radius;
+                // (the colour as the picture has it, the strength that comes of how bright the light is)
+                const auto hue = glm::pow(glm::clamp(light.color, glm::vec3(0.0f), glm::vec3(1.0f)),
+                                          glm::vec3(1.0f / 2.2f));
+                constants.lightB[i][0] = hue.x;
+                constants.lightB[i][1] = hue.y;
+                constants.lightB[i][2] = hue.z;
+                constants.lightB[i][3] = std::sqrt(std::clamp(light.intensity, 0.0f, 9.0f));
+                const bool spot = light.cone > 0.0f && glm::length(light.direction) > 0.001f;
+                const auto aim = spot ? glm::normalize(light.direction) : glm::vec3(0.0f, 0.0f, 1.0f);
+                const float half = glm::radians(std::clamp(light.cone, 2.0f, 170.0f) * 0.5f);
+                constants.lightC[i][0] = aim.x;
+                constants.lightC[i][1] = aim.y;
+                constants.lightC[i][2] = aim.z;
+                constants.lightC[i][3] = spot ? std::cos(half) : 2.0f;
+                constants.lightD[i][0] = spot ? std::cos(half * (1.0f - std::clamp(light.softness, 0.0f, 0.99f))) : 1.0f;
+            }
             if (!WriteConstants(volumetricsConstants, constants))
                 return;
 
@@ -7094,11 +7282,19 @@ float4 main(PS_INPUT input) : SV_Target
         occlusionRadius = std::clamp(radius, 1.0f, 500.0f);
     }
 
-    void SetVolumetrics(float strength, float reach, float haze)
+    void SetVolumetrics(float sun, float lights, float glow, float reach, float haze)
     {
-        volumetricsStrength = std::clamp(strength, 0.0f, 4.0f);
+        volumetricsStrength = std::clamp(sun, 0.0f, 4.0f);
+        volumetricsLights = std::clamp(lights, 0.0f, 4.0f);
+        volumetricsGlow = std::clamp(glow, 0.0f, 4.0f);
         volumetricsReach = std::clamp(reach, 0.05f, 2.0f);
         volumetricsHaze = std::clamp(haze, 0.0f, 10.0f);
+    }
+
+    void SetVolumeLights(std::vector<VolumeLight> lights)
+    {
+        std::lock_guard lock(volumeLightsMutex);
+        volumeLights = std::move(lights);
     }
 
     void SetScreenBlur(const ScreenBlur& blur)

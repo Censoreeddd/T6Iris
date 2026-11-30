@@ -115,10 +115,27 @@ namespace IWXMVM::D3D11
     // the depth buffer and darkening the frame (0 strength: none, 1 the ordinary, up to 4); the radius, in the game's
     // units, of the space round each point it looks at. Before the shine. Any thread.
     void SetOcclusion(float strength, float radius);
-    // The volumetric light: shafts of the sun through gaps in what stands before it, seen in the air. Strength (0: none),
-    // reach (0.05 to 2: how far along the picture towards the sun each pixel looks, in pictures) and haze (0 to 10: how
-    // much air the light shows in). After the shine. Any thread.
-    void SetVolumetrics(float strength, float reach, float haze);
+    // The volumetric light, seen in the air: the sun's shafts through gaps in what stands before it (sun), the scene's
+    // own lights' (lights: the Actors tab's, point and spot, 0 none) and the glow of bright things (glow: a lamp, a
+    // screen, a flash). Each 0 for none, 1 the ordinary, up to 4; reach (0.05 to 2: how far along the picture the sun's
+    // shafts and the glow are looked for, in pictures) and haze (0 to 10: how much air the light shows in). After the
+    // shine. Any thread.
+    void SetVolumetrics(float sun, float lights, float glow, float reach, float haze);
+    // A light of the scene as the volumetric light sees it: where it is, how far it reaches, its colour (linear, at its
+    // brightest channel 1) and how bright, and for a spot which way it points, its cone (the whole angle in degrees; 0
+    // for a point light) and how soft its edge is (0 to 1). Handed over each frame of a film by the game, with every
+    // light of the scene (none to clear them). Any thread.
+    struct VolumeLight
+    {
+        glm::vec3 position{0.0f};
+        float radius = 0.0f;
+        glm::vec3 color{1.0f};
+        float intensity = 1.0f;
+        glm::vec3 direction{0.0f, 0.0f, 1.0f};
+        float cone = 0.0f;
+        float softness = 0.0f;
+    };
+    void SetVolumeLights(std::vector<VolumeLight> lights);
     void SetScreenBlur(const ScreenBlur& blur);
     // Pictures of the user's own standing in the world this frame (a prop that is an image): each one's file, where
     // its centre is, the way its right edge and its top are from there, how wide it is (as high as the picture's
