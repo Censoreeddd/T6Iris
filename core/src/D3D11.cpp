@@ -1231,9 +1231,24 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
 // its output makes the edges soft, by the area each output pixel covers)
 float4 mattePass(VS_OUTPUT input) : SV_Target
 {
-    float z = hardwareDepth.SampleLevel(pointSampler, input.uv, 0);
-    bool nothing = depthMode < 1.5f ? z >= 1.0f : z <= 0.0f;
-    float g = nothing ? 0.0f : 1.0f;
+    // (the depth buffer holds only whole pixels, drawn or not: each pixel's coverage is taken from its own and the
+    // eight around it, the nearer weighing more, a one pixel tent, so an edge is a soft step and not a stair)
+    float covered = 0.0f;
+    float total = 0.0f;
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            float w = (x == 0 ? 2.0f : 1.0f) * (y == 0 ? 2.0f : 1.0f);
+            float z = hardwareDepth.SampleLevel(pointSampler, input.uv + float2(x, y) * pixel, 0);
+            bool nothing = depthMode < 1.5f ? z >= 1.0f : z <= 0.0f;
+            covered += nothing ? 0.0f : w;
+            total += w;
+        }
+    }
+    float g = covered / total;
     return float4(g, g, g, 1.0f);
 }
 // An image plane (a picture of the user's own standing in the world): for each pixel, where the line of sight
