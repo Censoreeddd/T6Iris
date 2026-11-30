@@ -76,6 +76,7 @@ namespace IWXMVM::UI
         Events::RegisterListener(EventType::OnRenderGameView, [this]() {
             DrawFocusPin();
             DrawSunAim();
+            DrawSurfacePick();
         });
 
         quality = Components::QualityLogic::FromJson(PreferencesConfiguration::Get().quality);
@@ -2604,6 +2605,28 @@ namespace IWXMVM::UI
             {"sunShineGloss", &sunShineGloss},
         }};
 
+        // Which surfaces reflect: all that are glossy, or only the flat planes picked on the picture (a floor, a window,
+        // water). Not kept between sessions: the planes are of one map
+        bool reflectionPickedOnly = false;
+        std::vector<D3D11::ReflectionSurface> reflectionSurfaces;
+
+        void ApplyReflectionSurfaces()
+        {
+            D3D11::SetReflectionSurfaces(reflectionPickedOnly, reflectionSurfaces);
+        }
+
+        // what a picked plane is, in words
+        std::string DescribeSurface(const D3D11::ReflectionSurface& surface)
+        {
+            if (surface.normal.z > 0.9f)
+                return std::format("Floor or top, height {:.0f}", surface.distance);
+            if (surface.normal.z < -0.9f)
+                return std::format("Ceiling, height {:.0f}", -surface.distance);
+            if (std::abs(surface.normal.z) < 0.3f)
+                return "Wall or window";
+            return "Slope";
+        }
+
         void ApplyLightingSettings()
         {
             D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
@@ -2638,6 +2661,105 @@ namespace IWXMVM::UI
         ApplyLightingSettings();
     }
 
+    void VisualsMenu::DrawSurfacePick()
+    {
+        const bool shown = ImGui::GetFrameCount() - surfaceRowsShownAt <= 2;
+        if (!shown || !reflectionPickedOnly || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+        {
+            pickingSurface = readingSurface = false;
+            return;
+        }
+
+        // the three spots being read (a spot, and one across and one down from it): what the plane is
+        if (readingSurface)
+        {
+            if (GetTickCount64() - surfaceStartedAt > 5000)
+            {
+                readingSurface = false;
+                Toasts::Show("Couldn't read that surface");
+                return;
+            }
+            if (const auto got = surfacePicker.Poll())
+            {
+                surfacePoints[surfaceStage++] = got->point;
+                if (surfaceStage < surfacePoints.size())
+                {
+                    surfacePicker.Begin(surfaceSpots[surfaceStage], "", true);
+                    return;
+                }
+                readingSurface = false;
+                const auto view = Components::Tracking::GetView();
+                const auto across = surfacePoints[1] - surfacePoints[0];
+                const auto down = surfacePoints[2] - surfacePoints[0];
+                auto normal = glm::cross(across, down);
+                const float size = glm::length(across) * glm::length(down);
+                if (!view || size < 0.001f || glm::length(normal) < 0.05f * size)
+                {
+                    Toasts::Show("Couldn't read that surface: try a flatter spot");
+                    return;
+                }
+                normal = glm::normalize(normal);
+                // (the side the camera is on; a floor, near enough straight up, made exactly so)
+                if (glm::dot(normal, view->position - surfacePoints[0]) < 0.0f)
+                    normal = -normal;
+                if (std::abs(normal.z) > 0.96f)
+                    normal = glm::vec3(0.0f, 0.0f, normal.z > 0.0f ? 1.0f : -1.0f);
+                const auto middle = (surfacePoints[0] + surfacePoints[1] + surfacePoints[2]) / 3.0f;
+                if (reflectionSurfaces.size() >= 4)
+                    reflectionSurfaces.erase(reflectionSurfaces.begin());
+                reflectionSurfaces.push_back({normal, glm::dot(normal, middle)});
+                ApplyReflectionSurfaces();
+                Toasts::Show(std::format("Picked: {}", DescribeSurface(reflectionSurfaces.back())));
+            }
+            else if (!surfacePicker.IsWaiting())
+            {
+                // (nothing drawn there: the sky)
+                readingSurface = false;
+                Toasts::Show("Nothing to pick there");
+            }
+            return;
+        }
+
+        if (!pickingSurface)
+            return;
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            pickingSurface = false;
+            return;
+        }
+        const auto gameView = UIManager::Get().GetUIComponent<GameView>(Component::Component::GameView);
+        const auto position = gameView->GetViewportPosition();
+        const auto size = gameView->GetViewportSize();
+        if (size.x <= 0 || size.y <= 0)
+            return;
+        const auto mouse = ImGui::GetIO().MousePos;
+        const bool over = mouse.x >= position.x && mouse.y >= position.y && mouse.x < position.x + size.x &&
+                          mouse.y < position.y + size.y && !gameView->IsMouseOverOverlay();
+        if (!over)
+            return;
+        auto* drawList = ImGui::GetForegroundDrawList();
+        ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+        const auto color = IM_COL32(255, 255, 255, 230);
+        drawList->AddLine(mouse - ImVec2(14, 0), mouse + ImVec2(15, 0), color, 1.5f);
+        drawList->AddLine(mouse - ImVec2(0, 14), mouse + ImVec2(0, 15), color, 1.5f);
+        drawList->AddText(mouse + ImVec2(12, 10), color, "click a floor, window or water that should reflect");
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            pickingSurface = false;
+            const glm::vec2 at(std::clamp((mouse.x - position.x) / size.x, 0.02f, 0.98f),
+                               std::clamp((mouse.y - position.y) / size.y, 0.02f, 0.98f));
+            const float across = 0.03f;
+            const float down = 0.03f * size.x / size.y;
+            surfaceSpots[0] = at;
+            surfaceSpots[1] = at + glm::vec2(at.x < 0.9f ? across : -across, 0.0f);
+            surfaceSpots[2] = at + glm::vec2(0.0f, at.y < 0.85f ? down : -down);
+            surfaceStage = 0;
+            surfaceStartedAt = GetTickCount64();
+            readingSurface = true;
+            surfacePicker.Begin(surfaceSpots[0], "", true);
+        }
+    }
+
     void VisualsMenu::RenderLighting()
     {
         using Components::VisualsLogic::Section;
@@ -2665,6 +2787,10 @@ namespace IWXMVM::UI
             reflectionGloss = 0.7f;
             reflectionReach = 1500.0f;
             reflectionQuality = 0.5f;
+            reflectionPickedOnly = false;
+            reflectionSurfaces.clear();
+            ApplyReflectionSurfaces();
+            pickingSurface = false;
             D3D11::SetReflections(reflectionStrength, reflectionGloss, reflectionReach, reflectionQuality);
             D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
             D3D11::SetVolumetrics(volumetricSun, volumetricLights, volumetricGlow, volumetricReach, volumetricHaze);
@@ -2756,6 +2882,55 @@ namespace IWXMVM::UI
 
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::TextDisabled("Reflections");
+        surfaceRowsShownAt = ImGui::GetFrameCount();
+        {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Surfaces");
+            ImGui::SetItemTooltip("What reflects. All glossy: every surface that looks polished, a guess from its angle "
+                                  "and colour. Only picked: just the floors, windows or water you click on the picture, "
+                                  "each as a flat mirror, steady as the camera moves");
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            constexpr std::array SURFACE_MODES = {"All glossy", "Only picked"};
+            int mode = reflectionPickedOnly ? 1 : 0;
+            if (ImGui::Combo("##reflectionSurfaces", &mode, SURFACE_MODES.data(),
+                             static_cast<int>(SURFACE_MODES.size())))
+            {
+                reflectionPickedOnly = mode == 1;
+                if (!reflectionPickedOnly)
+                    pickingSurface = false;
+                ApplyReflectionSurfaces();
+            }
+            if (reflectionPickedOnly)
+            {
+                const char* label = readingSurface  ? ICON_FA_CROSSHAIRS " Reading the surface..."
+                                    : pickingSurface ? ICON_FA_CROSSHAIRS " Click the Picture..."
+                                                     : ICON_FA_CROSSHAIRS " Pick a Surface";
+                if (ImGui::Button(label, ImVec2(-FLT_MIN, 0.0f)) && !readingSurface)
+                    pickingSurface = !pickingSurface;
+                ImGui::SetItemTooltip("Then click a floor, a window or water on the picture. It is read as a flat plane, "
+                                      "which reflects wherever the picture shows it, up to four of them");
+                for (std::size_t i = 0; i < reflectionSurfaces.size(); ++i)
+                {
+                    ImGui::PushID(static_cast<int>(i));
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextDisabled("%s", DescribeSurface(reflectionSurfaces[i]).c_str());
+                    ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() -
+                                    ImGui::GetFrameHeight());
+                    const bool removed = ImGui::Button(ICON_FA_XMARK, ImVec2(ImGui::GetFrameHeight(), 0.0f));
+                    ImGui::SetItemTooltip("Take this surface out");
+                    ImGui::PopID();
+                    if (removed)
+                    {
+                        reflectionSurfaces.erase(reflectionSurfaces.begin() + static_cast<std::ptrdiff_t>(i));
+                        ApplyReflectionSurfaces();
+                        break;
+                    }
+                }
+                if (reflectionSurfaces.empty())
+                    ImGui::TextDisabled("Nothing reflects until a surface is picked");
+            }
+        }
         bool reflectionChanged = row("Strength", "##reflectionStrength",
                                      "Glossy surfaces reflecting what's on screen: lamps, neon and walls in a polished "
                                      "floor, wet deck or tiles, the sky in a shiny top. More at a glancing angle, more "

@@ -149,6 +149,10 @@ namespace IWXMVM::D3D11
         std::atomic<float> reflectionGloss = 0.7f;
         std::atomic<float> reflectionReach = 1500.0f;
         std::atomic<float> reflectionQuality = 0.5f;
+        // (SetReflectionSurfaces: which of them reflect, the world's flat planes picked or all that are glossy)
+        std::mutex reflectionSurfacesMutex;
+        bool reflectionOnlyPicked = false;
+        std::vector<ReflectionSurface> reflectionSurfaces;
         bool reflectionTried = false;
         ID3D11VertexShader* reflectionVertexShader = nullptr;
         ID3D11PixelShader* reflectionPixelShader = nullptr;
@@ -4413,9 +4417,10 @@ cbuffer Reflection : register(b0)
     float3 up; float strength;
     float2 pixel; float gloss; float zNear;
     float depthMode; float reach; float steps; float spread;
-    float lightCount; float sheen; float2 padding;
+    float lightCount; float sheen; float onlyPicked; float planeCount;
     float4 lightA[6];   // where it is from the camera, its radius
     float4 lightB[6];   // its colour (as the picture's), how bright
+    float4 planes[4];   // the picked surfaces: which way each faces, and where it is from the camera along that
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -4558,6 +4563,32 @@ float3 surroundings(float3 r)
     }
     return (sum / 8.0f + frame.SampleLevel(linearSampler, centre, 0).rgb) * 0.5f;
 }
+// how much a point is on one of the picked surfaces (0 to 1, a soft edge to how near the plane it is), which way that
+// surface faces, and where its plane is (from the camera, along that)
+float surfaceOf(float3 p, out float3 faces, out float offset)
+{
+    faces = float3(0.0f, 0.0f, 1.0f);
+    offset = 0.0f;
+    float best = 0.0f;
+    // (as near as the depth buffer can tell a far surface from one just off it)
+    float tolerance = 3.0f + 0.004f * length(p);
+    int count = (int)(planeCount + 0.5f);
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        if (i < count)
+        {
+            float away = abs(dot(planes[i].xyz, p) - planes[i].w);
+            float w = 1.0f - smoothstep(tolerance * 0.5f, tolerance, away);
+            if (w > best)
+            {
+                best = w;
+                faces = planes[i].xyz;
+                offset = planes[i].w;
+            }
+        }
+    }
+    return best;
+}
 float4 reflection(VS_OUTPUT input) : SV_Target
 {
     float3 original = saturate(frame.SampleLevel(pointSampler, input.uv, 0).rgb);
@@ -4565,36 +4596,61 @@ float4 reflection(VS_OUTPUT input) : SV_Target
     if (d <= 0.0f)
         return float4(original, 1.0f);
 
-    // the normal, averaged over the pixels round it (a good few: the depth gives a model flat faces and steps, and
-    // what is added by the normal would show them as blocks) so the faces of a model run into one another
-    // (as wide as the faces of a model are, a unit or two of the world: further off, that is fewer pixels, and a
-    // model across forty pixels would be blended with what is behind it by ten)
-    float pixelsPerUnit = 1.0f / max(2.0f * tanY * d * pixel.y, 0.0001f);
-    float reachPixels = clamp(1.6f * pixelsPerUnit, 2.0f, spread);
-    float3 sum = 0.0f.xxx;
-    float total = 0.0f;
-    [unroll] for (int y = -1; y <= 1; ++y)
+    float3 p = rayOf(input.uv) * d;
+    bool picked = onlyPicked > 0.5f;
+    float onSurface = 1.0f;
+    float3 normal = float3(0.0f, 0.0f, 1.0f);
+    float calm = 1.0f;
+    if (picked)
     {
-        [unroll] for (int x = -1; x <= 1; ++x)
+        // only the surfaces picked: a pixel on one is a point of its flat plane, which faces the way the plane does
+        // (the depth buffer's own normals, a little off at every pixel, are what makes a reflection swim)
+        float3 faces;
+        float offset;
+        onSurface = surfaceOf(p, faces, offset);
+        if (onSurface <= 0.002f)
+            return float4(original, 1.0f);
+        p -= faces * (dot(faces, p) - offset);
+        normal = dot(faces, p) > 0.0f ? -faces : faces;
+        // (a wall where it meets the floor is near the floor's plane for a pixel or two, and faces another way)
+        float3 seen;
+        if (normalAt(input.uv, d, seen))
+            onSurface *= smoothstep(0.05f, 0.45f, dot(seen, normal));
+        if (onSurface <= 0.002f)
+            return float4(original, 1.0f);
+    }
+    else
+    {
+        // the normal, averaged over the pixels round it (a good few: the depth gives a model flat faces and steps, and
+        // what is added by the normal would show them as blocks) so the faces of a model run into one another
+        // (as wide as the faces of a model are, a unit or two of the world: further off, that is fewer pixels, and a
+        // model across forty pixels would be blended with what is behind it by ten)
+        float pixelsPerUnit = 1.0f / max(2.0f * tanY * d * pixel.y, 0.0001f);
+        float reachPixels = clamp(1.6f * pixelsPerUnit, 2.0f, spread);
+        float3 sum = 0.0f.xxx;
+        float total = 0.0f;
+        [unroll] for (int y = -1; y <= 1; ++y)
         {
-            float2 at = input.uv + float2(x, y) * pixel * reachPixels;
-            float dt = viewDepth(at);
-            float3 n;
-            if (dt > 0.0f && normalAt(at, dt, n))
+            [unroll] for (int x = -1; x <= 1; ++x)
             {
-                float w = exp(-abs(dt - d) / (0.04f * d));
-                sum += n * w;
-                total += w;
+                float2 at = input.uv + float2(x, y) * pixel * reachPixels;
+                float dt = viewDepth(at);
+                float3 n;
+                if (dt > 0.0f && normalAt(at, dt, n))
+                {
+                    float w = exp(-abs(dt - d) / (0.04f * d));
+                    sum += n * w;
+                    total += w;
+                }
             }
         }
+        if (total <= 0.0f)
+            return float4(original, 1.0f);
+        normal = normalize(sum);
+        // (how much the normals round it agree: a smooth surface, 1; the broken-up ones of a far model, whose depth the
+        // buffer can't tell apart, less, and what is added by the normal fades there rather than being a smear)
+        calm = lerp(0.3f, 1.0f, smoothstep(0.55f, 0.92f, length(sum) / total));
     }
-    if (total <= 0.0f)
-        return float4(original, 1.0f);
-    float3 normal = normalize(sum);
-    // (how much the normals round it agree: a smooth surface, 1; the broken-up ones of a far model, whose depth the
-    // buffer can't tell apart, less, and what is added by the normal fades there rather than being a smear)
-    float calm = lerp(0.3f, 1.0f, smoothstep(0.55f, 0.92f, length(sum) / total));
-    float3 p = rayOf(input.uv) * d;
     float3 incident = normalize(p);
     float3 r = reflect(incident, normal);
     float cosView = saturate(dot(normal, -incident));
@@ -4603,17 +4659,29 @@ float4 reflection(VS_OUTPUT input) : SV_Target
     // finishes, not bright and diffuse ones)
     float flat = lerp(0.5f, 1.0f, saturate(normal.z * 1.4f));
     float finish = 1.0f - 0.7f * smoothstep(0.45f, 0.9f, luma(original));
-    float amount = saturate(fresnel * flat * finish * strength * 2.0f * calm);
+    float gain = 2.0f;
+    float ambient = 0.8f;
+    if (picked)
+    {
+        // (a surface picked to reflect does so at any angle, though more at a glancing one, a bright finish as much as
+        // a dark one; and its reflection has its own picture, not a blur of the surroundings' that slides about)
+        fresnel = 0.18f + 0.82f * pow(1.0f - cosView, 3.0f);
+        flat = 1.0f;
+        finish = 1.0f;
+        gain = 1.0f;
+        ambient = 0.3f;
+    }
+    float amount = saturate(fresnel * flat * finish * strength * gain * calm) * onSurface;
     float baseAmount = amount;
     // (the lights' own glint on the surface: more on dark and polished finishes, the way a wet floor or armour has it)
-    float3 sheenOf = lightCount > 0.5f ? lightSheen(p, normal, -incident, gloss) * lerp(0.5f, 1.0f, finish) * lerp(0.6f, 1.0f, flat) * calm : 0.0f.xxx;
+    float3 sheenOf = lightCount > 0.5f ? lightSheen(p, normal, -incident, gloss) * lerp(0.5f, 1.0f, finish) * lerp(0.6f, 1.0f, flat) * calm * onSurface : 0.0f.xxx;
     // (a line that goes towards the eye meets nothing the picture has)
     float away = dot(r, forward);
     amount *= smoothstep(0.02f, 0.25f, away);
-    float3 mirrored = lightCount > 0.5f ? lightMirror(p, r, gloss) * (fresnel * 3.0f + 0.15f) * saturate(strength) : 0.0f.xxx;
+    float3 mirrored = lightCount > 0.5f ? lightMirror(p, r, gloss) * (fresnel * 3.0f + 0.15f) * saturate(strength) * onSurface : 0.0f.xxx;
     if (amount < 0.004f)
     {
-        float3 only = surroundings(r) * (0.8f * baseAmount);
+        float3 only = surroundings(r) * (ambient * baseAmount);
         return float4(1.0f - (1.0f - original) * (1.0f - saturate(only + sheenOf + mirrored)), 1.0f);
     }
 
@@ -4687,7 +4755,7 @@ float4 reflection(VS_OUTPUT input) : SV_Target
         }
     }
     // (where the line found nothing the picture has, the picture's surroundings: a model, a wall, a floor's far end)
-    float3 around = surroundings(r) * (0.8f * (1.0f - sure) * baseAmount);
+    float3 around = surroundings(r) * (ambient * (1.0f - sure) * baseAmount);
     float3 added = saturate(found * (sure * amount) + around + sheenOf + mirrored);
     // (screen blended, so a bright picture isn't clipped)
     return float4(1.0f - (1.0f - original) * (1.0f - added), 1.0f);
@@ -4711,9 +4779,11 @@ float4 reflection(VS_OUTPUT input) : SV_Target
             float spread;
             float lightCount;
             float sheen;
-            float padding[2];
+            float onlyPicked;
+            float planeCount;
             float lightA[6][4];
             float lightB[6][4];
+            float planes[4][4];
         };
         static_assert(sizeof(ReflectionConstants) % 16 == 0);
 
@@ -4802,6 +4872,25 @@ float4 reflection(VS_OUTPUT input) : SV_Target
             constants.reach = std::clamp(reflectionReach.load(), 100.0f, 10000.0f);
             constants.steps = std::round(glm::mix(24.0f, 96.0f, std::clamp(reflectionQuality.load(), 0.0f, 1.0f)));
             constants.spread = std::max(4.0f, height / 110.0f);
+            // the surfaces picked to reflect, as planes from where the camera is
+            {
+                std::vector<ReflectionSurface> surfaces;
+                {
+                    std::lock_guard lock(reflectionSurfacesMutex);
+                    constants.onlyPicked = reflectionOnlyPicked ? 1.0f : 0.0f;
+                    surfaces = reflectionSurfaces;
+                }
+                if (surfaces.size() > 4)
+                    surfaces.resize(4);
+                constants.planeCount = static_cast<float>(surfaces.size());
+                for (size_t i = 0; i < surfaces.size(); ++i)
+                {
+                    constants.planes[i][0] = surfaces[i].normal.x;
+                    constants.planes[i][1] = surfaces[i].normal.y;
+                    constants.planes[i][2] = surfaces[i].normal.z;
+                    constants.planes[i][3] = surfaces[i].distance - glm::dot(surfaces[i].normal, view->position);
+                }
+            }
             // the scene's lights near enough to glint on a surface: the nearest six
             {
                 std::vector<VolumeLight> lights;
@@ -8476,6 +8565,13 @@ float4 main(PS_INPUT input) : SV_Target
         reflectionGloss = std::clamp(gloss, 0.0f, 1.0f);
         reflectionReach = std::clamp(reach, 100.0f, 10000.0f);
         reflectionQuality = std::clamp(quality, 0.0f, 1.0f);
+    }
+
+    void SetReflectionSurfaces(bool onlyPicked, const std::vector<ReflectionSurface>& surfaces)
+    {
+        std::lock_guard lock(reflectionSurfacesMutex);
+        reflectionOnlyPicked = onlyPicked;
+        reflectionSurfaces = surfaces;
     }
 
     void SetOcclusion(float strength, float radius)
