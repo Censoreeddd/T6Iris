@@ -4515,23 +4515,41 @@ float3 rayOf(float2 uv)
 }
 float noise(float2 p) { return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f)))); }
 
-// the bright things of the frame alone (what is bright and not sky), at half the size: this is drawn into a picture
-// that is then given its mips, which the glow reads blurred (a small lamp is a few pixels, which a handful of samples
-// over a wide disc would miss: it would show as specks)
+// the bright things of the frame alone, at half size: what is bright against its surroundings (a lamp, a flash, a
+// lit window; not a wide lit wall or deck, which would only be a blob) and not sky. The colour is in rgb and, in alpha,
+// the source's depth times its brightness (so the mips' average, divided by the brightness, is the depth they came
+// from). This is drawn into a picture that is then given its mips, which the glow reads blurred
 float4 brightPass(VS_OUTPUT input) : SV_Target
 {
+    // (the brightness of the surroundings: a ring of samples, a few pixels out, and one further)
+    float localSum = 0.0f;
+    [unroll] for (int j = 0; j < 8; ++j)
+    {
+        float a = j * 0.78539816f;
+        float2 inner = float2(cos(a), sin(a)) * pixel * 14.0f;
+        float2 outer = inner * 2.4f;
+        float2 pickAt = (j & 1) ? outer : inner;
+        localSum += dot(frame.SampleLevel(pointSampler, saturate(input.uv + pickAt), 0).rgb, float3(0.2126f, 0.7152f, 0.0722f));
+    }
+    float local = localSum / 8.0f;
+    float threshold = max(0.7f, local + 0.25f);
     float2 o = pixel * 0.5f;
     float3 sum = 0.0f.xxx;
+    float depthSum = 0.0f;
     [unroll] for (int i = 0; i < 4; ++i)
     {
         float2 at = input.uv + float2((i & 1) ? o.x : -o.x, (i & 2) ? o.y : -o.y);
         float3 color = frame.SampleLevel(pointSampler, saturate(at), 0).rgb;
-        float source = saturate((dot(color, float3(0.2126f, 0.7152f, 0.0722f)) - 0.75f) / 0.25f);
-        if (viewDepth(at) <= 0.0f)
+        float luma = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
+        float source = saturate((luma - threshold) / 0.25f);
+        float seen = viewDepth(at);
+        if (seen <= 0.0f)
             source = 0.0f;
-        sum += color * source;
+        float3 lit = color * source;
+        sum += lit;
+        depthSum += min(seen, 20000.0f) * dot(lit, float3(0.2126f, 0.7152f, 0.0722f));
     }
-    return float4(sum * 0.25f, 1.0f);
+    return float4(sum * 0.25f, depthSum * 0.25f);
 }
 
 // the sun's shafts: how much of the way along the picture towards the sun is open sky, where the view looks towards the
@@ -4627,31 +4645,45 @@ float3 lightShafts(float d, float3 ray, float jitter)
     return sum;
 }
 
-// bright things (a lamp, a screen, a muzzle flash, a lit window: the game's own lights and what they shine on too),
-// glowing into the air round them, on what is behind them and not over what is in front. From the blurred picture of
-// the bright things, a disc of samples each a blurred patch as wide as the space between them
-float3 glowOf(float2 uv, float d, float jitter)
+// bright things (a lamp, a screen, a muzzle flash, a lit window) glowing into the air round them, on what is behind
+// them and not over what is in front. Each mip of the bright things' picture is a wider blur of them; their sum, the
+// wider ones the stronger, is a halo that falls off as light does with the distance, tight round the source and
+// reaching out to the glow's reach. Each blur is read at four points (so its texels don't show) and shown only on
+// surfaces at or behind the depth its light came from
+float3 glowOf(float2 uv, float d)
 {
     float3 sum = 0.0f.xxx;
-    float total = 0.0f;
-    float reachPixels = 0.14f * reach / pixel.y;
-    float2 scale = float2(pixel.x / pixel.y, 1.0f) * (0.14f * reach);
-    // (the space between 24 samples over the disc, in the half size picture's texels: the mip that wide)
-    float lod = log2(max(reachPixels * 0.18f, 1.0f));
-    [loop] for (int i = 0; i < 24; ++i)
+    float reachPixels = 0.25f * reach / pixel.y;
+    // (the widest mip: its texels, at half size, are about the reach)
+    float widest = log2(max(reachPixels * 0.5f, 1.0f));
+    [loop] for (int k = 0; k < 8; ++k)
     {
-        float rr = sqrt((i + 0.5f) / 24.0f);
-        float phi = i * 2.39996323f + jitter * 6.2831853f;
-        float2 at = uv + float2(cos(phi), sin(phi)) * scale * rr;
-        float w = 1.0f / (1.0f + 9.0f * rr * rr);
-        total += w;
-        float3 color = glowMap.SampleLevel(linearSampler, saturate(at), lod).rgb;
-        // (the pixel's surface is the source's or behind it)
-        float seen = viewDepth(at);
-        float behind = (d <= 0.0f || seen <= 0.0f) ? 1.0f : smoothstep(seen * 0.93f, seen * 1.03f, d);
-        sum += color * (behind * w);
+        float level = saturate(widest + 1.0f - k);
+        if (level <= 0.0f)
+            break;
+        float weight = level * (1.0f + (float)k);
+        float spread = 0.6f * exp2((float)k) * 2.0f;
+        [unroll] for (int t = 0; t < 4; ++t)
+        {
+            float2 at = uv + float2((t & 1) ? spread : -spread, (t & 2) ? spread : -spread) * pixel;
+            float4 tap = glowMap.SampleLevel(linearSampler, saturate(at), (float)k);
+            float lit = dot(tap.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+            if (lit <= 0.0001f)
+                continue;
+            float from = tap.a / lit;
+            float behind = d <= 0.0f ? 1.0f : smoothstep(from * 0.85f, from * 0.97f, d);
+            sum += tap.rgb * (behind * weight * 0.25f);
+        }
     }
-    return sum / total;
+    return sum;
+}
+
+// the light added to the picture, held below 1 softly: the way up to it as it was, then bending over, so a very bright
+// source (or a strong setting) goes to white at its core and not to a flat blob
+float3 softClip(float3 x)
+{
+    float3 over = max(x - 0.6f, 0.0f);
+    return min(x, 0.6f) + 0.4f * (1.0f - exp(-over / 0.4f));
 }
 
 float4 volumetric(VS_OUTPUT input) : SV_Target
@@ -4666,8 +4698,8 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
     if (lightsStrength > 0.0f && lightCount > 0.5f)
         added += lightShafts(d, ray, jitter) * (lightsStrength * 0.6f * haze);
     if (glowStrength > 0.0f)
-        added += glowOf(input.uv, d, jitter) * (glowStrength * 3.0f);
-    added = saturate(added);
+        added += glowOf(input.uv, d) * (glowStrength * 3.0f);
+    added = softClip(max(added, 0.0f.xxx));
     return float4(1.0f - (1.0f - picture) * (1.0f - added), 1.0f);
 }
 )";
@@ -4955,7 +4987,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             desc.Height = height;
             desc.MipLevels = 0;
             desc.ArraySize = 1;
-            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
             desc.SampleDesc.Count = 1;
             desc.Usage = D3D11_USAGE_DEFAULT;
             desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
