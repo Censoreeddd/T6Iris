@@ -2557,12 +2557,18 @@ namespace IWXMVM::UI
         float fogDensity = 0.0f;
         float fogHeight = 500.0f;
         float fogLevel = 0.0f;
+        float reflectionStrength = 0.0f;
+        float reflectionGloss = 0.7f;
+        float reflectionReach = 1500.0f;
+        float reflectionQuality = 0.5f;
 
         bool LightingChanged()
         {
             return occlusionStrength != 0.0f || occlusionRadius != 40.0f || volumetricSun != 0.0f ||
                    volumetricLights != 0.0f || volumetricGlow != 0.0f || volumetricReach != 0.8f ||
-                   volumetricHaze != 1.0f || fogDensity != 0.0f || fogHeight != 500.0f || fogLevel != 0.0f;
+                   volumetricHaze != 1.0f || fogDensity != 0.0f || fogHeight != 500.0f || fogLevel != 0.0f ||
+                   reflectionStrength != 0.0f || reflectionGloss != 0.7f || reflectionReach != 1500.0f ||
+                   reflectionQuality != 0.5f;
         }
     }  // namespace
 
@@ -2573,8 +2579,8 @@ namespace IWXMVM::UI
         if (Mod::GetGameInterface()->GetGame() != Types::Game::T6)
             return;
         bool reset = false;
-        const bool open = DrawSection(Section::Lighting, ICON_FA_LIGHTBULB "  Occlusion, Rays and Fog",
-                                      "Ambient occlusion, volumetric light and fog off", &reset);
+        const bool open = DrawSection(Section::Lighting, ICON_FA_LIGHTBULB "  Light and Reflections",
+                                      "Ambient occlusion, volumetric light, fog and reflections off", &reset);
         if (reset)
         {
             occlusionStrength = 0.0f;
@@ -2588,9 +2594,14 @@ namespace IWXMVM::UI
             fogHeight = 500.0f;
             fogLevel = 0.0f;
             D3D11::SetFog(fogDensity, fogHeight, fogLevel);
+            reflectionStrength = 0.0f;
+            reflectionGloss = 0.7f;
+            reflectionReach = 1500.0f;
+            reflectionQuality = 0.5f;
+            D3D11::SetReflections(reflectionStrength, reflectionGloss, reflectionReach, reflectionQuality);
             D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
             D3D11::SetVolumetrics(volumetricSun, volumetricLights, volumetricGlow, volumetricReach, volumetricHaze);
-            NameChange("reset the lighting", "Ambient occlusion, volumetric light and fog off");
+            NameChange("reset the lighting", "Ambient occlusion, volumetric light, fog and reflections off");
         }
         if (!open)
             return;
@@ -2665,6 +2676,30 @@ namespace IWXMVM::UI
                      fogChanged;
         if (fogChanged)
             D3D11::SetFog(fogDensity, fogHeight, fogLevel);
+
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        ImGui::TextDisabled("Reflections");
+        bool reflectionChanged = row("Strength", "##reflectionStrength",
+                                     "Glossy surfaces reflecting what's on screen: lamps, neon and walls in a polished "
+                                     "floor, wet deck or tiles, the sky in a shiny top. More at a glancing angle, more "
+                                     "on floors than walls. 0 is off",
+                                     &reflectionStrength, 0.0f, 3.0f, 0.0f, "%.2f");
+        reflectionChanged = row("Gloss", "##reflectionGloss",
+                                "How sharp the reflections are: low for a smeared, rough surface, high for a mirror",
+                                &reflectionGloss, 0.0f, 1.0f, 0.7f, "%.2f") ||
+                            reflectionChanged;
+        reflectionChanged = row("Reach", "##reflectionReach",
+                                "How far from a surface a reflection looks for what it shows (game units): short is "
+                                "quicker and reflects what is close, long finds what is far",
+                                &reflectionReach, 200.0f, 5000.0f, 1500.0f, "%.0f") ||
+                            reflectionChanged;
+        reflectionChanged = row("Quality", "##reflectionQuality",
+                                "How carefully each reflection is followed (steps along it): low is quick and may "
+                                "miss thin things, high is slower and finds them",
+                                &reflectionQuality, 0.0f, 1.0f, 0.5f, "%.2f") ||
+                            reflectionChanged;
+        if (reflectionChanged)
+            D3D11::SetReflections(reflectionStrength, reflectionGloss, reflectionReach, reflectionQuality);
 
         EndSection(Section::Lighting);
     }
