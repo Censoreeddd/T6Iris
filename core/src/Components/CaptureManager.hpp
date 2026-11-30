@@ -183,6 +183,9 @@ namespace IWXMVM::Components
         std::optional<Resolution> renderResolution;
 
         ShutterSettings shutter;
+
+        // an EXR sequence's channels: 32 bit float (128 bit pixels), or 16 bit half (64 bit pixels)
+        bool exrFloat32 = false;
     };
 
     // the FFmpeg captures are written with (Setup::FFmpegPlaces)

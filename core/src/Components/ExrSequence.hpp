@@ -6,7 +6,7 @@
 
 // A capture's frames written as OpenEXR files, one image a frame, on a thread of its own (a frame takes longer to
 // compress than the game to draw it). Each is the frame as the game's back buffer was read (8 bits a channel), made
-// into 16 bit float channels, and shrunk to the output's size by the area it covers (so a capture that renders larger
+// into red, green, blue and alpha float channels (16 bit half, or 32 bit), and shrunk to the output's size by the area it covers (so a capture that renders larger
 // than its output is supersampled, and a Matte's hard edges are soft)
 namespace IWXMVM::ExrSequence
 {
@@ -27,6 +27,7 @@ namespace IWXMVM::ExrSequence
         std::int32_t outWidth = 0;
         std::int32_t outHeight = 0;
         Kind kind = Kind::Colour;
+        bool fullFloat = false;  // 32 bit float channels (128 bit pixels), not 16 bit half ones (64 bit pixels)
     };
 
     struct Result

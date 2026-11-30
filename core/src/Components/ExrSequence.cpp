@@ -142,9 +142,19 @@ namespace IWXMVM::ExrSequence
                 return false;
             }
             const auto floats = ToFloats(frame);
+            // (with an alpha: a picture's is whole, a matte's is the matte, as it is in red, green and blue)
+            std::vector<float> pixels(floats.size() / 3 * 4);
+            for (std::size_t i = 0; i < floats.size() / 3; ++i)
+            {
+                pixels[i * 4] = floats[i * 3];
+                pixels[i * 4 + 1] = floats[i * 3 + 1];
+                pixels[i * 4 + 2] = floats[i * 3 + 2];
+                pixels[i * 4 + 3] = frame.kind == Kind::Matte ? floats[i * 3] : 1.0f;
+            }
             unsigned char* buffer = nullptr;
             const char* error = nullptr;
-            const int size = SaveEXRToMemory(floats.data(), frame.outWidth, frame.outHeight, 3, 1, &buffer, &error);
+            const int size = SaveEXRToMemory(pixels.data(), frame.outWidth, frame.outHeight, 4,
+                                             frame.fullFloat ? 0 : 1, &buffer, &error);
             if (size <= 0 || !buffer)
             {
                 why = error ? error : "tinyexr couldn't encode it";

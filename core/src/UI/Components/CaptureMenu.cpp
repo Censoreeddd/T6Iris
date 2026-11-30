@@ -386,8 +386,28 @@ namespace IWXMVM::UI
 
         if (captureSettings.outputFormat == OutputFormat::ExrSequence)
         {
-            ImGui::TextDisabled("16 bit float images, one file per stream and frame. Colour is made linear. "
-                                "Render larger than the output to soften a Matte's edges");
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Precision");
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+            ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * (1 - fieldLayoutPercentage) -
+                                    ImGui::GetStyle().WindowPadding.x);
+            const char* precision = captureSettings.exrFloat32 ? "32 bit float (128 bit RGBA)"
+                                                               : "16 bit half (64 bit RGBA)";
+            if (ImGui::BeginCombo("##captureMenuExrPrecisionCombo", precision))
+            {
+                if (ImGui::Selectable("16 bit half (64 bit RGBA)", !captureSettings.exrFloat32))
+                    captureSettings.exrFloat32 = false;
+                ImGui::SetItemTooltip("Half float red, green, blue and alpha: 64 bits a pixel, smaller files, what "
+                                      "most compositing uses");
+                if (ImGui::Selectable("32 bit float (128 bit RGBA)", captureSettings.exrFloat32))
+                    captureSettings.exrFloat32 = true;
+                ImGui::SetItemTooltip("Full float channels: 128 bits a pixel, twice the size. The game draws 8 bits a "
+                                      "channel, so it adds no detail, only room to grade without banding");
+                ImGui::EndCombo();
+            }
+            ImGui::TextDisabled("One file per stream and frame, with alpha. Colour is made linear. Render larger than "
+                                "the output to soften a Matte's edges");
         }
 
         if (captureSettings.outputFormat == OutputFormat::Video)

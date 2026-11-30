@@ -240,6 +240,7 @@ namespace IWXMVM::Components
                 frame.outWidth = captureSettings.resolution.width;
                 frame.outHeight = captureSettings.resolution.height;
                 frame.kind = kind;
+                frame.fullFloat = captureSettings.exrFloat32;
                 if (exrFrames.size() <= passIndex)
                     exrFrames.resize(passIndex + 1, 0);
                 frame.path = outputDirectory / std::format("{}_{:06}.exr", PassFileStem(captureSettings, passIndex, "_"),
@@ -1067,8 +1068,8 @@ namespace IWXMVM::Components
             exrFrames.assign(std::max<std::size_t>(captureSettings.passes.size(), 1), 0);
             ExrSequence::Begin();
             exrActive = true;
-            LOG_INFO("EXR capture: {} stream(s), written at {}", std::max<std::size_t>(captureSettings.passes.size(), 1),
-                     captureSettings.resolution.ToString());
+            LOG_INFO("EXR capture: {} stream(s), written at {}, {}", std::max<std::size_t>(captureSettings.passes.size(), 1),
+                     captureSettings.resolution.ToString(), captureSettings.exrFloat32 ? "32 bit float" : "16 bit half");
         }
         else if (captureSettings.passes.empty())
         {
