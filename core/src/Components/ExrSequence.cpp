@@ -210,7 +210,8 @@ namespace IWXMVM::ExrSequence
             for (int c = 0; c < channels; ++c)
             {
                 std::memset(&infos[static_cast<std::size_t>(c)], 0, sizeof(EXRChannelInfo));
-                std::strncpy(infos[static_cast<std::size_t>(c)].name, names[c], 255);
+                // (the names are one letter; the rest of the field is already zero)
+                infos[static_cast<std::size_t>(c)].name[0] = names[c][0];
             }
             header.channels = infos.data();
             header.pixel_types = pixelTypes.data();
