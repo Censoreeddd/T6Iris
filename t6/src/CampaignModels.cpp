@@ -869,12 +869,14 @@ namespace IWXMVM::T6::CampaignModels
                     else if (!has(want) && want == 0x59d30d0fu)
                         want = has(0x942cbff0u) ? 0x942cbff0u : 0x0b39189au;
                 }
+                bool placed = false;
                 for (unsigned slot = 0; slot < count; ++slot)
                 {
                     std::uint32_t hash;
                     std::memcpy(&hash, copy + 16u * slot, 4);
                     if (hash != want)
                         continue;
+                    placed = true;
                     const auto* donorImage = *reinterpret_cast<const std::uint8_t* const*>(copy + 16u * slot + 12);
                     auto* image = Allocate(0x50);
                     if (donorImage)
@@ -891,6 +893,12 @@ namespace IWXMVM::T6::CampaignModels
                     Store(copy, 16u * slot + 12, image);
                     break;
                 }
+                // (what a material of the pack gave its donor, for a look when a surface's picture is wrong)
+                if (packed.name.find("shoes") != std::string::npos || packed.name.find("_snw") != std::string::npos ||
+                    packed.name.find("head") != std::string::npos || !placed)
+                    LOG_INFO("T6: campaign {}: texture {:08x} ({}, {}x{}) {}", packed.name, texture.nameHash, texture.image,
+                             packedImage->second.width, packedImage->second.height,
+                             placed ? "is in the donor's slot of that name" : "has no slot in the donor's table");
             }
             Store(clone, 0x60, copy);
             return clone;
@@ -1104,7 +1112,9 @@ namespace IWXMVM::T6::CampaignModels
                 continue;
             }
             // (the eyes' images, as the archive has them, next to the archives' folder for a look: the eyes come out wrong)
-            if (name.find("eye") != std::string::npos || name.find("hair") != std::string::npos)
+            if (name.find("eye") != std::string::npos || name.find("hair") != std::string::npos ||
+                name.find("snow_c") != std::string::npos || name.find("head_c") != std::string::npos ||
+                name.find("shoes_1_c") != std::string::npos || name.find("shoes_2_c") != std::string::npos)
             {
                 const auto folder = zoneFolder.parent_path().parent_path() / "T6iris-campaign-debug";
                 std::error_code made;
@@ -1113,6 +1123,8 @@ namespace IWXMVM::T6::CampaignModels
                                                        image.width, image.height, image.format),
                                   std::ios::binary);
                 out.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+                LOG_INFO("T6: campaign debug image {} is {:08x}_{:08x}_{}x{}_f{}.iwi", name, image.hash, image.dataHash,
+                         image.width, image.height, image.format);
             }
             std::string why;
             const auto view = MakeTexture(device, image, file, why);

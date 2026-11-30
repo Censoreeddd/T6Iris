@@ -225,7 +225,12 @@ namespace
                              b.depthTestDisabled, material.stateBitsTable[i].loadBits.raw[0],
                              material.stateBitsTable[i].loadBits.raw[1]);
             }
-            std::fprintf(stderr, " entries:");
+            std::fprintf(stderr, "\n   textures:");
+            for (int t = 0; t < material.textureCount; ++t)
+                std::fprintf(stderr, " [%08x sem%u %s]", material.textureTable[t].nameHash,
+                             static_cast<unsigned>(material.textureTable[t].semantic),
+                             material.textureTable[t].image && material.textureTable[t].image->name ? material.textureTable[t].image->name : "-");
+            std::fprintf(stderr, "\n   entries:");
             for (int i = 0; i < 36; ++i)
                 std::fprintf(stderr, " %d", static_cast<int>(static_cast<unsigned char>(material.stateBitsEntry[i])));
             std::fprintf(stderr, "\n");
@@ -545,6 +550,15 @@ namespace
             Put(model.himipInvSqRadii ? model.himipInvSqRadii[s] : 0.0f);
             if (material)
                 materials.push_back(material);
+            if (material && std::getenv("T6_MATDIAG2"))
+            {
+                std::fprintf(stderr, "SURF %s %d %s :", model.name, s, material->info.name);
+                for (int t = 0; t < material->textureCount; ++t)
+                    std::fprintf(stderr, " %s", material->textureTable[t].image && material->textureTable[t].image->name
+                                                    ? material->textureTable[t].image->name
+                                                    : "-");
+                std::fprintf(stderr, "\n");
+            }
         }
 
         std::vector<const Material*> toWrite;
