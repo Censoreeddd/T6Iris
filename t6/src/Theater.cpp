@@ -250,6 +250,11 @@ namespace IWXMVM::T6::Theater
         // many times the jump was sent again a little earlier
         std::int32_t seekFromTime = 0;
         std::int32_t seekLowest = 0;
+        // the film's time the frame before (it only goes up while it plays, so any step down is a jump), and whether
+        // a step down was seen since the jump was sent (a snapshot just behind the film is a step of 100 ms or less,
+        // which the film's then playing on for the wait of the jump would otherwise pass for a jump that didn't go)
+        std::int32_t seekPrevTime = 0;
+        bool jumpWent = false;
         int lowerRetries = 0;
         constexpr std::int32_t LANDING_SLACK_MS = 400;   // a landing this far past the time is taken as there
         constexpr std::uint64_t STALL_TIMEOUT_MS = 2000;  // forwarding that doesn't move (the film's end)
@@ -1366,8 +1371,14 @@ namespace IWXMVM::T6::Theater
         {
             const auto now = GetTickCount64();
             const auto time = GetFilmTime();
+            const auto previousTime = seekPrevTime;
+            seekPrevTime = time;
             if (seekState != SeekState::Idle)
+            {
                 seekLowest = std::min(seekLowest, time);
+                if (seekState == SeekState::Jumping && !jumpingForward && time < previousTime - 10)
+                    jumpWent = true;
+            }
 
             const auto requested = pendingSeek.load();
             if (requested >= 0)
@@ -1419,6 +1430,7 @@ namespace IWXMVM::T6::Theater
                         lowerRetries = 0;
                         seekFromTime = time;
                         seekLowest = time;
+                        jumpWent = false;
                         jumpingForward = false;
                         seekState = SeekState::Jumping;
                         seekStepStarted = now;
@@ -1483,8 +1495,10 @@ namespace IWXMVM::T6::Theater
                         return true;
                     }
                     // the theater went back (to the snapshot), or it didn't and the film is on from here
-                    if (time < seekLastTime - SEEK_TOLERANCE_MS || now - seekStepStarted >= JUMP_TIMEOUT_MS)
+                    if (jumpWent || time < seekLastTime - SEEK_TOLERANCE_MS || now - seekStepStarted >= JUMP_TIMEOUT_MS)
                     {
+                        if (time < seekLastTime - SEEK_TOLERANCE_MS)
+                            jumpWent = true;
                         seekState = SeekState::Forwarding;
                         seekStepStarted = now;
                         seekLastTime = time;
@@ -1506,8 +1520,7 @@ namespace IWXMVM::T6::Theater
                     // demo_back that went back (the film was earlier at some point since it was sent) but landed past the
                     // time: a landing near enough is the seek's end, and one further is a jump sent again that much
                     // earlier, not the film restarted from its first frame
-                    if (remaining < -SEEK_TOLERANCE_MS * 10 && !jumpedToStart && !jumpingForward &&
-                        seekLowest < seekFromTime - 150)
+                    if (remaining < -SEEK_TOLERANCE_MS * 10 && !jumpedToStart && !jumpingForward && jumpWent)
                     {
                         const auto overshoot = -remaining;
                         if (overshoot <= LANDING_SLACK_MS)
@@ -1525,6 +1538,7 @@ namespace IWXMVM::T6::Theater
                             lastJumpSent = now;
                             seekFromTime = time;
                             seekLowest = time;
+                            jumpWent = false;
                             seekState = SeekState::Jumping;
                             seekStepStarted = now;
                             seekLastTime = time;
