@@ -192,6 +192,8 @@ namespace IWXMVM::D3D11
             UINT heights[GLOW_LEVELS]{};
             UINT levels = 0;
         };
+        GlowChain ambientChain;  // (the picture, blurred wide: the fog's light)
+        ID3D11PixelShader* volumetricsAmbientShader = nullptr;
         GlowChain glowDown, glowUp, skyChain;  // (the sky chain: 128 square, down to one pixel)
         ID3D11PixelShader* volumetricsSkyShader = nullptr;
         ID3D11PixelShader* volumetricsSunStateShader = nullptr;
@@ -502,6 +504,8 @@ namespace IWXMVM::D3D11
             SafeRelease(volumetricsDownShader);
             SafeRelease(volumetricsUpShader);
             SafeRelease(volumetricsSkyShader);
+            SafeRelease(volumetricsAmbientShader);
+            ReleaseGlowChain(ambientChain);
             SafeRelease(volumetricsSunStateShader);
             for (int i = 0; i < 2; ++i)
             {
@@ -4589,11 +4593,13 @@ cbuffer Volumetric : register(b0)
     float4 lightC[8];   // which way a spot points, the cosine of its cone's half angle (2: no cone)
     float4 lightD[8];   // the cosine of its cone's solid half
     float4 fogParams;   // 1 over the height it thins over, the height it is thickest at, the camera's height
+    float4 camPos;      // where the camera is
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
 Texture2D glowMap : register(t2);
 Texture2D glowMap2 : register(t3);
+Texture2D ambientMap : register(t4);  // the picture, blurred wide and small: the light the fog is lit by
 cbuffer GlowPass : register(b1)
 {
     float2 texel; float weight; float useCoarse;
@@ -4799,6 +4805,22 @@ float4 upPass(VS_OUTPUT input) : SV_Target
     return own + tent;
 }
 
+// the picture at 128 by 72, each pixel from 16 samples (the fog's light, once blurred further by the chain)
+float4 ambientPass(VS_OUTPUT input) : SV_Target
+{
+    float2 footprint = float2(1.0f, 1.0f) / float2(128.0f, 72.0f);
+    float3 sum = 0.0f.xxx;
+    [unroll] for (int j = 0; j < 4; ++j)
+    {
+        [unroll] for (int i = 0; i < 4; ++i)
+        {
+            float2 at = input.uv + (float2(i + 0.5f, j + 0.5f) / 4.0f - 0.5f) * footprint;
+            sum += frame.SampleLevel(pointSampler, saturate(at), 0).rgb;
+        }
+    }
+    return float4(sum / 16.0f, 1.0f);
+}
+
 // the sky's bright part for finding the sun the game draws: over the sky only, how bright each pixel is (a plateau of
 // the sky's brightest, the sun and its glow, and not what's dimmer) times where it is; the averages of these over the
 // picture, which the chain's last level holds as one pixel, give the sun's place as their ratio
@@ -4874,6 +4896,34 @@ float3 softClip(float3 x)
 
 // The fog: thickest at a height and thinning above it as an exponential; how much of the way to a surface (or, for the
 // sky, a far way) it covers, from the integral of its density along the line of sight
+float hash3(float3 p)
+{
+    p = frac(p * 0.3183099f + 0.1f);
+    p *= 17.0f;
+    return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float valueNoise(float3 x)
+{
+    float3 i = floor(x);
+    float3 f = frac(x);
+    f = f * f * (3.0f - 2.0f * f);
+    float a = lerp(lerp(hash3(i), hash3(i + float3(1, 0, 0)), f.x), lerp(hash3(i + float3(0, 1, 0)), hash3(i + float3(1, 1, 0)), f.x), f.y);
+    float b = lerp(lerp(hash3(i + float3(0, 0, 1)), hash3(i + float3(1, 0, 1)), f.x), lerp(hash3(i + float3(0, 1, 1)), hash3(i + float3(1, 1, 1)), f.x), f.y);
+    return lerp(a, b, f.z);
+}
+// the fog's thickness is not the same everywhere: patches of thicker and thinner air, fixed in the world, found at
+// three points along the way and averaged
+float fogPatches(float3 ray, float along)
+{
+    float sum = 0.0f;
+    [unroll] for (int i = 0; i < 3; ++i)
+    {
+        float3 at = (camPos.xyz + ray * (along * (0.25f + 0.25f * i))) * 0.0035f;
+        sum += 0.65f * valueNoise(at) + 0.35f * valueNoise(at * 2.3f + 7.1f);
+    }
+    return lerp(0.55f, 1.45f, sum / 3.0f);
+}
+
 float fogAmountOf(float d, float3 ray)
 {
     float along = d <= 0.0f ? 7000.0f : d;
@@ -4883,19 +4933,23 @@ float fogAmountOf(float d, float3 ray)
     float atCamera = min(exp(-k * aboveBase), 6.0f);
     float kd = k * dz;
     float shape = abs(kd) < 0.001f ? 1.0f : (1.0f - exp(-kd)) / kd;
-    float tau = fogDensity * 0.00012f * length(ray) * along * atCamera * shape;
+    float patches = d <= 0.0f ? 1.0f : fogPatches(ray, along);
+    float tau = fogDensity * 0.00012f * length(ray) * along * atCamera * shape * patches;
     return (1.0f - exp(-max(tau, 0.0f))) * (d <= 0.0f ? 0.7f : 1.0f);
 }
 
 // What the fog is made of, to the eye: the light of the day (as bright as the picture is, tinted by the sun's colour),
 // the sun's own scattered in it (most looking towards the sun), and nothing of what isn't lit: the lights' and the
 // glow's, in the air, are added over it
-float3 fogColorOf(float3 view, float3 sunDir, float brightness, float sunFacing)
+float3 fogColorOf(float3 view, float3 sunDir, float3 around, float sunFacing)
 {
-    float3 ambient = lerp(float3(0.62f, 0.68f, 0.78f), sunColor, 0.4f) * min(0.04f + 1.1f * brightness, 0.8f);
+    // (what lights fog is what lights the room: the picture's own light, blurred wide, is the nearest to that there is
+    // here. Dark where the scene is dark, bright where lamps or windows are, and the colour of what they light; with
+    // a little of the day's sky for the floor of it)
+    float3 base = around * 0.9f + lerp(float3(0.62f, 0.68f, 0.78f), sunColor, 0.4f) * 0.02f;
     float towards = pow(saturate(dot(view, sunDir)), 3.0f);
     float3 fromSun = sunColor * (min(sunStrength, 1.5f) * sunFacing * (0.1f + 0.5f * towards) * 0.5f);
-    return ambient + fromSun;
+    return base + fromSun;
 }
 
 // the air itself: the light of the sun scattered towards the eye along the way to a surface, a lift in the distance
@@ -4923,10 +4977,12 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
     float2 sunAt = float2(0.5f - 0.5f * dot(sunDir, left) / (max(along, 0.05f) * tanX),
                           0.5f - 0.5f * dot(sunDir, up) / (max(along, 0.05f) * tanY));
     float sunFacing = smoothstep(-0.5f, 0.2f, along);
-    float pictureBrightness = glowMap2.Load(int3(1, 0, 0)).x;
     float fog = fogDensity > 0.0f ? fogAmountOf(d, ray) : 0.0f;
     if (fog > 0.0f)
-        picture = lerp(picture, saturate(fogColorOf(normalize(ray), sunDir, pictureBrightness, sunFacing)), fog);
+    {
+        float3 around = ambientMap.SampleLevel(linearSampler, input.uv, 0).rgb;
+        picture = lerp(picture, saturate(fogColorOf(normalize(ray), sunDir, around, sunFacing)), fog);
+    }
     if (sunStrength > 0.0f && sunFacing > 0.0f)
         added += sunShafts(input.uv, d, normalize(ray), jitter, sunAt, sunDir, sunFacing);
     if (lightsStrength > 0.0f && lightCount > 0.5f)
@@ -4990,6 +5046,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             float lightC[8][4];
             float lightD[8][4];
             float fogParams[4];
+            float camPos[4];
         };
         static_assert(sizeof(VolumetricConstants) % 16 == 0);
 
@@ -5190,6 +5247,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             ID3DBlob* upCode = nullptr;
             ID3DBlob* skyCode = nullptr;
             ID3DBlob* stateCode = nullptr;
+            ID3DBlob* ambientCode = nullptr;
             const auto size = sizeof(VOLUMETRIC_SHADER) - 1;
             bool made = CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "vs", "vs_4_0", vertexCode) &&
                         CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "volumetric", "ps_4_0",
@@ -5201,7 +5259,9 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                         CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "upPass", "ps_4_0", upCode) &&
                         CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "skyPass", "ps_4_0", skyCode) &&
                         CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "sunStatePass", "ps_4_0",
-                                            stateCode);
+                                            stateCode) &&
+                        CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "ambientPass", "ps_4_0",
+                                            ambientCode);
             made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
                                                                 vertexCode->GetBufferSize(), nullptr,
                                                                 &volumetricsVertexShader));
@@ -5221,6 +5281,10 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             made = made && SUCCEEDED(device->CreatePixelShader(stateCode->GetBufferPointer(),
                                                                stateCode->GetBufferSize(), nullptr,
                                                                &volumetricsSunStateShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(ambientCode->GetBufferPointer(),
+                                                               ambientCode->GetBufferSize(), nullptr,
+                                                               &volumetricsAmbientShader));
+            SafeRelease(ambientCode);
             SafeRelease(stateCode);
             SafeRelease(skyCode);
             SafeRelease(vertexCode);
@@ -5444,6 +5508,8 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             constants.fogParams[0] = 1.0f / std::clamp(fogHeight.load(), 20.0f, 20000.0f);
             constants.fogParams[1] = fogBaseZ.value_or(0.0f) + fogLevel.load();
             constants.fogParams[2] = view->position.z;
+            for (int i = 0; i < 3; ++i)
+                constants.camPos[i] = view->position[i];
             for (size_t i = 0; i < lights.size(); ++i)
             {
                 const auto& light = lights[i];
@@ -5473,7 +5539,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
 
             ContextState state;
             state.Save();
-            ID3D11ShaderResourceView* views[4] = {blurFrameView, depthView, nullptr, nullptr};
+            ID3D11ShaderResourceView* views[5] = {blurFrameView, depthView, nullptr, nullptr, nullptr};
             // the sky, to find the sun the game draws in it: its bright part at 128 square, averaged down to a pixel
             if ((sunStrength > 0.0f || fogThickness > 0.0f) && (skyChain.texture || MakeGlowChain(skyChain, 128, 128)) &&
                 skyChain.levels == GLOW_LEVELS)
@@ -5525,6 +5591,42 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                     sunStateCurrent = next;
                     views[3] = sunStateView[sunStateCurrent];
                 }
+            }
+            // the picture at a small size and blurred, for the fog to be lit by what is round it
+            if (fogThickness > 0.0f && (ambientChain.texture || MakeGlowChain(ambientChain, 128, 72)) &&
+                ambientChain.levels >= 4)
+            {
+                BeginScreenTriangle(ambientChain.targets[0], static_cast<float>(ambientChain.widths[0]),
+                                    static_cast<float>(ambientChain.heights[0]), volumetricsVertexShader,
+                                    volumetricsAmbientShader);
+                context->PSSetConstantBuffers(0, 1, &volumetricsConstants);
+                context->PSSetShaderResources(0, 2, views);
+                context->Draw(3, 0);
+                ID3D11ShaderResourceView* ambientOff[2] = {};
+                context->PSSetShaderResources(0, 2, ambientOff);
+                context->PSSetSamplers(1, 1, &blurSampler);
+                context->PSSetConstantBuffers(1, 1, &glowPassConstants);
+                for (UINT k = 1; k <= 3; ++k)
+                {
+                    struct
+                    {
+                        float texel[2];
+                        float weight;
+                        float useCoarse;
+                    } pass{{1.0f / ambientChain.widths[k - 1], 1.0f / ambientChain.heights[k - 1]}, 0.0f, 0.0f};
+                    WriteConstants(glowPassConstants, pass);
+                    context->OMSetRenderTargets(1, &ambientChain.targets[k], nullptr);
+                    D3D11_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(ambientChain.widths[k]),
+                                            static_cast<float>(ambientChain.heights[k]), 0.0f, 1.0f};
+                    context->RSSetViewports(1, &viewport);
+                    context->PSSetShader(volumetricsDownShader, nullptr, 0);
+                    context->PSSetShaderResources(2, 1, &ambientChain.views[k - 1]);
+                    context->Draw(3, 0);
+                    ID3D11ShaderResourceView* one[1] = {};
+                    context->PSSetShaderResources(2, 1, one);
+                }
+                context->OMSetRenderTargets(0, nullptr, nullptr);
+                views[4] = ambientChain.views[3];
             }
             if (glowReady)
             {
@@ -5594,10 +5696,10 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             BeginScreenTriangle(backBufferView, width, height, volumetricsVertexShader, volumetricsPixelShader);
             context->PSSetSamplers(1, 1, &blurSampler);
             context->PSSetConstantBuffers(0, 1, &volumetricsConstants);
-            context->PSSetShaderResources(0, 4, views);
+            context->PSSetShaderResources(0, 5, views);
             context->Draw(3, 0);
-            ID3D11ShaderResourceView* none[4] = {};
-            context->PSSetShaderResources(0, 4, none);
+            ID3D11ShaderResourceView* none[5] = {};
+            context->PSSetShaderResources(0, 5, none);
             state.Restore();
         }
 
