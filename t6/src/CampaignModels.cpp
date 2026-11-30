@@ -1250,6 +1250,15 @@ namespace IWXMVM::T6::CampaignModels
                             else
                                 LOG_INFO("T6: campaign hair: the game has no material {}", wanted);
                     }
+                    // a head's crown is drawn as plain cloth of the head's picture: the skin shader's lobes and black
+                    // wedges were on the bald crown whatever its normal was (its vertex alpha is full there)
+                    if (materialName.ends_with("__crown"))
+                        if (const auto cloth = donors.byTechset.find("mc_sw4_3d_char_cloth_4z8fq5wu");
+                            cloth != donors.byTechset.end())
+                        {
+                            base = cloth->second;
+                            how = "plain cloth, for a crown";
+                        }
                     const char* donorName = "?";
                     if (base)
                         if (const auto* text = *reinterpret_cast<const char* const*>(base); text)
