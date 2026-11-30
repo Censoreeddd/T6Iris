@@ -4564,7 +4564,9 @@ float4 brightPass(VS_OUTPUT input) : SV_Target
         localSum += dot(frame.SampleLevel(pointSampler, saturate(input.uv + pickAt), 0).rgb, float3(0.2126f, 0.7152f, 0.0722f));
     }
     float local = localSum / 8.0f;
-    float threshold = max(0.7f, local + 0.25f);
+    // (what is above its surroundings, and above a level that holds out ordinary lit surfaces: by how much, not whether,
+    // so a lamp too small to fill a pixel gives the light it has and not a flicker of on and off as it moves)
+    float threshold = max(0.55f, local + 0.1f);
     float2 o = pixel * 0.5f;
     float3 sum = 0.0f.xxx;
     float depthSum = 0.0f;
@@ -4573,7 +4575,7 @@ float4 brightPass(VS_OUTPUT input) : SV_Target
         float2 at = input.uv + float2((i & 1) ? o.x : -o.x, (i & 2) ? o.y : -o.y);
         float3 color = frame.SampleLevel(pointSampler, saturate(at), 0).rgb;
         float luma = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
-        float source = saturate((luma - threshold) / 0.25f);
+        float source = min(max(luma - threshold, 0.0f) * 2.0f / max(luma, 0.001f), 1.0f);
         float seen = viewDepth(at);
         if (seen <= 0.0f)
             source = 0.0f;
@@ -4728,7 +4730,7 @@ float3 glowOf(float2 uv, float d)
     if (lit <= 0.0001f)
         return 0.0f.xxx;
     float from = tap.a / lit * 1000.0f;
-    float behind = d <= 0.0f ? 1.0f : smoothstep(from * 0.85f, from * 0.97f, d);
+    float behind = d <= 0.0f ? 1.0f : smoothstep(from * 0.6f, from * 0.97f, d);
     return tap.rgb * behind;
 }
 
@@ -4752,7 +4754,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
     if (lightsStrength > 0.0f && lightCount > 0.5f)
         added += lightShafts(d, ray, jitter) * (lightsStrength * 0.6f * haze);
     if (glowStrength > 0.0f)
-        added += glowOf(input.uv, d) * (glowStrength * 1.5f);
+        added += glowOf(input.uv, d) * (glowStrength * 1.0f);
     added = softClip(max(added, 0.0f.xxx));
     return float4(1.0f - (1.0f - picture) * (1.0f - added), 1.0f);
 }
@@ -5268,7 +5270,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                         float useCoarse;
                     } pass{{k + 1 < levels ? 1.0f / glowUp.widths[k + 1] : 0.0f,
                             k + 1 < levels ? 1.0f / glowUp.heights[k + 1] : 0.0f},
-                           level * std::exp2(0.8f * static_cast<float>(k)),
+                           level * std::exp2(0.7f * static_cast<float>(k)),
                            k + 1 < levels ? 1.0f : 0.0f};
                     WriteConstants(glowPassConstants, pass);
                     context->OMSetRenderTargets(1, &glowUp.targets[k], nullptr);
