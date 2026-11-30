@@ -4641,13 +4641,15 @@ float4 brightPass(VS_OUTPUT input) : SV_Target
         float2 inner = float2(cos(a), sin(a)) * pixel * 14.0f;
         float2 outer = inner * 2.4f;
         float2 pickAt = (j & 1) ? outer : inner;
-        localSum += dot(frame.SampleLevel(pointSampler, saturate(input.uv + pickAt), 0).rgb, float3(0.2126f, 0.7152f, 0.0722f));
+        float3 around = frame.SampleLevel(pointSampler, saturate(input.uv + pickAt), 0).rgb;
+        localSum += max(around.r, max(around.g, around.b));
     }
     float local = localSum / 8.0f;
     // (what is above its surroundings, and above a level that holds out lit surfaces and their glints, only the lights
     // themselves reach: by how much, not whether, so a lamp too small to fill a pixel gives the light it has and not a
     // flicker of on and off as it moves)
-    float threshold = max(0.8f, local + 0.2f);
+    // (by the strongest channel, not the brightness: a neon strip, orange or blue, is as lit as a white lamp)
+    float threshold = max(0.72f, local + 0.2f);
     float2 o = pixel * 0.5f;
     float3 sum = 0.0f.xxx;
     float depthSum = 0.0f;
@@ -4655,14 +4657,16 @@ float4 brightPass(VS_OUTPUT input) : SV_Target
     {
         float2 at = input.uv + float2((i & 1) ? o.x : -o.x, (i & 2) ? o.y : -o.y);
         float3 color = frame.SampleLevel(pointSampler, saturate(at), 0).rgb;
-        float luma = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
-        float source = min(max(luma - threshold, 0.0f) * 4.0f / max(luma, 0.001f), 1.0f);
+        float peak = max(color.r, max(color.g, color.b));
+        float source = min(max(peak - threshold, 0.0f) * 4.0f, 1.0f);
         float seen = viewDepth(at);
         if (seen <= 0.0f)
             source = 0.0f;
-        float3 lit = color * source;
+        // (the light in the colour it is, at the strength of the brightest channel: a coloured one glows as much as
+        // a white one)
+        float3 lit = color / max(peak, 0.001f) * source;
         sum += lit;
-        depthSum += min(seen, 20000.0f) * dot(lit, float3(0.2126f, 0.7152f, 0.0722f));
+        depthSum += min(seen, 20000.0f) * source;
     }
     // (the depth in thousands of units: the sums of the blur chain stay in the half floats' range)
     return float4(sum * 0.25f, depthSum * 0.00025f);
@@ -4878,7 +4882,7 @@ float4 sunStatePass(VS_OUTPUT input) : SV_Target
 float3 glowOf(float2 uv, float d)
 {
     float4 tap = glowMap.SampleLevel(linearSampler, uv, 0);
-    float lit = dot(tap.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+    float lit = max(tap.r, max(tap.g, tap.b));
     if (lit <= 0.0001f)
         return 0.0f.xxx;
     float from = tap.a / lit * 1000.0f;
