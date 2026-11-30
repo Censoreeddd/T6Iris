@@ -173,6 +173,11 @@ namespace IWXMVM::D3D11
         bool volumetricsTried = false;
         ID3D11VertexShader* volumetricsVertexShader = nullptr;
         ID3D11PixelShader* volumetricsPixelShader = nullptr;
+        ID3D11PixelShader* volumetricsBrightShader = nullptr;
+        ID3D11Texture2D* glowTexture = nullptr;  // the bright things at half size, with its mips
+        ID3D11RenderTargetView* glowTarget = nullptr;
+        ID3D11ShaderResourceView* glowView = nullptr;
+        UINT glowWidth = 0, glowHeight = 0;
         ID3D11Buffer* volumetricsConstants = nullptr;
 
         // The sky (Components::SkyReplace): its shader, and the image loaded (again when its path changes)
@@ -455,7 +460,12 @@ namespace IWXMVM::D3D11
         {
             SafeRelease(volumetricsVertexShader);
             SafeRelease(volumetricsPixelShader);
+            SafeRelease(volumetricsBrightShader);
             SafeRelease(volumetricsConstants);
+            SafeRelease(glowView);
+            SafeRelease(glowTarget);
+            SafeRelease(glowTexture);
+            glowWidth = glowHeight = 0;
             volumetricsTried = false;
         }
 
@@ -4481,7 +4491,9 @@ cbuffer Volumetric : register(b0)
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
+Texture2D glowMap : register(t2);
 SamplerState pointSampler : register(s0);
+SamplerState linearSampler : register(s1);
 struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 VS_OUTPUT vs(uint id : SV_VertexID)
 {
@@ -4502,6 +4514,25 @@ float3 rayOf(float2 uv)
     return forward - (uv.x * 2.0f - 1.0f) * tanX * left + (1.0f - uv.y * 2.0f) * tanY * up;
 }
 float noise(float2 p) { return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f)))); }
+
+// the bright things of the frame alone (what is bright and not sky), at half the size: this is drawn into a picture
+// that is then given its mips, which the glow reads blurred (a small lamp is a few pixels, which a handful of samples
+// over a wide disc would miss: it would show as specks)
+float4 brightPass(VS_OUTPUT input) : SV_Target
+{
+    float2 o = pixel * 0.5f;
+    float3 sum = 0.0f.xxx;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        float2 at = input.uv + float2((i & 1) ? o.x : -o.x, (i & 2) ? o.y : -o.y);
+        float3 color = frame.SampleLevel(pointSampler, saturate(at), 0).rgb;
+        float source = saturate((dot(color, float3(0.2126f, 0.7152f, 0.0722f)) - 0.75f) / 0.25f);
+        if (viewDepth(at) <= 0.0f)
+            source = 0.0f;
+        sum += color * source;
+    }
+    return float4(sum * 0.25f, 1.0f);
+}
 
 // the sun's shafts: how much of the way along the picture towards the sun is open sky, where the view looks towards the
 // sun, in the air between the eye and the surface
@@ -4597,12 +4628,16 @@ float3 lightShafts(float d, float3 ray, float jitter)
 }
 
 // bright things (a lamp, a screen, a muzzle flash, a lit window: the game's own lights and what they shine on too),
-// glowing into the air round them, on what is behind them and not over what is in front
+// glowing into the air round them, on what is behind them and not over what is in front. From the blurred picture of
+// the bright things, a disc of samples each a blurred patch as wide as the space between them
 float3 glowOf(float2 uv, float d, float jitter)
 {
     float3 sum = 0.0f.xxx;
     float total = 0.0f;
+    float reachPixels = 0.14f * reach / pixel.y;
     float2 scale = float2(pixel.x / pixel.y, 1.0f) * (0.14f * reach);
+    // (the space between 24 samples over the disc, in the half size picture's texels: the mip that wide)
+    float lod = log2(max(reachPixels * 0.18f, 1.0f));
     [loop] for (int i = 0; i < 24; ++i)
     {
         float rr = sqrt((i + 0.5f) / 24.0f);
@@ -4610,14 +4645,11 @@ float3 glowOf(float2 uv, float d, float jitter)
         float2 at = uv + float2(cos(phi), sin(phi)) * scale * rr;
         float w = 1.0f / (1.0f + 9.0f * rr * rr);
         total += w;
-        float seen = viewDepth(at);
-        if (seen <= 0.0f)
-            continue;
-        float3 color = frame.SampleLevel(pointSampler, saturate(at), 0).rgb;
-        float source = saturate((dot(color, float3(0.2126f, 0.7152f, 0.0722f)) - 0.75f) / 0.25f);
+        float3 color = glowMap.SampleLevel(linearSampler, saturate(at), lod).rgb;
         // (the pixel's surface is the source's or behind it)
-        float behind = d <= 0.0f ? 1.0f : smoothstep(seen * 0.93f, seen * 1.03f, d);
-        sum += color * (source * behind * w);
+        float seen = viewDepth(at);
+        float behind = (d <= 0.0f || seen <= 0.0f) ? 1.0f : smoothstep(seen * 0.93f, seen * 1.03f, d);
+        sum += color * (behind * w);
     }
     return sum / total;
 }
@@ -4879,18 +4911,25 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                 return volumetricsPixelShader != nullptr;
             ID3DBlob* vertexCode = nullptr;
             ID3DBlob* pixelCode = nullptr;
+            ID3DBlob* brightCode = nullptr;
             const auto size = sizeof(VOLUMETRIC_SHADER) - 1;
             bool made = CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "vs", "vs_4_0", vertexCode) &&
                         CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "volumetric", "ps_4_0",
-                                            pixelCode);
+                                            pixelCode) &&
+                        CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "brightPass", "ps_4_0",
+                                            brightCode);
             made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
                                                                 vertexCode->GetBufferSize(), nullptr,
                                                                 &volumetricsVertexShader));
             made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(),
                                                                pixelCode->GetBufferSize(), nullptr,
                                                                &volumetricsPixelShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(brightCode->GetBufferPointer(),
+                                                               brightCode->GetBufferSize(), nullptr,
+                                                               &volumetricsBrightShader));
             SafeRelease(vertexCode);
             SafeRelease(pixelCode);
+            SafeRelease(brightCode);
             made = made && MakeConstantBuffer(sizeof(VolumetricConstants), volumetricsConstants);
             if (!made)
             {
@@ -4900,6 +4939,39 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                 return false;
             }
             LOG_DEBUG("D3D11: the volumetric light's shader is made");
+            return true;
+        }
+
+        // the picture the bright things are drawn into, half the frame's size, made again when that changes
+        bool MakeGlowTexture(UINT width, UINT height)
+        {
+            if (glowTexture && glowWidth == width && glowHeight == height)
+                return true;
+            SafeRelease(glowView);
+            SafeRelease(glowTarget);
+            SafeRelease(glowTexture);
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = width;
+            desc.Height = height;
+            desc.MipLevels = 0;
+            desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+            desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+            if (FAILED(device->CreateTexture2D(&desc, nullptr, &glowTexture)) ||
+                FAILED(device->CreateRenderTargetView(glowTexture, nullptr, &glowTarget)) ||
+                FAILED(device->CreateShaderResourceView(glowTexture, nullptr, &glowView)))
+            {
+                LOG_ERROR("Couldn't make the volumetric light's {}x{} glow picture", width, height);
+                SafeRelease(glowView);
+                SafeRelease(glowTarget);
+                SafeRelease(glowTexture);
+                return false;
+            }
+            glowWidth = width;
+            glowHeight = height;
             return true;
         }
 
@@ -4988,7 +5060,11 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             constants.facing = facing;
             constants.lightCount = static_cast<float>(lights.size());
             constants.lightsStrength = lightsStrength;
-            constants.glowStrength = glowStrength;
+            // (the glow needs its picture: without it, the rest still draws)
+            const bool glowReady = glowStrength > 0.0f &&
+                                   MakeGlowTexture(std::max(blurFrameDesc.Width / 2, 1u),
+                                                   std::max(blurFrameDesc.Height / 2, 1u));
+            constants.glowStrength = glowReady ? glowStrength : 0.0f;
             for (size_t i = 0; i < lights.size(); ++i)
             {
                 const auto& light = lights[i];
@@ -5018,13 +5094,28 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
 
             ContextState state;
             state.Save();
+            ID3D11ShaderResourceView* views[3] = {blurFrameView, depthView, nullptr};
+            if (glowReady)
+            {
+                // the bright things at half size, and its mips
+                BeginScreenTriangle(glowTarget, static_cast<float>(glowWidth), static_cast<float>(glowHeight),
+                                    volumetricsVertexShader, volumetricsBrightShader);
+                context->PSSetConstantBuffers(0, 1, &volumetricsConstants);
+                context->PSSetShaderResources(0, 2, views);
+                context->Draw(3, 0);
+                ID3D11ShaderResourceView* off[3] = {};
+                context->PSSetShaderResources(0, 3, off);
+                context->OMSetRenderTargets(0, nullptr, nullptr);
+                context->GenerateMips(glowView);
+                views[2] = glowView;
+            }
             BeginScreenTriangle(backBufferView, width, height, volumetricsVertexShader, volumetricsPixelShader);
+            context->PSSetSamplers(1, 1, &blurSampler);
             context->PSSetConstantBuffers(0, 1, &volumetricsConstants);
-            ID3D11ShaderResourceView* views[2] = {blurFrameView, depthView};
-            context->PSSetShaderResources(0, 2, views);
+            context->PSSetShaderResources(0, 3, views);
             context->Draw(3, 0);
-            ID3D11ShaderResourceView* none[2] = {};
-            context->PSSetShaderResources(0, 2, none);
+            ID3D11ShaderResourceView* none[3] = {};
+            context->PSSetShaderResources(0, 3, none);
             state.Restore();
         }
 
