@@ -4661,18 +4661,22 @@ float3 glowOf(float2 uv, float d)
         float level = saturate(widest + 1.0f - k);
         if (level <= 0.0f)
             break;
-        float weight = level * (1.0f + (float)k);
-        float spread = 0.6f * exp2((float)k) * 2.0f;
-        [unroll] for (int t = 0; t < 4; ++t)
+        // (each mip holds a quarter of the light of the one before over four times the space: more weight to the wider
+        // ones makes the halo fall off as the distance, as a glow does, and not as its square)
+        float weight = level * exp2(0.8f * (float)k);
+        float spread = exp2((float)k) * 2.0f;
+        float turn = (float)k * 0.5f;
+        [unroll] for (int t = 0; t < 6; ++t)
         {
-            float2 at = uv + float2((t & 1) ? spread : -spread, (t & 2) ? spread : -spread) * pixel;
+            float a = turn + t * 1.04719755f;
+            float2 at = uv + float2(cos(a), sin(a)) * (spread * pixel);
             float4 tap = glowMap.SampleLevel(linearSampler, saturate(at), (float)k);
             float lit = dot(tap.rgb, float3(0.2126f, 0.7152f, 0.0722f));
             if (lit <= 0.0001f)
                 continue;
             float from = tap.a / lit;
             float behind = d <= 0.0f ? 1.0f : smoothstep(from * 0.85f, from * 0.97f, d);
-            sum += tap.rgb * (behind * weight * 0.25f);
+            sum += tap.rgb * (behind * weight * (1.0f / 6.0f));
         }
     }
     return sum;
@@ -4698,7 +4702,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
     if (lightsStrength > 0.0f && lightCount > 0.5f)
         added += lightShafts(d, ray, jitter) * (lightsStrength * 0.6f * haze);
     if (glowStrength > 0.0f)
-        added += glowOf(input.uv, d) * (glowStrength * 3.0f);
+        added += glowOf(input.uv, d) * (glowStrength * 1.5f);
     added = softClip(max(added, 0.0f.xxx));
     return float4(1.0f - (1.0f - picture) * (1.0f - added), 1.0f);
 }
