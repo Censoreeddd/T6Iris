@@ -2716,9 +2716,10 @@ namespace IWXMVM::T6::Props
 
         // The characters of the multiplayer game's other factions (their zones aren't loaded in a match): built from a pack
         // (T6iris-mp-characters.bin, next to the game's .exe) in a film, as the models of the game, with the textures
-        // read from the game's archives. The campaign's people (Woods...) are switched off for now: same pack format,
-        // and the file they used is "T6iris-campaign-models.bin".
-        constexpr bool kCampaignModels = true;
+        // read from the game's archives. Switched off for now (the Character list is as it was before the pack: set this
+        // to true to bring the 68 back; the pack file isn't touched). The campaign's people (Woods...) are off too: same
+        // pack format, and the file they used is "T6iris-campaign-models.bin".
+        constexpr bool kCampaignModels = false;
         constexpr const char* CHARACTER_PACK = "T6iris-mp-characters.bin";
 
         void BuildCampaignModels()
