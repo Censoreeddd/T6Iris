@@ -187,7 +187,8 @@ namespace IWXMVM::D3D11
             UINT heights[GLOW_LEVELS]{};
             UINT levels = 0;
         };
-        GlowChain glowDown, glowUp;
+        GlowChain glowDown, glowUp, skyChain;  // (the sky chain: 128 square, down to one pixel)
+        ID3D11PixelShader* volumetricsSkyShader = nullptr;
         UINT glowWidth = 0, glowHeight = 0;
         ID3D11PixelShader* volumetricsDownShader = nullptr;
         ID3D11PixelShader* volumetricsUpShader = nullptr;
@@ -489,7 +490,9 @@ namespace IWXMVM::D3D11
             SafeRelease(volumetricsConstants);
             SafeRelease(volumetricsDownShader);
             SafeRelease(volumetricsUpShader);
+            SafeRelease(volumetricsSkyShader);
             SafeRelease(glowPassConstants);
+            ReleaseGlowChain(skyChain);
             ReleaseGlowChain(glowDown);
             ReleaseGlowChain(glowUp);
             glowWidth = glowHeight = 0;
@@ -4640,12 +4643,15 @@ float4 brightPass(VS_OUTPUT input) : SV_Target
 
 // the sun's shafts: how much of the way along the picture towards the sun is open sky, where the view looks towards the
 // sun, in the air between the eye and the surface
-float3 sunShafts(float2 uv, float d, float3 view, float jitter)
+float3 sunShafts(float2 uv, float d, float3 view, float jitter, float2 sunAt, float3 sunDir, float sunFacing)
 {
-    float phase = pow(saturate(dot(view, toSun)), 5.0f);
+    // (the sky itself already has the sun's glow in it: what is added there stays near the sun and is slight, and
+    // the light in the air shows over what is drawn before the sky)
+    float phase = d <= 0.0f ? 0.35f * pow(saturate(dot(view, sunDir)), 24.0f)
+                            : pow(saturate(dot(view, sunDir)), 5.0f);
     if (phase <= 0.001f)
         return 0.0f.xxx;
-    float2 toward = sunUV - uv;
+    float2 toward = sunAt - uv;
     float gap = length(toward);
     float2 dir = toward / max(gap, 0.0001f);
     float2 stride = dir * min(gap, reach) / 40.0f;
@@ -4662,7 +4668,7 @@ float3 sunShafts(float2 uv, float d, float3 view, float jitter)
     }
     lit /= total;
     float air = d <= 0.0f ? 1.0f : 1.0f - exp(-d * haze * 0.0006f);
-    return sunColor * (lit * phase * air * sunStrength * facing * 0.5f);
+    return sunColor * (lit * phase * air * sunStrength * sunFacing * 0.5f);
 }
 
 // the scene's lights (the ones set in the Actors tab): the light on the air along the view ray, from where the ray
@@ -4771,6 +4777,29 @@ float4 upPass(VS_OUTPUT input) : SV_Target
     return own + tent;
 }
 
+// the sky's bright part for finding the sun the game draws: over the sky only, how bright each pixel is (a plateau of
+// the sky's brightest, the sun and its glow, and not what's dimmer) times where it is; the averages of these over the
+// picture, which the chain's last level holds as one pixel, give the sun's place as their ratio
+float4 skyPass(VS_OUTPUT input) : SV_Target
+{
+    float2 footprint = float2(1.0f, 1.0f) / 128.0f;
+    float3 sum = 0.0f.xxx;
+    [unroll] for (int j = 0; j < 4; ++j)
+    {
+        [unroll] for (int i = 0; i < 4; ++i)
+        {
+            float2 at = input.uv + (float2(i + 0.5f, j + 0.5f) / 4.0f - 0.5f) * footprint;
+            if (viewDepth(at) > 0.0f)
+                continue;
+            float luma = dot(frame.SampleLevel(pointSampler, saturate(at), 0).rgb, float3(0.2126f, 0.7152f, 0.0722f));
+            float w = saturate((luma - 0.55f) / 0.45f);
+            w *= w;
+            sum += float3(at * w, w);
+        }
+    }
+    return float4(sum / 16.0f, 0.0f);
+}
+
 // bright things (a lamp, a screen, a muzzle flash, a lit window) glowing into the air round them, on what is behind
 // them and not over what is in front: the blur chain's sum, shown on surfaces at or behind the (brightness weighted)
 // depth its light came from
@@ -4795,12 +4824,12 @@ float3 softClip(float3 x)
 
 // the air itself: the light of the sun scattered towards the eye along the way to a surface, a lift in the distance
 // that grows with the haze, strongest looking towards the sun. The amount is what the other lights' strengths ask
-float3 hazeOf(float d, float3 view)
+float3 hazeOf(float d, float3 view, float3 sunDir)
 {
     if (d <= 0.0f)
         return 0.0f.xxx;
     float air = 1.0f - exp(-d * haze * 0.00004f);
-    float towards = pow(saturate(dot(view, toSun)), 4.0f);
+    float towards = pow(saturate(dot(view, sunDir)), 4.0f);
     return sunColor * (air * (0.12f + 0.5f * towards) * hazeAmount);
 }
 
@@ -4811,8 +4840,16 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
     float3 ray = rayOf(input.uv);
     float jitter = noise(input.pos.xy);
     float3 added = 0.0f.xxx;
-    if (sunStrength > 0.0f && facing > 0.0f)
-        added += sunShafts(input.uv, d, normalize(ray), jitter);
+    // (where the sun is in the sky the game draws: the centre of the sky's brightest part, from the one pixel the
+    // sky's picture is averaged to; where the sky has nothing so bright, the sun as the editor has it)
+    float4 skySun = glowMap2.SampleLevel(linearSampler, float2(0.5f, 0.5f), 0);
+    float skySure = smoothstep(0.0002f, 0.002f, skySun.b);
+    float2 skyAt = skySun.rg / max(skySun.b, 0.000001f);
+    float2 sunAt = lerp(sunUV, skyAt, skySure);
+    float3 sunDir = normalize(lerp(toSun, normalize(rayOf(skyAt)), skySure));
+    float sunFacing = max(facing, skySure);
+    if (sunStrength > 0.0f && sunFacing > 0.0f)
+        added += sunShafts(input.uv, d, normalize(ray), jitter, sunAt, sunDir, sunFacing);
     if (lightsStrength > 0.0f && lightCount > 0.5f)
         added += lightShafts(d, ray, jitter) * (lightsStrength * 0.6f * haze);
     if (glowStrength > 0.0f)
@@ -4823,7 +4860,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
         added += g / (1.0f + g);
     }
     if (haze > 0.0f)
-        added += hazeOf(d, normalize(ray));
+        added += hazeOf(d, normalize(ray), sunDir);
     added = softClip(max(added, 0.0f.xxx));
     return float4(1.0f - (1.0f - picture) * (1.0f - added), 1.0f);
 }
@@ -5071,6 +5108,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             ID3DBlob* brightCode = nullptr;
             ID3DBlob* downCode = nullptr;
             ID3DBlob* upCode = nullptr;
+            ID3DBlob* skyCode = nullptr;
             const auto size = sizeof(VOLUMETRIC_SHADER) - 1;
             bool made = CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "vs", "vs_4_0", vertexCode) &&
                         CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "volumetric", "ps_4_0",
@@ -5079,7 +5117,8 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                                             brightCode) &&
                         CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "downPass", "ps_4_0",
                                             downCode) &&
-                        CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "upPass", "ps_4_0", upCode);
+                        CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "upPass", "ps_4_0", upCode) &&
+                        CompileScreenShader(VOLUMETRIC_SHADER, size, "volumetric light", "skyPass", "ps_4_0", skyCode);
             made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
                                                                 vertexCode->GetBufferSize(), nullptr,
                                                                 &volumetricsVertexShader));
@@ -5094,6 +5133,9 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                                                                &volumetricsDownShader));
             made = made && SUCCEEDED(device->CreatePixelShader(upCode->GetBufferPointer(), upCode->GetBufferSize(),
                                                                nullptr, &volumetricsUpShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(skyCode->GetBufferPointer(), skyCode->GetBufferSize(),
+                                                               nullptr, &volumetricsSkyShader));
+            SafeRelease(skyCode);
             SafeRelease(vertexCode);
             SafeRelease(pixelCode);
             SafeRelease(brightCode);
@@ -5117,7 +5159,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
         bool MakeGlowChain(GlowChain& chain, UINT width, UINT height)
         {
             UINT levels = 1;
-            while (levels < GLOW_LEVELS && (width >> levels) >= 2 && (height >> levels) >= 2)
+            while (levels < GLOW_LEVELS && (width >> levels) >= 1 && (height >> levels) >= 1)
                 ++levels;
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width = width;
@@ -5291,7 +5333,43 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
 
             ContextState state;
             state.Save();
-            ID3D11ShaderResourceView* views[3] = {blurFrameView, depthView, nullptr};
+            ID3D11ShaderResourceView* views[4] = {blurFrameView, depthView, nullptr, nullptr};
+            // the sky, to find the sun the game draws in it: its bright part at 128 square, averaged down to a pixel
+            if (sunStrength > 0.0f && (skyChain.texture || MakeGlowChain(skyChain, 128, 128)) &&
+                skyChain.levels == GLOW_LEVELS)
+            {
+                BeginScreenTriangle(skyChain.targets[0], static_cast<float>(skyChain.widths[0]),
+                                    static_cast<float>(skyChain.heights[0]), volumetricsVertexShader,
+                                    volumetricsSkyShader);
+                context->PSSetConstantBuffers(0, 1, &volumetricsConstants);
+                context->PSSetShaderResources(0, 2, views);
+                context->Draw(3, 0);
+                ID3D11ShaderResourceView* skyOff[2] = {};
+                context->PSSetShaderResources(0, 2, skyOff);
+                context->PSSetSamplers(1, 1, &blurSampler);
+                context->PSSetConstantBuffers(1, 1, &glowPassConstants);
+                for (UINT k = 1; k < skyChain.levels; ++k)
+                {
+                    struct
+                    {
+                        float texel[2];
+                        float weight;
+                        float useCoarse;
+                    } pass{{1.0f / skyChain.widths[k - 1], 1.0f / skyChain.heights[k - 1]}, 0.0f, 0.0f};
+                    WriteConstants(glowPassConstants, pass);
+                    context->OMSetRenderTargets(1, &skyChain.targets[k], nullptr);
+                    D3D11_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(skyChain.widths[k]),
+                                            static_cast<float>(skyChain.heights[k]), 0.0f, 1.0f};
+                    context->RSSetViewports(1, &viewport);
+                    context->PSSetShader(volumetricsDownShader, nullptr, 0);
+                    context->PSSetShaderResources(2, 1, &skyChain.views[k - 1]);
+                    context->Draw(3, 0);
+                    ID3D11ShaderResourceView* one[1] = {};
+                    context->PSSetShaderResources(2, 1, one);
+                }
+                context->OMSetRenderTargets(0, nullptr, nullptr);
+                views[3] = skyChain.views[skyChain.levels - 1];
+            }
             if (glowReady)
             {
                 // the bright things at half size
@@ -5360,10 +5438,10 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             BeginScreenTriangle(backBufferView, width, height, volumetricsVertexShader, volumetricsPixelShader);
             context->PSSetSamplers(1, 1, &blurSampler);
             context->PSSetConstantBuffers(0, 1, &volumetricsConstants);
-            context->PSSetShaderResources(0, 3, views);
+            context->PSSetShaderResources(0, 4, views);
             context->Draw(3, 0);
-            ID3D11ShaderResourceView* none[3] = {};
-            context->PSSetShaderResources(0, 3, none);
+            ID3D11ShaderResourceView* none[4] = {};
+            context->PSSetShaderResources(0, 4, none);
             state.Restore();
         }
 
