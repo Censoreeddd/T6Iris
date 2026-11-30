@@ -4413,6 +4413,9 @@ cbuffer Reflection : register(b0)
     float3 up; float strength;
     float2 pixel; float gloss; float zNear;
     float depthMode; float reach; float steps; float spread;
+    float lightCount; float sheen; float2 padding;
+    float4 lightA[6];   // where it is from the camera, its radius
+    float4 lightB[6];   // its colour (as the picture's), how bright
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -4471,6 +4474,49 @@ float edgeFade(float2 uv)
 {
     return smoothstep(0.0f, 0.08f, min(min(uv.x, 1.0f - uv.x), min(uv.y, 1.0f - uv.y)));
 }
+// the scene's lights on the surface itself: the bright glint of a light on a polished or wet surface (floors, armour,
+// weapons, skin, hair: whatever the depth says faces the light and the eye alike), tighter the glossier it is, with a
+// soft rim of the light on the edges that turn from the eye towards it
+float3 lightSheen(float3 p, float3 normal, float3 toEye, float gloss2)
+{
+    float3 sum = 0.0f.xxx;
+    int count = (int)(lightCount + 0.5f);
+    [loop] for (int l = 0; l < 6; ++l)
+    {
+        if (l >= count)
+            break;
+        float3 toLight = lightA[l].xyz - p;
+        float dist = max(length(toLight), 0.001f);
+        float radius = lightA[l].w * 1.6f;
+        float fall = saturate(1.0f - dist / radius);
+        fall *= fall;
+        if (fall <= 0.0f)
+            continue;
+        float3 lightDir = toLight / dist;
+        float facing = saturate(dot(normal, lightDir));
+        if (facing <= 0.0f)
+            continue;
+        float3 halfway = normalize(lightDir + toEye);
+        float shine = lerp(18.0f, 260.0f, gloss2);
+        float glint = pow(saturate(dot(normal, halfway)), shine) * (shine + 8.0f) * 0.04f;
+        float rim = pow(1.0f - saturate(dot(normal, toEye)), 3.0f) * facing * 0.35f;
+        // (shade: three points on the way to the light, in the picture, in front of what is seen there)
+        float visible = 1.0f;
+        [unroll] for (int k = 1; k <= 3; ++k)
+        {
+            float3 q = p + toLight * (k * 0.22f);
+            float along;
+            float2 quv = screenOf(q, along);
+            if (along <= 0.01f || !onPicture(quv))
+                continue;
+            float seen = viewDepth(quv);
+            if (seen > 0.0f && seen < along - (4.0f + 0.01f * along))
+                visible *= 0.25f;
+        }
+        sum += lightB[l].rgb * ((glint + rim) * fall * facing * visible * lightB[l].w);
+    }
+    return sum * sheen;
+}
 float4 reflection(VS_OUTPUT input) : SV_Target
 {
     float3 original = saturate(frame.SampleLevel(pointSampler, input.uv, 0).rgb);
@@ -4509,11 +4555,13 @@ float4 reflection(VS_OUTPUT input) : SV_Target
     float flat = lerp(0.3f, 1.0f, saturate(normal.z * 1.4f));
     float finish = 1.0f - 0.7f * smoothstep(0.45f, 0.9f, luma(original));
     float amount = saturate(fresnel * flat * finish * strength * 2.0f);
+    // (the lights' own glint on the surface: more on dark and polished finishes, the way a wet floor or armour has it)
+    float3 sheenOf = lightCount > 0.5f ? lightSheen(p, normal, -incident, gloss) * lerp(0.5f, 1.0f, finish) : 0.0f.xxx;
     // (a line that goes towards the eye meets nothing the picture has)
     float away = dot(r, forward);
     amount *= smoothstep(0.02f, 0.25f, away);
     if (amount < 0.004f)
-        return float4(original, 1.0f);
+        return float4(1.0f - (1.0f - original) * (1.0f - saturate(sheenOf)), 1.0f);
 
     float3 found = 0.0f.xxx;
     float sure = 0.0f;
@@ -4584,7 +4632,7 @@ float4 reflection(VS_OUTPUT input) : SV_Target
             sure = 0.7f * edgeFade(uv);
         }
     }
-    float3 added = saturate(found * (sure * amount));
+    float3 added = saturate(found * (sure * amount) + sheenOf);
     // (screen blended, so a bright picture isn't clipped)
     return float4(1.0f - (1.0f - original) * (1.0f - added), 1.0f);
 }
@@ -4605,6 +4653,11 @@ float4 reflection(VS_OUTPUT input) : SV_Target
             float reach;
             float steps;
             float spread;
+            float lightCount;
+            float sheen;
+            float padding[2];
+            float lightA[6][4];
+            float lightB[6][4];
         };
         static_assert(sizeof(ReflectionConstants) % 16 == 0);
 
@@ -4693,6 +4746,41 @@ float4 reflection(VS_OUTPUT input) : SV_Target
             constants.reach = std::clamp(reflectionReach.load(), 100.0f, 10000.0f);
             constants.steps = std::round(glm::mix(24.0f, 96.0f, std::clamp(reflectionQuality.load(), 0.0f, 1.0f)));
             constants.spread = std::max(2.0f, height / 300.0f);
+            // the scene's lights near enough to glint on a surface: the nearest six
+            {
+                std::vector<VolumeLight> lights;
+                {
+                    std::lock_guard lock(volumeLightsMutex);
+                    lights = volumeLights;
+                }
+                std::erase_if(lights, [&](const VolumeLight& light) {
+                    return light.radius <= 0.0f ||
+                           glm::length(light.position - view->position) > light.radius * 1.6f + 3000.0f;
+                });
+                std::ranges::sort(lights, [&](const VolumeLight& a, const VolumeLight& b) {
+                    return glm::length(a.position - view->position) - a.radius <
+                           glm::length(b.position - view->position) - b.radius;
+                });
+                if (lights.size() > 6)
+                    lights.resize(6);
+                constants.lightCount = static_cast<float>(lights.size());
+                constants.sheen = std::clamp(strength, 0.0f, 3.0f) * 0.5f;
+                for (size_t i = 0; i < lights.size(); ++i)
+                {
+                    const auto& light = lights[i];
+                    const auto from = light.position - view->position;
+                    constants.lightA[i][0] = from.x;
+                    constants.lightA[i][1] = from.y;
+                    constants.lightA[i][2] = from.z;
+                    constants.lightA[i][3] = light.radius;
+                    const auto hue = glm::pow(glm::clamp(light.color, glm::vec3(0.0f), glm::vec3(1.0f)),
+                                              glm::vec3(1.0f / 2.2f));
+                    constants.lightB[i][0] = hue.x;
+                    constants.lightB[i][1] = hue.y;
+                    constants.lightB[i][2] = hue.z;
+                    constants.lightB[i][3] = std::sqrt(std::clamp(light.intensity, 0.0f, 9.0f));
+                }
+            }
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(reflectionConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
                 return;
@@ -5052,8 +5140,12 @@ float3 sunShafts(float2 uv, float d, float3 view, float jitter, float2 sunAt, fl
 
 // the scene's lights (the ones set in the Actors tab): the light on the air along the view ray, from where the ray
 // enters the light's reach to where it ends on a surface; each step with the light's fall off, a spot's cone, how much
-// of the light scatters towards the eye, and whether the picture has something between that point and the light
-float3 lightShafts(float d, float3 ray, float jitter)
+// of the light scatters towards the eye, and whether the picture has something between that point and the light.
+// Two parts, so a light stays a light and doesn't fill the room: a soft halo that is the light's reach and doesn't
+// change with how bright it is, and a bright core close round the light that is what its brightness (and the strength
+// asked) raises. Each light is then held under what the picture can show, so asking for more makes the core wider and
+// whiter, and not the whole frame the light's colour
+float3 lightShafts(float d, float3 ray, float jitter, float gain)
 {
     float3 sum = 0.0f.xxx;
     float tMax = d > 0.0f ? d : 3000.0f;
@@ -5077,15 +5169,18 @@ float3 lightShafts(float d, float3 ray, float jitter)
         float t1 = min((b + root) / a, tMax);
         if (t1 <= t0)
             continue;
+        float bright = sqrt(max(lightB[l].w, 0.0f));
+        float coreRadius = radius * (0.05f + 0.02f * bright);
         float dt = (t1 - t0) / 12.0f;
-        float scatter = 0.0f;
+        float halo = 0.0f;
+        float core = 0.0f;
         [loop] for (int i = 0; i < 12; ++i)
         {
             float3 point3 = ray * (t0 + dt * (i + jitter));
             float3 toLight = center - point3;
             float dist = max(length(toLight), 0.001f);
-            float fall = saturate(1.0f - dist / radius);
-            fall *= fall;
+            float reachFall = saturate(1.0f - dist / radius);
+            float fall = reachFall * reachFall;
             float3 travel = -toLight / dist;
             float cone = 1.0f;
             if (lightC[l].w < 1.5f)
@@ -5109,9 +5204,16 @@ float3 lightShafts(float d, float3 ray, float jitter)
                 if (seen > 0.0f && seen < f - (4.0f + 0.01f * f))
                     visible *= 0.3f;
             }
-            scatter += fall * cone * phase * visible;
+            float lit = cone * visible;
+            halo += fall * lit * phase;
+            float q2 = dist / coreRadius;
+            core += reachFall * lit * (0.6f + 0.4f * phase) / (1.0f + q2 * q2);
         }
-        sum += lightB[l].rgb * (lightB[l].w * scatter * dt / radius);
+        float3 v = lightB[l].rgb * (halo * 0.3f * dt / radius + core * 0.35f * bright * dt / coreRadius) * gain;
+        // (held under what the picture can show, by its strongest channel so the colour stays what it is)
+        float m = max(v.r, max(v.g, v.b));
+        v *= m > 0.0001f ? (1.0f - exp(-m)) / m : 1.0f;
+        sum += v;
     }
     return sum;
 }
@@ -5342,7 +5444,7 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
     if (sunStrength > 0.0f && sunFacing > 0.0f)
         added += sunShafts(input.uv, d, normalize(ray), jitter, sunAt, sunDir, sunFacing);
     if (lightsStrength > 0.0f && lightCount > 0.5f)
-        added += lightShafts(d, ray, jitter) * (lightsStrength * 0.6f * (haze + 2.0f * fogDensity));
+        added += lightShafts(d, ray, jitter, lightsStrength * (0.6f + 0.4f * sqrt(haze + 2.0f * fogDensity)));
     if (glowStrength > 0.0f)
     {
         // (the glow shows in the air: more haze, more of it; held under 1 on its own, so turning it up gives more of
@@ -7775,8 +7877,9 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 DrawSky(swapChain);
                 DrawOcclusion(swapChain);
                 DrawShine(swapChain);
-                DrawReflection(swapChain);
+                // (after the light in the air, so the glow and the shafts are in what is reflected)
                 DrawVolumetrics(swapChain);
+                DrawReflection(swapChain);
             }
             catch (const std::exception& e)
             {
