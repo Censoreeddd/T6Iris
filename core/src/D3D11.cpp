@@ -4564,7 +4564,8 @@ float4 reflection(VS_OUTPUT input) : SV_Target
     if (d <= 0.0f)
         return float4(original, 1.0f);
 
-    // the normal, averaged over the pixels round it so the flat faces of a model run into one another
+    // the normal, averaged over the pixels round it (a good few: the depth gives a model flat faces and steps, and
+    // what is added by the normal would show them as blocks) so the faces of a model run into one another
     float3 sum = 0.0f.xxx;
     float total = 0.0f;
     [unroll] for (int y = -1; y <= 1; ++y)
@@ -4792,7 +4793,7 @@ float4 reflection(VS_OUTPUT input) : SV_Target
             constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
             constants.reach = std::clamp(reflectionReach.load(), 100.0f, 10000.0f);
             constants.steps = std::round(glm::mix(24.0f, 96.0f, std::clamp(reflectionQuality.load(), 0.0f, 1.0f)));
-            constants.spread = std::max(2.0f, height / 300.0f);
+            constants.spread = std::max(4.0f, height / 110.0f);
             // the scene's lights near enough to glint on a surface: the nearest six
             {
                 std::vector<VolumeLight> lights;
