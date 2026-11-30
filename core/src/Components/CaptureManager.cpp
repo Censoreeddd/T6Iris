@@ -74,8 +74,8 @@ namespace IWXMVM::Components
 
         // A view as a row of the camera file, in HLAE's: the game's own units and axes (BO2's are Source's: x forward,
         // y left, z up, angles in degrees), the rotations as pitch about y, yaw about z and roll about x
-        // (HLAE's yRotation, zRotation and xRotation), and the field of view as the Source engine gives it, that of a 4:3
-        // picture wide, so the view's height is kept whatever the picture's shape
+        // (HLAE's yRotation, zRotation and xRotation), and the field of view as the horizontal angle of the picture
+        // itself (the After Effects tool turns it into a zoom with the composition's width, 960 / tan(fov / 2) for 1920)
         std::array<double, 8> CameraRow(double time, const Components::Tracking::View& view)
         {
             const double radians = 57.29577951308232;
@@ -87,7 +87,7 @@ namespace IWXMVM::Components
             const glm::dvec3 plainLeft(-std::sin(yaw), std::cos(yaw), 0.0);
             const glm::dvec3 plainUp(std::sin(pitch) * std::cos(yaw), std::sin(pitch) * std::sin(yaw), std::cos(pitch));
             const double roll = std::atan2(-glm::dot(up, plainLeft), glm::dot(up, plainUp));
-            const double fov = 2.0 * std::atan(static_cast<double>(view.tanHalfFovY) * 4.0 / 3.0) * radians;
+            const double fov = 2.0 * std::atan(static_cast<double>(view.tanHalfFovX)) * radians;
             return {time,
                     static_cast<double>(view.position.x),
                     static_cast<double>(view.position.y),
@@ -98,14 +98,16 @@ namespace IWXMVM::Components
                     fov};
         }
 
-        // HLAE's camera motion data (what mirv_camio writes, version 2): a header, then a row a frame
+        // HLAE's camera motion data (what mirv_camio writes, version 2): a header, then a row a frame. The header is
+        // four lines and the rows follow at once, which is what the After Effects tool reads (it skips four lines, and
+        // would take a fifth "DATA" line for a row and stop on it)
         bool WriteCamFile(const std::filesystem::path& path, const std::vector<std::array<double, 8>>& rows)
         {
             std::ofstream file(path, std::ios::trunc);
             if (!file)
                 return false;
             file << "advancedfx Cam\nversion 2\nscaleFov none\n"
-                    "channels time xPosition yPosition zPosition xRotation yRotation zRotation fov\nDATA\n";
+                    "channels time xPosition yPosition zPosition xRotation yRotation zRotation fov\n";
             for (const auto& row : rows)
                 file << std::format("{:.6f} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f}\n", row[0], row[1], row[2],
                                     row[3], row[4], row[5], row[6], row[7]);
