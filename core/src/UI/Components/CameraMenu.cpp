@@ -1314,6 +1314,9 @@ namespace IWXMVM::UI
         }
         slider("Max Distance", "##flareMaxDistance", &settings.maxDistance, 0, 10000,
                settings.maxDistance <= 0.0f ? "No limit" : "%.0f units", ImGuiSliderFlags_Logarithmic);
+        // (the slider's low end is a drag from No limit: under 10 units hides every flare there is, so it is No limit)
+        if (settings.maxDistance < 10.0f)
+            settings.maxDistance = 0.0f;
         ImGui::SetItemTooltip("Lights farther than this fade out (from 70% of it), so a flare fades as the camera "
                               "moves away from its light");
         slider("Size by Distance", "##flareSizeByDistance", &settings.sizeByDistance, 0, 1);

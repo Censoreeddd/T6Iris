@@ -7477,7 +7477,8 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             constants.lightDepth = frame->lightDepth;
             constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
             constants.zNear = std::max(Components::LensFlare::GetDepthBuffer().second, 0.001f);
-            constants.maxDistance = std::max(s.maxDistance, 0.0f);
+            // (under 10 units is no limit: the slider's low end is a drag from "No limit", not a flare that is gone past an arm's reach)
+            constants.maxDistance = s.maxDistance < 10.0f ? 0.0f : s.maxDistance;
             constants.sizeByDistance = std::clamp(s.sizeByDistance, 0.0f, 1.0f);
             // the look's newer parts: the rotation (with the spin by the film's time), flicker, rainbow rays, rings
             // and arcs

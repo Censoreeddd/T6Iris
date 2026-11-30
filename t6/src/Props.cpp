@@ -2328,6 +2328,9 @@ namespace IWXMVM::T6::Props
         // farther away, and its simplest from where that would be too far to draw it at all up to where the game
         // itself stops drawing it (so nothing goes out of the picture sooner). 1: as the game picks.
         std::atomic<float> modelSimplicity = 1.0f;
+        // Preferences' best model detail, while a film plays: every model drawn in its best version wherever it is drawn
+        // at all (the game's r_forceLod does nothing as released, so the version is picked here)
+        std::atomic<bool> bestDetail = false;
         // The effects bolted to our models' bones (a killstreak's lights, exhaust and trails): the game finds where the
         // bone is each frame only for a valid entity's DObj, and stops and drops an effect whose bone it can't find,
         // the first frame after it began (an exhaust stops smoking, a trail ends, a light stays behind). Our entities
@@ -2393,7 +2396,11 @@ namespace IWXMVM::T6::Props
         {
             const auto simpler = modelSimplicity.load(std::memory_order_relaxed);
             if (simpler <= 1.0f || !model)
-                return XModelGetLodForDist_Trampoline(model, dist, otherDist, flag);
+            {
+                const auto own = XModelGetLodForDist_Trampoline(model, dist, otherDist, flag);
+                // (a model the game draws at all, drawn in its best version: -1, too far to draw, stays so)
+                return own > 0 && model && bestDetail.load(std::memory_order_relaxed) ? 0 : own;
+            }
             const auto gun = GunLodFloor(model, simpler);
             const auto lod = XModelGetLodForDist_Trampoline(model, dist * simpler, otherDist * simpler, flag);
             if (lod >= 0)
@@ -2945,6 +2952,7 @@ namespace IWXMVM::T6::Props
             static std::optional<float> detailWas;
             const bool best = Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo &&
                               PreferencesConfiguration::Get().bestModelDetail;
+            bestDetail = best;
             if (best)
             {
                 if (!detailWas)
