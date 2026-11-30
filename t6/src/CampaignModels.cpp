@@ -291,6 +291,10 @@ namespace IWXMVM::T6::CampaignModels
         std::map<std::string, PackedImage> packImages;
         // the textures made (by the image's name), and the materials made of the game's with them (by name)
         std::map<std::string, ID3D11ShaderResourceView*> textures;
+        // (the dark colour and the flat normal of a head's crown, which the pack writes as the head's material with
+        // "__crown" after its name: made once from the game's device)
+        ID3D11ShaderResourceView* crownColor = nullptr;
+        ID3D11ShaderResourceView* crownNormal = nullptr;
         std::map<std::string, std::uint8_t*> givenMaterials;
 
         // A buffer of the game's device from bytes, null when it couldn't be made
@@ -714,6 +718,29 @@ namespace IWXMVM::T6::CampaignModels
 
     namespace
     {
+        // A 1x1 texture of one colour
+        ID3D11ShaderResourceView* MakeSolid(ID3D11Device* device, std::uint8_t r, std::uint8_t g, std::uint8_t b)
+        {
+            const std::uint8_t pixel[4] = {r, g, b, 255};
+            D3D11_SUBRESOURCE_DATA data{};
+            data.pSysMem = pixel;
+            data.SysMemPitch = 4;
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = desc.Height = 1;
+            desc.MipLevels = desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_IMMUTABLE;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            ID3D11Texture2D* texture = nullptr;
+            if (FAILED(device->CreateTexture2D(&desc, &data, &texture)) || !texture)
+                return nullptr;
+            ID3D11ShaderResourceView* view = nullptr;
+            device->CreateShaderResourceView(texture, nullptr, &view);
+            texture->Release();
+            return view;
+        }
+
         // An image's .iwi (version 27: "IWi" 27, then a header 64 bytes in all, then its mips from the smallest up) as a
         // Direct3D texture; null with the reason. The formats are DXGI's, as the game's own images have: block
         // compressed (71 BC1, 74 BC2, 77 BC3, 83 BC5) and the plain ones the characters' images use.
@@ -900,6 +927,35 @@ namespace IWXMVM::T6::CampaignModels
                              packedImage->second.width, packedImage->second.height,
                              placed ? "is in the donor's slot of that name" : "has no slot in the donor's table");
             }
+            // a head's crown (the hair): the head's own material, but of a dark colour and a flat normal
+            if (packed.name.ends_with("__crown") && crownColor && crownNormal)
+            {
+                const auto put = [&](std::uint32_t wanted, ID3D11ShaderResourceView* view, const char* name) {
+                    for (unsigned slot = 0; slot < count; ++slot)
+                    {
+                        std::uint32_t hash;
+                        std::memcpy(&hash, copy + 16u * slot, 4);
+                        if (hash != wanted)
+                            continue;
+                        const auto* donorImage = *reinterpret_cast<const std::uint8_t* const*>(copy + 16u * slot + 12);
+                        auto* image = Allocate(0x50);
+                        if (donorImage)
+                            std::memcpy(image, donorImage, 0x50);
+                        Store<void*>(image, 0, view);
+                        Store<std::uint16_t>(image, 0x14, 1);
+                        Store<std::uint16_t>(image, 0x16, 1);
+                        Store<std::uint8_t>(image, 0x1A, 0);
+                        Store<std::uint8_t>(image, 0x1B, 0);
+                        Store<void*>(image, 0x20, nullptr);
+                        Store<std::uint8_t>(image, 0x3C, 0);
+                        Store(image, 0x48, KeepString(name));
+                        Store<std::uint32_t>(image, 0x4C, 0);
+                        Store(copy, 16u * slot + 12, image);
+                    }
+                };
+                put(0xf039ec2du, crownColor, "t6iris_crown_c");
+                put(0x942cbff0u, crownNormal, "t6iris_crown_n");
+            }
             Store(clone, 0x60, copy);
             return clone;
         }
@@ -1080,6 +1136,10 @@ namespace IWXMVM::T6::CampaignModels
         std::lock_guard lock(builtMutex);
         if (records.empty())
             return "no campaign model is built yet";
+        if (!crownColor)
+            crownColor = MakeSolid(device, 30, 22, 16);
+        if (!crownNormal)
+            crownNormal = MakeSolid(device, 128, 128, 255);
         lastCloth = ClothKey(donors);
         {
             std::string names;

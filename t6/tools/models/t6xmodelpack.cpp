@@ -208,7 +208,7 @@ namespace
         return text;
     }
 
-    void WriteMaterial(const Material& material)
+    void WriteMaterial(const Material& material, const std::string* writtenName = nullptr)
     {
         if (std::getenv("T6_MATDIAG"))
         {
@@ -235,7 +235,7 @@ namespace
                 std::fprintf(stderr, " %d", static_cast<int>(static_cast<unsigned char>(material.stateBitsEntry[i])));
             std::fprintf(stderr, "\n");
         }
-        PutString(MaterialName(material.info.name));
+        PutString(writtenName ? *writtenName : MaterialName(material.info.name));
         PutString(material.techniqueSet && material.techniqueSet->name ? material.techniqueSet->name : "");
         Put(material.info.gameFlags);
         Put(material.info.sortKey);
@@ -412,10 +412,129 @@ namespace
                              skeleton.bones[bone].name.c_str());
             skin[i] = bone;
         }
+        // The crown of a bare head: the multiplayer people's heads are bald in their picture (the hair is the black of the
+        // image's margin, which the crown's triangles reach at the edges), so the skinned head's triangles above a hairline
+        // (from the eyes up, lower at the back) are written as a surface of their own, of a material T6iris draws dark.
+        // Each level of detail has its heads split; the surfaces are written in that order
+        struct Out
+        {
+            int source = 0;
+            int part = 0;  // 0 whole, 1 a head without its crown, 2 its crown
+            std::vector<std::uint16_t> tris;
+        };
+        std::vector<Out> outs;
+        std::uint16_t lodCounts[4]{}, lodStarts[4]{};
+        bool tiled = true;
+        {
+            const auto nameOf = [&](int s) -> std::string {
+                const Material* m = model.materialHandles[s];
+                return m && m->info.name ? m->info.name : "";
+            };
+            float eyeZ = 0.0f;
+            bool eyes = false;
+            for (int s = 0; s < model.numsurfs && !eyes; ++s)
+            {
+                const auto name = nameOf(s);
+                if ((name.find("iris") != std::string::npos || name.find("cornea") != std::string::npos) &&
+                    model.surfs[s].verts0 && model.surfs[s].vertCount)
+                {
+                    const auto* v = reinterpret_cast<const std::uint8_t*>(model.surfs[s].verts0);
+                    double sum = 0;
+                    for (int i = 0; i < model.surfs[s].vertCount; ++i)
+                    {
+                        float p[3];
+                        std::memcpy(p, v + 32u * i, 12);
+                        sum += p[2];
+                    }
+                    eyeZ = static_cast<float>(sum / model.surfs[s].vertCount);
+                    eyes = true;
+                }
+            }
+            int next = 0;
+            for (int l = 0; l < model.numLods && tiled; ++l)
+                if (model.lodInfo[l].surfIndex != next)
+                    tiled = false;
+                else
+                    next += model.lodInfo[l].numsurfs;
+            tiled = tiled && next == model.numsurfs;
+            const auto smooth = [](float t) {
+                t = std::clamp((t - 0.30f) / 0.50f, 0.0f, 1.0f);
+                return t * t * (3.0f - 2.0f * t);
+            };
+            const int levels = tiled ? model.numLods : 0;
+            for (int l = 0; l < levels; ++l)
+            {
+                lodStarts[l] = static_cast<std::uint16_t>(outs.size());
+                for (int k = 0; k < model.lodInfo[l].numsurfs; ++k)
+                {
+                    const int s = model.lodInfo[l].surfIndex + k;
+                    const XSurface& surface = model.surfs[s];
+                    const auto name = nameOf(s);
+                    const bool head = eyes && name.find("head") != std::string::npos &&
+                                      name.find("gear") == std::string::npos && surface.vertInfo.vertsBlend != nullptr &&
+                                      surface.vertListCount == 0 && surface.verts0 && surface.triIndices &&
+                                      surface.vertCount > 100;
+                    std::vector<std::uint16_t> crown, rest;
+                    if (head)
+                    {
+                        const auto* bytes = reinterpret_cast<const std::uint8_t*>(surface.verts0);
+                        std::vector<std::array<float, 3>> pos(surface.vertCount);
+                        float xFront = -1e9f, xBack = 1e9f, zTop = -1e9f;
+                        for (int i = 0; i < surface.vertCount; ++i)
+                        {
+                            std::memcpy(pos[i].data(), bytes + 32u * i, 12);
+                            xFront = std::max(xFront, pos[i][0]);
+                            xBack = std::min(xBack, pos[i][0]);
+                            zTop = std::max(zTop, pos[i][2]);
+                        }
+                        const float up = zTop - eyeZ;
+                        const auto* tris = reinterpret_cast<const std::uint16_t*>(surface.triIndices);
+                        for (int t = 0; t < surface.triCount; ++t)
+                        {
+                            float x = 0, z = 0;
+                            bool inside = true;
+                            for (int c = 0; c < 3; ++c)
+                            {
+                                const auto vert = tris[3 * t + c];
+                                inside = inside && vert < surface.vertCount;
+                                if (vert < surface.vertCount)
+                                {
+                                    x += pos[vert][0] / 3.0f;
+                                    z += pos[vert][2] / 3.0f;
+                                }
+                            }
+                            const float back = std::clamp((xFront - x) / std::max(xFront - xBack, 0.001f), 0.0f, 1.0f);
+                            const float front = eyeZ + 0.5f * up, behind = eyeZ - 0.65f * up;
+                            const float hairline = front + (behind - front) * smooth(back);
+                            auto& into = inside && up > 1.0f && z > hairline ? crown : rest;
+                            into.insert(into.end(), tris + 3 * t, tris + 3 * t + 3);
+                        }
+                    }
+                    if (head && !crown.empty() && !rest.empty())
+                    {
+                        outs.push_back({s, 1, std::move(rest)});
+                        outs.push_back({s, 2, std::move(crown)});
+                    }
+                    else
+                        outs.push_back({s, 0, {}});
+                }
+                lodCounts[l] = static_cast<std::uint16_t>(outs.size() - lodStarts[l]);
+            }
+            if (!tiled)
+                for (int s = 0; s < model.numsurfs; ++s)
+                    outs.push_back({s, 0, {}});
+            if (outs.size() > 255)
+            {
+                std::fprintf(stderr, "%s: %zu surfaces in all, the game has 255 at most\n", model.name, outs.size());
+                std::exit(2);
+            }
+        }
+
+        const auto tiledLod = [&](int l) { return tiled && l < model.numLods; };
         PutString(model.name);
         Put(static_cast<std::uint8_t>(skeleton.bones.size()));
         Put(static_cast<std::uint8_t>(skeleton.roots));
-        Put(model.numsurfs);
+        Put(static_cast<decltype(model.numsurfs)>(outs.size()));
         Put(static_cast<std::uint8_t>(model.lodRampType));
         Put(model.numLods);
         Put(model.collLod);
@@ -455,14 +574,16 @@ namespace
             unsigned bits[5];
             RemapPartBits(lod.partBits, bits, skin);
             Put(lod.dist);
-            Put(lod.numsurfs);
-            Put(lod.surfIndex);
+            // (the split heads make a level's surfaces more)
+            Put(tiledLod(l) ? lodCounts[l] : lod.numsurfs);
+            Put(tiledLod(l) ? lodStarts[l] : lod.surfIndex);
             PutBytes(bits, sizeof(bits));
         }
 
-        std::vector<const Material*> materials;
-        for (int s = 0; s < model.numsurfs; ++s)
+        std::vector<std::pair<const Material*, std::string>> materials;
+        for (const auto& out : outs)
         {
+            const int s = out.source;
             const XSurface& surface = model.surfs[s];
             if (!surface.verts0)
             {
@@ -490,7 +611,9 @@ namespace
             Put(static_cast<std::uint8_t>(asRigid ? 1 : surface.vertListCount));
             Put(static_cast<std::uint16_t>(asRigid ? 0 : surface.flags));
             Put(surface.vertCount);
-            Put(surface.triCount);
+            const std::uint16_t* triList = out.part ? out.tris.data() : reinterpret_cast<const std::uint16_t*>(surface.triIndices);
+            const auto triTotal = static_cast<std::uint16_t>(out.part ? out.tris.size() / 3 : surface.triCount);
+            Put(triTotal);
             Put(surface.baseVertIndex);
             unsigned bits[5];
             RemapPartBits(surface.partBits, bits, skin);
@@ -502,7 +625,7 @@ namespace
             Put(static_cast<std::uint8_t>(blend));
             Put(static_cast<std::uint8_t>(tension));
             PutBytes(surface.verts0, 32u * surface.vertCount);
-            PutBytes(surface.triIndices, 6u * surface.triCount);
+            PutBytes(triList, 6u * triTotal);
             if (asRigid)
             {
                 Put(static_cast<std::uint16_t>(headBone * 64));
@@ -546,13 +669,15 @@ namespace
                 PutBytes(surface.vertInfo.tensionData, 4u * total);
             }
             const Material* material = model.materialHandles[s];
-            PutString(material ? MaterialName(material->info.name) : "");
+            const std::string writtenName =
+                material ? MaterialName(material->info.name) + (out.part == 2 ? "__crown" : "") : "";
+            PutString(writtenName);
             Put(model.himipInvSqRadii ? model.himipInvSqRadii[s] : 0.0f);
             if (material)
-                materials.push_back(material);
+                materials.emplace_back(material, writtenName);
             if (material && std::getenv("T6_MATDIAG2"))
             {
-                std::fprintf(stderr, "SURF %s %d %s :", model.name, s, material->info.name);
+                std::fprintf(stderr, "SURF %s %d %s :", model.name, s, writtenName.c_str());
                 for (int t = 0; t < material->textureCount; ++t)
                     std::fprintf(stderr, " %s", material->textureTable[t].image && material->textureTable[t].image->name
                                                     ? material->textureTable[t].image->name
@@ -561,15 +686,15 @@ namespace
             }
         }
 
-        std::vector<const Material*> toWrite;
-        for (const auto* material : materials)
-            if (writtenMaterials.insert(MaterialName(material->info.name)).second)
-                toWrite.push_back(material);
+        std::vector<std::pair<const Material*, std::string>> toWrite;
+        for (const auto& [material, name] : materials)
+            if (writtenMaterials.insert(name).second)
+                toWrite.emplace_back(material, name);
         Put(static_cast<std::uint32_t>(toWrite.size()));
-        for (const auto* material : toWrite)
-            WriteMaterial(*material);
+        for (const auto& [material, name] : toWrite)
+            WriteMaterial(*material, &name);
         std::vector<const GfxImage*> images;
-        for (const auto* material : toWrite)
+        for (const auto& [material, name] : toWrite)
             for (int t = 0; t < material->textureCount; ++t)
                 if (const auto* image = material->textureTable[t].image;
                     image && image->name && writtenImages.insert(image->name).second)
