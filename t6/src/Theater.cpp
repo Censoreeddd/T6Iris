@@ -244,6 +244,14 @@ namespace IWXMVM::T6::Theater
         constexpr std::uint64_t SEEK_INTERVAL_MS = 80;    // how often a dragged timeline sends demo_back
         constexpr std::uint64_t JUMP_TIMEOUT_MS = 1500;   // a demo_back that didn't go back
         bool retriedJump = false;                         // the jump back was tried with the other command too
+        // The game's demo_back goes to a snapshot and plays on from it to the time asked, which it can land some way
+        // past (a few hundred milliseconds, more some times); that is a jump that worked, not one to answer with a
+        // restart of the whole film. Where the film was when the jump was sent, the earliest it has been since, and how
+        // many times the jump was sent again a little earlier
+        std::int32_t seekFromTime = 0;
+        std::int32_t seekLowest = 0;
+        int lowerRetries = 0;
+        constexpr std::int32_t LANDING_SLACK_MS = 400;   // a landing this far past the time is taken as there
         constexpr std::uint64_t STALL_TIMEOUT_MS = 2000;  // forwarding that doesn't move (the film's end)
         // (the editor's game view keeps its frame while it plays on fast, Renderer.cpp)
         constexpr float MAX_SEEK_SPEED = 64.0f;
@@ -1358,6 +1366,8 @@ namespace IWXMVM::T6::Theater
         {
             const auto now = GetTickCount64();
             const auto time = GetFilmTime();
+            if (seekState != SeekState::Idle)
+                seekLowest = std::min(seekLowest, time);
 
             const auto requested = pendingSeek.load();
             if (requested >= 0)
@@ -1406,6 +1416,9 @@ namespace IWXMVM::T6::Theater
                             Functions::Cbuf_AddText(std::format("demo_back {}", target));
                         lastJumpSent = now;
                         retriedJump = false;
+                        lowerRetries = 0;
+                        seekFromTime = time;
+                        seekLowest = time;
                         jumpingForward = false;
                         seekState = SeekState::Jumping;
                         seekStepStarted = now;
@@ -1489,6 +1502,34 @@ namespace IWXMVM::T6::Theater
                     {
                         FinishSeek("the film's start");
                         return false;
+                    }
+                    // demo_back that went back (the film was earlier at some point since it was sent) but landed past the
+                    // time: a landing near enough is the seek's end, and one further is a jump sent again that much
+                    // earlier, not the film restarted from its first frame
+                    if (remaining < -SEEK_TOLERANCE_MS * 10 && !jumpedToStart && !jumpingForward &&
+                        seekLowest < seekFromTime - 150)
+                    {
+                        const auto overshoot = -remaining;
+                        if (overshoot <= LANDING_SLACK_MS)
+                        {
+                            FinishSeek("a little past, by the game's own playing on");
+                            return false;
+                        }
+                        if (lowerRetries < 2)
+                        {
+                            ++lowerRetries;
+                            const auto earlier = std::max(seekTarget - overshoot - 250, 0);
+                            LOG_DEBUG("T6: demo_back to {} landed at {}, {} ms past; again, for {}", seekTarget, time,
+                                      overshoot, earlier);
+                            Functions::Cbuf_AddText(std::format("demo_back {}", earlier));
+                            lastJumpSent = now;
+                            seekFromTime = time;
+                            seekLowest = time;
+                            seekState = SeekState::Jumping;
+                            seekStepStarted = now;
+                            seekLastTime = time;
+                            return true;
+                        }
                     }
                     if (remaining < -SEEK_TOLERANCE_MS * 10 && !retriedJump)
                     {
