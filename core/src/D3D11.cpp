@@ -4443,8 +4443,9 @@ float3 rayOf(float2 uv)
 bool normalAt(float2 uv, float d, out float3 n)
 {
     n = float3(0.0f, 0.0f, 1.0f);
-    float2 right = uv + float2(pixel.x, 0.0f);
-    float2 below = uv + float2(0.0f, pixel.y);
+    // (two pixels across: a farther surface changes by less across one than the depth buffer can tell)
+    float2 right = uv + float2(pixel.x, 0.0f) * 2.0f;
+    float2 below = uv + float2(0.0f, pixel.y) * 2.0f;
     float dr = viewDepth(right);
     float dd = viewDepth(below);
     if (dr <= 0.0f || dd <= 0.0f || abs(dr - d) > 0.05f * d || abs(dd - d) > 0.05f * d)
@@ -4566,13 +4567,17 @@ float4 reflection(VS_OUTPUT input) : SV_Target
 
     // the normal, averaged over the pixels round it (a good few: the depth gives a model flat faces and steps, and
     // what is added by the normal would show them as blocks) so the faces of a model run into one another
+    // (as wide as the faces of a model are, a unit or two of the world: further off, that is fewer pixels, and a
+    // model across forty pixels would be blended with what is behind it by ten)
+    float pixelsPerUnit = 1.0f / max(2.0f * tanY * d * pixel.y, 0.0001f);
+    float reachPixels = clamp(1.6f * pixelsPerUnit, 2.0f, spread);
     float3 sum = 0.0f.xxx;
     float total = 0.0f;
     [unroll] for (int y = -1; y <= 1; ++y)
     {
         [unroll] for (int x = -1; x <= 1; ++x)
         {
-            float2 at = input.uv + float2(x, y) * pixel * spread;
+            float2 at = input.uv + float2(x, y) * pixel * reachPixels;
             float dt = viewDepth(at);
             float3 n;
             if (dt > 0.0f && normalAt(at, dt, n))
@@ -4586,6 +4591,9 @@ float4 reflection(VS_OUTPUT input) : SV_Target
     if (total <= 0.0f)
         return float4(original, 1.0f);
     float3 normal = normalize(sum);
+    // (how much the normals round it agree: a smooth surface, 1; the broken-up ones of a far model, whose depth the
+    // buffer can't tell apart, less, and what is added by the normal fades there rather than being a smear)
+    float calm = lerp(0.3f, 1.0f, smoothstep(0.55f, 0.92f, length(sum) / total));
     float3 p = rayOf(input.uv) * d;
     float3 incident = normalize(p);
     float3 r = reflect(incident, normal);
@@ -4595,10 +4603,10 @@ float4 reflection(VS_OUTPUT input) : SV_Target
     // finishes, not bright and diffuse ones)
     float flat = lerp(0.5f, 1.0f, saturate(normal.z * 1.4f));
     float finish = 1.0f - 0.7f * smoothstep(0.45f, 0.9f, luma(original));
-    float amount = saturate(fresnel * flat * finish * strength * 2.0f);
+    float amount = saturate(fresnel * flat * finish * strength * 2.0f * calm);
     float baseAmount = amount;
     // (the lights' own glint on the surface: more on dark and polished finishes, the way a wet floor or armour has it)
-    float3 sheenOf = lightCount > 0.5f ? lightSheen(p, normal, -incident, gloss) * lerp(0.5f, 1.0f, finish) * lerp(0.6f, 1.0f, flat) : 0.0f.xxx;
+    float3 sheenOf = lightCount > 0.5f ? lightSheen(p, normal, -incident, gloss) * lerp(0.5f, 1.0f, finish) * lerp(0.6f, 1.0f, flat) * calm : 0.0f.xxx;
     // (a line that goes towards the eye meets nothing the picture has)
     float away = dot(r, forward);
     amount *= smoothstep(0.02f, 0.25f, away);
