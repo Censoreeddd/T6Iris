@@ -4758,7 +4758,8 @@ float3 lightShafts(float d, float3 ray, float jitter)
     return sum;
 }
 
-// The glow's blur chain. Down: each level from the one before with a wide filter of 13 samples (it holds the small
+)"
+                                                R"(// The glow's blur chain. Down: each level from the one before with a wide filter of 13 samples (it holds the small
 // bright points from flickering as the view moves). Up: the coarser level's sum, spread with a tent filter, added to
 // this level's own times its weight (the wider the more: the halo falls off as the distance, as a glow does, and not
 // as its square). The first level of that is the glow
