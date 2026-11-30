@@ -84,6 +84,10 @@ namespace IWXMVM::T6::Lights
     {
         // (the catalog is the props', Props::OnFilmStarted)
         followed.clear();
+        // (the lights of the film before, and the generation they were read at: this film's scene is read again)
+        sceneGeneration.reset();
+        scene.clear();
+        loggedFirst = false;
     }
 
     void AddToScene()

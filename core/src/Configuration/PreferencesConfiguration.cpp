@@ -113,6 +113,9 @@ namespace IWXMVM
         Configuration::ReadValueInto<nlohmann::json>(j, NODE_HIDDEN_MAP_EFFECTS, hiddenMapEffects);
         if (!hiddenMapEffects.is_object())
             hiddenMapEffects = nlohmann::json::object();
+        Configuration::ReadValueInto<nlohmann::json>(j, "lighting", lighting);
+        if (!lighting.is_object())
+            lighting = nlohmann::json::object();
     }
 
     void PreferencesConfiguration::Serialize(nlohmann::json& j) const
@@ -187,5 +190,6 @@ namespace IWXMVM
         j[NODE_RELOAD_PROFILES] = reloadProfiles;
         j[NODE_QUALITY] = quality;
         j[NODE_HIDDEN_MAP_EFFECTS] = hiddenMapEffects;
+        j["lighting"] = lighting;
     }
 }  // namespace IWXMVM

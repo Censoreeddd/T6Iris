@@ -59,8 +59,12 @@ namespace IWXMVM::UI
         }
     }  // namespace
 
+    // the Light and Reflections section's values (and the sun's shine), put back from the preferences at start
+    void LoadLightingSettings();
+
     void VisualsMenu::Initialize()
     {
+        LoadLightingSettings();
         for (const auto& path : PreferencesConfiguration::Get().recentVisualPresets)
         {
             // (config.json can have one more than once: AddPresetToRecent took out only the first)
@@ -2318,6 +2322,8 @@ namespace IWXMVM::UI
         // the Sun section's shine and its gloss (not kept with the look)
         float sunShine = 0.0f;
         float sunShineGloss = 0.5f;
+        // a Light and Reflections or Shine value changed, to be kept once the mouse is let go
+        bool lightingDirty = false;
     }  // namespace
 
     void VisualsMenu::RenderSun()
@@ -2335,6 +2341,7 @@ namespace IWXMVM::UI
             sunShine = 0.0f;
             sunShineGloss = 0.5f;
             D3D11::SetShine(sunShine, sunShineGloss);
+            lightingDirty = true;
             NameChange("reset the Sun", "The Sun back to the map's");
         }
         if (!open)
@@ -2460,7 +2467,10 @@ namespace IWXMVM::UI
                           1.0f) ||
                       changed;
             if (changed)
+            {
                 D3D11::SetShine(sunShine, sunShineGloss);
+                lightingDirty = true;
+            }
         }
 
         // the direction as elevation (above the horizon) and rotation (round it), as Blender's sun is aimed
@@ -2572,12 +2582,69 @@ namespace IWXMVM::UI
         }
     }  // namespace
 
+    namespace
+    {
+        // every value kept by name, for the preferences
+        const std::array<std::pair<const char*, float*>, 16> LIGHTING_VALUES{{
+            {"occlusionStrength", &occlusionStrength},
+            {"occlusionRadius", &occlusionRadius},
+            {"volumetricSun", &volumetricSun},
+            {"volumetricLights", &volumetricLights},
+            {"volumetricGlow", &volumetricGlow},
+            {"volumetricReach", &volumetricReach},
+            {"volumetricHaze", &volumetricHaze},
+            {"fogDensity", &fogDensity},
+            {"fogHeight", &fogHeight},
+            {"fogLevel", &fogLevel},
+            {"reflectionStrength", &reflectionStrength},
+            {"reflectionGloss", &reflectionGloss},
+            {"reflectionReach", &reflectionReach},
+            {"reflectionQuality", &reflectionQuality},
+            {"sunShine", &sunShine},
+            {"sunShineGloss", &sunShineGloss},
+        }};
+
+        void ApplyLightingSettings()
+        {
+            D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
+            D3D11::SetVolumetrics(volumetricSun, volumetricLights, volumetricGlow, volumetricReach, volumetricHaze);
+            D3D11::SetFog(fogDensity, fogHeight, fogLevel);
+            D3D11::SetReflections(reflectionStrength, reflectionGloss, reflectionReach, reflectionQuality);
+            D3D11::SetShine(sunShine, sunShineGloss);
+        }
+
+        // kept once the mouse is let go (a drag changes a value every frame)
+        void KeepLightingSettings()
+        {
+            if (!lightingDirty || ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                return;
+            lightingDirty = false;
+            auto& kept = PreferencesConfiguration::Get().lighting;
+            kept = nlohmann::json::object();
+            for (const auto& [name, value] : LIGHTING_VALUES)
+                kept[name] = *value;
+            Configuration::Get().Write(true);
+        }
+    }  // namespace
+
+    void LoadLightingSettings()
+    {
+        const auto& kept = PreferencesConfiguration::Get().lighting;
+        if (!kept.is_object() || kept.empty())
+            return;
+        for (const auto& [name, value] : LIGHTING_VALUES)
+            if (kept.contains(name) && kept[name].is_number())
+                *value = kept[name].get<float>();
+        ApplyLightingSettings();
+    }
+
     void VisualsMenu::RenderLighting()
     {
         using Components::VisualsLogic::Section;
         // (the passes are Direct3D 11's: Black Ops II's)
         if (Mod::GetGameInterface()->GetGame() != Types::Game::T6)
             return;
+        KeepLightingSettings();
         bool reset = false;
         const bool open = DrawSection(Section::Lighting, ICON_FA_LIGHTBULB "  Light and Reflections",
                                       "Ambient occlusion, volumetric light, fog and reflections off", &reset);
@@ -2601,6 +2668,7 @@ namespace IWXMVM::UI
             D3D11::SetReflections(reflectionStrength, reflectionGloss, reflectionReach, reflectionQuality);
             D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
             D3D11::SetVolumetrics(volumetricSun, volumetricLights, volumetricGlow, volumetricReach, volumetricHaze);
+            lightingDirty = true;
             NameChange("reset the lighting", "Ambient occlusion, volumetric light, fog and reflections off");
         }
         if (!open)
@@ -2627,7 +2695,10 @@ namespace IWXMVM::UI
                                &occlusionRadius, 5.0f, 200.0f, 40.0f, "%.0f") ||
                            occlusionChanged;
         if (occlusionChanged)
+        {
             D3D11::SetOcclusion(occlusionStrength, occlusionRadius);
+            lightingDirty = true;
+        }
 
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::TextDisabled("Volumetric light");
@@ -2656,7 +2727,10 @@ namespace IWXMVM::UI
                          &volumetricHaze, 0.0f, 5.0f, 1.0f, "%.2f") ||
                      rayChanged;
         if (rayChanged)
+        {
             D3D11::SetVolumetrics(volumetricSun, volumetricLights, volumetricGlow, volumetricReach, volumetricHaze);
+            lightingDirty = true;
+        }
 
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::TextDisabled("Fog");
@@ -2675,7 +2749,10 @@ namespace IWXMVM::UI
                          &fogLevel, -1500.0f, 1500.0f, 0.0f, "%.0f") ||
                      fogChanged;
         if (fogChanged)
+        {
             D3D11::SetFog(fogDensity, fogHeight, fogLevel);
+            lightingDirty = true;
+        }
 
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::TextDisabled("Reflections");
@@ -2699,7 +2776,10 @@ namespace IWXMVM::UI
                                 &reflectionQuality, 0.0f, 1.0f, 0.5f, "%.2f") ||
                             reflectionChanged;
         if (reflectionChanged)
+        {
             D3D11::SetReflections(reflectionStrength, reflectionGloss, reflectionReach, reflectionQuality);
+            lightingDirty = true;
+        }
 
         EndSection(Section::Lighting);
     }

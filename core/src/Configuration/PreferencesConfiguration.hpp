@@ -130,6 +130,9 @@ namespace IWXMVM
         nlohmann::json quality = nlohmann::json::object();
         // the map effects hidden in the Look tab, by level: {level: [definition...]}
         nlohmann::json hiddenMapEffects = nlohmann::json::object();
+        // the Look tab's Light and Reflections section's values and the sun's shine, by name, kept for the next time
+        // the game runs (they are the screen passes' settings, not part of a film's look)
+        nlohmann::json lighting = nlohmann::json::object();
 
        private:
         PreferencesConfiguration();
