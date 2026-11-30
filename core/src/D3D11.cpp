@@ -4664,7 +4664,9 @@ float4 brightPass(VS_OUTPUT input) : SV_Target
             source = 0.0f;
         // (the light in the colour it is, at the strength of the brightest channel: a coloured one glows as much as
         // a white one)
-        float3 lit = color / max(peak, 0.001f) * source;
+        // (a little more of the colour than it has: light that blurs and adds over a lit surface goes towards white
+        // as it is, and a coloured one should stay its colour. White stays white)
+        float3 lit = pow(color / max(peak, 0.001f), 1.4f) * source;
         sum += lit;
         depthSum += min(seen, 20000.0f) * source;
     }
@@ -4894,8 +4896,12 @@ float3 glowOf(float2 uv, float d)
 // source (or a strong setting) goes to white at its core and not to a flat blob
 float3 softClip(float3 x)
 {
-    float3 over = max(x - 0.6f, 0.0f);
-    return min(x, 0.6f) + 0.4f * (1.0f - exp(-over / 0.4f));
+    // (by the strongest channel, the others with it: the colour is kept as it goes towards 1)
+    float strongest = max(x.r, max(x.g, x.b));
+    if (strongest <= 0.6f)
+        return x;
+    float held = 0.6f + 0.4f * (1.0f - exp(-(strongest - 0.6f) / 0.4f));
+    return x * (held / strongest);
 }
 
 // The fog: thickest at a height and thinning above it as an exponential; how much of the way to a surface (or, for the
@@ -4995,8 +5001,10 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
     {
         // (the glow shows in the air: more haze, more of it; held under 1 on its own, so turning it up gives more of
         // the glow round a lamp and not a washed out frame)
-        float g = glowOf(input.uv, d) * (glowStrength * 0.25f * max(sqrt(haze + 2.0f * fogDensity), 0.3f) * (1.0f + 1.5f * fog));
-        added += g / (1.0f + g);
+        float3 g = glowOf(input.uv, d) * (glowStrength * 0.25f * max(sqrt(haze + 2.0f * fogDensity), 0.3f) * (1.0f + 1.5f * fog));
+        // (held down by its strongest channel, all the channels together: a coloured glow stays its colour, where each
+        // held by itself would turn it to white as the strong one flattens)
+        added += g / (1.0f + max(g.r, max(g.g, g.b)));
     }
     if (haze > 0.0f)
         added += hazeOf(d, normalize(ray), sunDir);
