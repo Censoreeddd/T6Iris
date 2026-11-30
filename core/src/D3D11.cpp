@@ -4474,9 +4474,9 @@ float edgeFade(float2 uv)
 {
     return smoothstep(0.0f, 0.08f, min(min(uv.x, 1.0f - uv.x), min(uv.y, 1.0f - uv.y)));
 }
-// the scene's lights on the surface itself: the bright glint of a light on a polished or wet surface (floors, armour,
-// weapons, skin, hair: whatever the depth says faces the light and the eye alike), tighter the glossier it is, with a
-// soft rim of the light on the edges that turn from the eye towards it
+// the scene's lights on the surface itself: a broad, soft sheen of a light on a polished or wet surface. The normals
+// here come from the depth, which on a model is flat faces, so the sheen is kept wide and faint: a tight glint would
+// show those faces as hard patches of the light's colour. Floors and flat tops take it most
 float3 lightSheen(float3 p, float3 normal, float3 toEye, float gloss2)
 {
     float3 sum = 0.0f.xxx;
@@ -4497,9 +4497,8 @@ float3 lightSheen(float3 p, float3 normal, float3 toEye, float gloss2)
         if (facing <= 0.0f)
             continue;
         float3 halfway = normalize(lightDir + toEye);
-        float shine = lerp(18.0f, 260.0f, gloss2);
-        float glint = pow(saturate(dot(normal, halfway)), shine) * (shine + 8.0f) * 0.04f;
-        float rim = pow(1.0f - saturate(dot(normal, toEye)), 3.0f) * facing * 0.35f;
+        float shine = lerp(5.0f, 40.0f, gloss2);
+        float glint = pow(saturate(dot(normal, halfway)), shine);
         // (shade: three points on the way to the light, in the picture, in front of what is seen there)
         float visible = 1.0f;
         [unroll] for (int k = 1; k <= 3; ++k)
@@ -4513,9 +4512,12 @@ float3 lightSheen(float3 p, float3 normal, float3 toEye, float gloss2)
             if (seen > 0.0f && seen < along - (4.0f + 0.01f * along))
                 visible *= 0.25f;
         }
-        sum += lightB[l].rgb * ((glint + rim) * fall * facing * visible * lightB[l].w);
+        sum += lightB[l].rgb * (glint * fall * facing * visible * min(lightB[l].w, 2.0f));
     }
-    return sum * sheen;
+    // (held faint, softly, by its strongest channel: at most a quarter of the picture's light)
+    sum *= sheen * 0.35f;
+    float top = max(sum.r, max(sum.g, sum.b));
+    return top > 0.0001f ? sum * (0.25f * (1.0f - exp(-top * 4.0f)) / top) : sum;
 }
 float4 reflection(VS_OUTPUT input) : SV_Target
 {
@@ -4556,7 +4558,7 @@ float4 reflection(VS_OUTPUT input) : SV_Target
     float finish = 1.0f - 0.7f * smoothstep(0.45f, 0.9f, luma(original));
     float amount = saturate(fresnel * flat * finish * strength * 2.0f);
     // (the lights' own glint on the surface: more on dark and polished finishes, the way a wet floor or armour has it)
-    float3 sheenOf = lightCount > 0.5f ? lightSheen(p, normal, -incident, gloss) * lerp(0.5f, 1.0f, finish) : 0.0f.xxx;
+    float3 sheenOf = lightCount > 0.5f ? lightSheen(p, normal, -incident, gloss) * lerp(0.5f, 1.0f, finish) * flat : 0.0f.xxx;
     // (a line that goes towards the eye meets nothing the picture has)
     float away = dot(r, forward);
     amount *= smoothstep(0.02f, 0.25f, away);
