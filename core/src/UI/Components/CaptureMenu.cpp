@@ -53,7 +53,7 @@ namespace IWXMVM::UI
             // (nor, there, the frame without the first person gun)
             const bool plain = preset.type == PassType::Default && preset.elements == VisibleElements::WorldAndPlayers;
             return !(d3d11 && (preset.elements == VisibleElements::OnlyGun || plain)) &&
-                   (wireframe || preset.type != PassType::Wireframe);
+                   (wireframe || preset.type != PassType::Wireframe) && (d3d11 || preset.type != PassType::Matte);
         };
 
         // (a game that tells its people apart: BO2's, see its Props)
@@ -141,7 +141,8 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip("Remove this stream");
 
             // (a Green screen's: what stays over the green, each on or off)
-            if (it->type == PassType::Default && it->elements == VisibleElements::OnlyPlayers && greenKeeps)
+            if ((it->type == PassType::Default || it->type == PassType::Matte) &&
+                it->elements == VisibleElements::OnlyPlayers && greenKeeps)
             {
                 ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
                 ImGui::Checkbox("Players##keepPlayers", &it->keepPlayers);
@@ -157,11 +158,15 @@ namespace IWXMVM::UI
                 ImGui::SetItemTooltip("The guns the players and actors hold, and the first person gun, stay over the green");
                 ImGui::SameLine();
                 ImGui::Checkbox("World##keepWorld", &it->keepWorld);
-                ImGui::SetItemTooltip("The map stays too (the green only where the sky is)");
-                ImGui::SameLine();
-                ImGui::ColorEdit3("Color##keyColor", glm::value_ptr(it->keyColor),
-                                  ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
-                ImGui::SetItemTooltip("The screen's color: green, or any other to key against (blue, black, ...)");
+                ImGui::SetItemTooltip(it->type == PassType::Matte ? "The map is white too (only the sky is black)"
+                                                                  : "The map stays too (the green only where the sky is)");
+                if (it->type == PassType::Default)
+                {
+                    ImGui::SameLine();
+                    ImGui::ColorEdit3("Color##keyColor", glm::value_ptr(it->keyColor),
+                                      ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+                    ImGui::SetItemTooltip("The screen's color: green, or any other to key against (blue, black, ...)");
+                }
             }
 
             // (a Wireframe's: its lines' colour and what is behind them)
@@ -360,6 +365,10 @@ namespace IWXMVM::UI
         {
             for (auto outputFormat = 0; outputFormat < (int)OutputFormat::Count; outputFormat++)
             {
+                // (EXR images are written by the editor itself, from a D3D11 game's frames)
+                if ((OutputFormat)outputFormat == OutputFormat::ExrSequence &&
+                    Renderer::GetApi() != Types::GraphicsApi::D3D11)
+                    continue;
                 bool isSelected = captureSettings.outputFormat == (OutputFormat)outputFormat;
                 if (ImGui::Selectable(captureManager.GetOutputFormatLabel((OutputFormat)outputFormat).data(),
                         captureSettings.outputFormat == (OutputFormat)outputFormat))
@@ -373,6 +382,12 @@ namespace IWXMVM::UI
                 }
             }
             ImGui::EndCombo();
+        }
+
+        if (captureSettings.outputFormat == OutputFormat::ExrSequence)
+        {
+            ImGui::TextDisabled("16 bit float images, one file per stream and frame. Colour is made linear. "
+                                "Render larger than the output to soften a Matte's edges");
         }
 
         if (captureSettings.outputFormat == OutputFormat::Video)

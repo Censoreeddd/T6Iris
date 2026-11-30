@@ -85,6 +85,7 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* depthPassShader = nullptr;
         ID3D11PixelShader* greenPassShader = nullptr;
         ID3D11PixelShader* normalPassShader = nullptr;
+        ID3D11PixelShader* mattePassShader = nullptr;
         ID3D11PixelShader* wirePassShader = nullptr;
         ID3D11PixelShader* retroPassShader = nullptr;
         ID3D11PixelShader* planePassShader = nullptr;
@@ -415,6 +416,7 @@ namespace IWXMVM::D3D11
             SafeRelease(depthPassShader);
             SafeRelease(greenPassShader);
             SafeRelease(normalPassShader);
+            SafeRelease(mattePassShader);
             SafeRelease(wirePassShader);
             SafeRelease(retroPassShader);
             SafeRelease(planePassShader);
@@ -1225,6 +1227,15 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
     // (the screen's colour: in pin and followPoint, which this pass has no other use for)
     return nothing ? float4(pin, followPoint, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
 }
+// Its matte: white where something is drawn in the depth buffer, black where nothing is (a capture rendered larger than
+// its output makes the edges soft, by the area each output pixel covers)
+float4 mattePass(VS_OUTPUT input) : SV_Target
+{
+    float z = hardwareDepth.SampleLevel(pointSampler, input.uv, 0);
+    bool nothing = depthMode < 1.5f ? z >= 1.0f : z <= 0.0f;
+    float g = nothing ? 0.0f : 1.0f;
+    return float4(g, g, g, 1.0f);
+}
 // An image plane (a picture of the user's own standing in the world): for each pixel, where the line of sight
 // through it meets the plane; the picture there if that is within it and nothing of the scene is in front
 cbuffer Plane : register(b1)
@@ -2022,14 +2033,17 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             const bool normalPass = !depthPass &&
                                     ((passes && capture.GetCurrentPass().type == Components::PassType::Normal) ||
                                      previewed == Components::PassType::Normal);
+            const bool mattePass = !depthPass && !normalPass &&
+                                   ((passes && capture.GetCurrentPass().type == Components::PassType::Matte) ||
+                                    previewed == Components::PassType::Matte);
             // (not a Wireframe that shows only some of the scene, which is drawn on black as it is)
-            const bool greenPass = !depthPass && !normalPass && !Components::Rendering::IsWireframe() &&
+            const bool greenPass = !depthPass && !normalPass && !mattePass && !Components::Rendering::IsWireframe() &&
                                    Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawPlayers;
             // (a Wireframe's lines in colours of their own: white on black, as the game draws them, needs nothing)
-            const auto wire = !depthPass && !normalPass && !greenPass ? Components::Rendering::GetWireColors()
+            const auto wire = !depthPass && !normalPass && !mattePass && !greenPass ? Components::Rendering::GetWireColors()
                                                                       : std::nullopt;
             const bool wirePass = wire && (wire->line != glm::vec3(1.0f) || wire->background != glm::vec3(0.0f));
-            if (!depthPass && !greenPass && !normalPass && !wirePass)
+            if (!depthPass && !greenPass && !normalPass && !wirePass && !mattePass)
                 return;
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
@@ -2047,6 +2061,12 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                                                      nullptr, &normalPassShader)))
                     normalPassShader = nullptr;
                 SafeRelease(normalCode);
+                ID3DBlob* matteCode = nullptr;
+                if (CompileBlurShader("mattePass", "ps_4_0", matteCode) &&
+                    FAILED(device->CreatePixelShader(matteCode->GetBufferPointer(), matteCode->GetBufferSize(), nullptr,
+                                                     &mattePassShader)))
+                    mattePassShader = nullptr;
+                SafeRelease(matteCode);
                 ID3DBlob* wireCode = nullptr;
                 if (CompileBlurShader("wirePass", "ps_4_0", wireCode) &&
                     FAILED(device->CreatePixelShader(wireCode->GetBufferPointer(), wireCode->GetBufferSize(), nullptr,
@@ -2069,6 +2089,7 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             }
             const auto shader = depthPass    ? depthPassShader
                                 : normalPass ? normalPassShader
+                                : mattePass  ? mattePassShader
                                 : wirePass   ? wirePassShader
                                              : greenPassShader;
             if (!shader)

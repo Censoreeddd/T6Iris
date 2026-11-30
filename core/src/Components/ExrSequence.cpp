@@ -1,0 +1,237 @@
+#include "ExrSequence.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
+#include <fstream>
+#include <mutex>
+#include <thread>
+#include <utility>
+
+#include "tinyexr.h"
+
+namespace IWXMVM::ExrSequence
+{
+    namespace
+    {
+        constexpr std::size_t MAX_QUEUED = 3;
+
+        std::mutex mutex;
+        std::condition_variable wake;      // a frame queued, or the end
+        std::condition_variable room;      // a frame taken
+        std::deque<Frame> queue;
+        std::thread worker;
+        bool ending = false;
+        bool running = false;
+        Result result;
+
+        // for each pixel of the output along an axis, the pixels of the source it covers, and by how much of each
+        struct Axis
+        {
+            std::vector<std::int32_t> first;
+            std::vector<std::vector<float>> weights;
+        };
+
+        Axis MakeAxis(std::int32_t source, std::int32_t output)
+        {
+            Axis axis;
+            axis.first.resize(static_cast<std::size_t>(output));
+            axis.weights.resize(static_cast<std::size_t>(output));
+            const double scale = static_cast<double>(source) / static_cast<double>(output);
+            for (std::int32_t o = 0; o < output; ++o)
+            {
+                const double low = o * scale;
+                const double high = (o + 1) * scale;
+                const auto from = static_cast<std::int32_t>(std::floor(low));
+                const auto to = std::min(source - 1, static_cast<std::int32_t>(std::ceil(high)) - 1);
+                axis.first[static_cast<std::size_t>(o)] = from;
+                auto& weights = axis.weights[static_cast<std::size_t>(o)];
+                double total = 0.0;
+                for (std::int32_t i = from; i <= to; ++i)
+                {
+                    const double overlap = std::min(high, i + 1.0) - std::max(low, static_cast<double>(i));
+                    weights.push_back(static_cast<float>(std::max(overlap, 0.0)));
+                    total += std::max(overlap, 0.0);
+                }
+                if (weights.empty())
+                    weights.push_back(1.0f);
+                else if (total > 0.0)
+                    for (auto& weight : weights)
+                        weight = static_cast<float>(weight / total);
+            }
+            return axis;
+        }
+
+        float SrgbToLinear(float value)
+        {
+            return value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
+        }
+
+        // the frame as RGB floats at the output's size
+        std::vector<float> ToFloats(const Frame& frame)
+        {
+            std::array<float, 256> table{};
+            for (std::size_t i = 0; i < table.size(); ++i)
+            {
+                const float value = static_cast<float>(i) / 255.0f;
+                table[i] = frame.kind == Kind::Colour ? SrgbToLinear(value) : value;
+            }
+            const auto width = static_cast<std::size_t>(frame.width);
+            const auto height = static_cast<std::size_t>(frame.height);
+            const auto outWidth = static_cast<std::size_t>(frame.outWidth);
+            const auto outHeight = static_cast<std::size_t>(frame.outHeight);
+            const std::size_t red = frame.bgra ? 2 : 0;
+            const std::size_t blue = frame.bgra ? 0 : 2;
+            // (a matte's colour is one channel: the same in all three)
+            const bool grey = frame.kind == Kind::Matte;
+
+            const auto across = MakeAxis(frame.width, frame.outWidth);
+            const auto down = MakeAxis(frame.height, frame.outHeight);
+
+            // across first: every source row, at the output's width
+            std::vector<float> rows(height * outWidth * 3);
+            for (std::size_t y = 0; y < height; ++y)
+            {
+                const auto* line = frame.bytes.data() + y * width * 4;
+                for (std::size_t x = 0; x < outWidth; ++x)
+                {
+                    float sum[3] = {0.0f, 0.0f, 0.0f};
+                    const auto& weights = across.weights[x];
+                    const auto first = static_cast<std::size_t>(across.first[x]);
+                    for (std::size_t k = 0; k < weights.size(); ++k)
+                    {
+                        const auto* pixel = line + (first + k) * 4;
+                        sum[0] += weights[k] * table[pixel[red]];
+                        sum[1] += weights[k] * table[pixel[grey ? red : 1]];
+                        sum[2] += weights[k] * table[pixel[grey ? red : blue]];
+                    }
+                    float* out = &rows[(y * outWidth + x) * 3];
+                    out[0] = sum[0];
+                    out[1] = sum[1];
+                    out[2] = sum[2];
+                }
+            }
+
+            // then down
+            std::vector<float> output(outHeight * outWidth * 3);
+            for (std::size_t y = 0; y < outHeight; ++y)
+            {
+                const auto& weights = down.weights[y];
+                const auto first = static_cast<std::size_t>(down.first[y]);
+                for (std::size_t x = 0; x < outWidth * 3; ++x)
+                {
+                    float sum = 0.0f;
+                    for (std::size_t k = 0; k < weights.size(); ++k)
+                        sum += weights[k] * rows[(first + k) * outWidth * 3 + x];
+                    output[y * outWidth * 3 + x] = sum;
+                }
+            }
+            return output;
+        }
+
+        // false with the reason
+        bool Save(const Frame& frame, std::string& why)
+        {
+            if (frame.width <= 0 || frame.height <= 0 || frame.outWidth <= 0 || frame.outHeight <= 0 ||
+                frame.bytes.size() < static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height) * 4)
+            {
+                why = "the frame read back was empty";
+                return false;
+            }
+            const auto floats = ToFloats(frame);
+            unsigned char* buffer = nullptr;
+            const char* error = nullptr;
+            const int size = SaveEXRToMemory(floats.data(), frame.outWidth, frame.outHeight, 3, 1, &buffer, &error);
+            if (size <= 0 || !buffer)
+            {
+                why = error ? error : "tinyexr couldn't encode it";
+                if (error)
+                    FreeEXRErrorMessage(error);
+                return false;
+            }
+            std::ofstream file(frame.path, std::ios::binary | std::ios::trunc);
+            if (file)
+                file.write(reinterpret_cast<const char*>(buffer), size);
+            const bool good = static_cast<bool>(file);
+            std::free(buffer);
+            if (!good)
+                why = "the file couldn't be written";
+            return good;
+        }
+
+        void Work()
+        {
+            for (;;)
+            {
+                Frame frame;
+                {
+                    std::unique_lock lock(mutex);
+                    wake.wait(lock, [] { return !queue.empty() || ending; });
+                    if (queue.empty())
+                        return;
+                    frame = std::move(queue.front());
+                    queue.pop_front();
+                }
+                room.notify_all();
+                std::string why;
+                const bool good = Save(frame, why);
+                std::lock_guard lock(mutex);
+                if (good)
+                    ++result.written;
+                else
+                {
+                    ++result.failed;
+                    if (result.firstError.empty())
+                        result.firstError = frame.path.filename().string() + ": " + why;
+                }
+            }
+        }
+    }  // namespace
+
+    void Begin()
+    {
+        Finish();
+        std::lock_guard lock(mutex);
+        queue.clear();
+        result = {};
+        ending = false;
+        running = true;
+        worker = std::thread(Work);
+    }
+
+    void Write(Frame&& frame)
+    {
+        {
+            std::unique_lock lock(mutex);
+            if (!running)
+            {
+                result = {};
+                ending = false;
+                running = true;
+                worker = std::thread(Work);
+            }
+            room.wait(lock, [] { return queue.size() < MAX_QUEUED || !running; });
+            queue.push_back(std::move(frame));
+        }
+        wake.notify_one();
+    }
+
+    Result Finish()
+    {
+        {
+            std::lock_guard lock(mutex);
+            if (!running)
+                return {};
+            ending = true;
+        }
+        wake.notify_all();
+        if (worker.joinable())
+            worker.join();
+        std::lock_guard lock(mutex);
+        running = false;
+        return std::exchange(result, {});
+    }
+}  // namespace IWXMVM::ExrSequence

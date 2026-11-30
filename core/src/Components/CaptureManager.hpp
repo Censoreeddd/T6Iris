@@ -11,6 +11,7 @@ namespace IWXMVM::Components
         Video,
         CameraData,
         ImageSequence,
+        ExrSequence,  // OpenEXR images, 16 bit float (a D3D11 game's)
 
         Count
     };
@@ -21,6 +22,7 @@ namespace IWXMVM::Components
         Depth,
         Normal,
         Wireframe,
+        Matte,  // white where the chosen elements are drawn, black elsewhere: their alpha
         Count
     };
 
@@ -97,6 +99,8 @@ namespace IWXMVM::Components
         {"World only", "The map without players or props", PassType::Default, VisibleElements::OnlyWorld},
         {"No gun", "Everything but the first person gun", PassType::Default, VisibleElements::WorldAndPlayers},
         {"Gun only", "The first person gun alone", PassType::Default, VisibleElements::OnlyGun},
+        {"Matte", "The alpha of the players and props kept, white on black (as a Green screen keeps them)", PassType::Matte,
+         VisibleElements::OnlyPlayers},
         {"Depth", "White near, fading to black far away: for fog, focus and depth effects", PassType::Depth,
          VisibleElements::Everything},
         {"Normals", "Which way surfaces face, as colours: for relighting", PassType::Normal,
@@ -112,7 +116,8 @@ namespace IWXMVM::Components
                 return pass.type == PassType::Wireframe && !pass.WireShowsAll()
                            ? std::string(preset.name) + " (" + pass.WireShows() + ")"
                            : std::string(preset.name);
-        const char* kind = pass.type == PassType::Depth       ? "Depth"
+        const char* kind = pass.type == PassType::Matte       ? "Matte"
+                           : pass.type == PassType::Depth     ? "Depth"
                            : pass.type == PassType::Normal    ? "Normals"
                            : pass.type == PassType::Wireframe ? "Wireframe"
                                                               : "Frame";
@@ -414,6 +419,10 @@ namespace IWXMVM::Components
 
         // a capture that can't reach its end tick stops, saying why (CaptureWatch)
         void StopEarly(CaptureWatch::Stop stop);
+
+        // an EXR capture's frames written for each pass so far (their numbers in the files' names)
+        std::vector<std::int32_t> exrFrames;
+        bool exrActive = false;
 
         bool initialized = false;
         Resolution gameResolution = Resolution(0, 0);

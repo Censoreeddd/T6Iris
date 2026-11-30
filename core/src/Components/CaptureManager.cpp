@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "CaptureManager.hpp"
+#include "ExrSequence.hpp"
 
 #include "Mod.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
@@ -35,6 +36,10 @@ namespace IWXMVM::Components
         }
     }  // namespace
 
+    // (a pass's files' name, below)
+    std::string PassFileStem(const Components::CaptureSettings& captureSettings, std::size_t passIndex,
+                             const char* separator);
+
     std::string_view CaptureManager::GetOutputFormatLabel(OutputFormat outputFormat)
     {
         switch (outputFormat)
@@ -45,6 +50,8 @@ namespace IWXMVM::Components
                 return "Camera Data";
             case OutputFormat::ImageSequence:
                 return "Image Sequence";
+            case OutputFormat::ExrSequence:
+                return "EXR Sequence";
             default:
                 return "Unknown Output Format";
         }
@@ -210,7 +217,43 @@ namespace IWXMVM::Components
             outputPipe = captureSettings.passes[passIndex].pipe;
         }
 
-        if (IsD3D11())
+        if (exrActive)
+        {
+            // an EXR capture: the frame is handed to the thread that writes the files, not piped to ffmpeg
+            const auto kind = !MultiPassEnabled()                                              ? ExrSequence::Kind::Colour
+                              : captureSettings.passes[passIndex].type == PassType::Matte       ? ExrSequence::Kind::Matte
+                              : (captureSettings.passes[passIndex].type == PassType::Depth ||
+                                 captureSettings.passes[passIndex].type == PassType::Normal)    ? ExrSequence::Kind::Data
+                                                                                                : ExrSequence::Kind::Colour;
+            const auto& outputDirectory = PreferencesConfiguration::Get().captureOutputDirectory;
+            const bool written = D3D11::ReadFrame([&](const std::uint8_t* pixels, std::uint32_t rowPitch,
+                                                       std::uint32_t width, std::uint32_t height) {
+                ExrSequence::Frame frame;
+                const auto rowBytes = static_cast<std::size_t>(width) * 4;
+                frame.bytes.resize(rowBytes * height);
+                for (std::uint32_t row = 0; row < height; ++row)
+                    std::memcpy(frame.bytes.data() + static_cast<std::size_t>(row) * rowBytes,
+                                pixels + static_cast<std::size_t>(row) * rowPitch, rowBytes);
+                frame.width = static_cast<std::int32_t>(width);
+                frame.height = static_cast<std::int32_t>(height);
+                frame.bgra = GetInputPixelFormat() == "bgra";
+                frame.outWidth = captureSettings.resolution.width;
+                frame.outHeight = captureSettings.resolution.height;
+                frame.kind = kind;
+                if (exrFrames.size() <= passIndex)
+                    exrFrames.resize(passIndex + 1, 0);
+                frame.path = outputDirectory / std::format("{}_{:06}.exr", PassFileStem(captureSettings, passIndex, "_"),
+                                                           ++exrFrames[passIndex]);
+                ExrSequence::Write(std::move(frame));
+            });
+            if (!written)
+            {
+                LOG_ERROR("Failed to read the frame back");
+                StopCapture();
+                return;
+            }
+        }
+        else if (IsD3D11())
         {
             const auto written = D3D11::ReadFrame([&](const std::uint8_t* pixels, std::uint32_t rowPitch,
                                                        std::uint32_t width, std::uint32_t height) {
@@ -1000,7 +1043,16 @@ namespace IWXMVM::Components
         screenDimensions.width = static_cast<std::int32_t>(bbDesc.Width);
         screenDimensions.height = static_cast<std::int32_t>(bbDesc.Height);
 
-        if (!std::filesystem::exists(GetFFmpegPath()))
+        const bool exr = captureSettings.outputFormat == OutputFormat::ExrSequence;
+        if (exr && !IsD3D11())
+        {
+            const auto why = "EXR sequences can't be recorded in this game yet";
+            LOG_ERROR("{}", why);
+            UI::Toasts::Show(why);
+            StopCapture();
+            return;
+        }
+        if (!exr && !std::filesystem::exists(GetFFmpegPath()))
         {
             LOG_ERROR("ffmpeg is not present in the game directory");
             ffmpegNotFound = true;
@@ -1009,7 +1061,16 @@ namespace IWXMVM::Components
         }
         ffmpegNotFound = false;
 
-        if (captureSettings.passes.empty())
+        if (exr)
+        {
+            // (no ffmpeg: the frames are written as EXR images, see CaptureFrame)
+            exrFrames.assign(std::max<std::size_t>(captureSettings.passes.size(), 1), 0);
+            ExrSequence::Begin();
+            exrActive = true;
+            LOG_INFO("EXR capture: {} stream(s), written at {}", std::max<std::size_t>(captureSettings.passes.size(), 1),
+                     captureSettings.resolution.ToString());
+        }
+        else if (captureSettings.passes.empty())
         {
             std::string ffmpegCommand = GetFFmpegCommand(captureSettings, outputDirectory, screenDimensions, 0);
             LOG_DEBUG("ffmpeg command: {}", ffmpegCommand);
@@ -1081,6 +1142,19 @@ namespace IWXMVM::Components
                 fflush(pass.pipe);
                 fclose(pass.pipe);
                 pass.pipe = nullptr;
+            }
+        }
+
+        if (exrActive)
+        {
+            exrActive = false;
+            const auto result = ExrSequence::Finish();
+            LOG_INFO("EXR capture: {} frame(s) written, {} failed", result.written, result.failed);
+            if (result.failed > 0)
+            {
+                LOG_ERROR("EXR capture: {}", result.firstError);
+                UI::Toasts::Show(std::format("{} EXR frame(s) couldn't be written ({})", result.failed,
+                                             result.firstError));
             }
         }
 
