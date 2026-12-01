@@ -257,6 +257,7 @@ namespace IWXMVM::D3D11
         ID3D11VertexShader* flareVertexShader = nullptr;
         ID3D11PixelShader* flarePixelShader = nullptr;
         ID3D11Buffer* flareConstants = nullptr;
+        ID3D11Buffer* flareObjects = nullptr;  // an Optical Flares preset's objects
         ID3D11BlendState* flareBlend = nullptr;  // added
         // Auto's search for bright lights: the frame in a grid of cells, then the brightest apart
         ID3D11PixelShader* flareDetectShader = nullptr;
@@ -583,6 +584,7 @@ namespace IWXMVM::D3D11
             SafeRelease(flareVertexShader);
             SafeRelease(flarePixelShader);
             SafeRelease(flareConstants);
+            SafeRelease(flareObjects);
             SafeRelease(flareBlend);
             SafeRelease(flareDetectShader);
             SafeRelease(flarePickShader);
@@ -6545,7 +6547,7 @@ cbuffer Flare : register(b0)
     float separation;  // how far apart two lights are at least (the picture's height)
     float follow;      // the lights followed: how far their brightness goes to the ones found this frame (1 at once)
     float matchRadius; // how far a light can have moved to be the same one
-    float unused;
+    float objectCount; // an Optical Flares preset's objects (0: the flare's own parts)
     float lightDepth;      // the one light's distance (the sun's far)
     float depthMode;       // the depth buffer: 2 reversed, else not
     float zNear;
@@ -6561,6 +6563,10 @@ cbuffer Flare : register(b0)
     float arcAmount;
     float arcSize;
     float2 unused3;
+};
+cbuffer Objects : register(b1)
+{
+    float4 objectData[1152];  // up to 192 objects, 6 float4 each (see OpticalFlaresPreset.hpp)
 };
 Texture2D<float> depthBuffer : register(t0);
 Texture2D<float4> lights : register(t1);     // Auto: the lights found (brightness, uv)
@@ -6629,6 +6635,98 @@ float2 turn(float2 v, float angle)
     return float2(v.x * c - v.y * s, v.x * s + v.y * c);
 }
 
+)"
+                                     R"(// An Optical Flares preset's objects, each on its own: p the pixel, l the light, axis from the light to the
+// picture's centre (turned), k the size by distance. Each is 6 float4: (shape, along, across, down), (offset x, y,
+// turn, brightness), (radius x, y, p0, p1), (colour, how), (colour 2, p2), (p3, p4, hue range, hue offset).
+float3 objectsAt(float2 p, float2 l, float2 axis, float k)
+{
+    float3 total = 0.0f;
+    int count = min((int)objectCount, 192);
+    [loop] for (int n = 0; n < count; ++n)
+    {
+        float4 A = objectData[n * 6];
+        float4 B = objectData[n * 6 + 1];
+        float4 C = objectData[n * 6 + 2];
+        float4 D = objectData[n * 6 + 3];
+        float4 E = objectData[n * 6 + 4];
+        float4 F = objectData[n * 6 + 5];
+        float2 centre = l + float2(axis.x * A.z, axis.y * A.w) * A.y + B.xy * k;
+        float2 d = p - centre;
+        float2 q = turn(d, -(B.z + rotation));
+        float amount = 0.0f;
+        float t = 0.0f;
+        if (A.x < 0.5f)
+        {
+            // a glow: bright in the middle and falling off slowly
+            float2 u = q / max(C.xy * k, 0.0001f);
+            float r = length(u);
+            amount = 1.0f / (1.0f + pow(r, 1.7f));
+            t = r;
+        }
+        else if (A.x < 1.5f)
+        {
+            // a polygon (or a circle, or a soft disc when it is smooth)
+            float2 u = q / max(C.xy * k, 0.0001f);
+            float r = length(u);
+            if (r >= 1.0f)
+                continue;
+            float dist = r;
+            if (C.z >= 3.0f)
+            {
+                float side = 6.28318531f / C.z;
+                float a = atan2(u.y, u.x) + F.x;
+                float within = fmod(a + 12.5663706f + side * 0.5f, side) - side * 0.5f;
+                float poly = r * cos(within) / cos(side * 0.5f);
+                dist = lerp(poly, r, C.w);
+            }
+            float alpha = saturate((1.0f - dist) / max(E.w, 0.01f));
+            alpha = alpha * alpha * (3.0f - 2.0f * alpha);
+            amount = alpha * (F.y > 0.5f ? 1.0f : 0.6f + 0.4f * saturate(dist) * saturate(dist));
+            t = dist;
+        }
+        else if (A.x < 2.5f)
+        {
+            // a streak: a bright thin line and a soft one, fading along
+            float along = abs(q.x);
+            float across = abs(q.y);
+            amount = exp(-along / max(C.w * k, 0.0001f)) *
+                     (exp(-across / max(C.z * k, 0.0001f)) + E.w * exp(-across / max(F.x * k, 0.0001f)));
+            t = saturate(along / max(C.w * 4.0f * k, 0.0001f));
+        }
+        else if (A.x < 3.5f)
+        {
+            // a ring or a hoop
+            float r = length(q);
+            float x = (r - C.x * k) / max(C.y * k, 0.0001f);
+            if (abs(x) > 6.0f)
+                continue;
+            amount = exp(-x * x);
+            t = r / max(C.x * k, 0.0001f);
+        }
+        else
+        {
+            // spikes (a spike ball, glint or sparkle): thin rays and a core
+            float r = length(d);
+            float a = atan2(q.y, q.x);
+            float ray = pow(abs(cos(a * C.z * 0.5f)), 60.0f);
+            amount = ray * exp(-r / max(C.y * k, 0.0001f)) + C.w * exp(-r / max(C.x * k, 0.0001f));
+            t = saturate(r / max(E.w * k, 0.0001f));
+        }
+        float3 tint;
+        if (D.w < 0.5f)
+            tint = D.rgb;
+        else if (D.w < 1.5f)
+            tint = hue(F.w + saturate(t) * F.z);
+        else if (D.w < 2.5f)
+            tint = lerp(D.rgb, E.rgb, saturate(t));
+        else
+            tint = color;
+        total += tint * (amount * B.w);
+    }
+    return total;
+}
+
 float3 flareAt(float2 uv, float2 lightUV, float k)
 {
     float2 scale = float2(aspect, 1.0f);
@@ -6639,6 +6737,9 @@ float3 flareAt(float2 uv, float2 lightUV, float k)
     float3 c = 0.0f;
     // (the line the ghosts, halo and arcs are on: from the light through the picture's centre, turned by the rotation)
     float2 toCentre = turn(-l, rotation);
+    // (an Optical Flares preset: only its objects)
+    if (objectCount > 0.5f)
+        return objectsAt(p, l, toCentre, k);
 
     // the glow: a soft one and a hot core
     float size = max(glowSize * k, 0.001f);
@@ -6987,7 +7088,7 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             float separation;
             float follow;
             float matchRadius;
-            float unused;
+            float objectCount;
             float lightDepth;
             float depthMode;
             float zNear;
@@ -7037,6 +7138,9 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
             constantsDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
             made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &flareConstants));
+            // (the objects of an Optical Flares preset: up to MaxObjects of 6 float4)
+            constantsDesc.ByteWidth = static_cast<UINT>(Components::LensFlare::MaxObjects * 6 * 16);
+            made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &flareObjects));
             D3D11_BLEND_DESC blendDesc{};
             blendDesc.RenderTarget[0].BlendEnable = TRUE;
             blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
@@ -7184,6 +7288,9 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             constants.arcs = static_cast<float>(std::clamp(s.arcs, 0, 6));
             constants.arcAmount = s.arcAmount;
             constants.arcSize = s.arcSize;
+            const std::size_t objectCount =
+                std::min(s.objects.size() / Components::LensFlare::ObjectFloats, Components::LensFlare::MaxObjects);
+            constants.objectCount = static_cast<float>(objectCount);
             // the lights followed: their brightness eased by 1 - e^(-dt / 60 ms) for the film's time since the last frame
             // (the wall's while it stands still); at once after a jump or the first time
             if (autoLights)
@@ -7229,6 +7336,15 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
                 return;
             std::memcpy(mapped.pData, &constants, sizeof(constants));
             context->Unmap(flareConstants, 0);
+            if (objectCount > 0)
+            {
+                D3D11_MAPPED_SUBRESOURCE objectsMapped{};
+                if (FAILED(context->Map(flareObjects, 0, D3D11_MAP_WRITE_DISCARD, 0, &objectsMapped)))
+                    return;
+                std::memcpy(objectsMapped.pData, s.objects.data(),
+                            objectCount * Components::LensFlare::ObjectFloats * sizeof(float));
+                context->Unmap(flareObjects, 0);
+            }
 
             ContextState state;
             state.Save();
@@ -7244,6 +7360,8 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             ID3D11SamplerState* flareSamplers[2] = {pointSampler, blurSampler};
             context->PSSetSamplers(0, 2, flareSamplers);
             context->PSSetConstantBuffers(0, 1, &flareConstants);
+            ID3D11Buffer* objectsBuffer = objectCount > 0 ? flareObjects : nullptr;
+            context->PSSetConstantBuffers(1, 1, &objectsBuffer);
             std::array<ID3D11ShaderResourceView*, 4> unbound{};
 
             // Auto: the bright cells, then the lights among them
@@ -7304,6 +7422,8 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             context->PSSetShaderResources(0, 2, flareViews);
             context->Draw(3, 0);
             context->PSSetShaderResources(0, 4, unbound.data());
+            ID3D11Buffer* noBuffer = nullptr;
+            context->PSSetConstantBuffers(1, 1, &noBuffer);
             state.Restore();
         }
 

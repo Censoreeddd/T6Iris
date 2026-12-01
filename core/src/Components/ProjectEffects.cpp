@@ -122,6 +122,8 @@ namespace IWXMVM::Components::ProjectEffects
             FIELD(maxDistance);
             FIELD(sizeByDistance);
             FIELD(blurredByDepthOfField);
+            FIELD(objects);
+            FIELD(objectsName);
         }
 
         void DirtFields(json& j, bool reading, LensDirt::Settings& s)

@@ -1292,9 +1292,25 @@ namespace IWXMVM::UI
                     settings = *loaded;
             }
         }
-        ImGui::SetItemTooltip("Sets the flare from a Video Copilot Optical Flares preset: its glow, streak, iris ghosts, "
-                              "rings and spikes become this flare's glow, streak, ghosts, halo and rays (an "
-                              "approximation: the flare here is made of these parts)");
+        ImGui::SetItemTooltip("Draws a Video Copilot Optical Flares preset: each of its glows, irises, streaks, rings, "
+                              "hoops and spikes is drawn on its own along the line through the light, with its "
+                              "brightness, size, place and colour. It is close to the plug-in's picture, not the same "
+                              "(its textures, triggers and outlines are not drawn)");
+        if (!settings.objects.empty())
+        {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("Drawing %s: %zu parts. The glow, rays, streak, ghosts, arcs and halo below are off "
+                                "while it's loaded; Intensity, Color (the colour of its parts that use the flare's), "
+                                "Motion and Depth still apply.",
+                                settings.objectsName.c_str(), settings.objects.size() / LensFlare::ObjectFloats);
+            ImGui::PopTextWrapPos();
+            if (ImGui::Button("Back to the built-in look##lensFlareOfpClear", ImVec2(-FLT_MIN, 0)))
+            {
+                settings.objects.clear();
+                settings.objectsName.clear();
+                flarePresetMessage.clear();
+            }
+        }
         if (!flarePresetMessage.empty())
         {
             ImGui::PushTextWrapPos(0.0f);

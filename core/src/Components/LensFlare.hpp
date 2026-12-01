@@ -84,7 +84,16 @@ namespace IWXMVM::Components::LensFlare
         float sizeByDistance = 0.0f;
         // drawn before the depth of field, so it blurs the flare as it does what's around the light
         bool blurredByDepthOfField = false;
+
+        // A flare loaded from an Optical Flares preset (.ofp): its lens objects, each ObjectFloats numbers as the
+        // shader reads them (see OpticalFlaresPreset.hpp). While there are any, they are the flare (the glow, rays,
+        // streak, ghosts, arcs and halo above are not drawn); `color` is the colour of the objects that use the
+        // flare's.
+        std::vector<float> objects;
+        std::string objectsName;
     };
+    constexpr std::size_t ObjectFloats = 24;
+    constexpr std::size_t MaxObjects = 192;
     Settings GetSettings();
     void SetSettings(const Settings& settings);
     // the settings of a look ("Anamorphic", ...), keeping whether it's on, its source and what it follows
