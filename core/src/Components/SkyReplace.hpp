@@ -55,4 +55,7 @@ namespace IWXMVM::Components::SkyReplace
     void SetSettings(const Settings& settings);
     std::span<const char* const> GetGradientNames();
     Settings ApplyGradient(Settings settings, std::size_t gradient);
+    // Why the image at `path` couldn't be loaded (from the renderer): empty while it's fine or not tried yet
+    void SetImageError(const std::string& path, const std::string& error);
+    std::string GetImageError(const std::string& path);
 }  // namespace IWXMVM::Components::SkyReplace

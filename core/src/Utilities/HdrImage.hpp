@@ -18,8 +18,9 @@ namespace IWXMVM::HdrImage
 
     // whether the file's one (by its extension)
     bool IsHdr(const std::filesystem::path& path);
-    // the image, or why it couldn't be read
-    std::optional<Image> Load(const std::filesystem::path& path, std::string& error);
+    // the image, at most `maxWidth` across (averaged down as it is read, so a big one never sits whole in memory: the game
+    // is a 32 bit program), or why it couldn't be read
+    std::optional<Image> Load(const std::filesystem::path& path, std::uint32_t maxWidth, std::string& error);
     // halved (2x2 averaged) until it's at most so wide
     void ShrinkTo(Image& image, std::uint32_t maxWidth);
     // a float as a half float's bits (for a 16 bit float texture)

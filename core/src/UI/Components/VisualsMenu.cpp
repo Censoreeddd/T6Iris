@@ -2330,6 +2330,9 @@ namespace IWXMVM::UI
             }
             ImGui::SetItemTooltip("%s", settings.imagePath.empty() ? "A PNG, JPEG, BMP, TIFF or DDS, or an HDRI (.hdr, .exr)"
                                                                    : settings.imagePath.c_str());
+            if (!settings.imagePath.empty())
+                if (const auto problem = Sky::GetImageError(settings.imagePath); !problem.empty())
+                    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.4f, 1.0f), "Not drawn: %s", problem.c_str());
             // an HDRI's exposure, before it's tone mapped to the picture
             const auto extension = std::filesystem::path(settings.imagePath).extension().string();
             if (extension == ".hdr" || extension == ".exr" || extension == ".HDR" || extension == ".EXR")

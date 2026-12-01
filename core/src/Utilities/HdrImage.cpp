@@ -1,9 +1,11 @@
 #include "HdrImage.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <new>
 #include <sstream>
 
 #include "tinyexr.h"
@@ -22,7 +24,7 @@ namespace IWXMVM::HdrImage
 
         // A Radiance file: a header to an empty line, the size ("-Y height +X width"), then its scanlines of RGBE
         // pixels, each run-length encoded (by channel) or flat
-        std::optional<Image> LoadRadiance(const std::filesystem::path& path, std::string& error)
+        std::optional<Image> LoadRadiance(const std::filesystem::path& path, std::uint32_t maxWidth, std::string& error)
         {
             std::ifstream file(path, std::ios::binary);
             if (!file)
@@ -59,10 +61,14 @@ namespace IWXMVM::HdrImage
                 return std::nullopt;
             }
 
+            // (averaged down by `reduce` in both ways as the scanlines are read)
+            const int reduce = std::max(1, (width + static_cast<int>(maxWidth) - 1) / static_cast<int>(maxWidth));
+            const int outWidth = std::max(1, width / reduce), outHeight = std::max(1, height / reduce);
             Image image;
-            image.width = static_cast<std::uint32_t>(width);
-            image.height = static_cast<std::uint32_t>(height);
-            image.rgba.resize(static_cast<std::size_t>(width) * height * 4);
+            image.width = static_cast<std::uint32_t>(outWidth);
+            image.height = static_cast<std::uint32_t>(outHeight);
+            image.rgba.assign(static_cast<std::size_t>(outWidth) * outHeight * 4, 0.0f);
+            std::vector<float> sums(static_cast<std::size_t>(outWidth) * 4, 0.0f);
             std::vector<std::uint8_t> scanline(static_cast<std::size_t>(width) * 4);
             for (int y = 0; y < height; ++y)
             {
@@ -130,44 +136,190 @@ namespace IWXMVM::HdrImage
                         return std::nullopt;
                     }
                 }
-                for (int x = 0; x < width; ++x)
+                const int outRow = y / reduce;
+                if (outRow < outHeight)
                 {
-                    const auto* rgbe = &scanline[static_cast<std::size_t>(x) * 4];
-                    const float scale = rgbe[3] ? std::ldexp(1.0f, static_cast<int>(rgbe[3]) - (128 + 8)) : 0.0f;
-                    auto* out = &image.rgba[(static_cast<std::size_t>(y) * width + x) * 4];
-                    out[0] = (rgbe[0] + 0.5f) * scale;
-                    out[1] = (rgbe[1] + 0.5f) * scale;
-                    out[2] = (rgbe[2] + 0.5f) * scale;
-                    out[3] = 1.0f;
-                    if (!rgbe[3])
-                        out[0] = out[1] = out[2] = 0.0f;
+                    for (int x = 0; x < outWidth * reduce; ++x)
+                    {
+                        const auto* rgbe = &scanline[static_cast<std::size_t>(x) * 4];
+                        const float scale = rgbe[3] ? std::ldexp(1.0f, static_cast<int>(rgbe[3]) - (128 + 8)) : 0.0f;
+                        auto* sum = &sums[static_cast<std::size_t>(x / reduce) * 4];
+                        if (rgbe[3])
+                        {
+                            sum[0] += (rgbe[0] + 0.5f) * scale;
+                            sum[1] += (rgbe[1] + 0.5f) * scale;
+                            sum[2] += (rgbe[2] + 0.5f) * scale;
+                        }
+                    }
+                    if (y % reduce == reduce - 1)
+                    {
+                        const float share = 1.0f / static_cast<float>(reduce * reduce);
+                        for (int x = 0; x < outWidth; ++x)
+                        {
+                            auto* out = &image.rgba[(static_cast<std::size_t>(outRow) * outWidth + x) * 4];
+                            for (int channel = 0; channel < 3; ++channel)
+                                out[channel] = sums[static_cast<std::size_t>(x) * 4 + channel] * share;
+                            out[3] = 1.0f;
+                        }
+                        std::fill(sums.begin(), sums.end(), 0.0f);
+                    }
                 }
             }
             return image;
         }
 
-        std::optional<Image> LoadOpenExr(const std::filesystem::path& path, std::string& error)
+        float HalfToFloat(std::uint16_t half)
         {
-            float* rgba = nullptr;
-            int width = 0, height = 0;
-            const char* message = nullptr;
-            const auto name = path.string();
-            if (LoadEXR(&rgba, &width, &height, name.c_str(), &message) != TINYEXR_SUCCESS || !rgba)
+            const std::uint32_t sign = (half & 0x8000u) << 16;
+            std::uint32_t exponent = (half >> 10) & 0x1Fu;
+            std::uint32_t mantissa = half & 0x3FFu;
+            std::uint32_t bits;
+            if (exponent == 0)
             {
-                error = message ? message : "tinyexr couldn't read it";
+                if (mantissa == 0)
+                    bits = sign;
+                else
+                {
+                    // subnormal
+                    exponent = 127 - 15 + 1;
+                    while (!(mantissa & 0x400u))
+                    {
+                        mantissa <<= 1;
+                        --exponent;
+                    }
+                    mantissa &= 0x3FFu;
+                    bits = sign | (exponent << 23) | (mantissa << 13);
+                }
+            }
+            else if (exponent == 31)
+                bits = sign | 0x7F800000u | (mantissa << 13);
+            else
+                bits = sign | ((exponent + 127 - 15) << 23) | (mantissa << 13);
+            float value;
+            std::memcpy(&value, &bits, sizeof(value));
+            return value;
+        }
+
+        // An OpenEXR file, each channel kept as it is stored (half or float: no float copy of a half image) and averaged
+        // down to at most maxWidth across. The game is a 32 bit program, so a big one that won't fit is refused, not tried.
+        std::optional<Image> LoadOpenExr(const std::filesystem::path& path, std::uint32_t maxWidth, std::string& error)
+        {
+            const auto name = path.string();
+            const char* message = nullptr;
+            const auto fail = [&](const char* fallback) {
+                error = message ? message : fallback;
                 if (message)
                     FreeEXRErrorMessage(message);
-                std::free(rgba);
+                message = nullptr;
+                return std::nullopt;
+            };
+            EXRVersion version;
+            if (ParseEXRVersionFromFile(&version, name.c_str()) != TINYEXR_SUCCESS)
+                return fail("not an OpenEXR file");
+            if (version.multipart || version.non_image || version.tiled)
+            {
+                error = "only plain (scanline) OpenEXR files are read; save it again as a single-layer, untiled .exr";
                 return std::nullopt;
             }
+            EXRHeader header;
+            InitEXRHeader(&header);
+            if (ParseEXRHeaderFromFile(&header, &version, name.c_str(), &message) != TINYEXR_SUCCESS)
+                return fail("couldn't read its header");
+            struct HeaderGuard
+            {
+                EXRHeader* header;
+                ~HeaderGuard() { FreeEXRHeader(header); }
+            } headerGuard{&header};
+
+            const std::int64_t width = static_cast<std::int64_t>(header.data_window.max_x) - header.data_window.min_x + 1;
+            const std::int64_t height = static_cast<std::int64_t>(header.data_window.max_y) - header.data_window.min_y + 1;
+            if (width <= 0 || height <= 0 || width > 65536 || height > 65536)
+            {
+                error = "an unusual size";
+                return std::nullopt;
+            }
+            std::int64_t bytesPerPixel = 0;
+            int red = -1, green = -1, blue = -1, grey = -1;
+            for (int c = 0; c < header.num_channels; ++c)
+            {
+                // (as stored: half stays half, float stays float; anything else as float)
+                header.requested_pixel_types[c] =
+                    header.pixel_types[c] == TINYEXR_PIXELTYPE_HALF ? TINYEXR_PIXELTYPE_HALF : TINYEXR_PIXELTYPE_FLOAT;
+                bytesPerPixel += header.requested_pixel_types[c] == TINYEXR_PIXELTYPE_HALF ? 2 : 4;
+                std::string channel = header.channels[c].name;
+                std::transform(channel.begin(), channel.end(), channel.begin(),
+                               [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+                const auto dot = channel.rfind('.');
+                if (dot != std::string::npos)
+                    channel = channel.substr(dot + 1);
+                if (channel == "R")
+                    red = c;
+                else if (channel == "G")
+                    green = c;
+                else if (channel == "B")
+                    blue = c;
+                else if (channel == "Y")
+                    grey = c;
+            }
+            if (grey >= 0 && red < 0 && green < 0 && blue < 0)
+                red = green = blue = grey;
+            if (red < 0 || green < 0 || blue < 0)
+            {
+                error = "it has no R, G and B channels";
+                return std::nullopt;
+            }
+            // (about 560 MB of channels at most: 8192x4096 of float RGBA is 537, of half 270)
+            constexpr std::int64_t Budget = 560ll * 1024 * 1024;
+            if (width * height * bytesPerPixel > Budget)
+            {
+                error = "it is " + std::to_string(width) + "x" + std::to_string(height) +
+                        ", too big for the game's memory; save it as 8192x4096 or smaller";
+                return std::nullopt;
+            }
+
+            EXRImage exr;
+            InitEXRImage(&exr);
+            if (LoadEXRImageFromFile(&exr, &header, name.c_str(), &message) != TINYEXR_SUCCESS)
+                return fail("tinyexr couldn't read it");
+            struct ImageGuard
+            {
+                EXRImage* image;
+                ~ImageGuard() { FreeEXRImage(image); }
+            } imageGuard{&exr};
+            if (!exr.images)
+            {
+                error = "it is stored in tiles";
+                return std::nullopt;
+            }
+
+            const int reduce = std::max<int>(1, static_cast<int>((width + maxWidth - 1) / maxWidth));
+            const std::int64_t outWidth = std::max<std::int64_t>(1, width / reduce);
+            const std::int64_t outHeight = std::max<std::int64_t>(1, height / reduce);
             Image image;
-            image.width = static_cast<std::uint32_t>(width);
-            image.height = static_cast<std::uint32_t>(height);
-            image.rgba.assign(rgba, rgba + static_cast<std::size_t>(width) * height * 4);
-            std::free(rgba);
-            // (a sky is opaque, whatever its alpha says)
-            for (std::size_t i = 3; i < image.rgba.size(); i += 4)
-                image.rgba[i] = 1.0f;
+            image.width = static_cast<std::uint32_t>(outWidth);
+            image.height = static_cast<std::uint32_t>(outHeight);
+            image.rgba.assign(static_cast<std::size_t>(outWidth * outHeight) * 4, 1.0f);
+            const auto sample = [&](int channel, std::int64_t index) {
+                float value;
+                if (header.requested_pixel_types[channel] == TINYEXR_PIXELTYPE_HALF)
+                    value = HalfToFloat(reinterpret_cast<const std::uint16_t*>(exr.images[channel])[index]);
+                else
+                    value = reinterpret_cast<const float*>(exr.images[channel])[index];
+                // (no negative or infinite light: it would spread through every mip)
+                return std::isfinite(value) ? std::max(value, 0.0f) : 0.0f;
+            };
+            const int planes[3] = {red, green, blue};
+            const float share = 1.0f / static_cast<float>(reduce * reduce);
+            for (std::int64_t y = 0; y < outHeight; ++y)
+                for (std::int64_t x = 0; x < outWidth; ++x)
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        float sum = 0.0f;
+                        for (int dy = 0; dy < reduce; ++dy)
+                            for (int dx = 0; dx < reduce; ++dx)
+                                sum += sample(planes[c], (y * reduce + dy) * width + x * reduce + dx);
+                        image.rgba[static_cast<std::size_t>(y * outWidth + x) * 4 + c] = sum * share;
+                    }
             return image;
         }
     }  // namespace
@@ -178,9 +330,18 @@ namespace IWXMVM::HdrImage
         return extension == ".hdr" || extension == ".exr";
     }
 
-    std::optional<Image> Load(const std::filesystem::path& path, std::string& error)
+    std::optional<Image> Load(const std::filesystem::path& path, std::uint32_t maxWidth, std::string& error)
     {
-        return Extension(path) == ".exr" ? LoadOpenExr(path, error) : LoadRadiance(path, error);
+        maxWidth = std::max<std::uint32_t>(maxWidth, 16);
+        try
+        {
+            return Extension(path) == ".exr" ? LoadOpenExr(path, maxWidth, error) : LoadRadiance(path, maxWidth, error);
+        }
+        catch (const std::bad_alloc&)
+        {
+            error = "the game ran out of memory reading it; use a smaller one (8192x4096 or less)";
+            return std::nullopt;
+        }
     }
 
     void ShrinkTo(Image& image, std::uint32_t maxWidth)

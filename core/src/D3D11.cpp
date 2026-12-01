@@ -4103,7 +4103,7 @@ float4 sky(VS_OUTPUT input) : SV_Target
 
         // The sky's image read with D3DX11 (PNG, JPEG, BMP, TIFF, DDS...) into a texture with its mips, again when its
         // path changes; none when it can't be
-        void LoadSkyImage(const std::string& path)
+        void LoadSkyImageUnchecked(const std::string& path)
         {
             if (path == skyImagePath)
                 return;
@@ -4118,10 +4118,12 @@ float4 sky(VS_OUTPUT input) : SV_Target
             if (HdrImage::IsHdr(path))
             {
                 std::string error;
-                auto image = HdrImage::Load(std::filesystem::path(path), error);
+                // (at most 4096 across: the game is a 32 bit program with little room, and the sky is soft anyway)
+                auto image = HdrImage::Load(std::filesystem::path(path), 4096, error);
                 if (!image)
                 {
                     LOG_ERROR("Couldn't read the sky's image {}: {}", path, error);
+                    Components::SkyReplace::SetImageError(path, error);
                     return;
                 }
                 const auto read = std::make_pair(image->width, image->height);
@@ -4143,6 +4145,7 @@ float4 sky(VS_OUTPUT input) : SV_Target
                     FAILED(device->CreateShaderResourceView(skyImage, nullptr, &skyImageView)))
                 {
                     LOG_ERROR("Couldn't make a {}x{} texture for the sky", image->width, image->height);
+                    Components::SkyReplace::SetImageError(path, "the graphics card couldn't make a texture of it");
                     SafeRelease(skyImageView);
                     SafeRelease(skyImage);
                     return;
@@ -4166,6 +4169,7 @@ float4 sky(VS_OUTPUT input) : SV_Target
                 !skyImageView)
             {
                 LOG_ERROR("Couldn't read the sky's image {} ({:#x})", path, static_cast<std::uint32_t>(result));
+                Components::SkyReplace::SetImageError(path, "the file couldn't be read as an image");
                 SafeRelease(skyImageView);
                 return;
             }
@@ -4182,6 +4186,28 @@ float4 sky(VS_OUTPUT input) : SV_Target
                 skyImageHeight = desc.Height;
             }
             LOG_INFO("Loaded the sky's image {} ({}x{})", path, skyImageWidth, skyImageHeight);
+        }
+
+        // (the image loaded; where it can't be, it's said why, and the game goes on without it: it is a 32 bit program, and
+        // a big image that doesn't fit must not take it down)
+        void LoadSkyImage(const std::string& path)
+        {
+            if (path == skyImagePath)
+                return;
+            Components::SkyReplace::SetImageError(path, std::string());
+            try
+            {
+                LoadSkyImageUnchecked(path);
+            }
+            catch (const std::exception& exception)
+            {
+                LOG_ERROR("Couldn't load the sky's image {}: {}", path, exception.what());
+                Components::SkyReplace::SetImageError(path, "the game ran out of memory loading it; use a smaller image");
+                SafeRelease(skyImageView);
+                SafeRelease(skyImage);
+                skyImageWidth = skyImageHeight = 0;
+                skyImageHdr = false;
+            }
         }
 
         ID3D11ShaderResourceView* UsableDepth(ID3D11ShaderResourceView* const* where, const char* kind);

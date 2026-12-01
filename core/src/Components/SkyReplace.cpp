@@ -7,6 +7,7 @@ namespace IWXMVM::Components::SkyReplace
     {
         std::mutex mutex;
         Settings current;
+        std::string errorPath, errorText;
         constexpr std::array<const char*, 5> GRADIENTS = {"Clear Day", "Sunset", "Dusk", "Night", "Overcast"};
     }  // namespace
 
@@ -20,6 +21,19 @@ namespace IWXMVM::Components::SkyReplace
     {
         std::lock_guard lock(mutex);
         current = settings;
+    }
+
+    void SetImageError(const std::string& path, const std::string& error)
+    {
+        std::lock_guard lock(mutex);
+        errorPath = path;
+        errorText = error;
+    }
+
+    std::string GetImageError(const std::string& path)
+    {
+        std::lock_guard lock(mutex);
+        return path == errorPath ? errorText : std::string();
     }
 
     std::span<const char* const> GetGradientNames()
