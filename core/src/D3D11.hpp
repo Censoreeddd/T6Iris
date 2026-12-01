@@ -155,6 +155,20 @@ namespace IWXMVM::D3D11
         glm::vec3 mistColor{0.6f, 0.65f, 0.7f};
         float overcast = 0.0f;     // the colour drawn out and the light lowered, 0 to 1
         float shelter = 0.0f;      // 1: none falls under a roof
+        // lightning, with rain only (it is ignored for anything else): how bright the flashes are (0 none), the seconds
+        // between strikes on average, and where bolts show in the sky: which way round, in degrees from the map's x
+        // axis, and how wide an arc of it
+        float lightning = 0.0f;
+        float lightningEvery = 10.0f;
+        float boltYaw = 0.0f;
+        float boltSpread = 70.0f;
+        // the ground, where it faces up and is in the open: how wet it is, how much of it is puddles, how many splashes
+        // and rings the rain makes (0 to 1 each), and how much of it is covered and by what (snow, ash, sand)
+        float wetness = 0.0f;
+        float puddles = 0.0f;
+        float splashes = 0.0f;
+        float cover = 0.0f;
+        glm::vec3 coverColor{0.92f, 0.95f, 1.0f};
     };
     void SetWeather(const Weather& weather);
     // A light of the scene as the volumetric light sees it: where it is, how far it reaches, its colour (linear, at its

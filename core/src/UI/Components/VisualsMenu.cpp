@@ -2852,7 +2852,8 @@ namespace IWXMVM::UI
 
         bool WeatherChanged()
         {
-            return weatherNow.amount != 0.0f || weatherNow.mist != 0.0f || weatherNow.overcast != 0.0f;
+            return weatherNow.amount != 0.0f || weatherNow.mist != 0.0f || weatherNow.overcast != 0.0f ||
+                   weatherNow.wetness != 0.0f || weatherNow.puddles != 0.0f || weatherNow.cover != 0.0f;
         }
 
         struct WeatherPreset
@@ -2867,27 +2868,33 @@ namespace IWXMVM::UI
                 {"Rain", "A steady rain under a grey sky",
                  {.amount = 1.6f, .speed = 520.0f, .wind = 40.0f, .windYaw = 180.0f, .size = 0.14f, .streak = 0.7f,
                   .opacity = 0.5f, .color = {0.78f, 0.84f, 0.95f}, .dim = 0.5f, .mist = 0.35f,
-                  .mistColor = {0.58f, 0.63f, 0.7f}, .overcast = 0.45f}},
+                  .mistColor = {0.58f, 0.63f, 0.7f}, .overcast = 0.45f, .wetness = 0.55f, .puddles = 0.35f,
+                  .splashes = 0.6f}},
                 {"Storm", "Heavy rain driven by the wind, dark and misty",
                  {.amount = 3.6f, .speed = 640.0f, .wind = 220.0f, .windYaw = 180.0f, .size = 0.16f, .streak = 0.9f,
                   .opacity = 0.55f, .color = {0.78f, 0.84f, 0.95f}, .dim = 0.45f, .mist = 1.0f,
-                  .mistColor = {0.5f, 0.55f, 0.62f}, .overcast = 0.75f}},
+                  .mistColor = {0.5f, 0.55f, 0.62f}, .overcast = 0.75f, .lightning = 0.8f, .lightningEvery = 7.0f,
+                  .wetness = 0.9f, .puddles = 0.7f, .splashes = 1.0f}},
                 {"Snow", "Snow falling slowly, drifting a little",
                  {.amount = 2.4f, .speed = 55.0f, .wind = 25.0f, .windYaw = 180.0f, .size = 0.5f, .streak = 0.0f,
                   .sway = 5.0f, .opacity = 0.95f, .color = {1.0f, 1.0f, 1.0f}, .round = true, .dim = 0.85f,
-                  .lift = 0.9f, .mist = 0.45f, .mistColor = {0.8f, 0.84f, 0.9f}, .overcast = 0.3f}},
+                  .lift = 0.9f, .mist = 0.45f, .mistColor = {0.8f, 0.84f, 0.9f}, .overcast = 0.3f, .cover = 0.6f,
+                  .coverColor = {0.92f, 0.95f, 1.0f}}},
                 {"Blizzard", "Snow blown flat by a hard wind, the distance lost in white",
                  {.amount = 4.0f, .speed = 100.0f, .wind = 420.0f, .windYaw = 180.0f, .size = 0.5f, .streak = 0.35f,
                   .sway = 3.0f, .opacity = 0.9f, .color = {1.0f, 1.0f, 1.0f}, .round = true, .dim = 0.85f,
-                  .lift = 0.9f, .mist = 2.2f, .mistColor = {0.86f, 0.89f, 0.93f}, .overcast = 0.45f}},
+                  .lift = 0.9f, .mist = 2.2f, .mistColor = {0.86f, 0.89f, 0.93f}, .overcast = 0.45f, .cover = 1.0f,
+                  .coverColor = {0.92f, 0.95f, 1.0f}}},
                 {"Sandstorm", "Grit on a strong wind in an orange haze",
                  {.amount = 4.0f, .speed = 15.0f, .wind = 650.0f, .windYaw = 180.0f, .size = 0.3f, .streak = 0.5f,
                   .sway = 2.0f, .opacity = 0.6f, .color = {0.88f, 0.72f, 0.5f}, .round = true, .dim = 0.7f,
-                  .lift = 0.5f, .mist = 2.4f, .mistColor = {0.78f, 0.6f, 0.38f}, .overcast = 0.25f}},
+                  .lift = 0.5f, .mist = 2.4f, .mistColor = {0.78f, 0.6f, 0.38f}, .overcast = 0.25f, .cover = 0.35f,
+                  .coverColor = {0.74f, 0.58f, 0.38f}}},
                 {"Ash", "Ash falling through smoky air",
                  {.amount = 2.5f, .speed = 40.0f, .wind = 70.0f, .windYaw = 180.0f, .size = 0.4f, .streak = 0.2f,
                   .sway = 8.0f, .opacity = 0.75f, .color = {0.62f, 0.6f, 0.58f}, .round = true, .dim = 0.6f,
-                  .lift = 0.2f, .mist = 0.7f, .mistColor = {0.36f, 0.34f, 0.33f}, .overcast = 0.55f}},
+                  .lift = 0.2f, .mist = 0.7f, .mistColor = {0.36f, 0.34f, 0.33f}, .overcast = 0.55f, .cover = 0.5f,
+                  .coverColor = {0.28f, 0.27f, 0.26f}}},
                 {"Embers", "Glowing embers rising on the wind",
                  {.amount = 1.4f, .speed = -80.0f, .wind = 90.0f, .windYaw = 180.0f, .size = 0.28f, .streak = 0.5f,
                   .sway = 10.0f, .opacity = 1.0f, .color = {1.0f, 0.55f, 0.15f}, .glow = 1.0f, .round = true,
@@ -2908,7 +2915,11 @@ namespace IWXMVM::UI
                     {"colorG", &w.color.y},        {"colorB", &w.color.z},    {"glow", &w.glow},
                     {"dim", &w.dim},               {"lift", &w.lift},         {"mist", &w.mist},
                     {"mistR", &w.mistColor.x},     {"mistG", &w.mistColor.y}, {"mistB", &w.mistColor.z},
-                    {"overcast", &w.overcast},     {"shelter", &w.shelter}};
+                    {"overcast", &w.overcast},     {"shelter", &w.shelter},   {"lightning", &w.lightning},
+                    {"lightningEvery", &w.lightningEvery}, {"boltYaw", &w.boltYaw}, {"boltSpread", &w.boltSpread},
+                    {"wetness", &w.wetness},       {"puddles", &w.puddles},   {"splashes", &w.splashes},
+                    {"cover", &w.cover},           {"coverR", &w.coverColor.x}, {"coverG", &w.coverColor.y},
+                    {"coverB", &w.coverColor.z}};
         }
 
         // kept once the mouse is let go (a drag changes a value every frame)
@@ -2954,6 +2965,11 @@ namespace IWXMVM::UI
             weatherNow.amount = 0.0f;
             weatherNow.mist = 0.0f;
             weatherNow.overcast = 0.0f;
+            weatherNow.lightning = 0.0f;
+            weatherNow.wetness = 0.0f;
+            weatherNow.puddles = 0.0f;
+            weatherNow.splashes = 0.0f;
+            weatherNow.cover = 0.0f;
             D3D11::SetWeather(weatherNow);
             weatherDirty = true;
             NameChange("turn the weather off", "Weather off");
@@ -3082,6 +3098,71 @@ namespace IWXMVM::UI
         changed = row("Overcast", "##weatherOvercast",
                       "Draws the colour out of the picture and lowers its light, as a heavy cloud does", &weatherNow.overcast,
                       0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
+
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        ImGui::TextDisabled("Lightning");
+        {
+            // (it goes with rain: drops that fall as streaks, not flakes, grains or embers)
+            const bool rain = weatherNow.amount > 0.0f && !weatherNow.round && weatherNow.speed > 0.0f;
+            if (!rain)
+                ImGui::TextDisabled("Lightning goes with rain: pick Rain or Storm");
+            ImGui::BeginDisabled(!rain);
+            changed = row("Flashes", "##weatherLightning",
+                          "How bright the flashes are, and how bright the bolts in the sky. 0 is none. The whole "
+                          "picture lights up for a moment, in a few flickers",
+                          &weatherNow.lightning, 0.0f, 1.0f, 0.0f, "%.2f") ||
+                      changed;
+            changed = row("Every", "##weatherLightningEvery",
+                          "About how many seconds of the film go between strikes (they come at random, a few missed)",
+                          &weatherNow.lightningEvery, 2.0f, 40.0f, 10.0f, "%.0f s") ||
+                      changed;
+            changed = row("Bolt Direction", "##weatherBoltYaw",
+                          "Which way the bolts strike in the sky, in degrees round from the map's x axis; face it to "
+                          "see them",
+                          &weatherNow.boltYaw, 0.0f, 360.0f, 0.0f, "%.0f") ||
+                      changed;
+            changed = row("Bolt Spread", "##weatherBoltSpread",
+                          "How wide an arc of the sky the bolts come in, in degrees: narrow to keep them in front of "
+                          "the camera, wide for all round",
+                          &weatherNow.boltSpread, 10.0f, 360.0f, 70.0f, "%.0f") ||
+                      changed;
+            if (ImGui::Button("Aim at the View##weatherAim"))
+            {
+                if (const auto view = Components::Tracking::GetView())
+                {
+                    float degrees = glm::degrees(std::atan2(view->axis[0].y, view->axis[0].x));
+                    weatherNow.boltYaw = degrees < 0.0f ? degrees + 360.0f : degrees;
+                    changed = true;
+                }
+            }
+            ImGui::SetItemTooltip("Points the bolts where the camera looks now");
+            ImGui::EndDisabled();
+        }
+
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        ImGui::TextDisabled("The ground");
+        changed = row("Wetness", "##weatherWet",
+                      "Darkens the ground that faces up and gives it a wet sheen, in the open (judged from the "
+                      "depth buffer)",
+                      &weatherNow.wetness, 0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
+        changed = row("Puddles", "##weatherPuddles",
+                      "How much of the wet ground is puddles: patches that show the sky", &weatherNow.puddles, 0.0f,
+                      1.0f, 0.0f, "%.2f") ||
+                  changed;
+        changed = row("Splashes", "##weatherSplashes",
+                      "Rings spreading on wet ground where the rain lands, and the spot where each drop hits. Rain "
+                      "only",
+                      &weatherNow.splashes, 0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
+        changed = row("Cover", "##weatherCover",
+                      "How much of the ground that faces up is covered: snow, ash or sand by the colour below. "
+                      "Walls and slopes stay bare",
+                      &weatherNow.cover, 0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
+        changed = colorRow("Cover Colour", "##weatherCoverColor", "What covers it: white for snow, grey for ash",
+                           weatherNow.coverColor) ||
                   changed;
 
         if (changed)

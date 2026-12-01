@@ -5971,6 +5971,13 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
     float4 mist;           // colour, density
     float4 grade;          // overcast, shelter, 1 for a streak and 0 for a round one, the dimmest a particle is of its brightest
     float4 cover;          // how high above a particle to look for a roof, how much a particle is kept as bright as what is behind it
+    float4 camPos;         // where the camera is
+    float4 flash;          // lightning: how bright the flash is now (0 for none)
+    float4 flashColor;     // its colour
+    float4 bolt;           // the bolt: which way round it is (radians), a number its shape comes of, how bright it is
+    float4 ground;         // the ground: how wet, how much of it is puddles, how many splashes, how much it is covered
+    float4 coverColor;     // what covers it
+    float4 wetTint;        // what the wet ground and the puddles show: the sky's colour
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -6040,7 +6047,160 @@ float coveredAt(float3 rel)
     }
     return covered;
 }
-// One size of cells: each is a place a particle may be, from the whole cell's number, and the ray is walked through the
+float sq(float x) { return x * x; }
+float hash21(int2 c, uint salt)
+{
+    return (float)(pcg4d(uint4((uint)c.x, (uint)c.y, salt, 77u)).x >> 8u) * (1.0f / 16777216.0f);
+}
+float valueNoise(float2 p)
+{
+    int2 c = (int2)floor(p);
+    float2 f = p - floor(p);
+    f = f * f * (3.0f - 2.0f * f);
+    float a = hash21(c, 1u);
+    float b = hash21(c + int2(1, 0), 1u);
+    float d = hash21(c + int2(0, 1), 1u);
+    float e = hash21(c + int2(1, 1), 1u);
+    return lerp(lerp(a, b, f.x), lerp(d, e, f.x), f.y);
+}
+float fbm2(float2 p)
+{
+    return valueNoise(p) * 0.65f + valueNoise(p * 2.31f + 5.7f) * 0.35f;
+}
+// which way the surface at a pixel faces (a unit vector, towards the camera's side of it), from the depth round it: the
+// nearer of each pair of neighbours, so an edge isn't read as a slope. w: 0 when the neighbours don't make a surface
+float4 surfaceAt(float2 uv, float3 dir, float t)
+{
+    float2 px = pixel * 2.0f;
+    float tR = sceneDepth(uv + float2(px.x, 0.0f));
+    float tL = sceneDepth(uv - float2(px.x, 0.0f));
+    float tD = sceneDepth(uv + float2(0.0f, px.y));
+    float tU = sceneDepth(uv - float2(0.0f, px.y));
+    float3 p = dir * t;
+    bool right = abs(tR - t) < abs(t - tL);
+    bool down = abs(tD - t) < abs(t - tU);
+    float3 dx = right ? rayOf(uv + float2(px.x, 0.0f)) * tR - p : p - rayOf(uv - float2(px.x, 0.0f)) * tL;
+    float3 dy = down ? rayOf(uv + float2(0.0f, px.y)) * tD - p : p - rayOf(uv - float2(0.0f, px.y)) * tU;
+    float3 n = cross(dx, dy);
+    float len = length(n);
+    float steep = max(length(dx), length(dy));
+    float valid = (len > 0.000001f && steep < t * 0.35f) ? 1.0f : 0.0f;
+    n = len > 0.000001f ? n / len : float3(0.0f, 0.0f, 1.0f);
+    n = dot(n, dir) > 0.0f ? -n : n;
+    return float4(n, valid);
+}
+// the rings that rain makes on wet ground (xy: where on the ground, in the game's units): each cell of the ground has
+// one drop at a time, a ring spreading from where it fell and fading, a bright spot where it hit
+float ripples(float2 xy, float footprint)
+{
+    float2 g = xy / 36.0f;
+    int2 c = (int2)floor(g);
+    float sum = 0.0f;
+    float w = max(0.7f, footprint * 1.3f);
+    [unroll] for (int j = -1; j <= 1; ++j)
+    {
+        [unroll] for (int i = -1; i <= 1; ++i)
+        {
+            int2 cc = c + int2(i, j);
+            float4 r0 = unit4(pcg4d(uint4((uint)cc.x, (uint)cc.y, 101u, 3u)));
+            float period = lerp(0.6f, 1.4f, r0.w);
+            float tt = time / period + r0.x * 13.0f;
+            float cycle = floor(tt);
+            float life = tt - cycle;
+            float4 r1 = unit4(pcg4d(uint4((uint)cc.x, (uint)cc.y, (uint)(int)cycle, 9u)));
+            if (r1.z < ground.z)
+            {
+                float2 centre = (float2(cc) + 0.15f + 0.7f * r1.xy) * 36.0f;
+                float d = length(xy - centre);
+                float radius = life * 11.0f * lerp(0.7f, 1.2f, r1.w);
+                float fading = (1.0f - life) * (1.0f - life);
+                float keep = min(1.0f, 1.2f / w);
+                float ring = exp(-sq((d - radius) / w)) * fading * keep;
+                float inner = exp(-sq((d - radius * 0.6f) / w)) * fading * keep * 0.5f;
+                float hit = exp(-(d * d) / (w * w * 1.5f)) * smoothstep(0.1f, 0.0f, life) * keep;
+                sum += ring + inner + hit * 1.3f;
+            }
+        }
+    }
+    return sum;
+}
+)"
+R"(// the ground: rain's rings, the wet look and its puddles, and what covers it (snow, ash, sand); on what faces up, in the
+// open, near enough to read
+float3 groundOf(float3 color, float2 uv, float3 dir, float t, float ambient, float light)
+{
+    float fade = 1.0f - smoothstep(2200.0f, 3600.0f, t);
+    if (fade <= 0.0f)
+        return color;
+    float4 surface = surfaceAt(uv, dir, t);
+    float3 n = surface.xyz;
+    float up = smoothstep(0.62f, 0.88f, n.z) * fade * surface.w;
+    if (up <= 0.0f)
+        return color;
+    float3 rel = dir * t;
+    float2 xy = camPos.xy + rel.xy;
+    if (grade.y > 0.0f)
+        up *= 1.0f - grade.y * coveredAt(rel);
+    if (up <= 0.0f)
+        return color;
+    float3 view = normalize(dir);
+    float fres = 0.06f + 0.94f * pow(1.0f - saturate(dot(n, -view)), 4.0f);
+    if (ground.x > 0.0f || ground.y > 0.0f)
+    {
+        float wet = ground.x * up;
+        float field = fbm2(xy / 110.0f + 17.0f);
+        float puddle = smoothstep(0.62f - 0.30f * ground.y, 0.72f - 0.25f * ground.y, field) * ground.y * up;
+        color *= 1.0f - 0.3f * wet;
+        float3 sky = wetTint.rgb * ambient;
+        color = lerp(color, color * 0.6f + sky * (0.35f + 0.9f * fres), puddle * 0.85f);
+        color += sky * fres * 0.25f * wet * (1.0f - puddle);
+        if (ground.z > 0.0f)
+        {
+            float closeBy = 1.0f - smoothstep(900.0f, 2200.0f, t);
+            float footprint = t * pixel.y * 2.0f * tanY / max(n.z, 0.35f);
+            float rings = ripples(xy, footprint) * closeBy;
+            color += sky * rings * (0.12f * wet + 0.7f * puddle) * (0.5f + fres);
+        }
+    }
+    if (ground.w > 0.0f)
+    {
+        float shape = fbm2(xy / 38.0f);
+        float x = ground.w * 1.25f + (shape - 0.5f) * 0.8f;
+        float m = smoothstep(0.35f, 0.65f, x) * smoothstep(0.5f, 0.85f, n.z) * fade;
+        if (grade.y > 0.0f)
+            m *= 1.0f - grade.y * coveredAt(rel);
+        float3 lit = coverColor.rgb * lerp(0.5f, 1.05f, light);
+        float grey = dot(color, float3(0.299f, 0.587f, 0.114f));
+        color = lerp(color, lit * (0.88f + 0.12f * saturate(grey * 2.0f)), m * 0.92f);
+    }
+    return color;
+}
+// the lightning's bolt, seen in the sky: a jagged line from high to low, a branch from its middle and a glow round both
+float boltOf(float3 dir)
+{
+    float3 v = normalize(dir);
+    float az = atan2(v.y, v.x);
+    float el = asin(clamp(v.z, -1.0f, 1.0f));
+    float da = az - bolt.x;
+    da = da - 6.2831853f * floor((da + 3.1415927f) / 6.2831853f);
+    float y = saturate((el - 0.03f) / 0.85f);
+    float seed = bolt.y;
+    float jag = (valueNoise(float2(y * 7.0f + seed, 3.0f)) - 0.5f) * 0.07f +
+                (valueNoise(float2(y * 21.0f + seed * 2.0f, 9.0f)) - 0.5f) * 0.02f +
+                (valueNoise(float2(y * 57.0f + seed * 3.0f, 5.0f)) - 0.5f) * 0.006f;
+    float across = da * cos(el) - jag;
+    float inside = smoothstep(0.0f, 0.04f, el - 0.03f) * (1.0f - smoothstep(0.8f, 0.9f, el));
+    float core = exp(-sq(across / 0.0024f)) + 0.25f * exp(-sq(across / 0.022f));
+    // (a branch leaving the middle of it, down to one side)
+    float yb = saturate((y - 0.45f) / 0.55f);
+    float side = (bolt.y > 0.5f ? 1.0f : -1.0f);
+    float jagB = (valueNoise(float2(yb * 11.0f + seed * 5.0f, 2.0f)) - 0.5f) * 0.03f;
+    float acrossB = da * cos(el) - jag - side * yb * 0.2f + jagB;
+    float branchLine = (y > 0.45f ? 1.0f : 0.0f) * exp(-sq(acrossB / 0.0018f)) * (1.0f - yb) * 0.7f;
+    return (core + branchLine) * inside;
+}
+)"
+R"(// One size of cells: each is a place a particle may be, from the whole cell's number, and the ray is walked through the
 // cells from where this band starts to where it ends or the surface is. acc: the picture covered (x), the brightness of
 // what covers it times that (y) and what covers it added up (z)
 void walk(int band, float3 dir, float sceneT, inout float3 acc)
@@ -6145,6 +6305,9 @@ float4 weather(VS_OUTPUT input) : SV_Target
         float fogged = 1.0f - exp(-mist.w * 0.00045f * reachFar);
         color = lerp(color, mist.rgb * ambient, fogged);
     }
+    // the ground, under the particles
+    if (sceneT < 100000.0f && (ground.x > 0.0f || ground.y > 0.0f || ground.w > 0.0f))
+        color = groundOf(color, input.uv, dir, sceneT, ambient, light);
     // the particles
     float3 acc = 0.0f.xxx;
     walk(0, dir, sceneT, acc);
@@ -6158,6 +6321,17 @@ float4 weather(VS_OUTPUT input) : SV_Target
         lit = lerp(lit, max(lit, color * 1.08f), cover.y);
         color = lerp(color, lit, shown * (1.0f - tint.w * 0.5f));
         color += lit * (shown * tint.w * 1.5f);
+    }
+    // lightning: the whole picture lit for a moment (the sky most), and the bolt in the sky where nothing stands in front
+    if (flash.x > 0.0f)
+    {
+        float sky = sceneT > 100000.0f ? 1.0f : 0.0f;
+        color = color * (1.0f + 1.1f * flash.x) + flashColor.rgb * flash.x * lerp(0.1f, 0.3f, sky);
+    }
+    if (bolt.z > 0.0f)
+    {
+        float visible = smoothstep(1500.0f, 4000.0f, sceneT);
+        color += flashColor.rgb * boltOf(dir) * bolt.z * visible * 1.6f;
     }
     return float4(color, source.a);
 }
@@ -6185,8 +6359,79 @@ float4 weather(VS_OUTPUT input) : SV_Target
             float mist[4];
             float grade[4];
             float cover[4];
+            float camPos[4];
+            float flash[4];
+            float flashColor[4];
+            float bolt[4];
+            float ground[4];
+            float coverColor[4];
+            float wetTint[4];
         };
         static_assert(sizeof(WeatherConstants) % 16 == 0);
+
+        // The lightning at a moment of the film: strikes come at random through it (one in a slot of the interval, some
+        // slots none), each a few flickers of light of different heights over about half a second. The flash is how bright
+        // the picture is lit now, the bolt how bright the line in the sky is (the first flickers only) and which way
+        struct LightningNow
+        {
+            float flash = 0.0f;
+            float bolt = 0.0f;
+            float azimuth = 0.0f;
+            float seed = 0.0f;
+        };
+
+        std::uint64_t MixBits(std::uint64_t x)
+        {
+            x += 0x9E3779B97F4A7C15ull;
+            x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+            x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+            return x ^ (x >> 31);
+        }
+
+        LightningNow LightningAt(double seconds, float every, float yawDegrees, float spreadDegrees)
+        {
+            LightningNow now;
+            every = std::clamp(every, 1.5f, 120.0f);
+            const auto slot = static_cast<std::int64_t>(std::floor(seconds / every));
+            // each flicker: when it starts after the strike, how bright, how fast it dies
+            constexpr double PULSES[5][3] = {{0.00, 1.00, 0.09}, {0.10, 0.55, 0.05}, {0.19, 0.90, 0.07},
+                                             {0.40, 0.40, 0.06}, {0.52, 0.25, 0.08}};
+            for (std::int64_t k = slot; k >= slot - 1; --k)
+            {
+                const auto bits = MixBits(static_cast<std::uint64_t>(k) * 2654435761ull + 12345ull);
+                const double r1 = static_cast<double>(bits & 0xFFFF) / 65536.0;
+                const double r2 = static_cast<double>((bits >> 16) & 0xFFFF) / 65536.0;
+                const double r3 = static_cast<double>((bits >> 32) & 0xFFFF) / 65536.0;
+                const double r4 = static_cast<double>((bits >> 48) & 0xFFFF) / 65536.0;
+                if (r1 > 0.85)
+                    continue;
+                const double since = seconds - (static_cast<double>(k) * every + r2 * every * 0.8);
+                if (since < 0.0 || since > 1.2)
+                    continue;
+                float flash = 0.0f;
+                float bolt = 0.0f;
+                for (int p = 0; p < 5; ++p)
+                {
+                    const double age = since - PULSES[p][0];
+                    if (age < 0.0)
+                        continue;
+                    const double rise = std::clamp(age / 0.012, 0.0, 1.0);
+                    const auto level = static_cast<float>(PULSES[p][1] * std::exp(-age / PULSES[p][2]) * rise);
+                    flash = std::max(flash, level);
+                    if (p < 3)
+                        bolt = std::max(bolt, level);
+                }
+                if (flash > now.flash)
+                {
+                    now.flash = flash;
+                    now.bolt = bolt;
+                    const double yaw = glm::radians(static_cast<double>(yawDegrees));
+                    now.azimuth = static_cast<float>(yaw + (r3 - 0.5) * glm::radians(static_cast<double>(spreadDegrees)));
+                    now.seed = static_cast<float>(r4);
+                }
+            }
+            return now;
+        }
 
         bool MakeWeather()
         {
@@ -6224,7 +6469,12 @@ float4 weather(VS_OUTPUT input) : SV_Target
                 std::lock_guard lock(weatherMutex);
                 weather = weatherSettings;
             }
-            if ((weather.amount <= 0.0f && weather.mist <= 0.0f && weather.overcast <= 0.0f) ||
+            // (lightning goes with rain: drops that fall as streaks, not flakes, grains or embers)
+            const bool rain = weather.amount > 0.0f && !weather.round && weather.speed > 0.0f;
+            const float lightningStrength = rain ? std::clamp(weather.lightning, 0.0f, 1.0f) : 0.0f;
+            const bool onGround = weather.wetness > 0.0f || weather.puddles > 0.0f || weather.cover > 0.0f ||
+                                  (weather.splashes > 0.0f && (weather.wetness > 0.0f || weather.puddles > 0.0f));
+            if ((weather.amount <= 0.0f && weather.mist <= 0.0f && weather.overcast <= 0.0f && !onGround) ||
                 Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
             const auto view = Components::Tracking::GetView();
@@ -6319,6 +6569,32 @@ float4 weather(VS_OUTPUT input) : SV_Target
             constants.grade[3] = std::clamp(weather.dim, 0.0f, 1.0f);
             constants.cover[0] = 150.0f;
             constants.cover[1] = std::clamp(weather.lift, 0.0f, 1.0f);
+            for (int i = 0; i < 3; ++i)
+                constants.camPos[i] = view->position[i];
+            // lightning
+            if (lightningStrength > 0.0f)
+            {
+                const auto strike = LightningAt(seconds, weather.lightningEvery, weather.boltYaw, weather.boltSpread);
+                constants.flash[0] = strike.flash * lightningStrength;
+                constants.bolt[0] = strike.azimuth;
+                constants.bolt[1] = strike.seed;
+                constants.bolt[2] = strike.bolt * lightningStrength;
+            }
+            constants.flashColor[0] = 0.8f;
+            constants.flashColor[1] = 0.88f;
+            constants.flashColor[2] = 1.0f;
+            // the ground: the rings and puddles are of wet ground; the rings only where rain falls
+            constants.ground[0] = std::clamp(weather.wetness, 0.0f, 1.0f);
+            constants.ground[1] = std::clamp(weather.puddles, 0.0f, 1.0f);
+            constants.ground[2] = rain ? std::clamp(weather.splashes, 0.0f, 1.0f) * std::min(amount * 0.5f, 1.0f) : 0.0f;
+            constants.ground[3] = std::clamp(weather.cover, 0.0f, 1.0f);
+            for (int i = 0; i < 3; ++i)
+                constants.coverColor[i] = std::max(weather.coverColor[i], 0.0f);
+            // what wet ground shows: the sky, as the mist has it when there is mist, else a rainy sky's grey
+            const glm::vec3 grey(0.6f, 0.66f, 0.74f);
+            const auto sky = glm::mix(grey, weather.mistColor, std::clamp(weather.mist, 0.0f, 1.0f));
+            for (int i = 0; i < 3; ++i)
+                constants.wetTint[i] = sky[i];
             if (!WriteConstants(weatherConstants, constants))
                 return;
 
