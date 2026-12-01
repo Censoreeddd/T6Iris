@@ -7619,6 +7619,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 DrawSky(swapChain);
                 DrawOcclusion(swapChain);
                 DrawShine(swapChain);
+                DrawVolumetrics(swapChain);
             }
             catch (const std::exception& e)
             {
