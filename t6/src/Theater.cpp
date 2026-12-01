@@ -257,6 +257,12 @@ namespace IWXMVM::T6::Theater
         bool jumpWent = false;
         int lowerRetries = 0;
         constexpr std::int32_t LANDING_SLACK_MS = 400;   // a landing this far past the time is taken as there
+        // a jump that landed further past is sent again this many times, earlier each time, before the landing is taken
+        // as it is (a restart of the film, with its Preparing screen, is for a time near its start only)
+        constexpr int MAX_LOWER_RETRIES = 5;
+        // the film's time below which a seek may be answered with a restart (demo_jumptostart) when a jump back didn't
+        // go: demo_back goes to a snapshot, and before the second there is none to go to
+        constexpr std::int32_t RESTART_MAX_MS = 15000;
         constexpr std::uint64_t STALL_TIMEOUT_MS = 2000;  // forwarding that doesn't move (the film's end)
         // (the editor's game view keeps its frame while it plays on fast, Renderer.cpp)
         constexpr float MAX_SEEK_SPEED = 64.0f;
@@ -1409,8 +1415,10 @@ namespace IWXMVM::T6::Theater
                     if (back)
                     {
                         // before the second snapshot, the film's start; forwarding goes on from there
+                        // (the snapshots unreadable for the moment: a time far into the film is gone to by demo_back, not
+                        // by a restart of the film)
                         const auto second = GetFirstJumpableSnapshotTime();
-                        jumpedToStart = !second || target < *second;
+                        jumpedToStart = second ? target < *second : target < RESTART_MAX_MS;
                         {
                             const auto snapshots = GetSnapshotTimes();
                             std::string list;
@@ -1528,10 +1536,10 @@ namespace IWXMVM::T6::Theater
                             FinishSeek("a little past, by the game's own playing on");
                             return false;
                         }
-                        if (lowerRetries < 2)
+                        if (lowerRetries < MAX_LOWER_RETRIES)
                         {
                             ++lowerRetries;
-                            const auto earlier = std::max(seekTarget - overshoot - 250, 0);
+                            const auto earlier = std::max(seekTarget - overshoot - 250 * lowerRetries, 0);
                             LOG_DEBUG("T6: demo_back to {} landed at {}, {} ms past; again, for {}", seekTarget, time,
                                       overshoot, earlier);
                             Functions::Cbuf_AddText(std::format("demo_back {}", earlier));
@@ -1544,13 +1552,21 @@ namespace IWXMVM::T6::Theater
                             seekLastTime = time;
                             return true;
                         }
+                        // (sent again earlier each time and it still lands past: the film is as near as the game gets
+                        // it, which is better than a restart of the film)
+                        LOG_WARN("T6: demo_back to {} landed {} ms past after {} tries; taken as it is", seekTarget,
+                                 overshoot, lowerRetries);
+                        FinishSeek("past the time after the jumps were sent again");
+                        return false;
                     }
                     if (remaining < -SEEK_TOLERANCE_MS * 10 && !retriedJump)
                     {
-                        // once more, by the other command: demo_back for a demo_jumptostart that didn't go back, and
-                        // the other way round
+                        // once more, by the other command: demo_back for a demo_jumptostart that didn't go back; and
+                        // the other way round, a demo_back that didn't go back is answered with a restart of the film
+                        // only for a time near its start (else demo_back is sent again: a restart is the Preparing
+                        // screen and all the film played on again)
                         retriedJump = true;
-                        const bool toStart = !jumpedToStart;
+                        const bool toStart = !jumpedToStart && !jumpWent && seekTarget < RESTART_MAX_MS;
                         LOG_WARN("T6: the theater didn't go back to {} (at {}); trying {}", seekTarget, time,
                                  toStart ? "demo_jumptostart" : "demo_back");
                         jumpedToStart = toStart;
