@@ -61,10 +61,13 @@ namespace IWXMVM::UI
 
     // the Light section's values (and the sun's shine), put back from the preferences at start
     void LoadLightingSettings();
+    // the Weather section's, the same way
+    void LoadWeatherSettings();
 
     void VisualsMenu::Initialize()
     {
         LoadLightingSettings();
+        LoadWeatherSettings();
         for (const auto& path : PreferencesConfiguration::Get().recentVisualPresets)
         {
             // (config.json can have one more than once: AddPresetToRecent took out only the first)
@@ -231,6 +234,7 @@ namespace IWXMVM::UI
             RenderMapEffects();
             RenderSun();
             RenderLighting();
+            RenderWeather();
             RenderQuality();
             RenderFilmtweaks();
             // (no ReShade section: not used here, RenderReShade kept for another build)
@@ -2841,6 +2845,255 @@ namespace IWXMVM::UI
 
     namespace
     {
+        // the Weather section's values: what is falling and the air it falls in, as the D3D11 pass has them (kept for the
+        // next time the game runs, as the Light section's are; not part of a film's look)
+        D3D11::Weather weatherNow;
+        bool weatherDirty = false;
+
+        bool WeatherChanged()
+        {
+            return weatherNow.amount != 0.0f || weatherNow.mist != 0.0f || weatherNow.overcast != 0.0f;
+        }
+
+        struct WeatherPreset
+        {
+            const char* name;
+            const char* tip;
+            D3D11::Weather values;
+        };
+        const std::array<WeatherPreset, 8>& WeatherPresets()
+        {
+            static const std::array<WeatherPreset, 8> presets{{
+                {"Rain", "A steady rain under a grey sky",
+                 {.amount = 1.6f, .speed = 520.0f, .wind = 40.0f, .windYaw = 180.0f, .size = 0.14f, .streak = 0.7f,
+                  .opacity = 0.5f, .color = {0.78f, 0.84f, 0.95f}, .dim = 0.5f, .mist = 0.35f,
+                  .mistColor = {0.58f, 0.63f, 0.7f}, .overcast = 0.45f}},
+                {"Storm", "Heavy rain driven by the wind, dark and misty",
+                 {.amount = 3.6f, .speed = 640.0f, .wind = 220.0f, .windYaw = 180.0f, .size = 0.16f, .streak = 0.9f,
+                  .opacity = 0.55f, .color = {0.78f, 0.84f, 0.95f}, .dim = 0.45f, .mist = 1.0f,
+                  .mistColor = {0.5f, 0.55f, 0.62f}, .overcast = 0.75f}},
+                {"Snow", "Snow falling slowly, drifting a little",
+                 {.amount = 2.4f, .speed = 55.0f, .wind = 25.0f, .windYaw = 180.0f, .size = 0.5f, .streak = 0.0f,
+                  .sway = 5.0f, .opacity = 0.95f, .color = {1.0f, 1.0f, 1.0f}, .round = true, .dim = 0.85f,
+                  .lift = 0.9f, .mist = 0.45f, .mistColor = {0.8f, 0.84f, 0.9f}, .overcast = 0.3f}},
+                {"Blizzard", "Snow blown flat by a hard wind, the distance lost in white",
+                 {.amount = 4.0f, .speed = 100.0f, .wind = 420.0f, .windYaw = 180.0f, .size = 0.5f, .streak = 0.35f,
+                  .sway = 3.0f, .opacity = 0.9f, .color = {1.0f, 1.0f, 1.0f}, .round = true, .dim = 0.85f,
+                  .lift = 0.9f, .mist = 2.2f, .mistColor = {0.86f, 0.89f, 0.93f}, .overcast = 0.45f}},
+                {"Sandstorm", "Grit on a strong wind in an orange haze",
+                 {.amount = 4.0f, .speed = 15.0f, .wind = 650.0f, .windYaw = 180.0f, .size = 0.3f, .streak = 0.5f,
+                  .sway = 2.0f, .opacity = 0.6f, .color = {0.88f, 0.72f, 0.5f}, .round = true, .dim = 0.7f,
+                  .lift = 0.5f, .mist = 2.4f, .mistColor = {0.78f, 0.6f, 0.38f}, .overcast = 0.25f}},
+                {"Ash", "Ash falling through smoky air",
+                 {.amount = 2.5f, .speed = 40.0f, .wind = 70.0f, .windYaw = 180.0f, .size = 0.4f, .streak = 0.2f,
+                  .sway = 8.0f, .opacity = 0.75f, .color = {0.62f, 0.6f, 0.58f}, .round = true, .dim = 0.6f,
+                  .lift = 0.2f, .mist = 0.7f, .mistColor = {0.36f, 0.34f, 0.33f}, .overcast = 0.55f}},
+                {"Embers", "Glowing embers rising on the wind",
+                 {.amount = 1.4f, .speed = -80.0f, .wind = 90.0f, .windYaw = 180.0f, .size = 0.28f, .streak = 0.5f,
+                  .sway = 10.0f, .opacity = 1.0f, .color = {1.0f, 0.55f, 0.15f}, .glow = 1.0f, .round = true,
+                  .dim = 0.4f, .mist = 0.2f, .mistColor = {0.25f, 0.15f, 0.1f}, .overcast = 0.2f}},
+                {"Mist", "No particles: a mist over the distance and a flat light",
+                 {.amount = 0.0f, .mist = 1.6f, .mistColor = {0.72f, 0.76f, 0.8f}, .overcast = 0.2f}},
+            }};
+            return presets;
+        }
+
+        // every number kept by name, for the preferences
+        std::vector<std::pair<const char*, float*>> WeatherValues()
+        {
+            auto& w = weatherNow;
+            return {{"amount", &w.amount},         {"speed", &w.speed},       {"wind", &w.wind},
+                    {"windYaw", &w.windYaw},       {"size", &w.size},         {"streak", &w.streak},
+                    {"sway", &w.sway},             {"opacity", &w.opacity},   {"colorR", &w.color.x},
+                    {"colorG", &w.color.y},        {"colorB", &w.color.z},    {"glow", &w.glow},
+                    {"dim", &w.dim},               {"lift", &w.lift},         {"mist", &w.mist},
+                    {"mistR", &w.mistColor.x},     {"mistG", &w.mistColor.y}, {"mistB", &w.mistColor.z},
+                    {"overcast", &w.overcast},     {"shelter", &w.shelter}};
+        }
+
+        // kept once the mouse is let go (a drag changes a value every frame)
+        void KeepWeatherSettings()
+        {
+            if (!weatherDirty || ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                return;
+            weatherDirty = false;
+            auto& kept = PreferencesConfiguration::Get().weather;
+            kept = nlohmann::json::object();
+            for (const auto& [name, value] : WeatherValues())
+                kept[name] = *value;
+            kept["round"] = weatherNow.round;
+            Configuration::Get().Write(true);
+        }
+    }  // namespace
+
+    void LoadWeatherSettings()
+    {
+        const auto& kept = PreferencesConfiguration::Get().weather;
+        if (!kept.is_object() || kept.empty())
+            return;
+        for (const auto& [name, value] : WeatherValues())
+            if (kept.contains(name) && kept[name].is_number())
+                *value = kept[name].get<float>();
+        if (kept.contains("round") && kept["round"].is_boolean())
+            weatherNow.round = kept["round"].get<bool>();
+        D3D11::SetWeather(weatherNow);
+    }
+
+    void VisualsMenu::RenderWeather()
+    {
+        using Components::VisualsLogic::Section;
+        // (the pass is Direct3D 11's: Black Ops II's)
+        if (Mod::GetGameInterface()->GetGame() != Types::Game::T6)
+            return;
+        KeepWeatherSettings();
+        bool reset = false;
+        const bool open = DrawSection(Section::Weather, ICON_FA_CLOUD_RAIN "  Weather", "Weather off", &reset);
+        if (reset)
+        {
+            // (what falls and the air are off; how they look is left as it was set)
+            weatherNow.amount = 0.0f;
+            weatherNow.mist = 0.0f;
+            weatherNow.overcast = 0.0f;
+            D3D11::SetWeather(weatherNow);
+            weatherDirty = true;
+            NameChange("turn the weather off", "Weather off");
+        }
+        if (!open)
+            return;
+
+        bool changed = false;
+        // the kinds, side by side as far as they fit
+        {
+            const float rightEdge = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+            const auto& presets = WeatherPresets();
+            for (std::size_t i = 0; i < presets.size(); ++i)
+            {
+                const float wide = ImGui::CalcTextSize(presets[i].name).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                if (i > 0)
+                {
+                    if (ImGui::GetCursorPosX() + ImGui::GetStyle().ItemSpacing.x + wide <= rightEdge)
+                        ImGui::SameLine();
+                }
+                if (ImGui::Button(std::format("{}##weatherKind{}", presets[i].name, i).c_str()))
+                {
+                    weatherNow = presets[i].values;
+                    changed = true;
+                    NameChange(std::format("set the weather to {}", presets[i].name), presets[i].name);
+                }
+                ImGui::SetItemTooltip("%s", presets[i].tip);
+            }
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        }
+
+        const auto row = [&](const char* text, const char* id, const char* tooltip, float* value, float least,
+                             float most, float resetValue, const char* format) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(text);
+            ImGui::SetItemTooltip("%s", tooltip);
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            return ImGuiEx::DragSlider(id, value, least, most, format, {.resetValue = resetValue});
+        };
+        const auto colorRow = [&](const char* text, const char* id, const char* tooltip, glm::vec3& value) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(text);
+            ImGui::SetItemTooltip("%s", tooltip);
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+            return ImGui::ColorEdit3(id, glm::value_ptr(value), ImGuiColorEditFlags_NoInputs);
+        };
+
+        ImGui::TextDisabled("What falls");
+        changed = row("Amount", "##weatherAmount",
+                      "How much falls: a light fall at 1, a downpour or a blizzard at 4. 0 is none (the mist and "
+                      "the overcast below still show)",
+                      &weatherNow.amount, 0.0f, 4.0f, 0.0f, "%.2f") ||
+                  changed;
+        changed = row("Fall Speed", "##weatherSpeed",
+                      "How fast it falls, in the game's units a second: fast for rain, slow for snow. Below 0 it "
+                      "rises, as embers do",
+                      &weatherNow.speed, -300.0f, 1200.0f, 400.0f, "%.0f") ||
+                  changed;
+        changed = row("Wind", "##weatherWind",
+                      "How fast the wind takes it sideways: it slants the rain and drives the snow",
+                      &weatherNow.wind, 0.0f, 1000.0f, 0.0f, "%.0f") ||
+                  changed;
+        changed = row("Wind Direction", "##weatherWindYaw",
+                      "Which way the wind blows, in degrees round from the map's x axis", &weatherNow.windYaw, 0.0f,
+                      360.0f, 180.0f, "%.0f") ||
+                  changed;
+        changed = row("Size", "##weatherSize",
+                      "How big each drop or flake is where it is nearest (game units): small for fine rain, large "
+                      "for big flakes. Further ones are bigger and sparser so they keep their size on the picture",
+                      &weatherNow.size, 0.05f, 2.0f, 0.14f, "%.2f") ||
+                  changed;
+        changed = row("Streak", "##weatherStreak",
+                      "How long a streak a drop makes as it moves, as the camera's shutter would: 1 is what a 24th "
+                      "of a second makes. 0 for still flakes",
+                      &weatherNow.streak, 0.0f, 3.0f, 0.6f, "%.2f") ||
+                  changed;
+        changed = row("Sway", "##weatherSway",
+                      "How far each one wanders from its path (game units): a little for drifting snow, more for "
+                      "ash and embers",
+                      &weatherNow.sway, 0.0f, 30.0f, 0.0f, "%.1f") ||
+                  changed;
+        changed = row("Opacity", "##weatherOpacity", "How much of what is behind each one it hides", &weatherNow.opacity,
+                      0.0f, 1.0f, 0.5f, "%.2f") ||
+                  changed;
+        changed = colorRow("Colour", "##weatherColor", "The colour of what falls", weatherNow.color) || changed;
+        changed = row("Glow", "##weatherGlow",
+                      "0 lit by the scene's light, as rain and snow are; 1 shining on its own, as embers do",
+                      &weatherNow.glow, 0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
+        {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Round");
+            ImGui::SetItemTooltip("Flakes and grains (round) instead of streaks (drops)");
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+            changed = ImGui::Checkbox("##weatherRound", &weatherNow.round) || changed;
+        }
+        {
+            float variation = 1.0f - weatherNow.dim;
+            if (row("Variation", "##weatherVariation", "How much brighter some are than others", &variation, 0.0f, 1.0f,
+                    0.5f, "%.2f"))
+            {
+                weatherNow.dim = 1.0f - variation;
+                changed = true;
+            }
+        }
+        changed = row("Keep Bright", "##weatherLift",
+                      "1: never darker than what is behind it, so snow stays white against a bright sky",
+                      &weatherNow.lift, 0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
+        changed = row("Under Cover", "##weatherShelter",
+                      "1: nothing falls under a roof, an awning or indoors. It is judged from the picture, so it "
+                      "is best where the roof can be seen above",
+                      &weatherNow.shelter, 0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
+
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        ImGui::TextDisabled("The air");
+        changed = row("Mist", "##weatherMist",
+                      "How thick the mist is: it takes the distance, the further the more. It shows over the sky "
+                      "too. 0 is none",
+                      &weatherNow.mist, 0.0f, 5.0f, 0.0f, "%.2f") ||
+                  changed;
+        changed = colorRow("Mist Colour", "##weatherMistColor", "The colour of the mist", weatherNow.mistColor) ||
+                  changed;
+        changed = row("Overcast", "##weatherOvercast",
+                      "Draws the colour out of the picture and lowers its light, as a heavy cloud does", &weatherNow.overcast,
+                      0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
+
+        if (changed)
+        {
+            D3D11::SetWeather(weatherNow);
+            weatherDirty = true;
+        }
+        EndSection(Section::Weather);
+    }
+
+    namespace
+    {
         // the shadow qualities side by side in a column, the chosen one selected; the one clicked
         std::optional<Components::QualityLogic::ShadowQuality> DrawShadowQualities(
             const char* id, Components::QualityLogic::ShadowQuality chosen, float width)
@@ -3471,6 +3724,8 @@ namespace IWXMVM::UI
         // (what isn't a setting of the tab: this PC's Quality, ReShade's keys, the level's effects)
         if (section == Section::Lighting)
             marks.changed = LightingChanged();
+        else if (section == Section::Weather)
+            marks.changed = WeatherChanged();
         else if (section == Section::Quality)
             marks.changed = marks.changed || quality != QualityLogic::Settings{};
         else if (section == Section::ReShade)

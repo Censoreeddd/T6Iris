@@ -116,6 +116,9 @@ namespace IWXMVM
         Configuration::ReadValueInto<nlohmann::json>(j, "lighting", lighting);
         if (!lighting.is_object())
             lighting = nlohmann::json::object();
+        Configuration::ReadValueInto<nlohmann::json>(j, "weather", weather);
+        if (!weather.is_object())
+            weather = nlohmann::json::object();
     }
 
     void PreferencesConfiguration::Serialize(nlohmann::json& j) const
@@ -191,5 +194,6 @@ namespace IWXMVM
         j[NODE_QUALITY] = quality;
         j[NODE_HIDDEN_MAP_EFFECTS] = hiddenMapEffects;
         j["lighting"] = lighting;
+        j["weather"] = weather;
     }
 }  // namespace IWXMVM

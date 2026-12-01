@@ -94,6 +94,7 @@ namespace IWXMVM::UI
         TrackPicker focusPicker2;
         void RenderSun();
         void RenderLighting();
+        void RenderWeather();
         // The sun aimed on the picture as Blender's is in its view: where it is drawn (a marker, or an arrow at the
         // edge toward it), and while aiming, dragged to where it should be
         void DrawSunAim();

@@ -175,6 +175,14 @@ namespace IWXMVM::D3D11
         ID3D11ShaderResourceView* occlusionView = nullptr;
         UINT occlusionWidth = 0, occlusionHeight = 0;
 
+        // The weather (SetWeather): rain, snow and the like falling through the scene, and the mist of the air it is in
+        std::mutex weatherMutex;
+        Weather weatherSettings;
+        bool weatherTried = false;
+        ID3D11VertexShader* weatherVertexShader = nullptr;
+        ID3D11PixelShader* weatherPixelShader = nullptr;
+        ID3D11Buffer* weatherConstants = nullptr;
+
         // The volumetric light (SetVolumetrics): the sun's shafts through the air, from the depth buffer
         std::atomic<float> volumetricsStrength = 0.0f;  // the sun's shafts
         std::atomic<float> volumetricsLights = 0.0f;    // the scene's lights'
@@ -506,6 +514,14 @@ namespace IWXMVM::D3D11
             occlusionTried = false;
         }
 
+        void ReleaseWeather()
+        {
+            SafeRelease(weatherVertexShader);
+            SafeRelease(weatherPixelShader);
+            SafeRelease(weatherConstants);
+            weatherTried = false;
+        }
+
         static void ReleaseGlowChain(GlowChain& chain)
         {
             for (UINT i = 0; i < GLOW_LEVELS; ++i)
@@ -619,6 +635,7 @@ namespace IWXMVM::D3D11
             ReleaseShine();
             ReleaseOcclusion();
             ReleaseVolumetrics();
+            ReleaseWeather();
             ReleaseDirt();
             ReleaseLens();
             SafeRelease(opaqueBlendState);
@@ -5932,6 +5949,391 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             state.Restore();
         }
 
+        // The weather (SetWeather): rain, snow, dust or embers falling through the scene. The particles are fixed in a
+        // frame that moves with the air (the wind and the fall), so the pass has only the camera to move through them:
+        // each pixel's ray is walked through the cells of that frame, a cell a place for one particle, in three sizes of
+        // cell for the near, middle and far, and each particle found is drawn as the soft line or dot where the ray
+        // passes it, hidden by what the depth buffer has in front of it
+        constexpr char WEATHER_SHADER[] = R"(cbuffer Weather : register(b0)
+{
+    float3 forward; float tanX;
+    float3 left; float tanY;
+    float3 up; float zNear;
+    float2 pixel; float depthMode; float time;
+    float4 bandOrigin[3];  // where the camera is in this band's cells, once the whole cells are taken off (0 to 1 each)
+    int4 bandBase[3];      // the whole cells that were taken off
+    float4 bandInfo[3];    // the cell's size, where along the view it is looked for from and to, how likely a cell has a particle
+    float4 bandFade[3];    // the distances it fades in over and fades out over
+    float4 bandShape[3];   // its radius and the length of its streak, in the game's units
+    float4 particle;       // radius, length of the streak, how far it sways, opacity
+    float4 motion;         // the way it moves (a unit vector), how fast
+    float4 tint;           // colour, how much it glows of its own
+    float4 mist;           // colour, density
+    float4 grade;          // overcast, shelter, 1 for a streak and 0 for a round one, the dimmest a particle is of its brightest
+    float4 cover;          // how high above a particle to look for a roof, how much a particle is kept as bright as what is behind it
+};
+Texture2D frame : register(t0);
+Texture2D<float> depthBuffer : register(t1);
+SamplerState pointSampler : register(s0);
+struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+VS_OUTPUT vs(uint id : SV_VertexID)
+{
+    VS_OUTPUT output;
+    output.uv = float2((id << 1) & 2, id & 2);
+    output.pos = float4(output.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return output;
+}
+// how far along the view a pixel's surface is (a big number for the sky)
+float sceneDepth(float2 uv)
+{
+    float z = depthBuffer.SampleLevel(pointSampler, saturate(uv), 0);
+    if (z >= 1.0f || z <= 0.0f)
+        return 1000000.0f;
+    return depthMode > 1.5f ? zNear / z : zNear / max(1.0f - z, 0.000001f);
+}
+float3 rayOf(float2 uv)
+{
+    return forward - (uv.x * 2.0f - 1.0f) * tanX * left + (1.0f - uv.y * 2.0f) * tanY * up;
+}
+uint4 pcg4d(uint4 v)
+{
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    v ^= v >> 16u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    return v;
+}
+float4 unit4(uint4 h)
+{
+    return float4(h >> 8u) * (1.0f / 16777216.0f);
+}
+// how much of the picture's light the air has: a few spots of it spread wide, so a dark night's rain is dim and a bright
+// day's bright
+float airLight(float2 uv)
+{
+    float sum = 0.0f;
+    [unroll] for (int j = 0; j < 3; ++j)
+    {
+        [unroll] for (int i = 0; i < 3; ++i)
+        {
+            float3 c = frame.SampleLevel(pointSampler, saturate(float2(0.2f + 0.3f * i, 0.2f + 0.3f * j)), 0).rgb;
+            sum += dot(c, float3(0.299f, 0.587f, 0.114f));
+        }
+    }
+    return sum / 9.0f;
+}
+// whether there is a roof over a place (a point from the camera): a surface nearer than the point a little above it, on
+// the picture; 0 for open, 1 for covered
+float coveredAt(float3 rel)
+{
+    float covered = 0.0f;
+    [unroll] for (int k = 1; k <= 2; ++k)
+    {
+        float3 q = rel + float3(0.0f, 0.0f, cover.x * k);
+        float along = dot(q, forward);
+        if (along > zNear)
+        {
+            float2 uv = float2(0.5f - 0.5f * dot(q, left) / (along * tanX), 0.5f - 0.5f * dot(q, up) / (along * tanY));
+            if (uv.x > 0.0f && uv.x < 1.0f && uv.y > 0.0f && uv.y < 1.0f)
+                covered = max(covered, smoothstep(0.0f, 60.0f, along - sceneDepth(uv)));
+        }
+    }
+    return covered;
+}
+// One size of cells: each is a place a particle may be, from the whole cell's number, and the ray is walked through the
+// cells from where this band starts to where it ends or the surface is. acc: the picture covered (x), the brightness of
+// what covers it times that (y) and what covers it added up (z)
+void walk(int band, float3 dir, float sceneT, inout float3 acc)
+{
+    float size = bandInfo[band].x;
+    float nearT = bandInfo[band].y;
+    float farT = min(bandInfo[band].z, sceneT + size);
+    if (farT <= nearT)
+        return;
+    float chance = bandInfo[band].w;
+    if (chance <= 0.0f)
+        return;
+    float3 origin = bandOrigin[band].xyz;
+    float3 d = dir / size;
+    float3 p = origin + d * nearT;
+    int3 cell = (int3)floor(p);
+    int3 stepDir = int3(d.x >= 0.0f ? 1 : -1, d.y >= 0.0f ? 1 : -1, d.z >= 0.0f ? 1 : -1);
+    float3 inv = 1.0f / max(abs(d), 0.000001f);
+    float3 gap = float3(d.x >= 0.0f ? (cell.x + 1.0f - p.x) : (p.x - cell.x), d.y >= 0.0f ? (cell.y + 1.0f - p.y) : (p.y - cell.y),
+                        d.z >= 0.0f ? (cell.z + 1.0f - p.z) : (p.z - cell.z));
+    float3 reach = nearT + gap * inv;
+    float pixelSize = pixel.y * 2.0f * tanY;
+    float baseRadius = bandShape[band].x;
+    float streak = bandShape[band].y;
+    float sway = particle.z;
+    float3 heading = motion.xyz;
+    float fadeIn = bandFade[band].x, fadeInEnd = bandFade[band].y, fadeOut = bandFade[band].z, fadeOutEnd = bandFade[band].w;
+    [loop] for (int i = 0; i < 28; ++i)
+    {
+        uint4 h = pcg4d(uint4((uint)(cell.x + bandBase[band].x), (uint)(cell.y + bandBase[band].y),
+                              (uint)(cell.z + bandBase[band].z), (uint)(band + 1)));
+        float4 r = unit4(h);
+        if (r.w < chance)
+        {
+            float4 r2 = unit4(pcg4d(h));
+            float radius = baseRadius * lerp(0.6f, 1.5f, r2.x) / size;
+            float tailLength = streak * lerp(0.8f, 1.2f, r2.y) / size;
+            float3 tail = -heading * tailLength;
+            float swayAmount = sway / size;
+            float margin = radius * 1.6f + swayAmount;
+            float3 low = margin + max(-tail, 0.0f);
+            float3 high = 1.0f - margin - max(tail, 0.0f);
+            float3 spot = lerp(low, max(high, low), r.xyz);
+            spot = (high.x < low.x || high.y < low.y || high.z < low.z) ? 0.5f.xxx : spot;
+            float2 wave = sin(time * float2(1.3f, 1.7f) * (0.6f + r2.y) + r2.zw * 6.2832f) * swayAmount;
+            spot.xy += wave;
+            float3 w0 = origin - (float3(cell) + spot);
+            float a = dot(d, d);
+            float b = dot(d, tail);
+            float c = dot(tail, tail);
+            float dd = dot(d, w0);
+            float e = dot(tail, w0);
+            float denom = a * c - b * b;
+            float u = denom > 0.000000001f ? saturate((a * e - b * dd) / denom) : 0.0f;
+            float t = (b * u - dd) / a;
+            float3 off = w0 + d * t - tail * u;
+            float dist = length(off) * size;
+            float rWorld = radius * size;
+            float footprint = max(t, 1.0f) * pixelSize;
+            float soft = max(rWorld, 0.5f * footprint);
+            float edge = 1.0f - smoothstep(soft * 0.45f, soft * 1.25f, dist);
+            float energy = min(1.0f, rWorld / soft);
+            energy = grade.z > 0.5f ? energy : energy * energy;
+            float taper = lerp(1.0f, 0.3f, u * grade.z);
+            float seen = 1.0f - smoothstep(0.0f, max(rWorld * 2.0f, 2.0f), t - sceneT);
+            float bandWeight = smoothstep(fadeIn, fadeInEnd, t) * (1.0f - smoothstep(fadeOut, fadeOutEnd, t));
+            float close = smoothstep(8.0f, 70.0f, t);
+            float alpha = edge * energy * taper * seen * bandWeight * close;
+            if (alpha > 0.003f)
+            {
+                if (grade.y > 0.0f)
+                    alpha *= 1.0f - grade.y * coveredAt(dir * t - off * size);
+                float glint = lerp(grade.w, 1.0f, r2.w);
+                acc.x = 1.0f - (1.0f - acc.x) * (1.0f - alpha);
+                acc.y += alpha * glint;
+                acc.z += alpha;
+            }
+        }
+        float next = min(reach.x, min(reach.y, reach.z));
+        if (next >= farT)
+            break;
+        if (reach.x <= next) { cell.x += stepDir.x; reach.x += inv.x; }
+        else if (reach.y <= next) { cell.y += stepDir.y; reach.y += inv.y; }
+        else { cell.z += stepDir.z; reach.z += inv.z; }
+    }
+}
+float4 weather(VS_OUTPUT input) : SV_Target
+{
+    float4 source = frame.SampleLevel(pointSampler, input.uv, 0);
+    float3 color = source.rgb;
+    float3 dir = rayOf(input.uv);
+    float sceneT = sceneDepth(input.uv);
+    float light = saturate(airLight(input.uv) * 1.7f);
+    float ambient = lerp(0.3f, 1.0f, light);
+    // overcast: the colour drawn out and the light lowered
+    float grey = dot(color, float3(0.299f, 0.587f, 0.114f));
+    color = lerp(color, float3(grey, grey, grey) * float3(0.92f, 0.96f, 1.0f) * lerp(1.0f, 0.78f, grade.x), grade.x * 0.75f);
+    // mist: the distance gone to a colour, the further the thicker
+    if (mist.w > 0.0f)
+    {
+        float reachFar = sceneT > 100000.0f ? 2600.0f : min(sceneT, 7000.0f) * length(dir);
+        float fogged = 1.0f - exp(-mist.w * 0.00045f * reachFar);
+        color = lerp(color, mist.rgb * ambient, fogged);
+    }
+    // the particles
+    float3 acc = 0.0f.xxx;
+    walk(0, dir, sceneT, acc);
+    walk(1, dir, sceneT, acc);
+    walk(2, dir, sceneT, acc);
+    float shown = acc.x * particle.w;
+    if (shown > 0.0f)
+    {
+        float glint = acc.y / max(acc.z, 0.0001f);
+        float3 lit = tint.rgb * glint * lerp(ambient, 1.0f, tint.w);
+        lit = lerp(lit, max(lit, color * 1.08f), cover.y);
+        color = lerp(color, lit, shown * (1.0f - tint.w * 0.5f));
+        color += lit * (shown * tint.w * 1.5f);
+    }
+    return float4(color, source.a);
+}
+)";
+
+        struct WeatherConstants
+        {
+            float forward[3];
+            float tanX;
+            float left[3];
+            float tanY;
+            float up[3];
+            float zNear;
+            float pixel[2];
+            float depthMode;
+            float time;
+            float bandOrigin[3][4];
+            std::int32_t bandBase[3][4];
+            float bandInfo[3][4];
+            float bandFade[3][4];
+            float bandShape[3][4];
+            float particle[4];
+            float motion[4];
+            float tint[4];
+            float mist[4];
+            float grade[4];
+            float cover[4];
+        };
+        static_assert(sizeof(WeatherConstants) % 16 == 0);
+
+        bool MakeWeather()
+        {
+            if (std::exchange(weatherTried, true))
+                return weatherPixelShader != nullptr;
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* pixelCode = nullptr;
+            const auto size = sizeof(WEATHER_SHADER) - 1;
+            bool made = CompileScreenShader(WEATHER_SHADER, size, "weather", "vs", "vs_4_0", vertexCode) &&
+                        CompileScreenShader(WEATHER_SHADER, size, "weather", "weather", "ps_4_0", pixelCode);
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &weatherVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(),
+                                                               pixelCode->GetBufferSize(), nullptr,
+                                                               &weatherPixelShader));
+            SafeRelease(vertexCode);
+            SafeRelease(pixelCode);
+            made = made && MakeConstantBuffer(sizeof(WeatherConstants), weatherConstants);
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make the weather; it isn't drawn");
+                ReleaseWeather();
+                weatherTried = true;
+                return false;
+            }
+            LOG_DEBUG("D3D11: the weather's shader is made");
+            return true;
+        }
+
+        void DrawWeather(IDXGISwapChain* swapChain)
+        {
+            Weather weather;
+            {
+                std::lock_guard lock(weatherMutex);
+                weather = weatherSettings;
+            }
+            if ((weather.amount <= 0.0f && weather.mist <= 0.0f && weather.overcast <= 0.0f) ||
+                Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            const auto view = Components::Tracking::GetView();
+            const auto [depthWhere, zNear] = Components::LensFlare::GetDepthBuffer();
+            ID3D11ShaderResourceView* depthView = UsableDepth(depthWhere, "depth buffer");
+            if (!view || !depthView)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur() || !MakeWeather())
+                return;
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied)
+                return;
+            const float width = static_cast<float>(blurFrameDesc.Width);
+            const float height = static_cast<float>(std::max(blurFrameDesc.Height, 1u));
+
+            // the film's time, so the weather stands still when the film does and a capture has the same each time
+            const double seconds = static_cast<double>(Components::Playback::GetTimelineTick()) / 1000.0;
+            // the air's motion: the particles stand still in a frame that moves with it
+            const double yaw = glm::radians(static_cast<double>(weather.windYaw));
+            const glm::dvec3 velocity(std::cos(yaw) * weather.wind, std::sin(yaw) * weather.wind, -weather.speed);
+            const double speed = glm::length(velocity);
+            const glm::dvec3 heading = speed > 0.001 ? velocity / speed : glm::dvec3(0.0, 0.0, -1.0);
+            const glm::dvec3 origin = glm::dvec3(view->position) - velocity * seconds;
+            const float streakLength = static_cast<float>(speed) * std::max(weather.streak, 0.0f) / 24.0f;
+
+            WeatherConstants constants{};
+            for (int i = 0; i < 3; ++i)
+            {
+                constants.forward[i] = view->axis[0][i];
+                constants.left[i] = view->axis[1][i];
+                constants.up[i] = view->axis[2][i];
+            }
+            constants.tanX = view->tanHalfFovX;
+            constants.tanY = view->tanHalfFovY;
+            constants.zNear = std::max(zNear, 0.001f);
+            constants.pixel[0] = 1.0f / width;
+            constants.pixel[1] = 1.0f / height;
+            constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
+            constants.time = static_cast<float>(std::fmod(seconds, 7200.0));
+            // the three sizes of cell: each from where the one before fades out, the bigger the cell the bigger its
+            // particles (they keep a size on the picture, as the layers of a game's rain do) and the further it looks
+            constexpr float CELLS[3] = {40.0f, 95.0f, 250.0f};
+            constexpr float EDGES[4] = {0.0f, 300.0f, 800.0f, 2400.0f};
+            constexpr float BLEND = 0.2f;
+            const float amount = std::clamp(weather.amount, 0.0f, 4.0f);
+            for (int k = 0; k < 3; ++k)
+            {
+                const float cell = CELLS[k];
+                const double scaled[3] = {origin.x / cell, origin.y / cell, origin.z / cell};
+                for (int i = 0; i < 3; ++i)
+                {
+                    const double whole = std::floor(scaled[i]);
+                    constants.bandOrigin[k][i] = static_cast<float>(scaled[i] - whole);
+                    constants.bandBase[k][i] = static_cast<std::int32_t>(
+                        static_cast<std::uint32_t>(static_cast<std::uint64_t>(static_cast<std::int64_t>(whole))));
+                }
+                const float inStart = EDGES[k] * (1.0f - BLEND);
+                const float inEnd = EDGES[k] * (1.0f + BLEND);
+                const float outStart = k < 2 ? EDGES[k + 1] * (1.0f - BLEND) : EDGES[3] - 300.0f;
+                const float outEnd = k < 2 ? EDGES[k + 1] * (1.0f + BLEND) : EDGES[3];
+                constants.bandInfo[k][0] = cell;
+                constants.bandInfo[k][1] = k == 0 ? 0.0f : inStart;
+                constants.bandInfo[k][2] = outEnd;
+                constants.bandInfo[k][3] = std::min(amount * 0.5f, 1.0f);
+                constants.bandFade[k][0] = k == 0 ? -1.0f : inStart;
+                constants.bandFade[k][1] = k == 0 ? 0.0f : inEnd;
+                constants.bandFade[k][2] = outStart;
+                constants.bandFade[k][3] = outEnd;
+                constants.bandShape[k][0] = std::max(weather.size, 0.01f) * std::pow(cell / CELLS[0], 0.65f);
+                constants.bandShape[k][1] = std::min(streakLength, cell * 0.7f);
+            }
+            constants.particle[2] = std::max(weather.sway, 0.0f);
+            constants.particle[3] = std::clamp(weather.opacity, 0.0f, 1.0f);
+            for (int i = 0; i < 3; ++i)
+            {
+                constants.motion[i] = static_cast<float>(heading[i]);
+                constants.tint[i] = std::max(weather.color[i], 0.0f);
+                constants.mist[i] = std::max(weather.mistColor[i], 0.0f);
+            }
+            constants.motion[3] = static_cast<float>(speed);
+            constants.tint[3] = std::clamp(weather.glow, 0.0f, 1.0f);
+            constants.mist[3] = std::clamp(weather.mist, 0.0f, 5.0f);
+            constants.grade[0] = std::clamp(weather.overcast, 0.0f, 1.0f);
+            constants.grade[1] = std::clamp(weather.shelter, 0.0f, 1.0f);
+            constants.grade[2] = weather.round ? 0.0f : 1.0f;
+            constants.grade[3] = std::clamp(weather.dim, 0.0f, 1.0f);
+            constants.cover[0] = 150.0f;
+            constants.cover[1] = std::clamp(weather.lift, 0.0f, 1.0f);
+            if (!WriteConstants(weatherConstants, constants))
+                return;
+
+            ContextState state;
+            state.Save();
+            BeginScreenTriangle(backBufferView, width, height, weatherVertexShader, weatherPixelShader);
+            context->PSSetConstantBuffers(0, 1, &weatherConstants);
+            ID3D11ShaderResourceView* views[2] = {blurFrameView, depthView};
+            context->PSSetShaderResources(0, 2, views);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[2] = {};
+            context->PSSetShaderResources(0, 2, none);
+            state.Restore();
+        }
+
         // The lens dirt: the dirt (made here, from a few layers of scattered soft specks and of noise, or the image's),
         // times the light on it (the blurred frame's bright parts, and the flare's light around where it is unless
         // something's in front of it), added to the frame
@@ -7766,10 +8168,11 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 DrawOcclusion(swapChain);
                 DrawShine(swapChain);
                 DrawVolumetrics(swapChain);
+                DrawWeather(swapChain);
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("Drawing the sky, the occlusion, the shine or the volumetric light failed: {}", e.what());
+                LOG_ERROR("Drawing the sky, the occlusion, the shine, the volumetric light or the weather failed: {}", e.what());
             }
             // (after ReShade's effects only while it draws them: its stage after them doesn't come otherwise)
             effectsPending = beforeReShade && PreferencesConfiguration::Get().effectsAfterReShade &&
@@ -8319,6 +8722,12 @@ float4 main(PS_INPUT input) : SV_Target
         fogDensity = std::clamp(density, 0.0f, 10.0f);
         fogHeight = std::clamp(height, 20.0f, 20000.0f);
         fogLevel = std::clamp(level, -20000.0f, 20000.0f);
+    }
+
+    void SetWeather(const Weather& weather)
+    {
+        std::lock_guard lock(weatherMutex);
+        weatherSettings = weather;
     }
 
     void SetVolumeLights(std::vector<VolumeLight> lights)

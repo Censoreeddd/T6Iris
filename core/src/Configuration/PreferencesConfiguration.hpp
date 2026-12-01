@@ -133,6 +133,8 @@ namespace IWXMVM
         // the Look tab's Light section's values and the sun's shine, by name, kept for the next time
         // the game runs (they are the screen passes' settings, not part of a film's look)
         nlohmann::json lighting = nlohmann::json::object();
+        // and the Weather section's, the same way
+        nlohmann::json weather = nlohmann::json::object();
 
        private:
         PreferencesConfiguration();

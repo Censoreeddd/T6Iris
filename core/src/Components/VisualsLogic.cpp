@@ -261,6 +261,8 @@ namespace IWXMVM::Components::VisualsLogic
                 return "sun";
             case Section::Lighting:
                 return "lighting";
+            case Section::Weather:
+                return "weather";
             case Section::Quality:
                 return "quality";
             case Section::Filmtweaks:

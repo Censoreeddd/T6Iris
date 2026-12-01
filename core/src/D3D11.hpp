@@ -131,6 +131,32 @@ namespace IWXMVM::D3D11
     // sun, by the lights and by what glows (their strengths above) so it shows them. 0 density is none, up to 10.
     // Before the shine's and the rest's. Any thread.
     void SetFog(float density, float height, float level);
+    // The weather: rain, snow, dust or embers falling through the scene, in front of what the depth buffer says is behind
+    // them and hidden by what is in front of them, and the air it is in (mist, an overcast light). The particles are
+    // fixed in the world's air (which moves as the wind and the fall do) so a moving camera passes them as it should.
+    // Speeds are in the game's units a second (negative: rising); amount 0 is none (the mist and the overcast still
+    // draw). After the volumetric light. Any thread.
+    struct Weather
+    {
+        float amount = 0.0f;       // how many, 0 to 4
+        float speed = 400.0f;      // how fast they fall (negative: rise)
+        float wind = 0.0f;         // how fast the wind takes them sideways
+        float windYaw = 0.0f;      // which way, degrees round from the map's x axis
+        float size = 0.14f;        // a particle's radius at the nearest, in the game's units
+        float streak = 0.6f;       // how long a streak a particle's motion makes of it (1: what a 24th of a second is)
+        float sway = 0.0f;         // how far it wanders from its path, in the game's units
+        float opacity = 0.5f;
+        glm::vec3 color{0.8f, 0.85f, 0.95f};
+        float glow = 0.0f;         // 0 lit by the scene's light, 1 shining by its own (embers)
+        bool round = false;        // flakes and grains instead of streaks
+        float dim = 0.5f;          // how dim the dimmest are, of the brightest
+        float lift = 0.0f;         // 1: never darker than what is behind it
+        float mist = 0.0f;         // how thick the distance's mist is, 0 to 5
+        glm::vec3 mistColor{0.6f, 0.65f, 0.7f};
+        float overcast = 0.0f;     // the colour drawn out and the light lowered, 0 to 1
+        float shelter = 0.0f;      // 1: none falls under a roof
+    };
+    void SetWeather(const Weather& weather);
     // A light of the scene as the volumetric light sees it: where it is, how far it reaches, its colour (linear, at its
     // brightest channel 1) and how bright, and for a spot which way it points, its cone (the whole angle in degrees; 0
     // for a point light) and how soft its edge is (0 to 1). Handed over each frame of a film by the game, with every

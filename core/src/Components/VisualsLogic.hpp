@@ -71,6 +71,7 @@ namespace IWXMVM::Components::VisualsLogic
         MapEffects,
         Sun,
         Lighting,  // ambient occlusion and volumetric light (D3D11 passes: Black Ops II)
+        Weather,   // rain, snow and the like, and the air they fall in (a D3D11 pass: Black Ops II)
         Quality,
         Filmtweaks,
         ReShade,
@@ -81,7 +82,8 @@ namespace IWXMVM::Components::VisualsLogic
         Dvars, // the dvars the user added by name (Components::DvarControls)
     };
     inline constexpr std::array SECTIONS = {Section::Hud,          Section::MapEffects, Section::Sun,
-                                            Section::Lighting,     Section::Quality,    Section::Filmtweaks,
+                                            Section::Lighting,     Section::Weather,    Section::Quality,
+                                            Section::Filmtweaks,
                                             Section::ReShade,      Section::DepthOfField, Section::Blur,
                                             Section::Sky,          Section::Fog,        Section::Dvars};
     // as config.json keeps it and the harness names it (visuals.section.<name>)
