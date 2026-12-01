@@ -183,6 +183,18 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* weatherPixelShader = nullptr;
         ID3D11Buffer* weatherConstants = nullptr;
 
+        // The particle emitters (SetParticleSystems): sparks, embers, smoke and the like put out from the scene's emitters,
+        // each particle worked out in the vertex shader from the film's time alone
+        std::mutex particlesMutex;
+        std::vector<ParticleSystem> particleList;
+        std::uint64_t particlesAt = 0;
+        bool particlesTried = false;
+        ID3D11VertexShader* particleVertexShader = nullptr;
+        ID3D11PixelShader* particlePixelShader = nullptr;
+        ID3D11Buffer* particleConstants = nullptr;
+        ID3D11BlendState* particleBlendAdd = nullptr;
+        ID3D11BlendState* particleBlendOver = nullptr;
+
         // The volumetric light (SetVolumetrics): the sun's shafts through the air, from the depth buffer
         std::atomic<float> volumetricsStrength = 0.0f;  // the sun's shafts
         std::atomic<float> volumetricsLights = 0.0f;    // the scene's lights'
@@ -522,6 +534,16 @@ namespace IWXMVM::D3D11
             weatherTried = false;
         }
 
+        void ReleaseParticles()
+        {
+            SafeRelease(particleVertexShader);
+            SafeRelease(particlePixelShader);
+            SafeRelease(particleConstants);
+            SafeRelease(particleBlendAdd);
+            SafeRelease(particleBlendOver);
+            particlesTried = false;
+        }
+
         static void ReleaseGlowChain(GlowChain& chain)
         {
             for (UINT i = 0; i < GLOW_LEVELS; ++i)
@@ -636,6 +658,7 @@ namespace IWXMVM::D3D11
             ReleaseOcclusion();
             ReleaseVolumetrics();
             ReleaseWeather();
+            ReleaseParticles();
             ReleaseDirt();
             ReleaseLens();
             SafeRelease(opaqueBlendState);
@@ -5353,6 +5376,639 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             context->PSSetSamplers(0, 1, &pointSampler);
         }
 
+        // ---- Particles ---------------------------------------------------------------------------------------------
+        //
+        // The scene's emitters (Types::ParticleEmitter), drawn over the frame behind what the depth buffer has in front of
+        // them. Nothing is kept from one frame to the next: the vertex shader works out where every particle (and every
+        // piece of its trail) is from its number and the film's time, so a rewind, a scrub and a capture see the same.
+        // Each particle is a quad from two ends on the picture (a streak, or a piece of ribbon), six vertices of a draw
+        // that has no vertex buffer.
+        constexpr char PARTICLE_SHADER[] = R"(
+cbuffer Particles : register(b0)
+{
+    float3 camPos; float tanX;
+    float3 forward; float tanY;
+    float3 left; float zNear;
+    float3 up; float depthMode;
+    float2 viewport; float time; float history;  // history: seconds the path covers, ending now
+    uint4 counts;      // the first particle's number, pieces for each (1 and its trail's), the seed, the sprite
+    float4 timing;     // particles a second, how long it puts them out, a life, how far a life may differ
+    float4 launch;     // speed, how far it may differ, half the spread (radians; below 0 for every way), the shape
+    float4 sizing;     // size, how far it may differ, its size at the end of its life (times), the place's radius
+    float4 force;      // gravity (down), drag, how far they wander, over how many units
+    float4 windTw;     // the wind, how much each twinkles
+    float4 look;       // opacity, how much of a life it takes to appear, and to go, brightness
+    float4 streak;     // seconds of streak behind it, the trail's seconds, how much it fades, how wide it is
+    float4 bounceP;    // how much it keeps of its speed, how much of its slide, the floor's height, 1 when there is one
+    float4 tail;       // pieces of trail, how soft against what it meets (units), 1 when it is laid over (not added)
+    float4 color0;
+    float4 color1;
+    float4 pathPos[33];
+    float4 pathAim[33];
+};
+Texture2D<float> depthBuffer : register(t0);
+SamplerState pointSampler : register(s0);
+struct VS_OUTPUT
+{
+    float4 pos : SV_POSITION;
+    nointerpolation float4 seg : TEXCOORD0;   // the piece's two ends on the picture, in pixels
+    nointerpolation float4 info : TEXCOORD1;  // their radii (pixels) and their distances along the view
+    nointerpolation float4 colA : TEXCOORD2;  // colour and opacity at each end
+    nointerpolation float4 colB : TEXCOORD3;
+    nointerpolation float4 misc : TEXCOORD4;  // a number of its own, its age, 1 when its ends are round
+};
+uint4 pcg4d(uint4 v)
+{
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    v ^= v >> 16u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    return v;
+}
+float4 unit4(uint4 h)
+{
+    return float4(h >> 8u) * (1.0f / 16777216.0f);
+}
+float sq(float x) { return x * x; }
+// where a particle is after t seconds: thrown from x0 at v0, pulled down, slowed by the air that moves with the wind
+float3 flyTo(float t, float3 x0, float3 v0, out float3 vel)
+{
+    float k = force.y;
+    float3 g = float3(0.0f, 0.0f, -force.x);
+    float3 w = windTw.xyz;
+    float3 u0 = v0 - w;
+    float kt = k * t;
+    float e = exp(-kt);
+    float f; float h;
+    if (kt < 0.05f)
+    {
+        f = t * (1.0f - kt * 0.5f + kt * kt / 6.0f - kt * kt * kt / 24.0f);
+        h = t * t * (0.5f - kt / 6.0f + kt * kt / 24.0f - kt * kt * kt / 120.0f);
+    }
+    else
+    {
+        f = (1.0f - e) / k;
+        h = (t - f) / k;
+    }
+    vel = w + u0 * e + g * f;
+    return x0 + w * t + u0 * f + g * h;
+}
+// the same off a floor: up to three bounces, each keeping some of its speed, a particle still when it has little left
+float3 trace(float t, float3 x0, float3 v0, out float3 vel)
+{
+    float floorZ = bounceP.z;
+    if (bounceP.w < 0.5f || x0.z < floorZ)
+        return flyTo(t, x0, v0, vel);
+    float3 x = x0;
+    float3 v = v0;
+    float remain = t;
+    [loop] for (int b = 0; b < 3; ++b)
+    {
+        float3 ve;
+        float3 xe = flyTo(remain, x, v, ve);
+        if (xe.z >= floorZ)
+        {
+            vel = ve;
+            return xe;
+        }
+        float lo = 0.0f;
+        float hi = remain;
+        [loop] for (int i = 0; i < 12; ++i)
+        {
+            float mid = 0.5f * (lo + hi);
+            float3 vm;
+            float3 xm = flyTo(mid, x, v, vm);
+            if (xm.z >= floorZ)
+                lo = mid;
+            else
+                hi = mid;
+        }
+        float3 vi;
+        float3 xi = flyTo(hi, x, v, vi);
+        xi.z = floorZ;
+        remain -= hi;
+        float vz = -vi.z * bounceP.x;
+        if (vz < 15.0f)
+        {
+            vel = float3(0.0f, 0.0f, 0.0f);
+            return xi;
+        }
+        v = float3(vi.xy * (1.0f - bounceP.y), vz);
+        x = xi;
+    }
+    float3 ve;
+    float3 xe = flyTo(remain, x, v, ve);
+    xe.z = max(xe.z, floorZ);
+    vel = ve;
+    return xe;
+}
+// how far the air carries one off its way by a moment: what it is then, less what it was when it started
+float3 wobble(float t, float3 ph)
+{
+    return force.z * float3(sin(t * 1.7f + ph.x) + 0.5f * sin(t * 3.1f + ph.y * 1.3f),
+                            sin(t * 1.3f + ph.y) + 0.5f * sin(t * 2.7f + ph.z * 1.7f),
+                            0.6f * (sin(t * 1.9f + ph.z) + 0.5f * sin(t * 3.3f + ph.x * 1.1f)));
+}
+bool project(float3 p, out float2 px, out float z)
+{
+    float3 d = p - camPos;
+    z = dot(d, forward);
+    px = float2(0.0f, 0.0f);
+    if (z < 4.0f)
+        return false;
+    float xs = -dot(d, left) / (z * tanX);
+    float ys = dot(d, up) / (z * tanY);
+    px = float2(0.5f + 0.5f * xs, 0.5f - 0.5f * ys) * viewport;
+    return true;
+}
+// one end of a piece, as the particle is at an age: where it is on the picture, how big, how far, its colour
+struct Point
+{
+    float2 px; float z; float radius; float4 color;
+};
+bool pointAt(float age, float life, float3 ph, float3 p0, float3 v0, float tb, float size, float4 rnd, float fade,
+             float width, out Point o)
+{
+    float3 vel;
+    float3 p = trace(age, p0, v0, vel);
+    if (force.z > 0.0f)
+        p += wobble(tb + age, ph) - wobble(tb, ph);
+    if (bounceP.w > 0.5f && p0.z >= bounceP.z)
+        p.z = max(p.z, bounceP.z);
+    o.px = float2(0.0f, 0.0f); o.z = 0.0f; o.radius = 0.0f; o.color = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (!project(p, o.px, o.z))
+        return false;
+    float lt = saturate(age / life);
+    float grow = lerp(1.0f, sizing.z, lt);
+    float rTrue = 0.5f * size * grow * width * viewport.y * 0.5f / (o.z * tanY);
+    o.radius = max(rTrue, 0.7f);
+    float env = smoothstep(0.0f, max(look.y, 0.0001f), lt) * (1.0f - smoothstep(1.0f - look.z - 0.0001f, 1.0f, lt));
+    float tw = 1.0f - windTw.w * (0.5f + 0.5f * sin(age * (9.0f + rnd.z * 14.0f) + rnd.w * 6.2832f));
+    float alpha = env * look.x * tw * fade * min(1.0f, sq(rTrue / 0.7f));
+    o.color = float4(lerp(color0.rgb, color1.rgb, lt) * look.w, alpha);
+    return true;
+}
+VS_OUTPUT vs(uint id : SV_VertexID)
+{
+    VS_OUTPUT o = (VS_OUTPUT)0;
+    o.pos = float4(2.0f, 2.0f, 0.5f, 1.0f);
+    uint inst = id / 6u;
+    uint corner = id % 6u;
+    uint n = counts.x + inst / counts.y;
+    uint seg = inst % counts.y;
+    float4 r = unit4(pcg4d(uint4(n, counts.z, 11u, 5u)));
+    float4 r2 = unit4(pcg4d(uint4(n, counts.z, 29u, 8u)));
+    float4 r3 = unit4(pcg4d(uint4(n, counts.z, 53u, 3u)));
+    float tb = (float)n / timing.x;
+    if (tb > timing.y)
+        return o;
+    float life = max(timing.z * (1.0f + timing.w * (2.0f * r.x - 1.0f)), 0.05f);
+    float age = time - tb;
+    if (age < 0.0f || age > life)
+        return o;
+
+    // where it started: along the emitter's path as it was then, round the place in the shape it has
+    float f = saturate((tb - (time - history)) / max(history, 0.0001f)) * 32.0f;
+    int i0 = min((int)f, 31);
+    float fr = f - (float)i0;
+    float3 p0 = lerp(pathPos[i0].xyz, pathPos[i0 + 1].xyz, fr);
+    float3 aim = lerp(pathAim[i0].xyz, pathAim[i0 + 1].xyz, fr);
+    aim = dot(aim, aim) > 0.0001f ? normalize(aim) : float3(0.0f, 0.0f, 1.0f);
+    float3 side = normalize(cross(aim, abs(aim.z) < 0.99f ? float3(0.0f, 0.0f, 1.0f) : float3(1.0f, 0.0f, 0.0f)));
+    float3 top = cross(side, aim);
+    float radius = sizing.w;
+    int shape = (int)(launch.w + 0.5f);
+    float3 offset = float3(0.0f, 0.0f, 0.0f);
+    if (shape == 1)
+    {
+        float cz = 2.0f * r2.x - 1.0f;
+        float a = 6.2832f * r2.y;
+        float sz = sqrt(max(1.0f - cz * cz, 0.0f));
+        offset = float3(sz * cos(a), sz * sin(a), cz) * radius * pow(r2.z, 0.3333f);
+    }
+    else if (shape == 2)
+    {
+        float a = 6.2832f * r2.x;
+        offset = (side * cos(a) + top * sin(a)) * radius * sqrt(r2.y);
+    }
+    else if (shape == 3)
+        offset = side * radius * (2.0f * r2.x - 1.0f);
+    p0 += offset;
+
+    // which way and how fast
+    float3 dir;
+    if (launch.z < 0.0f)
+    {
+        float cz = 2.0f * r3.x - 1.0f;
+        float a = 6.2832f * r3.y;
+        float sz = sqrt(max(1.0f - cz * cz, 0.0f));
+        dir = float3(sz * cos(a), sz * sin(a), cz);
+    }
+    else
+    {
+        float cs = 1.0f - r3.x * (1.0f - cos(launch.z));
+        float sn = sqrt(max(1.0f - cs * cs, 0.0f));
+        float a = 6.2832f * r3.y;
+        dir = aim * cs + (side * cos(a) + top * sin(a)) * sn;
+    }
+    float3 v0 = dir * max(launch.x * (1.0f + launch.y * (2.0f * r3.z - 1.0f)), 0.0f);
+    float size = sizing.x * (1.0f + sizing.y * (2.0f * r.y - 1.0f));
+    float3 ph = p0.yzx / force.w + r2.xyz * 0.8f;
+    float4 rnd = float4(r.z, r.w, r2.w, r3.w);
+
+    // its two ends: itself (with a streak behind it, when it has one), or a piece of the trail it leaves
+    Point a;
+    Point b;
+    float capped = 0.0f;
+    if (seg == 0)
+    {
+        if (!pointAt(age, life, ph, p0, v0, tb, size, rnd, 1.0f, 1.0f, b))
+            return o;
+        a = b;
+        if (streak.x > 0.0f)
+        {
+            if (!pointAt(max(age - streak.x, 0.0f), life, ph, p0, v0, tb, size, rnd, 0.4f, 0.5f, a))
+                return o;
+        }
+        capped = 1.0f;
+    }
+    else
+    {
+        float segs = tail.x;
+        float j = (float)(seg - 1u);
+        float ageB = age - streak.y * j / segs;
+        float ageA = max(age - streak.y * (j + 1.0f) / segs, 0.0f);
+        if (ageB <= 0.0f)
+            return o;
+        float fadeB = 1.0f - streak.z * j / segs;
+        float fadeA = 1.0f - streak.z * (j + 1.0f) / segs;
+        float widthB = streak.w * (1.0f - 0.85f * j / segs);
+        float widthA = streak.w * (1.0f - 0.85f * (j + 1.0f) / segs);
+        if (!pointAt(ageB, life, ph, p0, v0, tb, size, rnd, fadeB, widthB, b) ||
+            !pointAt(ageA, life, ph, p0, v0, tb, size, rnd, fadeA, widthA, a))
+            return o;
+    }
+    float2 axis = b.px - a.px;
+    float len = length(axis);
+    float2 u = len > 0.001f ? axis / len : float2(1.0f, 0.0f);
+    float2 vv = float2(-u.y, u.x);
+    float margin = 1.5f;
+    float2 cs = float2((corner == 1u || corner == 4u || corner == 5u) ? 1.0f : 0.0f,
+                       (corner == 2u || corner == 3u || corner == 5u) ? 1.0f : 0.0f);
+    float2 end = cs.x < 0.5f ? a.px - u * ((capped > 0.5f ? a.radius : 0.0f) + margin)
+                             : b.px + u * ((capped > 0.5f ? b.radius : 0.0f) + margin);
+    float2 pixel = end + vv * (cs.y * 2.0f - 1.0f) * (max(a.radius, b.radius) + margin);
+    o.pos = float4(pixel.x / viewport.x * 2.0f - 1.0f, 1.0f - pixel.y / viewport.y * 2.0f, 0.5f, 1.0f);
+    o.seg = float4(a.px, b.px);
+    o.info = float4(a.radius, b.radius, a.z, b.z);
+    o.colA = a.color;
+    o.colB = b.color;
+    o.misc = float4(r3.w, age, capped, 0.0f);
+    return o;
+}
+// how far along the view a pixel's surface is (a big number for the sky)
+float sceneDepth(float2 uv)
+{
+    float z = depthBuffer.SampleLevel(pointSampler, saturate(uv), 0);
+    if (z >= 1.0f || z <= 0.0f)
+        return 1000000.0f;
+    return depthMode > 1.5f ? zNear / z : zNear / max(1.0f - z, 0.000001f);
+}
+float hash21(int2 c)
+{
+    return (float)(pcg4d(uint4((uint)c.x, (uint)c.y, 91u, 77u)).x >> 8u) * (1.0f / 16777216.0f);
+}
+float valueNoise(float2 p)
+{
+    int2 c = (int2)floor(p);
+    float2 f = p - floor(p);
+    f = f * f * (3.0f - 2.0f * f);
+    return lerp(lerp(hash21(c), hash21(c + int2(1, 0)), f.x), lerp(hash21(c + int2(0, 1)), hash21(c + int2(1, 1)), f.x), f.y);
+}
+float4 ps(VS_OUTPUT input) : SV_Target
+{
+    float2 p = input.pos.xy;
+    float2 a = input.seg.xy;
+    float2 b = input.seg.zw;
+    float2 axis = b - a;
+    float len = length(axis);
+    float2 u = len > 0.001f ? axis / len : float2(1.0f, 0.0f);
+    float2 ap = p - a;
+    float s = dot(ap, u);
+    float perp = ap.x * -u.y + ap.y * u.x;
+    float t = len > 0.001f ? saturate(s / len) : 0.0f;
+    float w = max(lerp(input.info.x, input.info.y, t), 0.5f);
+    float2 q;
+    if (input.misc.z > 0.5f)
+        q = float2(s - clamp(s, 0.0f, len), perp) / w;
+    else
+    {
+        if (s < -0.5f || s > len + 0.5f)
+            return float4(0.0f, 0.0f, 0.0f, 0.0f);
+        q = float2(0.0f, perp / w);
+    }
+    float r = length(q);
+    if (r >= 1.0f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float shade = 0.0f;
+    float white = 0.0f;
+    uint sprite = counts.w;
+    if (sprite == 1u)
+    {
+        float core = exp(-r * r * 18.0f);
+        shade = core + sq(saturate(1.0f - r)) * 0.4f;
+        white = core * 0.6f;
+    }
+    else if (sprite == 2u)
+    {
+        float ang = input.misc.x * 6.2832f + input.misc.y * 0.15f;
+        float2 rq = float2(q.x * cos(ang) - q.y * sin(ang), q.x * sin(ang) + q.y * cos(ang));
+        float noise = valueNoise(rq * 1.8f + input.misc.x * 53.0f) * 0.65f + valueNoise(rq * 4.1f + input.misc.x * 17.0f) * 0.35f;
+        shade = sq(saturate(1.0f - r)) * saturate(0.2f + 1.5f * noise);
+    }
+    else if (sprite == 3u)
+    {
+        float ang = input.misc.x * 1.5708f;
+        float2 rq = float2(q.x * cos(ang) - q.y * sin(ang), q.x * sin(ang) + q.y * cos(ang));
+        float2 ar = abs(rq);
+        float star = exp(-min(ar.x, ar.y) * 12.0f) * saturate(1.0f - max(ar.x, ar.y));
+        float core = exp(-r * r * 14.0f);
+        shade = saturate(star * 0.95f + core);
+        white = core * 0.5f;
+    }
+    else
+        shade = sq(saturate(1.0f - r * r));
+    float2 uv = p / viewport;
+    float sceneZ = sceneDepth(uv);
+    float pz = lerp(input.info.z, input.info.w, t);
+    float gap = sceneZ - pz;
+    float soft = tail.y;
+    float seen = soft > 0.01f ? saturate(0.5f + gap / soft) : step(-1.0f, gap);
+    float4 c = lerp(input.colA, input.colB, t);
+    float alpha = saturate(c.a * shade * seen);
+    float3 rgb = lerp(c.rgb, float3(1.0f, 1.0f, 1.0f), white);
+    // added (a glow can be brighter than 1), or laid over what is there
+    if (tail.z < 0.5f)
+        return float4(rgb * c.a * shade * seen, 0.0f);
+    return float4(rgb * alpha, alpha);
+}
+)";
+
+        struct ParticleConstants
+        {
+            float camPos[3]; float tanX;
+            float forward[3]; float tanY;
+            float left[3]; float zNear;
+            float up[3]; float depthMode;
+            float viewport[2]; float time; float history;
+            std::uint32_t counts[4];
+            float timing[4];
+            float launch[4];
+            float sizing[4];
+            float force[4];
+            float windTw[4];
+            float look[4];
+            float streak[4];
+            float bounce[4];
+            float tail[4];
+            float color0[4];
+            float color1[4];
+            float pathPos[PARTICLE_PATH_SAMPLES][4];
+            float pathAim[PARTICLE_PATH_SAMPLES][4];
+        };
+        static_assert(sizeof(ParticleConstants) % 16 == 0);
+
+        // (the most pieces of one emitter's drawn: its oldest particles go past that)
+        constexpr std::uint64_t MAX_PARTICLE_PIECES = 150000;
+
+        bool MakeParticles()
+        {
+            if (std::exchange(particlesTried, true))
+                return particlePixelShader != nullptr;
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* pixelCode = nullptr;
+            const auto size = sizeof(PARTICLE_SHADER) - 1;
+            bool made = CompileScreenShader(PARTICLE_SHADER, size, "particles", "vs", "vs_4_0", vertexCode) &&
+                        CompileScreenShader(PARTICLE_SHADER, size, "particles", "ps", "ps_4_0", pixelCode);
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &particleVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(),
+                                                               pixelCode->GetBufferSize(), nullptr,
+                                                               &particlePixelShader));
+            SafeRelease(vertexCode);
+            SafeRelease(pixelCode);
+            made = made && MakeConstantBuffer(sizeof(ParticleConstants), particleConstants);
+            // (the shader's colour is already as much as it is to be: added, or over what is there, premultiplied)
+            for (const bool over : {false, true})
+            {
+                D3D11_BLEND_DESC blendDesc{};
+                blendDesc.RenderTarget[0].BlendEnable = TRUE;
+                blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+                blendDesc.RenderTarget[0].DestBlend = over ? D3D11_BLEND_INV_SRC_ALPHA : D3D11_BLEND_ONE;
+                blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+                blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+                blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+                blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+                blendDesc.RenderTarget[0].RenderTargetWriteMask =
+                    D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+                made = made && SUCCEEDED(device->CreateBlendState(&blendDesc, over ? &particleBlendOver : &particleBlendAdd));
+            }
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make what particles are drawn with; they aren't drawn");
+                ReleaseParticles();
+                particlesTried = true;
+                return false;
+            }
+            LOG_DEBUG("D3D11: the particles' shader is made");
+            return true;
+        }
+
+        void DrawParticles(IDXGISwapChain* swapChain)
+        {
+            std::vector<ParticleSystem> drawn;
+            {
+                std::lock_guard lock(particlesMutex);
+                // (the game stopped handing them over: out of a film)
+                if (particleList.empty() || GetTickCount64() - particlesAt > 1000)
+                    return;
+                drawn = particleList;
+            }
+            if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            // (not in a stream that is a picture of its own: the depth, the players on green, the lines)
+            if (Components::Rendering::GetRenderingFlags() != Types::RenderingFlags_DrawEverything ||
+                Components::Rendering::IsWireframe())
+                return;
+            {
+                auto& capture = Components::CaptureManager::Get();
+                if (capture.IsCapturing() && capture.MultiPassEnabled() &&
+                    capture.GetCurrentPass().type != Components::PassType::Default)
+                    return;
+                if (!capture.IsCapturing())
+                {
+                    const auto menu =
+                        UI::UIManager::Get().GetUIComponent<UI::CaptureMenu>(UI::Component::Component::CaptureMenu);
+                    const auto& settings = capture.GetCaptureSettings();
+                    if (const auto index = menu ? menu->GetDisplayPassIndex() : std::nullopt;
+                        index && *index >= 0 && static_cast<std::size_t>(*index) < settings.passes.size() &&
+                        settings.passes[*index].type != Components::PassType::Default)
+                        return;
+                }
+            }
+            // the view the frame was drawn from, as the image planes have it
+            const auto view = Mod::GetGameInterface()->GetDrawnView();
+            if (!view)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur() || !MakeParticles())
+                return;
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            D3D11_TEXTURE2D_DESC backDesc{};
+            backBuffer->GetDesc(&backDesc);
+            backBuffer->Release();
+            const float width = static_cast<float>(backDesc.Width);
+            const float height = static_cast<float>(backDesc.Height);
+            if (width < 1.0f || height < 1.0f)
+                return;
+
+            const auto forward = glm::normalize(view->forward);
+            const auto upward = glm::normalize(view->up);
+            const auto leftward = -glm::normalize(glm::cross(forward, upward));
+            const float tanX = std::tan(glm::radians(std::clamp(view->fov, 1.0f, 179.0f)) * 0.5f);
+            const float tanY = view->tanHalfFovY > 0.0f ? view->tanHalfFovY : tanX * height / width;
+            const auto [depthWhere, zNear] = Components::LensFlare::GetDepthBuffer();
+            ID3D11ShaderResourceView* depthView =
+                (depthMode == 1 || depthMode == 2) ? UsableDepth(depthWhere, "depth buffer") : nullptr;
+
+            // the farthest first, for those laid over the picture
+            std::ranges::sort(drawn, [&](const ParticleSystem& a, const ParticleSystem& b) {
+                return glm::distance2(a.path.back(), view->position) > glm::distance2(b.path.back(), view->position);
+            });
+
+            ContextState state;
+            state.Save();
+            ID3D11Buffer* vertexConstants = nullptr;
+            context->VSGetConstantBuffers(0, 1, &vertexConstants);
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(particleVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetShader(particlePixelShader, nullptr, 0);
+            context->PSSetSamplers(0, 1, &pointSampler);
+            context->VSSetConstantBuffers(0, 1, &particleConstants);
+            context->PSSetConstantBuffers(0, 1, &particleConstants);
+            ID3D11ShaderResourceView* views[1] = {depthView};
+            context->PSSetShaderResources(0, 1, views);
+            const float blendFactor[4]{};
+
+            for (const auto& system : drawn)
+            {
+                const auto& e = system.emitter;
+                if (system.time < 0.0 || e.rate <= 0.0f || system.brightness <= 0.0f)
+                    continue;
+                const int segments = std::clamp(e.trailSegments, 0, Types::MAX_PARTICLE_TRAIL_SEGMENTS);
+                const std::uint64_t pieces = static_cast<std::uint64_t>(segments) + 1;
+                // the numbers of the particles that are in the air: the last put out and the first still alive
+                const double maxLife = static_cast<double>(e.lifetime) * (1.0 + e.lifetimeVariation);
+                const double last = std::floor(std::min(system.time, system.emitSeconds) * e.rate);
+                double first = std::max(0.0, std::ceil((system.time - maxLife) * e.rate));
+                if (last < first)
+                    continue;
+                if (static_cast<std::uint64_t>(last - first + 1.0) * pieces > MAX_PARTICLE_PIECES)
+                    first = std::max(0.0, last - static_cast<double>(MAX_PARTICLE_PIECES / pieces) + 1.0);
+                const auto count = static_cast<std::uint64_t>(last - first + 1.0);
+
+                ParticleConstants c{};
+                for (int i = 0; i < 3; ++i)
+                {
+                    c.camPos[i] = view->position[i];
+                    c.forward[i] = forward[i];
+                    c.left[i] = leftward[i];
+                    c.up[i] = upward[i];
+                }
+                c.tanX = tanX;
+                c.tanY = tanY;
+                c.zNear = std::max(zNear, 0.001f);
+                c.depthMode = depthMode == 2 ? 2.0f : 1.0f;
+                c.viewport[0] = width;
+                c.viewport[1] = height;
+                c.time = static_cast<float>(system.time);
+                c.history = std::max(system.history, 0.0001f);
+                c.counts[0] = static_cast<std::uint32_t>(first);
+                c.counts[1] = static_cast<std::uint32_t>(pieces);
+                c.counts[2] = e.seed;
+                c.counts[3] = static_cast<std::uint32_t>(e.sprite);
+                c.timing[0] = e.rate;
+                c.timing[1] = static_cast<float>(system.emitSeconds);
+                c.timing[2] = e.lifetime;
+                c.timing[3] = e.lifetimeVariation;
+                c.launch[0] = e.speed;
+                c.launch[1] = e.speedVariation;
+                c.launch[2] = e.allDirections ? -1.0f : glm::radians(std::clamp(system.spread, 0.0f, 360.0f) * 0.5f);
+                c.launch[3] = static_cast<float>(e.shape);
+                c.sizing[0] = e.size;
+                c.sizing[1] = e.sizeVariation;
+                c.sizing[2] = e.sizeEnd;
+                c.sizing[3] = system.radius;
+                c.force[0] = e.gravity;
+                c.force[1] = e.drag;
+                c.force[2] = e.turbulence;
+                c.force[3] = std::max(e.turbulenceScale, 1.0f);
+                c.windTw[0] = e.wind.x;
+                c.windTw[1] = e.wind.y;
+                c.windTw[2] = e.wind.z;
+                c.windTw[3] = e.twinkle;
+                c.look[0] = e.opacity;
+                c.look[1] = e.fadeIn;
+                c.look[2] = e.fadeOut;
+                c.look[3] = system.brightness;
+                c.streak[0] = e.stretch;
+                c.streak[1] = e.trailLength;
+                c.streak[2] = e.trailFade;
+                c.streak[3] = e.trailWidth;
+                c.bounce[0] = e.bounciness;
+                c.bounce[1] = e.friction;
+                c.bounce[2] = system.floorZ.value_or(0.0f);
+                c.bounce[3] = e.bounce && system.floorZ ? 1.0f : 0.0f;
+                c.tail[0] = static_cast<float>(std::max(segments, 1));
+                c.tail[1] = e.softness;
+                c.tail[2] = e.blend == Types::ParticleBlend::Normal ? 1.0f : 0.0f;
+                for (int i = 0; i < 3; ++i)
+                {
+                    c.color0[i] = std::clamp(system.color[i], 0.0f, 1.0f);
+                    c.color1[i] = std::clamp(e.endColor[i], 0.0f, 1.0f);
+                }
+                for (int i = 0; i < PARTICLE_PATH_SAMPLES; ++i)
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        c.pathPos[i][k] = system.path[i][k];
+                        c.pathAim[i][k] = system.aim[i][k];
+                    }
+                if (!WriteConstants(particleConstants, c))
+                    continue;
+                context->OMSetBlendState(e.blend == Types::ParticleBlend::Normal ? particleBlendOver : particleBlendAdd,
+                                         blendFactor, 0xFFFFFFFF);
+                context->Draw(static_cast<UINT>(count * pieces * 6), 0);
+            }
+            ID3D11ShaderResourceView* none[1] = {};
+            context->PSSetShaderResources(0, 1, none);
+            context->VSSetConstantBuffers(0, 1, &vertexConstants);
+            SafeRelease(vertexConstants);
+            state.Restore();
+        }
+
         bool MakeOcclusion()
         {
             if (std::exchange(occlusionTried, true))
@@ -8409,6 +9065,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             {
                 // (the image planes first, as parts of the scene: the lens and the rest work on the picture with them)
                 DrawImagePlanes(swapChain);
+                DrawParticles(swapChain);
                 // (the Retro look's big pixels: the lens and the rest work on that picture)
                 DrawRetro(swapChain);
                 // (the flare first when the depth of field blurs it too)
@@ -8964,6 +9621,13 @@ float4 main(PS_INPUT input) : SV_Target
         std::lock_guard lock(planesMutex);
         planes = std::move(list);
         planesAt = GetTickCount64();
+    }
+
+    void SetParticleSystems(std::vector<ParticleSystem> systems)
+    {
+        std::lock_guard lock(particlesMutex);
+        particleList = std::move(systems);
+        particlesAt = GetTickCount64();
     }
 
     void SetRetro(const Retro& retro)

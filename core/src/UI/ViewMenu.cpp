@@ -6,6 +6,7 @@
 #include "Components/Actors.hpp"
 #include "Components/CameraManager.hpp"
 #include "Components/KillstreakLogic.hpp"
+#include "Components/LightLogic.hpp"
 #include "Components/Playback.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "UI/ActorActions.hpp"
@@ -483,6 +484,24 @@ namespace IWXMVM::UI::ViewMenu
                 ActorActions::AddLight(Types::LightKind::Spot, rayOrigin, rayDirection);
             Record("add.light.spot");
             Tooltip("A cone from the camera onto what you clicked");
+            // particles there: sparks, embers, smoke and the like, from a look to start with
+            if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+            {
+                if (ImGui::BeginMenu(ICON_FA_FIRE " Add Particles here"))
+                {
+                    const auto presets = Components::LightLogic::GetParticlePresets();
+                    for (std::size_t i = 0; i < presets.size(); ++i)
+                    {
+                        if (ImGui::MenuItem(presets[i].name))
+                            ActorActions::AddParticles(rayOrigin, rayDirection, i);
+                        Record(std::format("add.particles.{}", i));
+                        Tooltip(presets[i].hint);
+                    }
+                    ImGui::EndMenu();
+                }
+                else
+                    Record("add.particles");
+            }
             // the level's parts
             if (AreaMap::HasAreas())
             {

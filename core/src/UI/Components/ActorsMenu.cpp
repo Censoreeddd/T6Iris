@@ -2182,6 +2182,21 @@ namespace IWXMVM::UI
             ImGuiEx::Keyframeable::Record("actors.add.light.spot");
             ImGui::SetItemTooltip("A cone from the camera onto what it looks at, from the playhead");
         };
+        // particles (a Direct3D 11 pass: Black Ops II's), from a look to start with, where the camera looks
+        const bool canParticles = Mod::GetGameInterface()->GetGame() == Types::Game::T6;
+        const auto particlesMenu = [&] {
+            const auto presets = Components::LightLogic::GetParticlePresets();
+            for (std::size_t i = 0; i < presets.size(); ++i)
+            {
+                if (ImGui::MenuItem(presets[i].name))
+                {
+                    const auto& camera = Components::CameraManager::Get().GetActiveCamera();
+                    ActorActions::AddParticles(camera->GetPosition(), camera->GetForwardVector(), i);
+                }
+                ImGuiEx::Keyframeable::Record(std::format("actors.add.particles.{}", i));
+                ImGui::SetItemTooltip("%s: on what the camera looks at, from the playhead", presets[i].hint);
+            }
+        };
         // the killstreaks and a dog, where the camera looks
         const auto killstreakMenu = [&] {
             for (const auto& info : Components::KillstreakLogic::GetAll())
@@ -2258,6 +2273,16 @@ namespace IWXMVM::UI
             }
             else
                 ImGuiEx::Keyframeable::Record("actors.add.light");
+            if (canParticles)
+            {
+                if (ImGui::BeginMenu(ICON_FA_FIRE " Add Particles"))
+                {
+                    particlesMenu();
+                    ImGui::EndMenu();
+                }
+                else
+                    ImGuiEx::Keyframeable::Record("actors.add.particles");
+            }
         };
 
         // with none: Add Actor across the page, what else can be added in an even row under it, then the other way
@@ -2277,7 +2302,8 @@ namespace IWXMVM::UI
                 ImGui::SetItemTooltip("%s", add->c_str());
 
             const auto spacing = ImGui::GetStyle().ItemSpacing.x;
-            const auto third = ImVec2(std::floor((ImGui::GetContentRegionAvail().x - spacing * 4.0f) / 5.0f), 0.0f);
+            const float buttons = canParticles ? 6.0f : 5.0f;
+            const auto third = ImVec2(std::floor((ImGui::GetContentRegionAvail().x - spacing * (buttons - 1.0f)) / buttons), 0.0f);
             if (ImGui::Button("Killstreak " ICON_FA_CARET_DOWN, third))
                 ImGui::OpenPopup("##addKillstreak");
             ImGuiEx::Keyframeable::Record("actors.add.killstreak");
@@ -2312,6 +2338,19 @@ namespace IWXMVM::UI
             {
                 lightMenu();
                 ImGui::EndPopup();
+            }
+            if (canParticles)
+            {
+                ImGui::SameLine();
+                // (particles on their own, as Add's Add Particles)
+                if (ImGui::Button("Particles " ICON_FA_CARET_DOWN, third))
+                    ImGui::OpenPopup("##addParticles");
+                ImGuiEx::Keyframeable::Record("actors.add.particles");
+                if (ImGui::BeginPopup("##addParticles"))
+                {
+                    particlesMenu();
+                    ImGui::EndPopup();
+                }
             }
             ImGui::SameLine();
             // (a picture of the user's own, as Add's Add Image...)
@@ -2358,12 +2397,16 @@ namespace IWXMVM::UI
                 listed.push_back(&actor);
         const auto firstLight = listed.size();
         for (const auto& actor : actors)
-            if (actor.light)
+            if (actor.light && !actor.light->particles)
                 listed.push_back(&actor);
-        const auto rows =
-            std::clamp<std::size_t>(actors.size() + (firstEffect < firstProp ? 1 : 0) +
-                                        (firstProp < firstLight ? 1 : 0) + (firstLight < listed.size() ? 1 : 0),
-                                    2, 5);
+        const auto firstParticles = listed.size();
+        for (const auto& actor : actors)
+            if (actor.light && actor.light->particles)
+                listed.push_back(&actor);
+        const auto rows = std::clamp<std::size_t>(
+            actors.size() + (firstEffect < firstProp ? 1 : 0) + (firstProp < firstLight ? 1 : 0) +
+                (firstLight < firstParticles ? 1 : 0) + (firstParticles < listed.size() ? 1 : 0),
+            2, 5);
         if (ImGui::BeginChild("##actorList", ImVec2(0, ImGui::GetFrameHeightWithSpacing() * rows + 8), true))
         {
             for (std::size_t row = 0; row < listed.size(); ++row)
@@ -2373,8 +2416,10 @@ namespace IWXMVM::UI
                     ImGui::TextDisabled(ICON_FA_WAND_MAGIC_SPARKLES " Effects");
                 if (row == firstProp && firstProp < firstLight)
                     ImGui::TextDisabled(ICON_FA_CUBE " Props");
-                if (row == firstLight)
+                if (row == firstLight && firstLight < firstParticles)
                     ImGui::TextDisabled(ICON_FA_LIGHTBULB " Lights");
+                if (row == firstParticles)
+                    ImGui::TextDisabled(ICON_FA_FIRE " Particles");
                 ImGui::PushID(static_cast<int>(actor.id));
                 // (an effect the map hasn't: it doesn't play)
                 const bool missing = actor.effect ? !catalog->effectInfo.contains(actor.effect->name)
@@ -2455,7 +2500,8 @@ namespace IWXMVM::UI
                             std::max({actor.light->color.r, actor.light->color.g, actor.light->color.b, 0.01f});
                         ImGui::GetWindowDrawList()->AddText(ImGui::GetItemRectMin(),
                                                             ImGui::GetColorU32(ImVec4(color.r, color.g, color.b, 1.0f)),
-                                                            ICON_FA_LIGHTBULB);
+                                                            actor.light->particles ? ICON_FA_FIRE
+                                                                                   : ICON_FA_LIGHTBULB);
                     }
                     // an effect: whether it loops, at the row's right
                     if (actor.effect && !missing)
@@ -7745,6 +7791,7 @@ namespace IWXMVM::UI
         auto& light = *actor.light;
         auto& graphics = GFX::GraphicsManager::Get();
         const bool spot = light.kind == Types::LightKind::Spot;
+        const bool particles = light.particles.has_value();
         const auto header = [](const char* label, const char* name) {
             ImGui::Dummy(ImVec2(0, 1));
             const bool open = ImGuiEx::CollapsingHeader(std::format("{}##lightSection{}", label, name).c_str(),
@@ -7769,7 +7816,186 @@ namespace IWXMVM::UI
                 value = shown;
         };
 
-        if (header(ICON_FA_LIGHTBULB " Light", "light"))
+        // an emitter of particles: its own sections in place of the light's (its place and follow are the same)
+        if (particles)
+        {
+            auto& e = *light.particles;
+            // a value with no keys: a row of its own, a drag slider
+            const auto plain = [&](const char* label, float& value, float low, float high, const char* format,
+                                   const char* tip, ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp) {
+                BeginLightRow(label);
+                ImGuiEx::DragSlider(std::format("##particle{}", label).c_str(), &value, low, high, format,
+                                    {.flags = flags});
+                ImGuiEx::Keyframeable::Record(std::format("actors.particles.{}", label));
+                ImGui::SetItemTooltip("%s", tip);
+            };
+            constexpr auto LOG = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic;
+
+            if (header(ICON_FA_FIRE " Particles", "particles"))
+            {
+                BeginLightRow("Start from");
+                if (ImGui::BeginCombo("##particlePreset", "Pick a look...", ImGuiComboFlags_HeightLarge))
+                {
+                    const auto presets = LightLogic::GetParticlePresets();
+                    for (std::size_t i = 0; i < presets.size(); ++i)
+                    {
+                        if (ImGui::Selectable(presets[i].name))
+                            LightLogic::ApplyParticlePreset(light, i);
+                        ImGuiEx::Keyframeable::Record(std::format("actors.particles.preset.{}", i));
+                        ImGui::SetItemTooltip("%s", presets[i].hint);
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGuiEx::Keyframeable::Record("actors.particles.preset");
+                ImGui::SetItemTooltip("Every setting below is set to a look, which you can then change");
+
+                BeginLightRow("Sprite");
+                using Sprite = Types::ParticleSprite;
+                if (const auto picked = ButtonRow(
+                        "##particleSprite",
+                        {{ICON_FA_CIRCLE, "Soft", "A soft round dot", false, e.sprite == Sprite::Soft,
+                          "actors.particles.sprite.soft"},
+                         {ICON_FA_BOLT, "Spark", "A bright core in a halo", false, e.sprite == Sprite::Spark,
+                          "actors.particles.sprite.spark"},
+                         {ICON_FA_CLOUD, "Smoke", "A cloud, its edge broken up", false, e.sprite == Sprite::Smoke,
+                          "actors.particles.sprite.smoke"},
+                         {ICON_FA_STAR, "Glint", "A four pointed star", false, e.sprite == Sprite::Glint,
+                          "actors.particles.sprite.glint"}}))
+                    e.sprite = static_cast<Sprite>(*picked);
+                BeginLightRow("Blend");
+                using Blend = Types::ParticleBlend;
+                if (const auto picked = ButtonRow(
+                        "##particleBlend",
+                        {{ICON_FA_SUN, "Glow", "Added to the picture, so it shines (sparks, embers, light)", false,
+                          e.blend == Blend::Glow, "actors.particles.blend.glow"},
+                         {ICON_FA_CIRCLE_HALF_STROKE, "Normal", "Laid over the picture (smoke, dust, mist)", false,
+                          e.blend == Blend::Normal, "actors.particles.blend.normal"}}))
+                    e.blend = static_cast<Blend>(*picked);
+
+                auto color = light.color;
+                const auto colorName = std::format("{} Color", actor.name);
+                if (ImGuiEx::Keyframeable::ColorEdit3("Color", &color.x,
+                                                      Components::Lights::GetProperty(light.id, Channel::Color).type,
+                                                      std::nullopt, colorName.c_str()) &&
+                    !keyed(Channel::Color))
+                    light.color = color;
+                BeginLightRow("End color");
+                ImGui::ColorEdit3("##particleEndColor", &e.endColor.x);
+                ImGuiEx::Keyframeable::Record("actors.particles.endcolor");
+                ImGui::SetItemTooltip("What the color has become at the end of its life");
+                slider("Brightness", Channel::Intensity, light.intensity, 0.0f, LightLogic::MAX_INTENSITY, "%.2f");
+                plain("Opacity", e.opacity, 0.0f, 1.0f, "%.2f", "How much of the picture they hide");
+                plain("Size", e.size, 0.1f, LightLogic::MAX_PARTICLE_SIZE, "%.1f u", "How big each is across, to start",
+                      LOG);
+                plain("Size variation", e.sizeVariation, 0.0f, 0.95f, "%.2f", "How far one's size may differ");
+                plain("Size at end", e.sizeEnd, 0.0f, 10.0f, "%.2fx", "Its size at the end of its life, times its first");
+                plain("Fade in", e.fadeIn, 0.0f, 1.0f, "%.2f", "The share of its life it takes to appear");
+                plain("Fade out", e.fadeOut, 0.0f, 1.0f, "%.2f", "The share of its life it takes to go");
+                plain("Twinkle", e.twinkle, 0.0f, 1.0f, "%.2f", "How much each flickers");
+                plain("Streak", e.stretch, 0.0f, 1.0f, e.stretch > 0.0f ? "%.2f s" : "Off",
+                      "Draws this much of its motion behind it, as a streak");
+                plain("Soft edge", e.softness, 0.0f, 200.0f, e.softness > 0.0f ? "%.0f u" : "Off",
+                      "How far from a surface it is before it is all there: smoke thins out where it meets the "
+                      "ground and walls");
+            }
+            if (header(ICON_FA_WAND_SPARKLES " Emitter", "emitter"))
+            {
+                BeginLightRow("Shape");
+                using Shape = Types::ParticleShape;
+                if (const auto picked = ButtonRow(
+                        "##particleShape",
+                        {{ICON_FA_CIRCLE_DOT, "Point", "From one point", false, e.shape == Shape::Point,
+                          "actors.particles.shape.point"},
+                         {ICON_FA_GLOBE, "Sphere", "From anywhere in a ball", false, e.shape == Shape::Sphere,
+                          "actors.particles.shape.sphere"},
+                         {ICON_FA_COMPACT_DISC, "Disc", "From a flat disc across the way it points", false,
+                          e.shape == Shape::Disc, "actors.particles.shape.disc"},
+                         {ICON_FA_GRIP_LINES, "Line", "From a line across the way it points", false,
+                          e.shape == Shape::Line, "actors.particles.shape.line"}}))
+                    e.shape = static_cast<Shape>(*picked);
+                slider("Source size", Channel::Radius, light.radius, LightLogic::MIN_RADIUS, LightLogic::MAX_RADIUS,
+                       "%.0f u", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+                plain("Rate", e.rate, 0.5f, LightLogic::MAX_PARTICLE_RATE, "%.1f /s", "How many it puts out a second",
+                      LOG);
+                plain("Life", e.lifetime, 0.05f, LightLogic::MAX_PARTICLE_LIFETIME, "%.2f s", "How long each lasts",
+                      LOG);
+                plain("Life variation", e.lifetimeVariation, 0.0f, 0.9f, "%.2f", "How far one's life may differ");
+                plain("Speed", e.speed, 0.0f, LightLogic::MAX_PARTICLE_SPEED, "%.0f u/s", "How fast each leaves");
+                plain("Speed variation", e.speedVariation, 0.0f, 1.0f, "%.2f", "How far one's speed may differ");
+                BeginLightRow("Direction");
+                if (const auto picked = ButtonRow(
+                        "##particleDirection",
+                        {{ICON_FA_ARROW_UP, "Cone", "Out along the way it points, spread as set", false,
+                          !e.allDirections, "actors.particles.direction.cone"},
+                         {ICON_FA_CIRCLE_NODES, "Every way", "Out every way", false, e.allDirections,
+                          "actors.particles.direction.all"}}))
+                    e.allDirections = *picked == 1;
+                if (!e.allDirections)
+                    slider("Spread", Channel::Cone, light.cone, LightLogic::MIN_CONE, LightLogic::MAX_CONE,
+                           "%.0f deg");
+                BeginLightRow("Seed");
+                if (ImGui::Button(ICON_FA_DICE " Shuffle##particleSeed", ImVec2(-FLT_MIN, 0)))
+                    e.seed = e.seed * 1664525u + 1013904223u;
+                ImGuiEx::Keyframeable::Record("actors.particles.seed");
+                ImGui::SetItemTooltip("Another set of particles of the same kind");
+            }
+            if (header(ICON_FA_WIND " Forces", "forces"))
+            {
+                plain("Gravity", e.gravity, -2000.0f, 2000.0f, "%.0f u/s2", "Pulls them down; below 0 they rise");
+                plain("Drag", e.drag, 0.0f, 20.0f, "%.2f", "How much the air slows them, to the wind's speed");
+                BeginLightRow("Wind");
+                ImGui::DragFloat3("##particleWind", &e.wind.x, 1.0f, -1000.0f, 1000.0f, "%.0f");
+                ImGuiEx::Keyframeable::Record("actors.particles.wind");
+                ImGui::SetItemTooltip("Which way the air moves, in units a second: east, north and up");
+                plain("Turbulence", e.turbulence, 0.0f, 500.0f, e.turbulence > 0.0f ? "%.0f u" : "Off",
+                      "How far they wander on their way");
+                plain("Turbulence scale", e.turbulenceScale, 10.0f, 5000.0f, "%.0f u",
+                      "How far apart the swirls are: those near each other drift together", LOG);
+            }
+            if (header(ICON_FA_ARROW_DOWN_LONG " Trail", "trail"))
+            {
+                BeginLightRow("Pieces");
+                ImGui::SliderInt("##particleTrailPieces", &e.trailSegments, 0, Types::MAX_PARTICLE_TRAIL_SEGMENTS,
+                                 e.trailSegments > 0 ? "%d" : "No trail", ImGuiSliderFlags_AlwaysClamp);
+                ImGuiEx::Keyframeable::Record("actors.particles.trail.pieces");
+                ImGui::SetItemTooltip("A ribbon behind each, of this many straight pieces: more are smoother");
+                ImGui::BeginDisabled(e.trailSegments == 0);
+                plain("Length", e.trailLength, 0.02f, 5.0f, "%.2f s", "How much of its path it shows behind it", LOG);
+                plain("Fade", e.trailFade, 0.0f, 1.0f, "%.2f", "0: it stays as bright all along; 1: it fades to nothing");
+                plain("Width", e.trailWidth, 0.0f, 2.0f, "%.2fx", "How wide it is, times the particle's");
+                ImGui::EndDisabled();
+            }
+            if (header(ICON_FA_MOUNTAIN " Map", "map"))
+            {
+                BeginLightRow("Bounce");
+                if (const auto picked = ButtonRow(
+                        "##particleBounce",
+                        {{ICON_FA_CIRCLE_XMARK, "Off", "They go through the ground", false, !e.bounce,
+                          "actors.particles.bounce.off"},
+                         {ICON_FA_CIRCLE_CHECK, "On", "They bounce off the floor below it", false, e.bounce,
+                          "actors.particles.bounce.on"}}))
+                    e.bounce = *picked == 1;
+                ImGui::BeginDisabled(!e.bounce);
+                plain("Bounciness", e.bounciness, 0.0f, 1.0f, "%.2f", "How much of its speed it keeps off the floor");
+                plain("Friction", e.friction, 0.0f, 1.0f, "%.2f", "How much of its sideways speed it loses each bounce");
+                BeginLightRow("Floor");
+                if (const auto picked = ButtonRow(
+                        "##particleFloor",
+                        {{ICON_FA_ARROW_DOWN_LONG, "Look down", "The ground found straight below it", false,
+                          !e.fixedFloor, "actors.particles.floor.look"},
+                         {ICON_FA_RULER_VERTICAL, "Fixed", "A height below it, set here", false, e.fixedFloor,
+                          "actors.particles.floor.fixed"}}))
+                    e.fixedFloor = *picked == 1;
+                ImGui::BeginDisabled(!e.fixedFloor);
+                plain("Drop", e.floorDrop, -500.0f, 5000.0f, "%.0f u below",
+                      "How far below it the floor is (also where none is found below it)");
+                ImGui::EndDisabled();
+                ImGui::EndDisabled();
+                ImGui::TextDisabled("They bounce off a floor, not walls");
+            }
+        }
+
+        if (!particles && header(ICON_FA_LIGHTBULB " Light", "light"))
         {
             BeginLightRow("Kind");
             if (const auto picked = ButtonRow(
@@ -7836,8 +8062,9 @@ namespace IWXMVM::UI
             {
                 std::vector<RowButton> buttons = {
                     {ICON_FA_LOCATION_CROSSHAIRS, "To crosshair",
-                     spot ? "Puts it at the camera, aimed at what it looks at"
-                          : "Puts it just off what the camera looks at",
+                     spot        ? "Puts it at the camera, aimed at what it looks at"
+                     : particles ? "Puts it on what the camera looks at, pointing out of it"
+                                 : "Puts it just off what the camera looks at",
                      false, false, "actors.light.crosshair"}};
                 if (spot)
                     buttons.push_back({ICON_FA_BULLSEYE, "Aim at crosshair", "Points it at what the camera looks at",
@@ -7869,7 +8096,7 @@ namespace IWXMVM::UI
                     placeName.c_str()) &&
                 !keyed(Channel::Position))
                 LightLogic::SetValue(actor, Channel::Position, place);
-            if (spot)
+            if (spot || particles)
             {
                 const auto& aimProperty = Components::Lights::GetProperty(light.id, Channel::Aim);
                 const auto aimName = std::format("{} Aim", actor.name);
@@ -8030,7 +8257,7 @@ namespace IWXMVM::UI
             }
         }
 
-        if (header(ICON_FA_BOLT " Flicker", "flicker"))
+        if (!particles && header(ICON_FA_BOLT " Flicker", "flicker"))
         {
             BeginLightRow("Amount");
             ImGuiEx::DragSlider("##lightFlickerAmount", &light.flickerAmount, 0.0f, 1.0f, "%.2f",

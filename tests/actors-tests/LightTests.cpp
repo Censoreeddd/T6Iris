@@ -589,3 +589,58 @@ TEST("in first person a light on a gun's bone goes by the gun on screen, Body ne
     // no gun on screen: the body's
     CHECK(!LightLogic::GetViewGunBone(Mode::Auto, "tag_flash", {}, {}));
 }
+
+TEST("an emitter of particles lights nothing, points out of what it is put on, and keeps its settings across a save")
+{
+    const glm::vec3 wall(100.0f, 0.0f, 0.0f), out(-1.0f, 0.0f, 0.0f), camera(0.0f, 0.0f, 60.0f);
+    auto emitter = LightLogic::MakeParticles(wall, out, camera, 2000);
+    CHECK(emitter.light->particles.has_value());
+    CHECK(LightLogic::GetBaseName(*emitter.light) == "Particles");
+    // (off the wall, pointing back out of it)
+    CHECK(Near(emitter.position, glm::vec3(100.0f - LightLogic::POINT_OFF_SURFACE, 0.0f, 0.0f)));
+    CHECK(Near(LightLogic::Place(emitter).direction, out, 0.01f));
+    // (on the ground: pointing up)
+    LightLogic::PlaceOnSurface(emitter, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, camera);
+    CHECK(Near(LightLogic::Place(emitter).direction, glm::vec3(0.0f, 0.0f, 1.0f), 0.01f));
+    // no light for the game while its bar runs
+    CHECK(!LightLogic::GetState(emitter, {}, 3000.0));
+
+    emitter.light->particles->trailSegments = 9;
+    emitter.light->particles->sprite = Types::ParticleSprite::Smoke;
+    emitter.light->particles->blend = Types::ParticleBlend::Normal;
+    emitter.light->particles->wind = {10.0f, -20.0f, 5.0f};
+    emitter.light->particles->bounce = true;
+    emitter.light->particles->seed = 12345;
+    ActorLogic::Scene scene;
+    scene.actors = {emitter};
+    const auto read = ActorLogic::SceneFromJson(ActorLogic::SceneToJson(scene, "test"), 100000).actors;
+    CHECK(read.size() == 1);
+    CHECK(read[0].light == emitter.light);
+}
+
+TEST("every particle look is within the limits, and a wild emitter is brought back into them")
+{
+    const auto presets = LightLogic::GetParticlePresets();
+    CHECK(presets.size() >= 4);
+    for (std::size_t i = 0; i < presets.size(); ++i)
+    {
+        Types::ActorLight light;
+        LightLogic::ApplyParticlePreset(light, i);
+        CHECK(light.particles.has_value());
+        const auto before = *light.particles;
+        LightLogic::Normalize(light);
+        CHECK(*light.particles == before);
+    }
+    Types::ParticleEmitter wild;
+    wild.rate = 1.0e9f;
+    wild.lifetime = -4.0f;
+    wild.trailSegments = 400;
+    wild.sizeVariation = 7.0f;
+    wild.drag = std::nanf("");
+    LightLogic::Normalize(wild);
+    CHECK(wild.rate <= LightLogic::MAX_PARTICLE_RATE);
+    CHECK(wild.lifetime > 0.0f);
+    CHECK(wild.trailSegments == Types::MAX_PARTICLE_TRAIL_SEGMENTS);
+    CHECK(wild.sizeVariation < 1.0f);
+    CHECK(std::isfinite(wild.drag));
+}

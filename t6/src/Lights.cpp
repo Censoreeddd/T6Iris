@@ -78,6 +78,89 @@ namespace IWXMVM::T6::Lights
             R_AddSpotLightToScene(&placed.position.x, axis, state.radius, innerFraction, 0.0f, endRadius,
                                   ToGamma(color.r), ToGamma(color.g), ToGamma(color.b), brightest, nullptr);
         }
+
+        // An emitter of particles: what it is at this moment by its keys, and where it was over the stretch of time its
+        // particles live (one that moves puts them out from where it was), as the renderer draws them. It has no light
+        // for the game: it puts nothing in its scene.
+        void AddParticles(std::vector<D3D11::ParticleSystem>& out, const Types::Actor& sceneActor,
+                          const LightLogic::Keys& keys, std::uint32_t tick, std::uint32_t timelineTick)
+        {
+            using Channel = LightLogic::Channel;
+            const auto& base = *sceneActor.light;
+            if (!base.particles || tick < base.start || out.size() >= D3D11::MAX_PARTICLE_SYSTEMS)
+                return;
+            auto emitter = *base.particles;
+            LightLogic::Normalize(emitter);
+            const double maxLife = emitter.lifetime * (1.0 + emitter.lifetimeVariation);
+            const double since = (static_cast<double>(tick) - static_cast<double>(base.start)) / 1000.0;
+            const double emitSeconds = (static_cast<double>(base.end) - static_cast<double>(base.start)) / 1000.0;
+            // (its last ones gone)
+            if (since > emitSeconds + maxLife + 0.05)
+                return;
+            const auto light = LightLogic::ApplyKeys(base, keys, timelineTick);
+            if (light.intensity <= 0.0f)
+                return;
+
+            D3D11::ParticleSystem system;
+            system.id = base.id;
+            system.emitter = emitter;
+            system.color = glm::clamp(light.color, 0.0f, 1.0f);
+            system.brightness = std::clamp(light.intensity, 0.0f, LightLogic::MAX_INTENSITY);
+            system.radius = std::clamp(light.radius, LightLogic::MIN_RADIUS, LightLogic::MAX_RADIUS);
+            system.spread = std::clamp(light.cone, LightLogic::MIN_CONE, LightLogic::MAX_CONE);
+            system.time = since;
+            system.emitSeconds = emitSeconds;
+            system.history = static_cast<float>(std::min(maxLife, since));
+
+            // where it is, as its keys have it, and on what it follows (the bone's place now, for the whole stretch)
+            const auto placeAt = [&](std::uint32_t atTimeline) {
+                return LightLogic::Place(Components::Lights::WithKeyedPlacement(sceneActor, atTimeline));
+            };
+            std::optional<LightLogic::Placed> fixed;
+            if (const auto& follow = base.follow)
+            {
+                if (const auto bone = Mod::GetGameInterface()->GetTargetBone(follow->target, follow->bone))
+                {
+                    fixed = LightLogic::Place(Components::Lights::WithKeyedPlacement(sceneActor, timelineTick),
+                                              bone->position, bone->axes, bone->yaw);
+                    followed[base.id] = Followed{*fixed, tick};
+                }
+                else if (const auto last = followed.find(base.id); last != followed.end())
+                    fixed = last->second.placed;
+                else
+                    return;
+            }
+            const bool moves = !keys[static_cast<std::size_t>(Channel::Position)].empty() ||
+                               !keys[static_cast<std::size_t>(Channel::Aim)].empty();
+            LightLogic::Placed now = fixed ? *fixed : placeAt(timelineTick);
+            for (int i = 0; i < D3D11::PARTICLE_PATH_SAMPLES; ++i)
+            {
+                auto placed = now;
+                if (!fixed && moves && i + 1 < D3D11::PARTICLE_PATH_SAMPLES)
+                {
+                    const double along = 1.0 - static_cast<double>(i) / (D3D11::PARTICLE_PATH_SAMPLES - 1);
+                    const double at = std::max(since - system.history * along, 0.0);
+                    const auto actorTick = static_cast<std::uint32_t>(
+                        std::llround(static_cast<double>(base.start) + at * 1000.0));
+                    placed = placeAt(Components::Playback::ActorToTimelineTick(actorTick));
+                }
+                system.path[i] = placed.position;
+                system.aim[i] = glm::length(placed.direction) > 0.001f ? glm::normalize(placed.direction)
+                                                                      : glm::vec3(0.0f, 0.0f, 1.0f);
+            }
+
+            // the floor: what is under it, looked for straight down (or this far below it)
+            if (emitter.bounce)
+            {
+                if (!emitter.fixedFloor)
+                    if (const auto hit = Functions::TraceMap(now.position + glm::vec3(0.0f, 0.0f, 4.0f),
+                                                             now.position - glm::vec3(0.0f, 0.0f, 6000.0f)))
+                        system.floorZ = hit->z;
+                if (!system.floorZ)
+                    system.floorZ = now.position.z - emitter.floorDrop;
+            }
+            out.push_back(std::move(system));
+        }
     }  // namespace
 
     void OnFilmStarted()
@@ -107,8 +190,10 @@ namespace IWXMVM::T6::Lights
             const auto actor = Components::Actors::GetActor(request.id);
             const bool light = actor && actor->light;
             // (a picture lies flat on what the line hits: which way that faces, from two more lines just beside it;
-            // where those land on something else, an edge, it faces back along the line)
-            if (actor && actor->placedProp && actor->placedProp->IsImage())
+            // where those land on something else, an edge, it faces back along the line; an emitter of particles goes
+            // there too, and points out of it)
+            if (actor && ((actor->placedProp && actor->placedProp->IsImage()) ||
+                          (actor->light && actor->light->particles)))
             {
                 const auto along = glm::length(request.direction) > 0.0f ? glm::normalize(request.direction)
                                                                          : glm::vec3(1.0f, 0.0f, 0.0f);
@@ -142,6 +227,7 @@ namespace IWXMVM::T6::Lights
         if (std::ranges::none_of(scene, [](const Types::Actor& actor) { return actor.light.has_value(); }))
         {
             D3D11::SetVolumeLights({});
+            D3D11::SetParticleSystems({});
             return;
         }
 
@@ -156,6 +242,7 @@ namespace IWXMVM::T6::Lights
         bool spotUsed = false;
         // (each light as the volumetric light has it: all of them, their cones as set, not as the game draws them)
         std::vector<D3D11::VolumeLight> volume;
+        std::vector<D3D11::ParticleSystem> particleSystems;
         const auto tick = Components::Playback::GetActorTick();
         const auto timelineTick = Components::Playback::GetTimelineTick();
         const auto keys = Components::Lights::GetKeys();
@@ -163,6 +250,14 @@ namespace IWXMVM::T6::Lights
         {
             if (!sceneActor.light || sceneActor.hidden)
                 continue;
+            // (an emitter of particles: the renderer's, no light of the game's)
+            if (sceneActor.light->particles)
+            {
+                const auto own = keys ? keys->find(sceneActor.light->id) : decltype(keys->end()){};
+                AddParticles(particleSystems, sceneActor, keys && own != keys->end() ? own->second : LightLogic::Keys{},
+                             tick, timelineTick);
+                continue;
+            }
             const auto found = keys ? keys->find(sceneActor.light->id) : decltype(keys->end()){};
             auto state = LightLogic::GetState(
                 sceneActor, keys && found != keys->end() ? found->second : LightLogic::Keys{}, tick, timelineTick);
@@ -262,6 +357,7 @@ namespace IWXMVM::T6::Lights
                 AddOmni(*state, placed.position);
         }
         D3D11::SetVolumeLights(std::move(volume));
+        D3D11::SetParticleSystems(std::move(particleSystems));
         if (reporting)
             LOG_DEBUG("T6: lights added this frame:{}; the scene's lights now {}, r_dlightLimit {}", report,
                       *reinterpret_cast<const int*>(0x3553BFC),

@@ -423,6 +423,19 @@ namespace IWXMVM::UI::ActorActions
         UIManager::Get().ShowPicked(PanelLogic::Kind::Actor);
     }
 
+    void AddParticles(glm::vec3 origin, glm::vec3 direction, std::size_t preset)
+    {
+        auto actor = Components::LightLogic::MakeParticles(origin, {0.0f, 0.0f, 1.0f}, origin, GetTick());
+        const auto presets = Components::LightLogic::GetParticlePresets();
+        preset = std::min(preset, presets.size() - 1);
+        Components::LightLogic::ApplyParticlePreset(*actor.light, preset);
+        actor.name = Components::Actors::MakeName(presets[preset].name);
+        actor.id = Components::Actors::Add(actor);
+        Components::Actors::RequestPlacement(actor.id, origin, direction);
+        Components::Actors::Select(actor.id);
+        UIManager::Get().ShowPicked(PanelLogic::Kind::Actor);
+    }
+
     void KeyLightPlace(std::uint32_t id, std::optional<glm::vec3> position, std::optional<glm::vec3> aim,
                        const std::string& step)
     {

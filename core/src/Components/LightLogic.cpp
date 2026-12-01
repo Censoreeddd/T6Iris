@@ -47,6 +47,48 @@ namespace IWXMVM::Components::LightLogic
         light.flickerRate = std::clamp(light.flickerRate, 0.0f, MAX_FLICKER_RATE);
         light.highlights = std::clamp(light.highlights, 0.0f, MAX_HIGHLIGHTS);
         light.end = std::max(light.end, light.start + MIN_BAR);
+        if (light.particles)
+            Normalize(*light.particles);
+    }
+
+    void Normalize(Types::ParticleEmitter& emitter)
+    {
+        const auto finite = [](float value, float fallback) { return std::isfinite(value) ? value : fallback; };
+        emitter.shape = static_cast<Types::ParticleShape>(
+            std::clamp(static_cast<int>(emitter.shape), 0, static_cast<int>(Types::ParticleShape::Line)));
+        emitter.sprite = static_cast<Types::ParticleSprite>(
+            std::clamp(static_cast<int>(emitter.sprite), 0, static_cast<int>(Types::ParticleSprite::Glint)));
+        emitter.blend = static_cast<Types::ParticleBlend>(
+            std::clamp(static_cast<int>(emitter.blend), 0, static_cast<int>(Types::ParticleBlend::Normal)));
+        emitter.rate = std::clamp(finite(emitter.rate, 40.0f), 0.1f, MAX_PARTICLE_RATE);
+        emitter.lifetime = std::clamp(finite(emitter.lifetime, 2.0f), 0.05f, MAX_PARTICLE_LIFETIME);
+        emitter.lifetimeVariation = std::clamp(finite(emitter.lifetimeVariation, 0.0f), 0.0f, 0.9f);
+        emitter.speed = std::clamp(finite(emitter.speed, 0.0f), 0.0f, MAX_PARTICLE_SPEED);
+        emitter.speedVariation = std::clamp(finite(emitter.speedVariation, 0.0f), 0.0f, 1.0f);
+        emitter.size = std::clamp(finite(emitter.size, 2.0f), 0.05f, MAX_PARTICLE_SIZE);
+        emitter.sizeVariation = std::clamp(finite(emitter.sizeVariation, 0.0f), 0.0f, 0.95f);
+        emitter.sizeEnd = std::clamp(finite(emitter.sizeEnd, 1.0f), 0.0f, 20.0f);
+        emitter.gravity = std::clamp(finite(emitter.gravity, 0.0f), -2000.0f, 2000.0f);
+        emitter.drag = std::clamp(finite(emitter.drag, 0.0f), 0.0f, 20.0f);
+        emitter.wind = glm::clamp(glm::vec3(finite(emitter.wind.x, 0.0f), finite(emitter.wind.y, 0.0f),
+                                            finite(emitter.wind.z, 0.0f)),
+                                  -1000.0f, 1000.0f);
+        emitter.turbulence = std::clamp(finite(emitter.turbulence, 0.0f), 0.0f, 500.0f);
+        emitter.turbulenceScale = std::clamp(finite(emitter.turbulenceScale, 200.0f), 10.0f, 5000.0f);
+        emitter.endColor = glm::clamp(emitter.endColor, 0.0f, 1.0f);
+        emitter.opacity = std::clamp(finite(emitter.opacity, 1.0f), 0.0f, 1.0f);
+        emitter.fadeIn = std::clamp(finite(emitter.fadeIn, 0.0f), 0.0f, 1.0f);
+        emitter.fadeOut = std::clamp(finite(emitter.fadeOut, 0.0f), 0.0f, 1.0f);
+        emitter.stretch = std::clamp(finite(emitter.stretch, 0.0f), 0.0f, 1.0f);
+        emitter.twinkle = std::clamp(finite(emitter.twinkle, 0.0f), 0.0f, 1.0f);
+        emitter.softness = std::clamp(finite(emitter.softness, 0.0f), 0.0f, 500.0f);
+        emitter.trailSegments = std::clamp(emitter.trailSegments, 0, Types::MAX_PARTICLE_TRAIL_SEGMENTS);
+        emitter.trailLength = std::clamp(finite(emitter.trailLength, 0.4f), 0.02f, 5.0f);
+        emitter.trailFade = std::clamp(finite(emitter.trailFade, 1.0f), 0.0f, 1.0f);
+        emitter.trailWidth = std::clamp(finite(emitter.trailWidth, 1.0f), 0.0f, 2.0f);
+        emitter.bounciness = std::clamp(finite(emitter.bounciness, 0.5f), 0.0f, 1.0f);
+        emitter.friction = std::clamp(finite(emitter.friction, 0.0f), 0.0f, 1.0f);
+        emitter.floorDrop = std::clamp(finite(emitter.floorDrop, 8.0f), -500.0f, 5000.0f);
     }
 
     std::uint32_t MakeId(const std::vector<Types::Actor>& scene, const std::set<std::uint32_t>& keyed)
@@ -66,6 +108,13 @@ namespace IWXMVM::Components::LightLogic
         {
             const auto out = glm::length(normal) > 1e-4f ? glm::normalize(normal) : glm::vec3(0.0f, 0.0f, 1.0f);
             actor.position = point + out * POINT_OFF_SURFACE;
+            // (an emitter points out of what it's put on)
+            if (actor.light->particles)
+            {
+                const auto facing = ActorLogic::GetFacing(out);
+                actor.light->pitch = facing.x;
+                actor.yaw = facing.y;
+            }
             return;
         }
         actor.position = camera;
@@ -98,6 +147,213 @@ namespace IWXMVM::Components::LightLogic
     std::string GetBaseName(Types::LightKind kind)
     {
         return kind == Types::LightKind::Spot ? "Spot" : "Point";
+    }
+
+    std::string GetBaseName(const Types::ActorLight& light)
+    {
+        return light.particles ? "Particles" : GetBaseName(light.kind);
+    }
+
+    Types::Actor MakeParticles(glm::vec3 point, glm::vec3 normal, glm::vec3 camera, std::uint32_t tick)
+    {
+        auto actor = MakeLight(Types::LightKind::Point, point, normal, camera, tick);
+        actor.light->particles = Types::ParticleEmitter{};
+        actor.light->pitch = -90.0f;
+        ApplyParticlePreset(*actor.light, 0);
+        PlaceOnSurface(actor, point, normal, camera);
+        return actor;
+    }
+
+    namespace
+    {
+        constexpr ParticlePreset PARTICLE_PRESETS[] = {
+            {"Sparks", "Hot sparks thrown up that fall and bounce"},
+            {"Embers", "Glowing embers drifting up and flickering"},
+            {"Streamers", "Bright specks that leave ribbons behind them"},
+            {"Smoke", "Slow soft smoke that rises and spreads"},
+            {"Dust", "Motes hanging in the air"},
+            {"Fog", "Big slow puffs of mist"},
+            {"Fireflies", "Small lights wandering about, blinking"},
+            {"Glitter", "Stars that twinkle where they hang"},
+        };
+    }  // namespace
+
+    std::span<const ParticlePreset> GetParticlePresets()
+    {
+        return PARTICLE_PRESETS;
+    }
+
+    void ApplyParticlePreset(Types::ActorLight& light, std::size_t preset)
+    {
+        using namespace Types;
+        // (what it is, from the one it was: its seed stays, so what it makes looks as it did)
+        ParticleEmitter e;
+        e.seed = light.particles ? light.particles->seed : 1;
+        const auto set = [&](glm::vec3 color, float intensity, float radius, float cone) {
+            light.color = color;
+            light.intensity = intensity;
+            light.radius = radius;
+            light.cone = cone;
+        };
+        switch (preset)
+        {
+            default:
+            case 0:  // Sparks
+                set({1.0f, 0.75f, 0.35f}, 1.5f, 3.0f, 70.0f);
+                e.rate = 80.0f;
+                e.lifetime = 1.3f;
+                e.speed = 260.0f;
+                e.speedVariation = 0.5f;
+                e.size = 2.0f;
+                e.sizeEnd = 0.25f;
+                e.gravity = 520.0f;
+                e.drag = 0.25f;
+                e.stretch = 0.045f;
+                e.endColor = {1.0f, 0.2f, 0.03f};
+                e.fadeOut = 0.35f;
+                e.bounce = true;
+                e.bounciness = 0.45f;
+                e.friction = 0.3f;
+                e.softness = 0.0f;
+                break;
+            case 1:  // Embers
+                set({1.0f, 0.55f, 0.15f}, 1.5f, 10.0f, 110.0f);
+                e.sprite = ParticleSprite::Soft;
+                e.rate = 22.0f;
+                e.lifetime = 4.5f;
+                e.speed = 45.0f;
+                e.size = 3.2f;
+                e.sizeEnd = 0.15f;
+                e.gravity = -30.0f;
+                e.drag = 1.1f;
+                e.turbulence = 35.0f;
+                e.turbulenceScale = 170.0f;
+                e.twinkle = 0.5f;
+                e.endColor = {0.7f, 0.1f, 0.02f};
+                e.fadeIn = 0.1f;
+                e.fadeOut = 0.5f;
+                e.softness = 0.0f;
+                break;
+            case 2:  // Streamers
+                set({0.45f, 0.75f, 1.0f}, 1.4f, 3.0f, 24.0f);
+                e.rate = 26.0f;
+                e.lifetime = 2.2f;
+                e.speed = 330.0f;
+                e.speedVariation = 0.35f;
+                e.size = 2.8f;
+                e.sizeEnd = 0.4f;
+                e.gravity = 480.0f;
+                e.drag = 0.12f;
+                e.endColor = {0.25f, 0.25f, 1.0f};
+                e.trailSegments = 12;
+                e.trailLength = 0.7f;
+                e.trailFade = 1.0f;
+                e.trailWidth = 0.8f;
+                e.fadeOut = 0.3f;
+                e.softness = 0.0f;
+                break;
+            case 3:  // Smoke
+                set({0.6f, 0.6f, 0.6f}, 1.0f, 12.0f, 30.0f);
+                e.sprite = ParticleSprite::Smoke;
+                e.blend = ParticleBlend::Normal;
+                e.rate = 14.0f;
+                e.lifetime = 6.0f;
+                e.speed = 38.0f;
+                e.size = 24.0f;
+                e.sizeVariation = 0.3f;
+                e.sizeEnd = 4.5f;
+                e.gravity = -22.0f;
+                e.drag = 0.8f;
+                e.turbulence = 28.0f;
+                e.turbulenceScale = 220.0f;
+                e.endColor = {0.3f, 0.3f, 0.3f};
+                e.opacity = 0.5f;
+                e.fadeIn = 0.15f;
+                e.fadeOut = 0.7f;
+                e.softness = 45.0f;
+                break;
+            case 4:  // Dust
+                set({0.78f, 0.7f, 0.58f}, 1.0f, 160.0f, 170.0f);
+                e.shape = ParticleShape::Sphere;
+                e.allDirections = true;
+                e.sprite = ParticleSprite::Soft;
+                e.blend = ParticleBlend::Normal;
+                e.rate = 40.0f;
+                e.lifetime = 5.0f;
+                e.speed = 10.0f;
+                e.size = 2.2f;
+                e.sizeEnd = 1.0f;
+                e.gravity = 0.0f;
+                e.drag = 1.0f;
+                e.turbulence = 45.0f;
+                e.turbulenceScale = 230.0f;
+                e.endColor = {0.78f, 0.7f, 0.58f};
+                e.opacity = 0.4f;
+                e.fadeIn = 0.3f;
+                e.fadeOut = 0.3f;
+                e.softness = 8.0f;
+                break;
+            case 5:  // Fog
+                set({0.82f, 0.86f, 0.9f}, 1.0f, 220.0f, 170.0f);
+                e.shape = ParticleShape::Disc;
+                e.sprite = ParticleSprite::Smoke;
+                e.blend = ParticleBlend::Normal;
+                e.rate = 5.0f;
+                e.lifetime = 12.0f;
+                e.speed = 7.0f;
+                e.size = 140.0f;
+                e.sizeEnd = 2.4f;
+                e.gravity = -1.0f;
+                e.drag = 1.0f;
+                e.turbulence = 40.0f;
+                e.turbulenceScale = 350.0f;
+                e.endColor = {0.82f, 0.86f, 0.9f};
+                e.opacity = 0.28f;
+                e.fadeIn = 0.35f;
+                e.fadeOut = 0.5f;
+                e.softness = 90.0f;
+                break;
+            case 6:  // Fireflies
+                set({0.7f, 1.0f, 0.3f}, 1.6f, 260.0f, 170.0f);
+                e.shape = ParticleShape::Sphere;
+                e.allDirections = true;
+                e.sprite = ParticleSprite::Soft;
+                e.rate = 6.0f;
+                e.lifetime = 9.0f;
+                e.speed = 12.0f;
+                e.size = 4.5f;
+                e.sizeEnd = 1.0f;
+                e.gravity = 0.0f;
+                e.drag = 1.0f;
+                e.turbulence = 70.0f;
+                e.turbulenceScale = 130.0f;
+                e.twinkle = 0.9f;
+                e.endColor = {0.45f, 0.9f, 0.2f};
+                e.fadeIn = 0.2f;
+                e.fadeOut = 0.2f;
+                e.softness = 0.0f;
+                break;
+            case 7:  // Glitter
+                set({1.0f, 0.95f, 0.8f}, 1.5f, 130.0f, 170.0f);
+                e.shape = ParticleShape::Sphere;
+                e.allDirections = true;
+                e.sprite = ParticleSprite::Glint;
+                e.rate = 22.0f;
+                e.lifetime = 2.6f;
+                e.speed = 6.0f;
+                e.size = 6.0f;
+                e.sizeEnd = 0.6f;
+                e.gravity = 0.0f;
+                e.drag = 1.0f;
+                e.twinkle = 1.0f;
+                e.endColor = {1.0f, 0.8f, 0.5f};
+                e.fadeIn = 0.3f;
+                e.fadeOut = 0.4f;
+                e.softness = 0.0f;
+                break;
+        }
+        light.particles = e;
+        Normalize(light);
     }
 
     std::string GetPropertyId(std::uint32_t light, Channel channel)
@@ -352,7 +608,9 @@ namespace IWXMVM::Components::LightLogic
 
     std::optional<State> GetState(const Types::Actor& actor, const Keys& keys, double tick, double keysTick)
     {
-        if (!actor.light || actor.hidden || tick < actor.light->start || tick >= actor.light->end)
+        // (an emitter of particles lights nothing: the renderer draws what it puts out)
+        if (!actor.light || actor.hidden || actor.light->particles || tick < actor.light->start ||
+            tick >= actor.light->end)
             return std::nullopt;
         const auto light = ApplyKeys(*actor.light, keys, keysTick);
         const auto intensity =

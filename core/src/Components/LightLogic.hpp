@@ -32,6 +32,12 @@ namespace IWXMVM::Components::LightLogic
 
     // Keeps a light's values in their ranges and its bar a tenth of a second at least
     void Normalize(Types::ActorLight& light);
+    // Keeps an emitter's particles' values in their ranges (and how many there can be, so the card isn't overrun)
+    void Normalize(Types::ParticleEmitter& emitter);
+    inline constexpr float MAX_PARTICLE_RATE = 600.0f;
+    inline constexpr float MAX_PARTICLE_LIFETIME = 30.0f;
+    inline constexpr float MAX_PARTICLE_SPEED = 3000.0f;
+    inline constexpr float MAX_PARTICLE_SIZE = 600.0f;
     // An id for a new light: none of the scene's lights has it
     std::uint32_t MakeId(const std::vector<Types::Actor>& scene, const std::set<std::uint32_t>& keyed = {});
 
@@ -41,10 +47,23 @@ namespace IWXMVM::Components::LightLogic
                            std::uint32_t tick);
     // Where a light that was placed by a ray goes, as MakeLight puts it, keeping its other values
     void PlaceOnSurface(Types::Actor& actor, glm::vec3 point, glm::vec3 normal, glm::vec3 camera);
+    // A particle emitter (a light of Particles set), on a surface and pointing out of it, from a tick for LIGHT_LENGTH
+    Types::Actor MakeParticles(glm::vec3 point, glm::vec3 normal, glm::vec3 camera, std::uint32_t tick);
+    // The looks an emitter can start from, and one put on a light: its particles and the colour, brightness, size
+    // and spread that go with them (not its place, nor its bar)
+    struct ParticlePreset
+    {
+        const char* name;
+        const char* hint;
+    };
+    std::span<const ParticlePreset> GetParticlePresets();
+    void ApplyParticlePreset(Types::ActorLight& light, std::size_t preset);
     // Points it at a point, staying where it is
     void AimAt(Types::Actor& actor, glm::vec3 point);
     // What it is called in the list before its number: "Point", "Spot"
     std::string GetBaseName(Types::LightKind kind);
+    // (an emitter's is "Particles")
+    std::string GetBaseName(const Types::ActorLight& light);
 
     // The values keys can change over time, each a property of its own per light (Components::RuntimeProperties). Its
     // place is two of them: its position (the offset from the bone while it follows one) and its aim (a spot's pitch

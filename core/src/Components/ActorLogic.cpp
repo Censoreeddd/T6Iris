@@ -6681,6 +6681,45 @@ namespace IWXMVM::ActorLogic
                         {"firstPerson", static_cast<int>(follow->firstPerson)},
                         {"steady", follow->steady},
                         {"distance", follow->distance}};
+                if (const auto& emitter = light->particles)
+                {
+                    const auto color = [](glm::vec3 value) { return json::array({value.r, value.g, value.b}); };
+                    list.back()["light"]["particles"] = {
+                        {"shape", static_cast<int>(emitter->shape)},
+                        {"allDirections", emitter->allDirections},
+                        {"rate", emitter->rate},
+                        {"lifetime", emitter->lifetime},
+                        {"lifetimeVariation", emitter->lifetimeVariation},
+                        {"speed", emitter->speed},
+                        {"speedVariation", emitter->speedVariation},
+                        {"size", emitter->size},
+                        {"sizeVariation", emitter->sizeVariation},
+                        {"sizeEnd", emitter->sizeEnd},
+                        {"gravity", emitter->gravity},
+                        {"drag", emitter->drag},
+                        {"wind", {emitter->wind.x, emitter->wind.y, emitter->wind.z}},
+                        {"turbulence", emitter->turbulence},
+                        {"turbulenceScale", emitter->turbulenceScale},
+                        {"sprite", static_cast<int>(emitter->sprite)},
+                        {"blend", static_cast<int>(emitter->blend)},
+                        {"endColor", color(emitter->endColor)},
+                        {"opacity", emitter->opacity},
+                        {"fadeIn", emitter->fadeIn},
+                        {"fadeOut", emitter->fadeOut},
+                        {"stretch", emitter->stretch},
+                        {"twinkle", emitter->twinkle},
+                        {"softness", emitter->softness},
+                        {"trailSegments", emitter->trailSegments},
+                        {"trailLength", emitter->trailLength},
+                        {"trailFade", emitter->trailFade},
+                        {"trailWidth", emitter->trailWidth},
+                        {"bounce", emitter->bounce},
+                        {"bounciness", emitter->bounciness},
+                        {"friction", emitter->friction},
+                        {"fixedFloor", emitter->fixedFloor},
+                        {"floorDrop", emitter->floorDrop},
+                        {"seed", emitter->seed}};
+                }
             }
             // (a prop's on its own)
             // (the Mortar Team's points)
@@ -6851,6 +6890,47 @@ namespace IWXMVM::ActorLogic
                             follow->value("firstPerson", 0), 0, static_cast<int>(Types::LightFirstPerson::ViewGun))),
                         .steady = std::clamp(follow->value("steady", 0.0f), 0.0f, 0.5f),
                         .distance = std::clamp(follow->value("distance", 0.0f), 0.0f, 1000.0f)};
+                if (const auto emitter = light->find("particles"); emitter != light->end() && emitter->is_object())
+                {
+                    const Types::ParticleEmitter d;
+                    const auto& e = *emitter;
+                    actor.light->particles = Types::ParticleEmitter{
+                        .shape = static_cast<Types::ParticleShape>(e.value("shape", 0)),
+                        .allDirections = e.value("allDirections", d.allDirections),
+                        .rate = e.value("rate", d.rate),
+                        .lifetime = e.value("lifetime", d.lifetime),
+                        .lifetimeVariation = e.value("lifetimeVariation", d.lifetimeVariation),
+                        .speed = e.value("speed", d.speed),
+                        .speedVariation = e.value("speedVariation", d.speedVariation),
+                        .size = e.value("size", d.size),
+                        .sizeVariation = e.value("sizeVariation", d.sizeVariation),
+                        .sizeEnd = e.value("sizeEnd", d.sizeEnd),
+                        .gravity = e.value("gravity", d.gravity),
+                        .drag = e.value("drag", d.drag),
+                        .wind = vector(e, "wind", d.wind),
+                        .turbulence = e.value("turbulence", d.turbulence),
+                        .turbulenceScale = e.value("turbulenceScale", d.turbulenceScale),
+                        .sprite = static_cast<Types::ParticleSprite>(e.value("sprite", 0)),
+                        .blend = static_cast<Types::ParticleBlend>(e.value("blend", 0)),
+                        .endColor = vector(e, "endColor", d.endColor),
+                        .opacity = e.value("opacity", d.opacity),
+                        .fadeIn = e.value("fadeIn", d.fadeIn),
+                        .fadeOut = e.value("fadeOut", d.fadeOut),
+                        .stretch = e.value("stretch", d.stretch),
+                        .twinkle = e.value("twinkle", d.twinkle),
+                        .softness = e.value("softness", d.softness),
+                        .trailSegments = e.value("trailSegments", d.trailSegments),
+                        .trailLength = e.value("trailLength", d.trailLength),
+                        .trailFade = e.value("trailFade", d.trailFade),
+                        .trailWidth = e.value("trailWidth", d.trailWidth),
+                        .bounce = e.value("bounce", d.bounce),
+                        .bounciness = e.value("bounciness", d.bounciness),
+                        .friction = e.value("friction", d.friction),
+                        .fixedFloor = e.value("fixedFloor", d.fixedFloor),
+                        .floorDrop = e.value("floorDrop", d.floorDrop),
+                        .seed = e.value("seed", d.seed)};
+                    Components::LightLogic::Normalize(*actor.light->particles);
+                }
             }
             if (const auto mortar = node.find("mortar"); mortar != node.end() && mortar->is_object())
             {

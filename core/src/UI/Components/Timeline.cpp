@@ -2250,8 +2250,9 @@ namespace IWXMVM::UI
             // (its place's rows too, : on a bone its Position is its Offset)
             for (const auto channel : LightLogic::ALL_CHANNELS)
             {
+                // (a spot's, and an emitter's: its spread and the way it points)
                 if ((channel == LightLogic::Channel::Cone || channel == LightLogic::Channel::Aim) &&
-                    light.kind != Types::LightKind::Spot)
+                    light.kind != Types::LightKind::Spot && !light.particles)
                     continue;
                 const bool offset = channel == LightLogic::Channel::Position && light.follow;
                 y = DrawKeyTrack(Components::Lights::GetProperty(light.id, channel), y, arrowSize,
@@ -2561,6 +2562,17 @@ namespace IWXMVM::UI
             if (ImGui::MenuItem("Spot"))
                 ActorActions::AddLight(Types::LightKind::Spot, position, forward);
             ImGuiEx::Keyframeable::Record("group.add.spot");
+            if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+            {
+                ImGui::Separator();
+                const auto presets = Components::LightLogic::GetParticlePresets();
+                for (std::size_t i = 0; i < presets.size(); ++i)
+                {
+                    if (ImGui::MenuItem(std::format("{} (particles)", presets[i].name).c_str()))
+                        ActorActions::AddParticles(position, forward, i);
+                    ImGuiEx::Keyframeable::Record(std::format("group.add.particles.{}", i));
+                }
+            }
         }
         else
         {

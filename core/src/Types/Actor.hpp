@@ -2,6 +2,7 @@
 #include "Types/BoneCamera.hpp"
 #include "Types/ScreenTrack.hpp"
 #include "Types/Character.hpp"
+#include "Types/Particles.hpp"
 
 namespace IWXMVM::Types
 {
@@ -654,6 +655,10 @@ namespace IWXMVM::Types
         std::uint32_t start = 0;     // its bar on the timeline, ticks
         std::uint32_t end = 0;
         std::optional<LightFollow> follow;
+        // Set: this is a particle emitter and no light (it puts out nothing the game lights with): its colour,
+        // intensity, radius and cone are the particles' (Types::ParticleEmitter), and its pitch with the actor's
+        // yaw is the way it points
+        std::optional<ParticleEmitter> particles;
 
         bool operator==(const ActorLight&) const = default;
     };

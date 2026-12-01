@@ -56,6 +56,8 @@ namespace IWXMVM::UI::ActorActions
     // Add Light: a point off the surface the ray hits, or a spot where the camera is, aimed
     // at it, from the playhead, selected
     void AddLight(Types::LightKind kind, glm::vec3 origin, glm::vec3 direction);
+    // A particle emitter in front of the camera, as a light is put (pointing up until it is put on a surface)
+    void AddParticles(glm::vec3 origin, glm::vec3 direction, std::size_t preset = 0);
     // A light's place keyed at the playhead, as a change of its row keys it:
     // its position, its aim (its yaw the one nearest the key before it), the edit one step named step
     void KeyLightPlace(std::uint32_t id, std::optional<glm::vec3> position, std::optional<glm::vec3> aim,

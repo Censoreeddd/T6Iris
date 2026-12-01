@@ -367,6 +367,7 @@
     <ClInclude Include="src\Components\VehicleLogic.hpp" />
     <ClInclude Include="src\Components\PoseSignatures.hpp" />
     <ClInclude Include="src\Types\Actor.hpp" />
+    <ClInclude Include="src\Types\Particles.hpp" />
     <ClInclude Include="src\Types\Character.hpp" />
     <ClInclude Include="src\Types\Loadout.hpp" />
     <ClInclude Include="src\Components\Rendering.hpp" />

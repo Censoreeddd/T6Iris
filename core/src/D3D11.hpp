@@ -1,4 +1,5 @@
 #pragma once
+#include "Types/Particles.hpp"
 #include "Types/ScreenTrack.hpp"
 
 // The editor over a game that renders with Direct3D 11 (T6). Core's D3D9 module hooks the device's EndScene; a D3D11
@@ -171,6 +172,32 @@ namespace IWXMVM::D3D11
         glm::vec3 coverColor{0.92f, 0.95f, 1.0f};
     };
     void SetWeather(const Weather& weather);
+
+    // A particle emitter of the scene (Types::ParticleEmitter) as the renderer draws it: its values as its keys have
+    // them at this moment, and where it was (and which way it pointed) over the last stretch of time its particles
+    // live, so those put out as it moved start from where it was. Handed over each frame of a film by the game, with
+    // every emitter of the scene (none to clear them). Any thread.
+    inline constexpr int PARTICLE_PATH_SAMPLES = 33;
+    inline constexpr int MAX_PARTICLE_SYSTEMS = 8;
+    struct ParticleSystem
+    {
+        std::uint32_t id = 0;
+        Types::ParticleEmitter emitter;
+        glm::vec3 color{1.0f};  // gamma: what the particles start as
+        float brightness = 1.0f;
+        float radius = 0.0f;  // how big the place they start from is
+        float spread = 0.0f;  // degrees across
+        // seconds into its bar, and how long its bar is: it puts none out after that, those it has go on
+        double time = 0.0;
+        double emitSeconds = 0.0;
+        // the stretch of time the path covers, ending now: the sample i is at time - history * (1 - i / (n - 1))
+        float history = 0.0f;
+        std::array<glm::vec3, PARTICLE_PATH_SAMPLES> path{};
+        std::array<glm::vec3, PARTICLE_PATH_SAMPLES> aim{};
+        // the world's height they bounce off, when they bounce and there is a floor
+        std::optional<float> floorZ;
+    };
+    void SetParticleSystems(std::vector<ParticleSystem> systems);
     // A light of the scene as the volumetric light sees it: where it is, how far it reaches, its colour (linear, at its
     // brightest channel 1) and how bright, and for a spot which way it points, its cone (the whole angle in degrees; 0
     // for a point light) and how soft its edge is (0 to 1). Handed over each frame of a film by the game, with every
