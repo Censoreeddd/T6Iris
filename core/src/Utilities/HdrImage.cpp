@@ -268,12 +268,12 @@ namespace IWXMVM::HdrImage
                 error = "it has no R, G and B channels";
                 return std::nullopt;
             }
-            // (about 560 MB of channels at most: 8192x4096 of float RGBA is 537, of half 270)
-            constexpr std::int64_t Budget = 560ll * 1024 * 1024;
+            // (about 400 MB of channels at most: 8192x4096 of half RGBA is 270, of float 537)
+            constexpr std::int64_t Budget = 400ll * 1024 * 1024;
             if (width * height * bytesPerPixel > Budget)
             {
                 error = "it is " + std::to_string(width) + "x" + std::to_string(height) +
-                        ", too big for the game's memory; save it as 8192x4096 or smaller";
+                        ", too big for the game's memory; save it as 16 bit (half float) at 8192x4096 or smaller, or as 4096x2048";
                 return std::nullopt;
             }
 
