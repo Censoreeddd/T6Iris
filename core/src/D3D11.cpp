@@ -6566,7 +6566,7 @@ cbuffer Flare : register(b0)
 };
 cbuffer Objects : register(b1)
 {
-    float4 objectData[1152];  // up to 192 objects, 6 float4 each (see OpticalFlaresPreset.hpp)
+    float4 objectData[2304];  // up to 384 objects, 6 float4 each (see OpticalFlaresPreset.hpp)
 };
 Texture2D<float> depthBuffer : register(t0);
 Texture2D<float4> lights : register(t1);     // Auto: the lights found (brightness, uv)
@@ -6642,7 +6642,7 @@ float2 turn(float2 v, float angle)
 float3 objectsAt(float2 p, float2 l, float2 axis, float k)
 {
     float3 total = 0.0f;
-    int count = min((int)objectCount, 192);
+    int count = min((int)objectCount, 384);
     [loop] for (int n = 0; n < count; ++n)
     {
         float4 A = objectData[n * 6];

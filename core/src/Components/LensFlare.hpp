@@ -93,7 +93,7 @@ namespace IWXMVM::Components::LensFlare
         std::string objectsName;
     };
     constexpr std::size_t ObjectFloats = 24;
-    constexpr std::size_t MaxObjects = 192;
+    constexpr std::size_t MaxObjects = 384;
     Settings GetSettings();
     void SetSettings(const Settings& settings);
     // the settings of a look ("Anamorphic", ...), keeping whether it's on, its source and what it follows

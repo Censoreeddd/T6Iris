@@ -389,10 +389,14 @@ namespace IWXMVM::Components::LensFlare::OpticalFlares
                             list.push_back(iris);
                             break;
                         }
-                        const int number = std::clamp(static_cast<int>(std::lround(object.Number(14, 10.0f) * thin)), 1, 60);
+                        // (on a custom line the copies start at the light and run twice the spread, half as many as it says)
+                        const bool onLine = translation == 4 && kind == 4;
+                        const int number = std::clamp(
+                            static_cast<int>(std::lround(object.Number(14, 10.0f) * thin * (onLine ? 0.5f : 1.0f))), 1, 200);
                         const int copies = kind == 14 ? std::max(1, static_cast<int>(10 * thin)) : number;
-                        const float spread = kind == 14 ? std::min(object.Number(14, 100.0f) / 100.0f, 3.0f)
-                                                        : object.Number(13, 100.0f) / 100.0f;
+                        const float spread = (kind == 14 ? std::min(object.Number(14, 100.0f) / 100.0f, 3.0f)
+                                                         : object.Number(13, 100.0f) / 100.0f) *
+                                             (onLine ? 2.0f : 1.0f);
                         const float spreadRandom = object.Number(61, 0.0f) / 100.0f;
                         const float seed = object.Number(18, 5000.0f);
                         const float scaleRandom = object.Number(15, 50.0f) / 100.0f;
@@ -405,12 +409,14 @@ namespace IWXMVM::Components::LensFlare::OpticalFlares
                                 u[j] = Random(seed + static_cast<float>(index) * 7.0f, i, j);
                             const float t = copies > 1 ? static_cast<float>(i) / static_cast<float>(copies - 1) : 0.5f;
                             Instance copy = iris;
-                            copy.along = std::abs(position.x) / 100.0f + spread * t + (2.0f * u[0] - 1.0f) * spreadRandom;
-                            copy.offsetY = base.offsetY + (2.0f * u[1] - 1.0f) * spreadRandom * 0.1f;
+                            // (the copies run along their line, each moved along it by up to its random share of the gap: the line stays a line)
+                            copy.along = (onLine ? 0.0f : std::abs(position.x) / 100.0f) + spread * t +
+                                         (2.0f * u[0] - 1.0f) * spreadRandom * spread / static_cast<float>(std::max(copies, 1));
                             const float copyScale = 1.0f - scaleRandom * u[2];
                             copy.radiusX *= copyScale;
                             copy.radiusY *= copyScale;
-                            copy.brightness = IrisBrightness(brightness * (1.0f - brightnessRandom * u[3]), radius * copyScale);
+                            copy.brightness = IrisBrightness(brightness * (1.0f - brightnessRandom * u[3]), radius * copyScale) *
+                                              (onLine ? 3.5f : 1.0f);  // (the dots of a line: the plug-in draws them bright)
                             if (colourRandom > 0.0f && colourSource != 2)
                             {
                                 copy.colour = HueShifted(colourSource == 0 ? globalColour : own, (2.0f * u[4] - 1.0f) * colourRandom * 0.5f);
