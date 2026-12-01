@@ -9,6 +9,7 @@
 #include "Components/CameraManager.hpp"
 #include "Components/CameraShake.hpp"
 #include "Components/LensFlare.hpp"
+#include "Components/OpticalFlaresPreset.hpp"
 #include "Components/LensDirt.hpp"
 #include "Components/Lens.hpp"
 #include "Utilities/PathUtils.hpp"
@@ -40,6 +41,7 @@ namespace IWXMVM::UI
         // the Lens Flare section: drawn this frame (its pin shows over the picture then), and a pick waited for
         int flareRowsShownAt = -100;
         bool pickingFlare = false;
+        std::string flarePresetMessage;  // what loading an Optical Flares preset made of it
         TrackPicker flarePicker;  // the flare's Follow pick (a player, or a spot of the map)
 
         // The flare's pin over the game view while the section is open with the Pin source, and a pick there
@@ -1280,6 +1282,24 @@ namespace IWXMVM::UI
                 if (ImGui::Selectable(presets[i]))
                     settings = LensFlare::ApplyPreset(settings, i);
             ImGui::EndCombo();
+        }
+        if (ImGui::Button("Load Optical Flares preset (.ofp)...##lensFlareOfp", ImVec2(-FLT_MIN, 0)))
+        {
+            if (const auto path = PathUtils::OpenFileDialog(
+                    false, OFN_EXPLORER | OFN_FILEMUSTEXIST, "Optical Flares preset\0*.ofp\0All Files\0*.*\0", "ofp"))
+            {
+                if (const auto loaded = LensFlare::OpticalFlares::Import(*path, settings, flarePresetMessage))
+                    settings = *loaded;
+            }
+        }
+        ImGui::SetItemTooltip("Sets the flare from a Video Copilot Optical Flares preset: its glow, streak, iris ghosts, "
+                              "rings and spikes become this flare's glow, streak, ghosts, halo and rays (an "
+                              "approximation: the flare here is made of these parts)");
+        if (!flarePresetMessage.empty())
+        {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("%s", flarePresetMessage.c_str());
+            ImGui::PopTextWrapPos();
         }
 
         ImGuiEx::Keyframeable::SliderFloat("Intensity", &settings.intensity, 0, 3, Type::LensFlareIntensity, "%.2f",
