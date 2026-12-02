@@ -418,11 +418,25 @@ namespace
     // (what ended it, for the log of whoever started it: a crash otherwise ends with no word)
     LONG WINAPI Crashed(EXCEPTION_POINTERS* info)
     {
-        char text[160];
-        std::snprintf(text, sizeof(text), "crashed: exception %#lx at %p\n",
-                      static_cast<unsigned long>(info->ExceptionRecord->ExceptionCode),
-                      info->ExceptionRecord->ExceptionAddress);
-        std::fputs(text, stderr);
+        // (where, relative to the program, so it can be looked up: the program is moved about when it starts)
+        const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+        const auto* record = info->ExceptionRecord;
+        std::fprintf(stderr, "crashed: exception %#lx at %p (program +%#lx), %s %p\n",
+                     static_cast<unsigned long>(record->ExceptionCode), record->ExceptionAddress,
+                     static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(record->ExceptionAddress) - base),
+                     record->NumberParameters > 1 && record->ExceptionInformation[0] ? "writing" : "reading",
+                     record->NumberParameters > 1 ? reinterpret_cast<void*>(record->ExceptionInformation[1]) : nullptr);
+        std::fprintf(stderr, "crash stack:");
+        // (what on the stack points into the program: what called what, roughly)
+        const auto* stack = reinterpret_cast<const std::uintptr_t*>(info->ContextRecord->Esp);
+        int shown = 0;
+        for (int word = 0; word < 4096 && shown < 40 && !IsBadReadPtr(stack + word, sizeof(*stack)); ++word)
+            if (stack[word] > base + 0x1000 && stack[word] < base + 0x800000)
+            {
+                std::fprintf(stderr, " +%#lx", static_cast<unsigned long>(stack[word] - base));
+                ++shown;
+            }
+        std::fprintf(stderr, "\n");
         std::fflush(stderr);
         return EXCEPTION_EXECUTE_HANDLER;
     }
