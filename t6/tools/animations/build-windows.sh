@@ -52,6 +52,9 @@ def sources(project):
             for m in (re.match(r'^\$\(OBJDIR\)/\S+\.o: (\S+)$', l.strip()) for l in open(make)) if m]
 def ours(path):
     game = re.search(r'/Game/([A-Za-z0-9]+)/', path)
+    # (not the 64-bit zone code its projects list: gen/ has it for a 32-bit program, and it's what has to be linked)
+    if '/build/src/ZoneCode/' in path:
+        return False
     return not game or game.group(1) in ('IW3', 'IW4', 'IW5', 'T5')
 files = []
 for project in ('src/Utils', 'src/ZoneCommon', 'src/ZoneLoading', 'src/Cryptography', 'src/XMemCompress'):
