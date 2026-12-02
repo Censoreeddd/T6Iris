@@ -191,6 +191,11 @@ namespace IWXMVM::D3D11
         // The weather (SetWeather): rain, snow and the like falling through the scene, and the mist of the air it is in
         std::mutex weatherMutex;
         Weather weatherSettings;
+        // the people it leaves out of what it lays over the ground (SetWeatherPeople)
+        constexpr std::size_t MAX_WEATHER_PEOPLE = 16;
+        std::mutex weatherPeopleMutex;
+        std::vector<glm::vec3> weatherPeople;
+        std::uint64_t weatherPeopleAt = 0;
         bool weatherTried = false;
         ID3D11VertexShader* weatherVertexShader = nullptr;
         ID3D11PixelShader* weatherPixelShader = nullptr;
@@ -6978,6 +6983,8 @@ float4 ps(VS_OUTPUT input) : SV_Target
     float4 ground;         // the ground: how wet, how much of it is puddles, how many splashes, how much it is covered
     float4 coverColor;     // what covers it
     float4 wetTint;        // what the wet ground and the puddles show: the sky's colour
+    float4 peopleInfo;     // how many people there are (up to 16)
+    float4 people[16];     // the middle of each
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -7125,11 +7132,30 @@ float ripples(float2 xy, float footprint)
     return sum;
 }
 )"
-R"(// the ground: rain's rings, the wet look and its puddles, and what covers it (snow, ash, sand); on what faces up, in the
+R"(// how much of the place is a person's (0 to 1): a tall round space about each one's middle, from their boots to over
+// their heads, the ground at their feet below it
+float peopleAt(float3 world)
+{
+    float held = 0.0f;
+    int n = (int)peopleInfo.x;
+    [loop] for (int i = 0; i < n; ++i)
+    {
+        float3 d = world - people[i].xyz;
+        float side = 1.0f - smoothstep(38.0f, 46.0f, length(d.xy));
+        float height = smoothstep(-34.0f, -26.0f, d.z) * (1.0f - smoothstep(60.0f, 75.0f, d.z));
+        held = max(held, side * height);
+    }
+    return held;
+}
+// the ground: rain's rings, the wet look and its puddles, and what covers it (snow, ash, sand); on what faces up, in the
 // open, near enough to read
 float3 groundOf(float3 color, float2 uv, float3 dir, float t, float ambient, float light)
 {
-    float fade = 1.0f - smoothstep(2200.0f, 3600.0f, t);
+    // (not at the camera's own hands and gun, whose faces it would take as patches, nor on the people in the scene)
+    float fade = (1.0f - smoothstep(2200.0f, 3600.0f, t)) * smoothstep(30.0f, 70.0f, t);
+    if (fade <= 0.0f)
+        return color;
+    fade *= 1.0f - peopleAt(camPos.xyz + dir * t);
     if (fade <= 0.0f)
         return color;
     float4 surface = surfaceAt(uv, dir, t);
@@ -7366,6 +7392,8 @@ float4 weather(VS_OUTPUT input) : SV_Target
             float ground[4];
             float coverColor[4];
             float wetTint[4];
+            float peopleInfo[4];
+            float people[MAX_WEATHER_PEOPLE][4];
         };
         static_assert(sizeof(WeatherConstants) % 16 == 0);
 
@@ -7595,6 +7623,20 @@ float4 weather(VS_OUTPUT input) : SV_Target
             const auto sky = glm::mix(grey, weather.mistColor, std::clamp(weather.mist, 0.0f, 1.0f));
             for (int i = 0; i < 3; ++i)
                 constants.wetTint[i] = sky[i];
+            {
+                std::vector<glm::vec3> people;
+                {
+                    std::lock_guard lock(weatherPeopleMutex);
+                    // (the game stopped handing them over: out of a film)
+                    if (GetTickCount64() - weatherPeopleAt < 1000)
+                        people = weatherPeople;
+                }
+                const auto count = std::min<std::size_t>(people.size(), MAX_WEATHER_PEOPLE);
+                constants.peopleInfo[0] = static_cast<float>(count);
+                for (std::size_t i = 0; i < count; ++i)
+                    for (int k = 0; k < 3; ++k)
+                        constants.people[i][k] = people[i][k];
+            }
             if (!WriteConstants(weatherConstants, constants))
                 return;
 
@@ -10014,6 +10056,19 @@ float4 main(PS_INPUT input) : SV_Target
     {
         std::lock_guard lock(weatherMutex);
         weatherSettings = weather;
+    }
+
+    void SetWeatherPeople(std::vector<glm::vec3> centres)
+    {
+        std::lock_guard lock(weatherPeopleMutex);
+        weatherPeople = std::move(centres);
+        weatherPeopleAt = GetTickCount64();
+    }
+
+    bool WeatherNeedsPeople()
+    {
+        std::lock_guard lock(weatherMutex);
+        return weatherSettings.wetness > 0.0f || weatherSettings.puddles > 0.0f || weatherSettings.cover > 0.0f;
     }
 
     void SetVolumeLights(std::vector<VolumeLight> lights)

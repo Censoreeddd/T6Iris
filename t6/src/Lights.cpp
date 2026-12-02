@@ -262,6 +262,22 @@ namespace IWXMVM::T6::Lights
             sceneGeneration = generation;
             scene = Components::Actors::GetActors();
         }
+        // the people of the scene, for the weather to leave out of the snow and wetness it lays over the ground (their
+        // depth is a low poly mesh, whose flat faces took it as patches): each one's pelvis
+        if (D3D11::WeatherNeedsPeople())
+        {
+            std::vector<glm::vec3> people;
+            const auto pelvis = [&](const Types::BoneCameraTarget& target) {
+                if (const auto bone = Mod::GetGameInterface()->GetTargetBone(target, "j_mainroot"))
+                    people.push_back(bone->position);
+            };
+            for (std::int32_t client = 0; client < 18 && people.size() < 16; ++client)
+                pelvis({Types::BoneCameraTargetKind::Player, client});
+            for (const auto& actor : Components::Actors::GetActors())
+                if (!actor.models.empty() && !actor.hidden && people.size() < 16)
+                    pelvis({Types::BoneCameraTargetKind::Actor, static_cast<std::int32_t>(actor.id)});
+            D3D11::SetWeatherPeople(std::move(people));
+        }
         if (std::ranges::none_of(scene, [](const Types::Actor& actor) { return actor.light.has_value(); }))
         {
             D3D11::SetVolumeLights({});

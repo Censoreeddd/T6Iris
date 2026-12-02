@@ -172,6 +172,11 @@ namespace IWXMVM::D3D11
         glm::vec3 coverColor{0.92f, 0.95f, 1.0f};
     };
     void SetWeather(const Weather& weather);
+    // The people of the scene (the demo's players and the actors) as the weather leaves them out of what it lays over the
+    // ground (snow, wetness): the middle of each (its pelvis). Their depth is a low poly mesh, whose flat faces took
+    // the cover as patches. Handed over each frame of a film while WeatherNeedsPeople says so. Any thread.
+    void SetWeatherPeople(std::vector<glm::vec3> centres);
+    bool WeatherNeedsPeople();
 
     // A particle emitter of the scene (Types::ParticleEmitter) as the renderer draws it: its values as its keys have
     // them at this moment, and where it was (and which way it pointed) over the last stretch of time its particles
