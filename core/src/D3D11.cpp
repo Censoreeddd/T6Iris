@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "Utilities/PathUtils.hpp"
 #include <map>
 #include <set>
 #include <tuple>
@@ -3581,7 +3582,7 @@ float4 ps(VS_OUT input) : SV_Target
             if (planeImages.size() >= 64)
                 ForgetPlaneImages();
             auto& image = planeImages[path];
-            std::ifstream file(std::filesystem::path(path), std::ios::binary);
+            std::ifstream file(PathUtils::FromUtf8(path), std::ios::binary);
             const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
             HRESULT result = S_OK;
             if (bytes.empty() ||
@@ -4402,7 +4403,7 @@ float4 sky(VS_OUTPUT input) : SV_Target
             {
                 std::string error;
                 // (at most 4096 across: the game is a 32 bit program with little room, and the sky is soft anyway)
-                auto image = HdrImage::Load(std::filesystem::path(path), 4096, error);
+                auto image = HdrImage::Load(PathUtils::FromUtf8(path), 4096, error);
                 if (!image)
                 {
                     LOG_ERROR("Couldn't read the sky's image {}: {}", path, error);
@@ -4443,7 +4444,7 @@ float4 sky(VS_OUTPUT input) : SV_Target
                 return;
             }
             // (the file's bytes to D3DX, as the texture pack's are: its defaults make every mip)
-            std::ifstream file(std::filesystem::path(path), std::ios::binary);
+            std::ifstream file(PathUtils::FromUtf8(path), std::ios::binary);
             const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
             HRESULT result = S_OK;
             if (bytes.empty() ||
@@ -7927,7 +7928,7 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
             dirtImageWidth = dirtImageHeight = 0;
             if (path.empty())
                 return;
-            std::ifstream file(std::filesystem::path(path), std::ios::binary);
+            std::ifstream file(PathUtils::FromUtf8(path), std::ios::binary);
             const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
             HRESULT result = S_OK;
             if (bytes.empty() ||

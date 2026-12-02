@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "Utilities/PathUtils.hpp"
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "UIManager.hpp"
 
@@ -800,8 +801,8 @@ namespace IWXMVM::UI
                 loadedFont.bold = ReadFile(fonts / font.bold);
                 break;
             }
-            if (loadedFont.regular.empty() && std::filesystem::path(key).has_extension())
-                loadedFont.regular = ReadFile(std::filesystem::path(key));
+            if (loadedFont.regular.empty() && PathUtils::FromUtf8(key).has_extension())
+                loadedFont.regular = ReadFile(PathUtils::FromUtf8(key));
             if (loadedFont.bold.empty())
                 loadedFont.bold = loadedFont.regular;
             if (loadedFont.regular.empty())

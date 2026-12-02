@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "Utilities/PathUtils.hpp"
 #include "Background.hpp"
 
 #include "Mod.hpp"
@@ -29,7 +30,7 @@ namespace IWXMVM::UI
                 if (wallpaper.texture)
                     Renderer::ReleaseTexture(wallpaper.texture);
                 wallpaper = {path};
-                std::ifstream file(path, std::ios::binary);
+                std::ifstream file(PathUtils::FromUtf8(path), std::ios::binary);
                 const std::vector<std::uint8_t> data((std::istreambuf_iterator<char>(file)),
                                                      std::istreambuf_iterator<char>());
                 if (!data.empty())

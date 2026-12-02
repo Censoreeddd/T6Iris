@@ -2323,14 +2323,14 @@ namespace IWXMVM::UI
             label("Image");
             const auto name = settings.imagePath.empty()
                                   ? std::string("Choose...")
-                                  : std::filesystem::path(settings.imagePath).filename().string();
+                                  : PathUtils::ToUtf8(PathUtils::FromUtf8(settings.imagePath).filename());
             if (ImGui::Button(std::format("{}##skyImage", name).c_str(), ImVec2(-FLT_MIN, 0)))
             {
                 if (const auto path = PathUtils::OpenFileDialog(
                         false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
                         "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds;*.hdr;*.exr\0HDRIs\0*.hdr;*.exr\0All Files\0*.*\0",
                         "png"))
-                    settings.imagePath = path->string();
+                    settings.imagePath = PathUtils::ToUtf8(*path);
             }
             ImGui::SetItemTooltip("%s", settings.imagePath.empty() ? "A PNG, JPEG, BMP, TIFF or DDS, or an HDRI (.hdr, .exr)"
                                                                    : settings.imagePath.c_str());
@@ -2338,7 +2338,7 @@ namespace IWXMVM::UI
                 if (const auto problem = Sky::GetImageError(settings.imagePath); !problem.empty())
                     ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.4f, 1.0f), "Not drawn: %s", problem.c_str());
             // an HDRI's exposure, before it's tone mapped to the picture
-            const auto extension = std::filesystem::path(settings.imagePath).extension().string();
+            const auto extension = PathUtils::FromUtf8(settings.imagePath).extension().string();
             if (extension == ".hdr" || extension == ".exr" || extension == ".HDR" || extension == ".EXR")
             {
                 slider("Exposure", "##skyExposure", &settings.exposure, -8, 8, "%+.1f stops");

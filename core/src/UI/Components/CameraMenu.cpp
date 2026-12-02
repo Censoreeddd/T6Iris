@@ -1130,13 +1130,13 @@ namespace IWXMVM::UI
             label("Image");
             const auto name = settings.imagePath.empty()
                                   ? std::string("Choose...")
-                                  : std::filesystem::path(settings.imagePath).filename().string();
+                                  : PathUtils::ToUtf8(PathUtils::FromUtf8(settings.imagePath).filename());
             if (ImGui::Button(std::format("{}##lensDirtImage", name).c_str(), ImVec2(-FLT_MIN, 0)))
             {
                 if (const auto path = PathUtils::OpenFileDialog(
                         false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
                         "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
-                    settings.imagePath = path->string();
+                    settings.imagePath = PathUtils::ToUtf8(*path);
             }
             ImGui::SetItemTooltip("%s", settings.imagePath.empty()
                                             ? "A lens dirt texture: the dirt light on black (it fills the picture)"

@@ -2337,7 +2337,7 @@ namespace IWXMVM::UI
         drawList->PushClipRect(bar.Min, bar.Max, true);
         drawList->AddText(ImVec2(bar.Min.x + 6, row.Min.y + style.FramePadding.y), GetColorU32(ImGuiCol_Text),
                           (prop.IsImage() ? std::format(ICON_FA_IMAGE " {}",
-                                                        std::filesystem::path(prop.image).stem().string())
+                                                        PathUtils::ToUtf8(PathUtils::FromUtf8(prop.image).stem()))
                                           : std::format(ICON_FA_CUBE " {}", ActorLogic::GetPropBaseName(prop.model)))
                               .c_str());
         drawList->PopClipRect();

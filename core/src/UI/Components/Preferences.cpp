@@ -130,7 +130,7 @@ namespace IWXMVM::UI
             row("Wallpaper");
             const std::string wallpaper = preferences.uiWallpaper.empty()
                                               ? "The palette's own"
-                                              : std::filesystem::path(preferences.uiWallpaper).filename().string();
+                                              : PathUtils::ToUtf8(PathUtils::FromUtf8(preferences.uiWallpaper).filename());
             if (ImGui::BeginCombo("##uiWallpaper", wallpaper.c_str()))
             {
                 if (ImGui::Selectable("The palette's own", preferences.uiWallpaper.empty()))
@@ -144,7 +144,7 @@ namespace IWXMVM::UI
                             false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
                             "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.dds\0All Files\0*.*\0", "png"))
                     {
-                        preferences.uiWallpaper = path->string();
+                        preferences.uiWallpaper = PathUtils::ToUtf8(*path);
                         changed = true;
                     }
                 }
@@ -180,8 +180,8 @@ namespace IWXMVM::UI
         ImGui::TextDisabled("Font");
         row("Font");
         const std::string shown = preferences.uiFont.empty() ? "Alte Haas Grotesk (T6Iris)"
-                                  : std::filesystem::path(preferences.uiFont).has_extension()
-                                      ? std::filesystem::path(preferences.uiFont).filename().string()
+                                  : PathUtils::FromUtf8(preferences.uiFont).has_extension()
+                                      ? PathUtils::ToUtf8(PathUtils::FromUtf8(preferences.uiFont).filename())
                                       : preferences.uiFont;
         bool fontChanged = false;
         if (ImGui::BeginCombo("##uiFont", shown.c_str()))
@@ -205,7 +205,7 @@ namespace IWXMVM::UI
                 if (const auto path = PathUtils::OpenFileDialog(false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
                                                                 "Fonts\0*.ttf;*.otf\0All Files\0*.*\0", "ttf"))
                 {
-                    preferences.uiFont = path->string();
+                    preferences.uiFont = PathUtils::ToUtf8(*path);
                     fontChanged = true;
                 }
             }

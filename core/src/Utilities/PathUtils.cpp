@@ -4,6 +4,8 @@
 #include "Mod.hpp"
 #include "Setup/Folders.hpp"
 
+#include <cstring>
+
 namespace IWXMVM::PathUtils
 {
     std::string GetCurrentExecutablePath()
@@ -45,34 +47,98 @@ namespace IWXMVM::PathUtils
         return folder;
     }
 
+    std::string ToUtf8(const std::filesystem::path& path)
+    {
+        const auto wide = path.wstring();
+        if (wide.empty())
+            return {};
+        const int size = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), nullptr, 0,
+                                             nullptr, nullptr);
+        if (size <= 0)
+            return path.string();
+        std::string text(static_cast<std::size_t>(size), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), text.data(), size, nullptr,
+                            nullptr);
+        return text;
+    }
+
+    std::filesystem::path FromUtf8(const std::string& text)
+    {
+        if (text.empty())
+            return {};
+        // (a path saved before they were UTF-8 is in the system's code page: read it as that)
+        for (const UINT codePage : {static_cast<UINT>(CP_UTF8), static_cast<UINT>(CP_ACP)})
+        {
+            const DWORD flags = codePage == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
+            const int size = MultiByteToWideChar(codePage, flags, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
+            if (size <= 0)
+                continue;
+            std::wstring wide(static_cast<std::size_t>(size), L'\0');
+            MultiByteToWideChar(codePage, flags, text.c_str(), static_cast<int>(text.size()), wide.data(), size);
+            return std::filesystem::path(wide);
+        }
+        return std::filesystem::path(text);
+    }
+
+    namespace
+    {
+        std::wstring ToWide(const char* text)
+        {
+            if (!text)
+                return {};
+            const int size = MultiByteToWideChar(CP_ACP, 0, text, -1, nullptr, 0);
+            if (size <= 1)
+                return {};
+            std::wstring wide(static_cast<std::size_t>(size), L'\0');
+            MultiByteToWideChar(CP_ACP, 0, text, -1, wide.data(), size);
+            wide.resize(static_cast<std::size_t>(size) - 1);
+            return wide;
+        }
+    }  // namespace
+
     std::optional<std::filesystem::path> OpenFileDialog(bool saveDialog, DWORD flags, const char* filterString,
                                                         const char* extension,
                                                         std::optional<std::filesystem::path> initialDir)
     {
-        CHAR szFile[2048] = {0};
+        // (the wide dialog: the narrow one turns a letter outside the system's code page into a '?')
+        std::wstring filter;
+        if (filterString)
+        {
+            // (pairs of strings, each ended by a null, the list by a second null)
+            for (const char* at = filterString; *at;)
+            {
+                const auto length = std::strlen(at);
+                filter += ToWide(at);
+                filter.push_back(L'\0');
+                at += length + 1;
+            }
+            filter.push_back(L'\0');
+        }
+        const auto defaultExtension = ToWide(extension);
+        const auto directory = initialDir.has_value() ? initialDir.value().wstring() : std::wstring();
 
-        OPENFILENAMEA ofn = {};
+        std::vector<wchar_t> file(32768, L'\0');
+
+        OPENFILENAMEW ofn = {};
         ofn.lStructSize = sizeof(ofn);
-        ofn.lpstrFile = szFile;
-        ofn.nMaxFile = sizeof(szFile);
-        ofn.lpstrFilter = filterString;
+        ofn.lpstrFile = file.data();
+        ofn.nMaxFile = static_cast<DWORD>(file.size());
+        ofn.lpstrFilter = filter.empty() ? nullptr : filter.c_str();
         ofn.nFilterIndex = 1;
         ofn.Flags = flags;
-        ofn.lpstrDefExt = extension;
-        if (initialDir.has_value())
-        {
-            ofn.lpstrInitialDir = initialDir.value().string().c_str();
-        }
+        ofn.lpstrDefExt = defaultExtension.empty() ? nullptr : defaultExtension.c_str();
+        if (!directory.empty())
+            ofn.lpstrInitialDir = directory.c_str();
 
         BOOL result;
         if (saveDialog)
-            result = GetSaveFileNameA(&ofn);
+            result = GetSaveFileNameW(&ofn);
         else
-            result = GetOpenFileNameA(&ofn);
+            result = GetOpenFileNameW(&ofn);
 
         if (result == TRUE)
         {
-            return std::filesystem::path(szFile);
+            return std::filesystem::path(std::wstring(file.data()));
         }
         else
         {

@@ -67,7 +67,7 @@ namespace IWXMVM::UI
                     "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
             {
                 const auto& camera = Components::CameraManager::Get().GetActiveCamera();
-                ActorActions::AddImage(path->string(), camera->GetPosition(), camera->GetForwardVector());
+                ActorActions::AddImage(PathUtils::ToUtf8(*path), camera->GetPosition(), camera->GetForwardVector());
             }
         }
 
@@ -7927,7 +7927,7 @@ namespace IWXMVM::UI
                             false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
                             "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
                     {
-                        e.image = path->string();
+                        e.image = PathUtils::ToUtf8(*path);
                         ownSprite(Sprite::Image);
                     }
                 };
@@ -7969,9 +7969,7 @@ namespace IWXMVM::UI
                     BeginLightRow("File");
                     if (ImGui::Button(std::format("{}##particleImage", e.image.empty()
                                                                            ? std::string("Choose a picture...")
-                                                                           : std::filesystem::path(e.image)
-                                                                                 .filename()
-                                                                                 .string())
+                                                                           : PathUtils::ToUtf8(PathUtils::FromUtf8(e.image).filename()))
                                           .c_str(),
                                       ImVec2(-FLT_MIN, 0)))
                         chooseImage();
@@ -8562,13 +8560,13 @@ namespace IWXMVM::UI
             {
                 BeginLightRow("File");
                 if (ImGui::Button(
-                        std::format("{}##propImage", std::filesystem::path(prop.image).filename().string()).c_str(),
+                        std::format("{}##propImage", PathUtils::ToUtf8(PathUtils::FromUtf8(prop.image).filename())).c_str(),
                         ImVec2(-FLT_MIN, 0)))
                 {
                     if (const auto path = PathUtils::OpenFileDialog(
                             false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
                             "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
-                        prop.image = path->string();
+                        prop.image = PathUtils::ToUtf8(*path);
                 }
                 ImGuiEx::Keyframeable::Record("actors.prop.image.file");
                 ImGui::SetItemTooltip("%s\nAnother picture, in its place", prop.image.c_str());
