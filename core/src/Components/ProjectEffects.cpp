@@ -162,6 +162,7 @@ namespace IWXMVM::Components::ProjectEffects
             FIELD(tint);
             FIELD(opacity);
             FIELD(feather);
+            FIELD(farAsSky);
             FIELD(matchLighting);
             FIELD(lightColor);
             FIELD(lightBrightness);

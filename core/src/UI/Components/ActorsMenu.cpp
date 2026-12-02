@@ -7872,14 +7872,20 @@ namespace IWXMVM::UI
                           e.blend == Blend::Normal, "actors.particles.blend.normal"}}))
                     e.blend = static_cast<Blend>(*picked);
 
-                // a picture of your own, or one drawn here, as the sprite
+                // a picture of your own, or one drawn here, as the sprite (picked from a built in one that glows, it is
+                // laid over the picture: a dark picture, blood say, added to it hardly shows)
+                const auto ownSprite = [&](Sprite sprite) {
+                    if (e.sprite != Sprite::Image && e.sprite != Sprite::Drawing && e.blend == Blend::Glow)
+                        e.blend = Blend::Normal;
+                    e.sprite = sprite;
+                };
                 const auto chooseImage = [&] {
                     if (const auto path = PathUtils::OpenFileDialog(
                             false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
                             "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
                     {
                         e.image = path->string();
-                        e.sprite = Sprite::Image;
+                        ownSprite(Sprite::Image);
                     }
                 };
                 BeginLightRow("Your own");
@@ -7896,11 +7902,11 @@ namespace IWXMVM::UI
                         if (e.image.empty())
                             chooseImage();
                         else
-                            e.sprite = Sprite::Image;
+                            ownSprite(Sprite::Image);
                     }
                     else
                     {
-                        e.sprite = Sprite::Drawing;
+                        ownSprite(Sprite::Drawing);
                         // (a soft dot to start from, not a blank page)
                         if (e.drawing.empty())
                         {

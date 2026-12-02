@@ -36,6 +36,10 @@ namespace IWXMVM::Components::SkyReplace
         glm::vec3 tint{1.0f};
         float opacity = 1.0f;  // 0 the map's sky, 1 this one
         float feather = 1.5f;  // pixels: how softly it meets what's in front of it
+        // What is farther than this (game units) and has the sky beside it is the sky too, as the marks the game's
+        // blood leaves on the far walls of the map's sky are (they have a depth, so they were scenery: the map's own
+        // sky colour showed through them as a ghost of the splatter). 0: only what has no depth is the sky.
+        float farAsSky = 6000.0f;
 
         // The map lit to match it: taking the colour of its light, its brightness, and haze of it toward the distance
         bool matchLighting = false;

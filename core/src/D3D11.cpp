@@ -4167,6 +4167,7 @@ cbuffer Sky : register(b0)
     float3 bottom; float exposure;      // its exposure (stops)
     float lightColor; float lightBrightness; float haze; float hazeDistance;  // the map lit to match it
     float hazeStart; float zNear; float depthMode; float ambientLod;        // depthMode: 1 the buffer, 2 reversed
+    float farAsSky; float farUnused0; float farUnused1; float farUnused2;   // farther, with sky beside it, is sky
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -4182,10 +4183,33 @@ VS_OUTPUT vs(uint id : SV_VertexID)
     output.pos = float4(output.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
     return output;
 }
-float isSky(float2 uv)
+float isBare(float2 uv)
 {
     float z = depthBuffer.SampleLevel(pointSampler, saturate(uv), 0);
     return (z >= 1.0f || z <= 0.0f) ? 1.0f : 0.0f;
+}
+float farOf(float z)
+{
+    return depthMode > 1.5f ? zNear / max(z, 0.000001f) : zNear / max(1.0f - z, 0.000001f);
+}
+// the sky: what has no depth, and what is far and has some of that beside it (the marks the game's blood leaves on the
+// far walls of the sky: specks and splatters with the bare sky between and round them; a far building is solid, and
+// keeps all but its edge)
+float isSky(float2 uv)
+{
+    float z = depthBuffer.SampleLevel(pointSampler, saturate(uv), 0);
+    if (z >= 1.0f || z <= 0.0f)
+        return 1.0f;
+    if (farAsSky <= 0.0f || farOf(z) <= farAsSky)
+        return 0.0f;
+    [unroll] for (int i = 0; i < 8; ++i)
+    {
+        float a = i * 0.785398f;
+        float2 way = float2(cos(a), sin(a)) * pixel;
+        if (isBare(uv + way * 2.0f) > 0.5f || isBare(uv + way * 4.0f) > 0.5f)
+            return 1.0f;
+    }
+    return 0.0f;
 }
 // the sky's colour (graded as it's drawn) toward a direction, from the image's mip lod
 float3 skyColor(float3 direction, float mip)
@@ -4307,6 +4331,8 @@ float4 sky(VS_OUTPUT input) : SV_Target
             float zNear;
             float depthMode;
             float ambientLod;
+            float farAsSky;
+            float farUnused[3];
         };
         static_assert(sizeof(SkyConstants) % 16 == 0);
 
@@ -4537,6 +4563,7 @@ float4 sky(VS_OUTPUT input) : SV_Target
             }
             constants.hazeDistance = std::max(s.hazeDistance, 1.0f);
             constants.hazeStart = std::max(s.hazeStart, 0.0f);
+            constants.farAsSky = std::max(s.farAsSky, 0.0f);
             constants.zNear = std::max(zNear, 0.001f);
             constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
             // the sky's light from a mip of it some 16 texels across (the whole of a gradient's worked out)
@@ -5989,7 +6016,8 @@ float4 ps(VS_OUTPUT input) : SV_Target
     float pz = lerp(input.info.z, input.info.w, t);
     float gap = sceneZ - pz;
     float soft = tail.y;
-    float seen = soft > 0.01f ? saturate(0.5f + gap / soft) : step(-1.0f, gap);
+    // (a picture's middle on a surface is all there, not half: a splat of blood on a body or the ground was thin)
+    float seen = soft > 0.01f ? saturate((image ? 1.0f : 0.5f) + gap / soft) : step(-1.0f, gap);
     float4 c = lerp(input.colA, input.colB, t);
     float alpha = saturate(c.a * shade * seen);
     float3 rgb = lerp(c.rgb, float3(1.0f, 1.0f, 1.0f), white) * own;

@@ -2390,6 +2390,10 @@ namespace IWXMVM::UI
         ImGui::SetItemTooltip("0 the map's sky, 1 this one");
         slider("Edge Softness", "##skyFeather", &settings.feather, 0, 4, "%.1f px");
         ImGui::SetItemTooltip("How softly it meets what's in front of it");
+        slider("Far Is Sky", "##skyFarAsSky", &settings.farAsSky, 0, 30000, "%.0f");
+        ImGui::SetItemTooltip("Specks and splatters farther than this (game units) against the sky are the sky too: "
+                              "the game's blood leaves marks on the far walls of the map's sky, which show as a ghost "
+                              "of the map's own sky colour. Lower it if one is still there; 0 turns it off");
 
         ImGui::Dummy(ImVec2(0, 4));
         ImGui::Checkbox("Match the Map's Lighting##skyMatch", &settings.matchLighting);
