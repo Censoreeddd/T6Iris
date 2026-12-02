@@ -37,6 +37,9 @@ namespace IWXMVM::Components::Lights
                 auto any = false;
                 for (std::size_t i = 0; i < LightLogic::ALL_CHANNELS.size(); ++i)
                 {
+                    // (an emitter's own are an emitter's)
+                    if (!actor.light->particles && LightLogic::IsParticleChannel(LightLogic::ALL_CHANNELS[i]))
+                        continue;
                     const auto type = FindProperty(actor.light->id, LightLogic::ALL_CHANNELS[i]);
                     if (!type || !keyframeManager.HasProperty(*type))
                         continue;

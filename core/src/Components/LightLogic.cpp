@@ -10,10 +10,73 @@ namespace IWXMVM::Components::LightLogic
 {
     namespace
     {
-        constexpr std::array<std::string_view, ALL_CHANNELS.size()> CHANNEL_KEYS = {"color", "intensity", "radius",
-                                                                                    "cone",  "position",  "aim"};
+        constexpr std::array<std::string_view, ALL_CHANNELS.size()> CHANNEL_KEYS = {
+            "color",      "intensity",    "radius",       "cone",         "position",   "aim",
+            "p_opacity",  "p_size",       "p_sizevar",    "p_sizeend",    "p_fadein",   "p_fadeout",
+            "p_twinkle",  "p_streak",     "p_softedge",   "p_spin",       "p_endcolor", "p_rate",
+            "p_life",     "p_lifevar",    "p_speed",      "p_speedvar",   "p_gravity",  "p_drag",
+            "p_wind",     "p_turbulence", "p_turbscale",  "p_traillength", "p_trailfade", "p_trailwidth",
+            "p_bounciness", "p_friction", "p_floordrop"};
         constexpr std::array<std::string_view, ALL_CHANNELS.size()> CHANNEL_NAMES = {
-            "Colour", "Intensity", "Radius", "Cone", "Position", "Aim"};
+            "Colour",       "Intensity",       "Radius",          "Cone",          "Position",     "Aim",
+            "Opacity",      "Size",            "Size variation",  "Size at end",   "Fade in",      "Fade out",
+            "Twinkle",      "Streak",          "Soft edge",       "Spin",          "End color",    "Rate",
+            "Life",         "Life variation",  "Speed",           "Speed variation", "Gravity",    "Drag",
+            "Wind",         "Turbulence",      "Turbulence scale", "Trail length", "Trail fade",   "Trail width",
+            "Bounciness",   "Friction",        "Floor drop"};
+
+        // an emitter's numbers with keys: which of its fields, and the range of the row (as its page's sliders)
+        struct ParticleNumber
+        {
+            Channel channel;
+            float Types::ParticleEmitter::* member;
+            float low;
+            float high;
+        };
+        const std::array<ParticleNumber, 25>& ParticleNumbers()
+        {
+            using E = Types::ParticleEmitter;
+            static const std::array<ParticleNumber, 25> numbers = {{
+                {Channel::Opacity, &E::opacity, 0.0f, 1.0f},
+                {Channel::Size, &E::size, 0.1f, MAX_PARTICLE_SIZE},
+                {Channel::SizeVariation, &E::sizeVariation, 0.0f, 0.95f},
+                {Channel::SizeEnd, &E::sizeEnd, 0.0f, 10.0f},
+                {Channel::FadeIn, &E::fadeIn, 0.0f, 1.0f},
+                {Channel::FadeOut, &E::fadeOut, 0.0f, 1.0f},
+                {Channel::Twinkle, &E::twinkle, 0.0f, 1.0f},
+                {Channel::Streak, &E::stretch, 0.0f, 1.0f},
+                {Channel::SoftEdge, &E::softness, 0.0f, 200.0f},
+                {Channel::Spin, &E::spin, 0.0f, 5.0f},
+                {Channel::Rate, &E::rate, 0.0f, MAX_PARTICLE_RATE},
+                {Channel::Life, &E::lifetime, 0.05f, MAX_PARTICLE_LIFETIME},
+                {Channel::LifeVariation, &E::lifetimeVariation, 0.0f, 0.9f},
+                {Channel::Speed, &E::speed, 0.0f, MAX_PARTICLE_SPEED},
+                {Channel::SpeedVariation, &E::speedVariation, 0.0f, 1.0f},
+                {Channel::Gravity, &E::gravity, -2000.0f, 2000.0f},
+                {Channel::Drag, &E::drag, 0.0f, 20.0f},
+                {Channel::Turbulence, &E::turbulence, 0.0f, 500.0f},
+                {Channel::TurbulenceScale, &E::turbulenceScale, 10.0f, 5000.0f},
+                {Channel::TrailLength, &E::trailLength, 0.02f, 5.0f},
+                {Channel::TrailFade, &E::trailFade, 0.0f, 1.0f},
+                {Channel::TrailWidth, &E::trailWidth, 0.0f, 2.0f},
+                {Channel::Bounciness, &E::bounciness, 0.0f, 1.0f},
+                {Channel::Friction, &E::friction, 0.0f, 1.0f},
+                {Channel::FloorDrop, &E::floorDrop, -500.0f, 5000.0f},
+            }};
+            return numbers;
+        }
+        const ParticleNumber* FindParticleNumber(Channel channel)
+        {
+            for (const auto& number : ParticleNumbers())
+                if (number.channel == channel)
+                    return &number;
+            return nullptr;
+        }
+        bool IsVector(Channel channel)
+        {
+            return channel == Channel::Color || channel == Channel::EndColor || channel == Channel::Wind ||
+                   channel == Channel::Position || channel == Channel::Aim;
+        }
         // the graph's range for a position: the campaign's levels go well past the multiplayer maps'
         constexpr float MAX_POSITION = 131072.0f;
 
@@ -60,7 +123,7 @@ namespace IWXMVM::Components::LightLogic
             std::clamp(static_cast<int>(emitter.sprite), 0, static_cast<int>(Types::ParticleSprite::Drawing)));
         emitter.blend = static_cast<Types::ParticleBlend>(
             std::clamp(static_cast<int>(emitter.blend), 0, static_cast<int>(Types::ParticleBlend::Normal)));
-        emitter.rate = std::clamp(finite(emitter.rate, 40.0f), 0.1f, MAX_PARTICLE_RATE);
+        emitter.rate = std::clamp(finite(emitter.rate, 40.0f), 0.0f, MAX_PARTICLE_RATE);
         emitter.lifetime = std::clamp(finite(emitter.lifetime, 2.0f), 0.05f, MAX_PARTICLE_LIFETIME);
         emitter.lifetimeVariation = std::clamp(finite(emitter.lifetimeVariation, 0.0f), 0.0f, 0.9f);
         emitter.speed = std::clamp(finite(emitter.speed, 0.0f), 0.0f, MAX_PARTICLE_SPEED);
@@ -417,6 +480,24 @@ namespace IWXMVM::Components::LightLogic
                 description.max = 360.0f;
                 description.valueNames = {"Pitch", "Yaw", ""};
                 break;
+            case Channel::EndColor:
+                description.valueType = Types::KeyframeValueType::Vector3;
+                description.max = 1.0f;
+                description.valueNames = {"R", "G", "B"};
+                break;
+            case Channel::Wind:
+                description.valueType = Types::KeyframeValueType::Vector3;
+                description.min = -1000.0f;
+                description.max = 1000.0f;
+                description.valueNames = {"East", "North", "Up"};
+                break;
+            default:
+                if (const auto* number = FindParticleNumber(channel))
+                {
+                    description.min = number->low;
+                    description.max = number->high;
+                }
+                break;
         }
         return description;
     }
@@ -433,7 +514,13 @@ namespace IWXMVM::Components::LightLogic
                 return light.radius;
             case Channel::Cone:
                 return light.cone;
+            case Channel::EndColor:
+                return light.particles ? light.particles->endColor : glm::vec3(0.0f);
+            case Channel::Wind:
+                return light.particles ? light.particles->wind : glm::vec3(0.0f);
             default:
+                if (const auto* number = FindParticleNumber(channel); number && light.particles)
+                    return (*light.particles).*(number->member);
                 break;
         }
         return 0.0f;
@@ -455,7 +542,17 @@ namespace IWXMVM::Components::LightLogic
             case Channel::Cone:
                 light.cone = value.floatingPoint;
                 break;
+            case Channel::EndColor:
+                if (light.particles)
+                    light.particles->endColor = value.vector3;
+                break;
+            case Channel::Wind:
+                if (light.particles)
+                    light.particles->wind = value.vector3;
+                break;
             default:
+                if (const auto* number = FindParticleNumber(channel); number && light.particles)
+                    (*light.particles).*(number->member) = value.floatingPoint;
                 break;
         }
     }
@@ -575,12 +672,24 @@ namespace IWXMVM::Components::LightLogic
             const auto& channelKeys = keys[IndexOf(channel)];
             if (channelKeys.empty())
                 continue;
-            const auto type =
-                channel == Channel::Color ? Types::KeyframeValueType::Vector3 : Types::KeyframeValueType::FloatingPoint;
+            const auto type = IsVector(channel) ? Types::KeyframeValueType::Vector3 : Types::KeyframeValueType::FloatingPoint;
             SetValue(light, channel, KeyframeLogic::Evaluate(type, channelKeys, tick));
         }
         Normalize(light);
         return light;
+    }
+
+    float GetMostKeyed(const Keys& keys, Channel channel, float unkeyed)
+    {
+        const auto& channelKeys = keys[IndexOf(channel)];
+        if (channelKeys.empty())
+            return unkeyed;
+        auto most = channelKeys.front().value.floatingPoint;
+        for (const auto& key : channelKeys)
+            most = std::max(most, key.value.floatingPoint);
+        if (const auto* number = FindParticleNumber(channel))
+            most = std::clamp(most, number->low, number->high);
+        return most;
     }
 
     float GetFlicker(std::uint32_t seed, float amount, float rate, double tick)

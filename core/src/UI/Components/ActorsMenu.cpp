@@ -7820,12 +7820,12 @@ namespace IWXMVM::UI
         if (particles)
         {
             auto& e = *light.particles;
-            // a value with no keys: a row of its own, a drag slider
-            const auto plain = [&](const char* label, float& value, float low, float high, const char* format,
-                                   const char* tip, ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp) {
-                BeginLightRow(label);
-                ImGuiEx::DragSlider(std::format("##particle{}", label).c_str(), &value, low, high, format,
-                                    {.flags = flags});
+            // a number of the emitter's, with its diamond as the light's are: with keys it shows theirs at the
+            // playhead and keys it there
+            const auto plain = [&](const char* label, Channel channel, float& value, float low, float high,
+                                   const char* format, const char* tip,
+                                   ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp) {
+                slider(label, channel, value, low, high, format, flags);
                 ImGuiEx::Keyframeable::Record(std::format("actors.particles.{}", label));
                 ImGui::SetItemTooltip("%s", tip);
             };
@@ -8066,7 +8066,7 @@ namespace IWXMVM::UI
                     }
                 }
                 if (e.sprite == Sprite::Image || e.sprite == Sprite::Drawing)
-                    plain("Spin", e.spin, 0.0f, 5.0f, e.spin > 0.0f ? "%.2f turns/s" : "Upright",
+                    plain("Spin", Channel::Spin, e.spin, 0.0f, 5.0f, e.spin > 0.0f ? "%.2f turns/s" : "Upright",
                           "How fast each turns, each at its own angle and way");
 
                 auto color = light.color;
@@ -8076,22 +8076,27 @@ namespace IWXMVM::UI
                                                       std::nullopt, colorName.c_str()) &&
                     !keyed(Channel::Color))
                     light.color = color;
-                BeginLightRow("End color");
-                ImGui::ColorEdit3("##particleEndColor", &e.endColor.x);
+                auto endColor = e.endColor;
+                const auto endColorName = std::format("{} End color", actor.name);
+                if (ImGuiEx::Keyframeable::ColorEdit3("End color", &endColor.x,
+                                                      Components::Lights::GetProperty(light.id, Channel::EndColor).type,
+                                                      std::nullopt, endColorName.c_str()) &&
+                    !keyed(Channel::EndColor))
+                    e.endColor = endColor;
                 ImGuiEx::Keyframeable::Record("actors.particles.endcolor");
                 ImGui::SetItemTooltip("What the color has become at the end of its life");
                 slider("Brightness", Channel::Intensity, light.intensity, 0.0f, LightLogic::MAX_INTENSITY, "%.2f");
-                plain("Opacity", e.opacity, 0.0f, 1.0f, "%.2f", "How much of the picture they hide");
-                plain("Size", e.size, 0.1f, LightLogic::MAX_PARTICLE_SIZE, "%.1f u", "How big each is across, to start",
+                plain("Opacity", Channel::Opacity, e.opacity, 0.0f, 1.0f, "%.2f", "How much of the picture they hide");
+                plain("Size", Channel::Size, e.size, 0.1f, LightLogic::MAX_PARTICLE_SIZE, "%.1f u", "How big each is across, to start",
                       LOG);
-                plain("Size variation", e.sizeVariation, 0.0f, 0.95f, "%.2f", "How far one's size may differ");
-                plain("Size at end", e.sizeEnd, 0.0f, 10.0f, "%.2fx", "Its size at the end of its life, times its first");
-                plain("Fade in", e.fadeIn, 0.0f, 1.0f, "%.2f", "The share of its life it takes to appear");
-                plain("Fade out", e.fadeOut, 0.0f, 1.0f, "%.2f", "The share of its life it takes to go");
-                plain("Twinkle", e.twinkle, 0.0f, 1.0f, "%.2f", "How much each flickers");
-                plain("Streak", e.stretch, 0.0f, 1.0f, e.stretch > 0.0f ? "%.2f s" : "Off",
+                plain("Size variation", Channel::SizeVariation, e.sizeVariation, 0.0f, 0.95f, "%.2f", "How far one's size may differ");
+                plain("Size at end", Channel::SizeEnd, e.sizeEnd, 0.0f, 10.0f, "%.2fx", "Its size at the end of its life, times its first");
+                plain("Fade in", Channel::FadeIn, e.fadeIn, 0.0f, 1.0f, "%.2f", "The share of its life it takes to appear");
+                plain("Fade out", Channel::FadeOut, e.fadeOut, 0.0f, 1.0f, "%.2f", "The share of its life it takes to go");
+                plain("Twinkle", Channel::Twinkle, e.twinkle, 0.0f, 1.0f, "%.2f", "How much each flickers");
+                plain("Streak", Channel::Streak, e.stretch, 0.0f, 1.0f, e.stretch > 0.0f ? "%.2f s" : "Off",
                       "Draws this much of its motion behind it, as a streak");
-                plain("Soft edge", e.softness, 0.0f, 200.0f, e.softness > 0.0f ? "%.0f u" : "Off",
+                plain("Soft edge", Channel::SoftEdge, e.softness, 0.0f, 200.0f, e.softness > 0.0f ? "%.0f u" : "Off",
                       "How far from a surface it is before it is all there: smoke thins out where it meets the "
                       "ground and walls");
             }
@@ -8112,13 +8117,13 @@ namespace IWXMVM::UI
                     e.shape = static_cast<Shape>(*picked);
                 slider("Source size", Channel::Radius, light.radius, LightLogic::MIN_RADIUS, LightLogic::MAX_RADIUS,
                        "%.0f u", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
-                plain("Rate", e.rate, 0.5f, LightLogic::MAX_PARTICLE_RATE, "%.1f /s", "How many it puts out a second",
+                plain("Rate", Channel::Rate, e.rate, 0.0f, LightLogic::MAX_PARTICLE_RATE, "%.1f /s", "How many it puts out a second",
                       LOG);
-                plain("Life", e.lifetime, 0.05f, LightLogic::MAX_PARTICLE_LIFETIME, "%.2f s", "How long each lasts",
+                plain("Life", Channel::Life, e.lifetime, 0.05f, LightLogic::MAX_PARTICLE_LIFETIME, "%.2f s", "How long each lasts",
                       LOG);
-                plain("Life variation", e.lifetimeVariation, 0.0f, 0.9f, "%.2f", "How far one's life may differ");
-                plain("Speed", e.speed, 0.0f, LightLogic::MAX_PARTICLE_SPEED, "%.0f u/s", "How fast each leaves");
-                plain("Speed variation", e.speedVariation, 0.0f, 1.0f, "%.2f", "How far one's speed may differ");
+                plain("Life variation", Channel::LifeVariation, e.lifetimeVariation, 0.0f, 0.9f, "%.2f", "How far one's life may differ");
+                plain("Speed", Channel::Speed, e.speed, 0.0f, LightLogic::MAX_PARTICLE_SPEED, "%.0f u/s", "How fast each leaves");
+                plain("Speed variation", Channel::SpeedVariation, e.speedVariation, 0.0f, 1.0f, "%.2f", "How far one's speed may differ");
                 BeginLightRow("Direction");
                 if (const auto picked = ButtonRow(
                         "##particleDirection",
@@ -8138,15 +8143,24 @@ namespace IWXMVM::UI
             }
             if (header(ICON_FA_WIND " Forces", "forces"))
             {
-                plain("Gravity", e.gravity, -2000.0f, 2000.0f, "%.0f u/s2", "Pulls them down; below 0 they rise");
-                plain("Drag", e.drag, 0.0f, 20.0f, "%.2f", "How much the air slows them, to the wind's speed");
-                BeginLightRow("Wind");
-                ImGui::DragFloat3("##particleWind", &e.wind.x, 1.0f, -1000.0f, 1000.0f, "%.0f");
-                ImGuiEx::Keyframeable::Record("actors.particles.wind");
-                ImGui::SetItemTooltip("Which way the air moves, in units a second: east, north and up");
-                plain("Turbulence", e.turbulence, 0.0f, 500.0f, e.turbulence > 0.0f ? "%.0f u" : "Off",
+                plain("Gravity", Channel::Gravity, e.gravity, -2000.0f, 2000.0f, "%.0f u/s2", "Pulls them down; below 0 they rise");
+                plain("Drag", Channel::Drag, e.drag, 0.0f, 20.0f, "%.2f", "How much the air slows them, to the wind's speed");
+                Types::KeyframeValue wind(e.wind);
+                const auto windName = std::format("{} Wind", actor.name);
+                if (ImGuiEx::Keyframeable::Row(
+                        "Wind", Components::Lights::GetProperty(light.id, Channel::Wind).type, wind,
+                        [&](const char* id, Types::KeyframeValue& value) {
+                            const bool changed = ImGui::DragFloat3(id, &value.vector3.x, 1.0f, -1000.0f, 1000.0f, "%.0f");
+                            ImGuiEx::Keyframeable::Record("actors.particles.wind");
+                            ImGui::SetItemTooltip("Which way the air moves, in units a second: east, north and up");
+                            return changed;
+                        },
+                        windName.c_str()) &&
+                    !keyed(Channel::Wind))
+                    e.wind = wind.vector3;
+                plain("Turbulence", Channel::Turbulence, e.turbulence, 0.0f, 500.0f, e.turbulence > 0.0f ? "%.0f u" : "Off",
                       "How far they wander on their way");
-                plain("Turbulence scale", e.turbulenceScale, 10.0f, 5000.0f, "%.0f u",
+                plain("Turbulence scale", Channel::TurbulenceScale, e.turbulenceScale, 10.0f, 5000.0f, "%.0f u",
                       "How far apart the swirls are: those near each other drift together", LOG);
             }
             if (header(ICON_FA_ARROW_DOWN_LONG " Trail", "trail"))
@@ -8157,9 +8171,9 @@ namespace IWXMVM::UI
                 ImGuiEx::Keyframeable::Record("actors.particles.trail.pieces");
                 ImGui::SetItemTooltip("A ribbon behind each, of this many straight pieces: more are smoother");
                 ImGui::BeginDisabled(e.trailSegments == 0);
-                plain("Length", e.trailLength, 0.02f, 5.0f, "%.2f s", "How much of its path it shows behind it", LOG);
-                plain("Fade", e.trailFade, 0.0f, 1.0f, "%.2f", "0: it stays as bright all along; 1: it fades to nothing");
-                plain("Width", e.trailWidth, 0.0f, 2.0f, "%.2fx", "How wide it is, times the particle's");
+                plain("Length", Channel::TrailLength, e.trailLength, 0.02f, 5.0f, "%.2f s", "How much of its path it shows behind it", LOG);
+                plain("Fade", Channel::TrailFade, e.trailFade, 0.0f, 1.0f, "%.2f", "0: it stays as bright all along; 1: it fades to nothing");
+                plain("Width", Channel::TrailWidth, e.trailWidth, 0.0f, 2.0f, "%.2fx", "How wide it is, times the particle's");
                 ImGui::EndDisabled();
             }
             if (header(ICON_FA_MOUNTAIN " Map", "map"))
@@ -8173,8 +8187,8 @@ namespace IWXMVM::UI
                           "actors.particles.bounce.on"}}))
                     e.bounce = *picked == 1;
                 ImGui::BeginDisabled(!e.bounce);
-                plain("Bounciness", e.bounciness, 0.0f, 1.0f, "%.2f", "How much of its speed it keeps off the floor");
-                plain("Friction", e.friction, 0.0f, 1.0f, "%.2f", "How much of its sideways speed it loses each bounce");
+                plain("Bounciness", Channel::Bounciness, e.bounciness, 0.0f, 1.0f, "%.2f", "How much of its speed it keeps off the floor");
+                plain("Friction", Channel::Friction, e.friction, 0.0f, 1.0f, "%.2f", "How much of its sideways speed it loses each bounce");
                 BeginLightRow("Floor");
                 if (const auto picked = ButtonRow(
                         "##particleFloor",
@@ -8184,7 +8198,7 @@ namespace IWXMVM::UI
                           "actors.particles.floor.fixed"}}))
                     e.fixedFloor = *picked == 1;
                 ImGui::BeginDisabled(!e.fixedFloor);
-                plain("Drop", e.floorDrop, -500.0f, 5000.0f, "%.0f u below",
+                plain("Drop", Channel::FloorDrop, e.floorDrop, -500.0f, 5000.0f, "%.0f u below",
                       "How far below it the floor is (also where none is found below it)");
                 ImGui::EndDisabled();
                 ImGui::EndDisabled();

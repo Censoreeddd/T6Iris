@@ -76,12 +76,61 @@ namespace IWXMVM::Components::LightLogic
         Cone,
         Position,
         Aim,
+        // an emitter of particles' own (Types::ParticleEmitter), from here on: those that are numbers of its look
+        // and motion, and its end colour and wind. A row of its track shows once it has keys.
+        Opacity,
+        Size,
+        SizeVariation,
+        SizeEnd,
+        FadeIn,
+        FadeOut,
+        Twinkle,
+        Streak,
+        SoftEdge,
+        Spin,
+        EndColor,
+        Rate,
+        Life,
+        LifeVariation,
+        Speed,
+        SpeedVariation,
+        Gravity,
+        Drag,
+        Wind,
+        Turbulence,
+        TurbulenceScale,
+        TrailLength,
+        TrailFade,
+        TrailWidth,
+        Bounciness,
+        Friction,
+        FloorDrop,
     };
     // those with rows of their own on its track and page; its place has rows of its own apart from these
-    inline constexpr std::array<Channel, 4> CHANNELS = {Channel::Color, Channel::Intensity, Channel::Radius,
-                                                        Channel::Cone};
-    inline constexpr std::array<Channel, 6> ALL_CHANNELS = {Channel::Color,  Channel::Intensity, Channel::Radius,
-                                                            Channel::Cone,   Channel::Position,  Channel::Aim};
+    inline constexpr std::array<Channel, 31> CHANNELS = {
+        Channel::Color,         Channel::Intensity,   Channel::Radius,        Channel::Cone,
+        Channel::Opacity,       Channel::Size,        Channel::SizeVariation, Channel::SizeEnd,
+        Channel::FadeIn,        Channel::FadeOut,     Channel::Twinkle,       Channel::Streak,
+        Channel::SoftEdge,      Channel::Spin,        Channel::EndColor,      Channel::Rate,
+        Channel::Life,          Channel::LifeVariation, Channel::Speed,       Channel::SpeedVariation,
+        Channel::Gravity,       Channel::Drag,        Channel::Wind,          Channel::Turbulence,
+        Channel::TurbulenceScale, Channel::TrailLength, Channel::TrailFade,   Channel::TrailWidth,
+        Channel::Bounciness,    Channel::Friction,    Channel::FloorDrop};
+    inline constexpr std::array<Channel, 33> ALL_CHANNELS = {
+        Channel::Color,         Channel::Intensity,   Channel::Radius,        Channel::Cone,
+        Channel::Position,      Channel::Aim,
+        Channel::Opacity,       Channel::Size,        Channel::SizeVariation, Channel::SizeEnd,
+        Channel::FadeIn,        Channel::FadeOut,     Channel::Twinkle,       Channel::Streak,
+        Channel::SoftEdge,      Channel::Spin,        Channel::EndColor,      Channel::Rate,
+        Channel::Life,          Channel::LifeVariation, Channel::Speed,       Channel::SpeedVariation,
+        Channel::Gravity,       Channel::Drag,        Channel::Wind,          Channel::Turbulence,
+        Channel::TurbulenceScale, Channel::TrailLength, Channel::TrailFade,   Channel::TrailWidth,
+        Channel::Bounciness,    Channel::Friction,    Channel::FloorDrop};
+    // whether it is one of an emitter's own, which a light has none of
+    constexpr bool IsParticleChannel(Channel channel)
+    {
+        return static_cast<int>(channel) >= static_cast<int>(Channel::Opacity);
+    }
     // A property's id stays with the light's: "light/<id>/intensity"
     std::string GetPropertyId(std::uint32_t light, Channel channel);
     std::string_view GetChannelName(Channel channel);
@@ -96,6 +145,10 @@ namespace IWXMVM::Components::LightLogic
 
     // A light's keys, by channel
     using Keys = std::array<std::vector<Types::Keyframe>, ALL_CHANNELS.size()>;
+    // The most a channel's number is anywhere in its keys (its value before or after the first and last keys is theirs),
+    // or what it is where it has none: the emitter's numbering of particles goes by its most Rate, and the stretch of
+    // time to look back for its particles by its most Life
+    float GetMostKeyed(const Keys& keys, Channel channel, float unkeyed);
     // The light with its keyed values as they are at a tick
     Types::ActorLight ApplyKeys(Types::ActorLight light, const Keys& keys, double tick);
     // The actor with its light's place as its keys have it at a tick. Its aim turns the short way between two keys:

@@ -5618,6 +5618,9 @@ cbuffer Particles : register(b0)
     float4 imageP;     // a picture's height over its width, how fast it turns (turns a second), 1 when black is clear, 1 for its own colours
     float4 pathPos[33];
     float4 pathAim[33];
+    float4 birthA[33];  // what a particle is born with, as it was when it was (the same samples): life, how far it may differ, speed, how far it may differ
+    float4 birthB[33];  // size, how far it may differ, the share of the particles put out, half the spread (radians)
+    float4 birthC[33];  // the place's radius
 };
 Texture2D<float> depthBuffer : register(t0);
 Texture2D<float4> spriteImage : register(t1);
@@ -5736,7 +5739,8 @@ bool project(float3 p, out float2 px, out float z)
     px = float2(0.5f + 0.5f * xs, 0.5f - 0.5f * ys) * viewport;
     return true;
 }
-// one end of a piece, as the particle is at an age: where it is on the picture, how big, how far, its colour
+)"
+                                             R"(// one end of a piece, as the particle is at an age: where it is on the picture, how big, how far, its colour
 struct Point
 {
     float2 px; float z; float radius; float4 color;
@@ -5777,21 +5781,28 @@ VS_OUTPUT vs(uint id : SV_VertexID)
     float tb = (float)n / timing.x;
     if (tb > timing.y)
         return o;
-    float life = max(timing.z * (1.0f + timing.w * (2.0f * r.x - 1.0f)), 0.05f);
     float age = time - tb;
-    if (age < 0.0f || age > life)
+    if (age < 0.0f)
         return o;
 
-    // where it started: along the emitter's path as it was then, round the place in the shape it has
+    // what it was born with, and where it started: as the emitter's keys and path were then
     float f = saturate((tb - (time - history)) / max(history, 0.0001f)) * 32.0f;
     int i0 = min((int)f, 31);
     float fr = f - (float)i0;
+    float4 bA = lerp(birthA[i0], birthA[i0 + 1], fr);
+    float4 bB = lerp(birthB[i0], birthB[i0 + 1], fr);
+    float radius = lerp(birthC[i0].x, birthC[i0 + 1].x, fr);
+    float life = max(bA.x * (1.0f + bA.y * (2.0f * r.x - 1.0f)), 0.05f);
+    if (age > life)
+        return o;
+    // (a rate below its most puts out only some of them)
+    if (unit4(pcg4d(uint4(n, counts.z, 71u, 2u))).x > bB.z)
+        return o;
     float3 p0 = lerp(pathPos[i0].xyz, pathPos[i0 + 1].xyz, fr);
     float3 aim = lerp(pathAim[i0].xyz, pathAim[i0 + 1].xyz, fr);
     aim = dot(aim, aim) > 0.0001f ? normalize(aim) : float3(0.0f, 0.0f, 1.0f);
     float3 side = normalize(cross(aim, abs(aim.z) < 0.99f ? float3(0.0f, 0.0f, 1.0f) : float3(1.0f, 0.0f, 0.0f)));
     float3 top = cross(side, aim);
-    float radius = sizing.w;
     int shape = (int)(launch.w + 0.5f);
     float3 offset = float3(0.0f, 0.0f, 0.0f);
     if (shape == 1)
@@ -5821,13 +5832,13 @@ VS_OUTPUT vs(uint id : SV_VertexID)
     }
     else
     {
-        float cs = 1.0f - r3.x * (1.0f - cos(launch.z));
+        float cs = 1.0f - r3.x * (1.0f - cos(bB.w));
         float sn = sqrt(max(1.0f - cs * cs, 0.0f));
         float a = 6.2832f * r3.y;
         dir = aim * cs + (side * cos(a) + top * sin(a)) * sn;
     }
-    float3 v0 = dir * max(launch.x * (1.0f + launch.y * (2.0f * r3.z - 1.0f)), 0.0f);
-    float size = sizing.x * (1.0f + sizing.y * (2.0f * r.y - 1.0f));
+    float3 v0 = dir * max(bA.z * (1.0f + bA.w * (2.0f * r3.z - 1.0f)), 0.0f);
+    float size = bB.x * (1.0f + bB.y * (2.0f * r.y - 1.0f));
     float3 ph = p0.yzx / force.w + r2.xyz * 0.8f;
     float4 rnd = float4(r.z, r.w, r2.w, r3.w);
 
@@ -6006,6 +6017,9 @@ float4 ps(VS_OUTPUT input) : SV_Target
             float imageP[4];
             float pathPos[PARTICLE_PATH_SAMPLES][4];
             float pathAim[PARTICLE_PATH_SAMPLES][4];
+            float birthA[PARTICLE_PATH_SAMPLES][4];  // life, how far it may differ, speed, how far it may differ
+            float birthB[PARTICLE_PATH_SAMPLES][4];  // size, how far it may differ, the share put out, half the spread (radians)
+            float birthC[PARTICLE_PATH_SAMPLES][4];  // the place's radius
         };
         static_assert(sizeof(ParticleConstants) % 16 == 0);
 
@@ -6205,7 +6219,7 @@ float4 ps(VS_OUTPUT input) : SV_Target
             for (const auto& system : drawn)
             {
                 const auto& e = system.emitter;
-                if (system.time < 0.0 || e.rate <= 0.0f || system.brightness <= 0.0f)
+                if (system.time < 0.0 || system.maxRate <= 0.0f || system.brightness <= 0.0f)
                     continue;
                 // (a picture or a drawing as the sprite: its texture; one that can't be had draws nothing)
                 ID3D11ShaderResourceView* sprite = nullptr;
@@ -6229,9 +6243,9 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 const int segments = std::clamp(e.trailSegments, 0, Types::MAX_PARTICLE_TRAIL_SEGMENTS);
                 const std::uint64_t pieces = static_cast<std::uint64_t>(segments) + 1;
                 // the numbers of the particles that are in the air: the last put out and the first still alive
-                const double maxLife = static_cast<double>(e.lifetime) * (1.0 + e.lifetimeVariation);
-                const double last = std::floor(std::min(system.time, system.emitSeconds) * e.rate);
-                double first = std::max(0.0, std::ceil((system.time - maxLife) * e.rate));
+                const double maxLife = system.maxLife;
+                const double last = std::floor(std::min(system.time, system.emitSeconds) * system.maxRate);
+                double first = std::max(0.0, std::ceil((system.time - maxLife) * system.maxRate));
                 if (last < first)
                     continue;
                 if (static_cast<std::uint64_t>(last - first + 1.0) * pieces > MAX_PARTICLE_PIECES)
@@ -6259,13 +6273,14 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 c.counts[2] = e.seed;
                 c.counts[3] = static_cast<std::uint32_t>(
                     e.sprite == Types::ParticleSprite::Drawing ? Types::ParticleSprite::Image : e.sprite);
-                c.timing[0] = e.rate;
+                c.timing[0] = system.maxRate;
                 c.timing[1] = static_cast<float>(system.emitSeconds);
                 c.timing[2] = e.lifetime;
                 c.timing[3] = e.lifetimeVariation;
                 c.launch[0] = e.speed;
                 c.launch[1] = e.speedVariation;
-                c.launch[2] = e.allDirections ? -1.0f : glm::radians(std::clamp(system.spread, 0.0f, 360.0f) * 0.5f);
+                // (below 0 for every way: the spread of each is its birth's)
+                c.launch[2] = e.allDirections ? -1.0f : 1.0f;
                 c.launch[3] = static_cast<float>(e.shape);
                 c.sizing[0] = e.size;
                 c.sizing[1] = e.sizeVariation;
@@ -6304,11 +6319,23 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 c.imageP[2] = e.sprite == Types::ParticleSprite::Image && e.imageBlackIsClear ? 1.0f : 0.0f;
                 c.imageP[3] = e.sprite == Types::ParticleSprite::Image && e.imageColors ? 1.0f : 0.0f;
                 for (int i = 0; i < PARTICLE_PATH_SAMPLES; ++i)
+                {
                     for (int k = 0; k < 3; ++k)
                     {
                         c.pathPos[i][k] = system.path[i][k];
                         c.pathAim[i][k] = system.aim[i][k];
                     }
+                    const auto& birth = system.birth[i];
+                    c.birthA[i][0] = birth.life;
+                    c.birthA[i][1] = birth.lifeVariation;
+                    c.birthA[i][2] = birth.speed;
+                    c.birthA[i][3] = birth.speedVariation;
+                    c.birthB[i][0] = birth.size;
+                    c.birthB[i][1] = birth.sizeVariation;
+                    c.birthB[i][2] = std::clamp(birth.rate, 0.0f, 1.0f);
+                    c.birthB[i][3] = glm::radians(std::clamp(birth.spread, 0.0f, 360.0f) * 0.5f);
+                    c.birthC[i][0] = birth.radius;
+                }
                 if (!WriteConstants(particleConstants, c))
                     continue;
                 ID3D11ShaderResourceView* views[2] = {depthView, sprite};

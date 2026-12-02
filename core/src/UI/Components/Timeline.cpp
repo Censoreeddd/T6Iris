@@ -2254,6 +2254,17 @@ namespace IWXMVM::UI
                 if ((channel == LightLogic::Channel::Cone || channel == LightLogic::Channel::Aim) &&
                     light.kind != Types::LightKind::Spot && !light.particles)
                     continue;
+                // (an emitter's other values: a row once they have keys, so the track doesn't fill with rows)
+                if (LightLogic::IsParticleChannel(channel))
+                {
+                    if (!light.particles)
+                        continue;
+                    const auto type =
+                        Components::RuntimeProperties::FindById(LightLogic::GetPropertyId(light.id, channel));
+                    if (!type || !KeyframeManager::Get().HasProperty(*type) ||
+                        KeyframeManager::Get().GetKeyframes(KeyframeManager::Get().GetProperty(*type)).empty())
+                        continue;
+                }
                 const bool offset = channel == LightLogic::Channel::Position && light.follow;
                 y = DrawKeyTrack(Components::Lights::GetProperty(light.id, channel), y, arrowSize,
                                  offset ? "Offset" : LightLogic::GetChannelName(channel));

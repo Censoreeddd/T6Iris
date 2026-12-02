@@ -89,15 +89,23 @@ namespace IWXMVM::T6::Lights
             const auto& base = *sceneActor.light;
             if (!base.particles || tick < base.start || out.size() >= D3D11::MAX_PARTICLE_SYSTEMS)
                 return;
-            auto emitter = *base.particles;
-            LightLogic::Normalize(emitter);
-            const double maxLife = emitter.lifetime * (1.0 + emitter.lifetimeVariation);
+            // its values as its keys have them now (what moves and looks as it does now); those a particle is born
+            // with are as they were when it was, below
+            const auto light = LightLogic::ApplyKeys(base, keys, timelineTick);
+            if (!light.particles)
+                return;
+            const auto& emitter = *light.particles;
+            // (the numbering of its particles goes by its most rate, and those alive are looked for back by its most
+            // life, wherever its keys have them)
+            const float maxRate = LightLogic::GetMostKeyed(keys, Channel::Rate, emitter.rate);
+            const double maxLife =
+                static_cast<double>(LightLogic::GetMostKeyed(keys, Channel::Life, emitter.lifetime)) *
+                (1.0 + LightLogic::GetMostKeyed(keys, Channel::LifeVariation, emitter.lifetimeVariation));
             const double since = (static_cast<double>(tick) - static_cast<double>(base.start)) / 1000.0;
             const double emitSeconds = (static_cast<double>(base.end) - static_cast<double>(base.start)) / 1000.0;
             // (its last ones gone)
             if (since > emitSeconds + maxLife + 0.05)
                 return;
-            const auto light = LightLogic::ApplyKeys(base, keys, timelineTick);
             if (light.intensity <= 0.0f)
                 return;
 
@@ -111,6 +119,8 @@ namespace IWXMVM::T6::Lights
             system.time = since;
             system.emitSeconds = emitSeconds;
             system.history = static_cast<float>(std::min(maxLife, since));
+            system.maxRate = maxRate;
+            system.maxLife = maxLife;
 
             // where it is, as its keys have it, and on what it follows (the bone's place now, for the whole stretch)
             const auto placeAt = [&](std::uint32_t atTimeline) {
@@ -147,6 +157,34 @@ namespace IWXMVM::T6::Lights
                 system.path[i] = placed.position;
                 system.aim[i] = glm::length(placed.direction) > 0.001f ? glm::normalize(placed.direction)
                                                                       : glm::vec3(0.0f, 0.0f, 1.0f);
+            }
+
+            // what each is born with, as its keys had it at each of those moments
+            const bool bornKeyed = std::ranges::any_of(
+                std::array{Channel::Radius, Channel::Cone, Channel::Rate, Channel::Life, Channel::LifeVariation,
+                           Channel::Speed, Channel::SpeedVariation, Channel::Size, Channel::SizeVariation},
+                [&](Channel channel) { return !keys[static_cast<std::size_t>(channel)].empty(); });
+            for (int i = 0; i < D3D11::PARTICLE_PATH_SAMPLES; ++i)
+            {
+                auto then = light;
+                if (bornKeyed && i + 1 < D3D11::PARTICLE_PATH_SAMPLES)
+                {
+                    const double along = 1.0 - static_cast<double>(i) / (D3D11::PARTICLE_PATH_SAMPLES - 1);
+                    const double at = std::max(since - system.history * along, 0.0);
+                    const auto actorTick = static_cast<std::uint32_t>(
+                        std::llround(static_cast<double>(base.start) + at * 1000.0));
+                    then = LightLogic::ApplyKeys(base, keys, Components::Playback::ActorToTimelineTick(actorTick));
+                }
+                const auto& born = *then.particles;
+                system.birth[i] = {.life = born.lifetime,
+                                   .lifeVariation = born.lifetimeVariation,
+                                   .speed = born.speed,
+                                   .speedVariation = born.speedVariation,
+                                   .size = born.size,
+                                   .sizeVariation = born.sizeVariation,
+                                   .rate = maxRate > 0.0f ? born.rate / maxRate : 0.0f,
+                                   .spread = then.cone,
+                                   .radius = then.radius};
             }
 
             // the floor: what is under it, looked for straight down (or this far below it)

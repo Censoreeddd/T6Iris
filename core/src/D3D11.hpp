@@ -194,6 +194,22 @@ namespace IWXMVM::D3D11
         float history = 0.0f;
         std::array<glm::vec3, PARTICLE_PATH_SAMPLES> path{};
         std::array<glm::vec3, PARTICLE_PATH_SAMPLES> aim{};
+        // what a particle is born with is what its keys had then: the values at each of those moments (the same
+        // sample i). The numbering of the particles goes by the most rate there is, a rate below that putting out
+        // only the share of them it is of it (rate is that share, 0 to 1), and the look back for those alive by the
+        // longest life.
+        struct Birth
+        {
+            float life = 2.0f, lifeVariation = 0.0f;
+            float speed = 0.0f, speedVariation = 0.0f;
+            float size = 2.0f, sizeVariation = 0.0f;
+            float rate = 1.0f;
+            float spread = 0.0f;  // degrees across
+            float radius = 0.0f;
+        };
+        std::array<Birth, PARTICLE_PATH_SAMPLES> birth{};
+        float maxRate = 40.0f;
+        double maxLife = 2.0;  // with its variation
         // the world's height they bounce off, when they bounce and there is a floor
         std::optional<float> floorZ;
     };

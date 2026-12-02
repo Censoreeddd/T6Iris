@@ -676,3 +676,43 @@ TEST("an emitter's picture and drawing are kept across a save, and a drawing of 
     CHECK(wrong.spin <= 5.0f);
     CHECK(wrong.sprite == Types::ParticleSprite::Image);
 }
+
+TEST("an emitter's other values have keys too: at a tick they are the keys', and a light has none of them")
+{
+    using Channel = LightLogic::Channel;
+    using Type = Types::KeyframeValueType;
+    auto emitter = LightLogic::MakeParticles({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 60.0f}, 2000);
+    auto& e = *emitter.light->particles;
+    e.gravity = 100.0f;
+    e.rate = 40.0f;
+    LightLogic::Keys keys;
+    keys[static_cast<std::size_t>(Channel::Gravity)] = {MakeKey(1000, -300.0f, Type::FloatingPoint),
+                                                        MakeKey(2000, 500.0f, Type::FloatingPoint)};
+    keys[static_cast<std::size_t>(Channel::Wind)] = {MakeKey(1000, glm::vec3(0.0f), Type::Vector3),
+                                                     MakeKey(2000, glm::vec3(200.0f, 0.0f, 0.0f), Type::Vector3)};
+    keys[static_cast<std::size_t>(Channel::Rate)] = {MakeKey(0, 10.0f, Type::FloatingPoint),
+                                                     MakeKey(4000, 5000.0f, Type::FloatingPoint)};
+    const auto at = LightLogic::ApplyKeys(*emitter.light, keys, 1500.0);
+    CHECK(Near(at.particles->gravity, 100.0f, 1.0f));  // half way between -300 and 500
+    CHECK(Near(at.particles->wind, glm::vec3(100.0f, 0.0f, 0.0f), 1.0f));
+    CHECK(at.particles->rate <= LightLogic::MAX_PARTICLE_RATE);  // brought into its limits
+    CHECK(e.gravity == 100.0f);                                     // the emitter itself is as it was
+    // the most rate it has anywhere in its keys, for numbering by; its own where it has no keys
+    CHECK(Near(LightLogic::GetMostKeyed(keys, Channel::Rate, 40.0f), LightLogic::MAX_PARTICLE_RATE));
+    CHECK(Near(LightLogic::GetMostKeyed(keys, Channel::Life, 2.0f), 2.0f));
+    CHECK(LightLogic::IsParticleChannel(Channel::Wind) && !LightLogic::IsParticleChannel(Channel::Aim));
+    // each has an id of its own, and is a number of the right kind
+    std::set<std::string> ids;
+    for (const auto channel : LightLogic::ALL_CHANNELS)
+        ids.insert(LightLogic::GetPropertyId(7, channel));
+    CHECK(ids.size() == LightLogic::ALL_CHANNELS.size());
+    CHECK(LightLogic::Describe(7, Channel::Wind).valueType == Type::Vector3);
+    CHECK(LightLogic::Describe(7, Channel::Speed).valueType == Type::FloatingPoint);
+    CHECK(LightLogic::ParseLight(LightLogic::GetPropertyId(7, Channel::Speed)) == 7u);
+
+    // (a light that is no emitter: keys of those leave it as it is)
+    auto light = MakePoint();
+    const auto kept = LightLogic::ApplyKeys(*light.light, keys, 1500.0);
+    CHECK(!kept.particles.has_value());
+    CHECK(Near(LightLogic::GetValue(*light.light, Channel::Gravity).floatingPoint, 0.0f));
+}
