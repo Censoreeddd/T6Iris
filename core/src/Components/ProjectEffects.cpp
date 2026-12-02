@@ -124,6 +124,9 @@ namespace IWXMVM::Components::ProjectEffects
             FIELD(blurredByDepthOfField);
             FIELD(objects);
             FIELD(objectsName);
+            FIELD(recolorMode);
+            FIELD(hueShift);
+            FIELD(recolor);
         }
 
         void DirtFields(json& j, bool reading, LensDirt::Settings& s)

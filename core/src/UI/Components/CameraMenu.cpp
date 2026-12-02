@@ -1304,6 +1304,27 @@ namespace IWXMVM::UI
                                 "Motion and Depth still apply.",
                                 settings.objectsName.c_str(), settings.objects.size() / LensFlare::ObjectFloats);
             ImGui::PopTextWrapPos();
+            label("Preset colors");
+            constexpr const char* RECOLOR_MODES[] = {"As the preset has them", "Shift the hue", "Tint", "One color"};
+            settings.recolorMode = std::clamp(settings.recolorMode, 0, 3);
+            if (ImGui::BeginCombo("##lensFlareRecolor", RECOLOR_MODES[settings.recolorMode]))
+            {
+                for (int mode = 0; mode < 4; ++mode)
+                    if (ImGui::Selectable(RECOLOR_MODES[mode], settings.recolorMode == mode))
+                        settings.recolorMode = mode;
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("Changes the colors of the preset's parts: Shift the hue turns every colored part "
+                                  "round the color wheel (white parts stay white), Tint multiplies them by a color, "
+                                  "One color draws every part in that color at its own brightness");
+            if (settings.recolorMode == 1)
+                slider("Hue", "##lensFlareHueShift", &settings.hueShift, -180, 180, "%.0f\xC2\xB0");
+            else if (settings.recolorMode >= 2)
+            {
+                label("Color");
+                ImGui::ColorEdit3("##lensFlareRecolorColor", glm::value_ptr(settings.recolor),
+                                  ImGuiColorEditFlags_Float);
+            }
             if (ImGui::Button("Back to the built-in look##lensFlareOfpClear", ImVec2(-FLT_MIN, 0)))
             {
                 settings.objects.clear();

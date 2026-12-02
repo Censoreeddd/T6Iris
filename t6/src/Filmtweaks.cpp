@@ -2,6 +2,7 @@
 #include "Filmtweaks.hpp"
 
 #include "Addresses.hpp"
+#include "Functions.hpp"
 #include "Utilities/HookManager.hpp"
 
 namespace IWXMVM::T6::Filmtweaks
@@ -175,6 +176,23 @@ namespace IWXMVM::T6::Filmtweaks
             if (!f.enabled)
                 return;
 
+            // r_filmUseTweaks on (a config's, or another tool's) has the frame's grade made from the vc_ dvars, which
+            // leave the rest of it unset: the picture is black or untouched and none of this is read. Off again, at
+            // most twice a second (the dvar is looked up by name).
+            {
+                static std::uint64_t checkedAt = 0;
+                const auto now = GetTickCount64();
+                if (now - checkedAt >= 500)
+                {
+                    checkedAt = now;
+                    if (const auto use = Functions::GetDvarNumber("r_filmUseTweaks"); use && *use != 0.0f)
+                    {
+                        LOG_INFO("T6: r_filmUseTweaks was on: turned off, as the filmtweaks need");
+                        Functions::SetDvarNumber("r_filmUseTweaks", 0.0f);
+                    }
+                }
+            }
+
             auto vectors = Vectors(film);
             const bool mapGrades = film[FILM_ENABLE] != 0;
             if (!loggedMap)
@@ -193,24 +211,34 @@ namespace IWXMVM::T6::Filmtweaks
             // final blend and gain were 0 where a map has 1.)
             if (!mapGrades)
             {
-                bool hasValues = false;
-                for (std::size_t i = SHADOWS; i < FINAL_GAIN; ++i)
-                    hasValues = hasValues || vectors[i] != glm::vec4(0.0f);
-                if (!hasValues)
+                // Each part of the grade that has no values gets those of a neutral one (a map without a grade has
+                // some parts set and some not, and a part left at zero makes the picture black or flat); the parts
+                // it has are kept.
+                const auto IsEmpty = [&](std::size_t from, std::size_t count) {
+                    for (std::size_t i = from; i < from + count; ++i)
+                        if (vectors[i] != glm::vec4(0.0f))
+                            return false;
+                    return true;
+                };
+                if (IsEmpty(RANGE_START, 2))
                 {
                     vectors[RANGE_START] = glm::vec4(0.0f, 0.0f, 0.0f, 0.5f);
                     vectors[RANGE_END] = glm::vec4(1.0f, 1.0f, 0.5f, 1.0f);
-                    for (const auto range : {SHADOWS, MIDTONES, HIGHLIGHTS})
+                }
+                for (const auto range : {SHADOWS, MIDTONES, HIGHLIGHTS})
+                    if (IsEmpty(range, 3))
                         for (int row = 0; row < 3; ++row)
                         {
                             glm::vec4 identity(0.0f);
                             identity[row] = 1.0f;
                             vectors[range + row] = identity;
                         }
+                if (glm::vec3(vectors[FINAL_GAIN]) == glm::vec3(0.0f))
                     vectors[FINAL_GAIN] = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
+                if (glm::vec3(vectors[FINAL_SATURATION]) == glm::vec3(0.0f))
                     vectors[FINAL_SATURATION] = glm::vec4(0.2126f, 0.7152f, 0.0722f, 1.0f);
+                if (glm::vec3(vectors[FINAL_BLEND]) == glm::vec3(0.0f))
                     vectors[FINAL_BLEND] = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
-                }
                 vectors[FINAL_SATURATION].w = 1.0f;
                 film[FILM_ENABLE] = 1;
             }

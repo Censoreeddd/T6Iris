@@ -91,6 +91,11 @@ namespace IWXMVM::Components::LensFlare
         // flare's.
         std::vector<float> objects;
         std::string objectsName;
+        // The preset's colours, changed: 0 as the preset has them, 1 turned about the colour wheel by hueShift
+        // (degrees), 2 tinted (multiplied by recolor), 3 all one colour (recolor, at each part's brightness)
+        std::int32_t recolorMode = 0;
+        float hueShift = 0.0f;
+        glm::vec3 recolor{1.0f, 0.35f, 0.2f};
     };
     constexpr std::size_t ObjectFloats = 24;
     constexpr std::size_t MaxObjects = 384;

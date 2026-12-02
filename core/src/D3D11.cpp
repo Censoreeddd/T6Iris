@@ -8338,6 +8338,10 @@ cbuffer Flare : register(b0)
     float arcAmount;
     float arcSize;
     float2 unused3;
+    float3 recolor;     // an Optical Flares preset's colours changed (see recolorMode)
+    float recolorMode;  // 0 as they are, 1 hue turned, 2 tinted, 3 all one colour
+    float hueShift;     // radians
+    float3 unused4;
 };
 cbuffer Objects : register(b1)
 {
@@ -8414,6 +8418,22 @@ float2 turn(float2 v, float angle)
                                      R"(// An Optical Flares preset's objects, each on its own: p the pixel, l the light, axis from the light to the
 // picture's centre (turned), k the size by distance. Each is 6 float4: (shape, along, across, down), (offset x, y,
 // turn, brightness), (radius x, y, p0, p1), (colour, how), (colour 2, p2), (p3, p4, hue range, hue offset).
+float3 recoloured(float3 c)
+{
+    if (recolorMode < 0.5f)
+        return c;
+    if (recolorMode < 1.5f)
+    {
+        // turned about the grey axis (1, 1, 1)
+        float3 axis = float3(0.57735027f, 0.57735027f, 0.57735027f);
+        float cs = cos(hueShift);
+        float sn = sin(hueShift);
+        return c * cs + cross(axis, c) * sn + axis * dot(axis, c) * (1.0f - cs);
+    }
+    if (recolorMode < 2.5f)
+        return c * recolor;
+    return recolor * max(c.r, max(c.g, c.b));
+}
 float3 objectsAt(float2 p, float2 l, float2 axis, float k)
 {
     float3 total = 0.0f;
@@ -8497,7 +8517,7 @@ float3 objectsAt(float2 p, float2 l, float2 axis, float k)
             tint = lerp(D.rgb, E.rgb, saturate(t));
         else
             tint = color;
-        total += tint * (amount * B.w);
+        total += max(recoloured(tint), 0.0f) * (amount * B.w);
     }
     return total;
 }
@@ -8879,6 +8899,10 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             float arcAmount;
             float arcSize;
             float unused3[2];
+            float recolor[3];
+            float recolorMode;
+            float hueShift;
+            float unused4[3];
         };
         static_assert(sizeof(FlareConstants) % 16 == 0);
         constexpr UINT FLARE_GRID_WIDTH = 64, FLARE_GRID_HEIGHT = 36, FLARE_MAX_LIGHTS = 8;
@@ -9063,6 +9087,10 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             constants.arcs = static_cast<float>(std::clamp(s.arcs, 0, 6));
             constants.arcAmount = s.arcAmount;
             constants.arcSize = s.arcSize;
+            constants.recolorMode = static_cast<float>(std::clamp(s.recolorMode, 0, 3));
+            constants.hueShift = s.hueShift * 3.14159265f / 180.0f;
+            for (int i = 0; i < 3; ++i)
+                constants.recolor[i] = std::max(s.recolor[i], 0.0f);
             const std::size_t objectCount =
                 std::min(s.objects.size() / Components::LensFlare::ObjectFloats, Components::LensFlare::MaxObjects);
             constants.objectCount = static_cast<float>(objectCount);
