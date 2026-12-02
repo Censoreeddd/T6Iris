@@ -3116,9 +3116,9 @@ namespace IWXMVM::T6::Props
         // those of a pack read again since (built anew while the game ran): kept, as something may still play one
         std::vector<PackedAnimation> retiredAnimations;
 
-        // The animation packs, in the game's folder: the campaign's (t6xanimpack), and Call of Duty 4's and Modern
-        // Warfare 2's people's (iwxanimpack: their skeleton is BO2's, each animation's name after "cod4_" or "mw2_"),
-        // which whoever has those games builds from their zones
+        // The animation packs, in the game's folder: the campaign's (t6xanimpack), and Call of Duty 4's, Modern
+        // Warfare 2's and 3's and Black Ops' people's (iwxanimpack: their skeleton is BO2's, each animation's name
+        // after "cod4_", "mw2_", "mw3_" or "bo1_"), which whoever has those games builds from their zones
         struct AnimationPack
         {
             const char* file;
@@ -3128,6 +3128,8 @@ namespace IWXMVM::T6::Props
             AnimationPack{"T6iris-campaign-animations.bin", "campaign"},
             AnimationPack{"T6iris-cod4-animations.bin", "Call of Duty 4"},
             AnimationPack{"T6iris-mw2-animations.bin", "Modern Warfare 2"},
+            AnimationPack{"T6iris-mw3-animations.bin", "Modern Warfare 3"},
+            AnimationPack{"T6iris-bo1-animations.bin", "Black Ops"},
         };
         // each pack's file as it was read: its size and when it was written (none: not there), so one built or
         // taken away since is read again with the next film
@@ -6260,7 +6262,8 @@ namespace IWXMVM::T6::Props
                         return other.start > clip.start && other.start <= tick;
                     }))
                     continue;
-                const bool adrift = clip.animation.starts_with("cod4_") || clip.animation.starts_with("mw2_");
+                const bool adrift = clip.animation.starts_with("cod4_") || clip.animation.starts_with("mw2_") ||
+                                    clip.animation.starts_with("mw3_") || clip.animation.starts_with("bo1_");
                 if (clip.deathGun == 1)
                 {
                     state.gunHeld = true;

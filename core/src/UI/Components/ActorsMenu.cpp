@@ -147,14 +147,15 @@ namespace IWXMVM::UI
 
     namespace
     {
-        // Call of Duty 4's and Modern Warfare 2's animations (BO2): built from the folder of whoever has the game
+        // Call of Duty 4's, Modern Warfare 2's and 3's and Black Ops' animations (BO2): built from the folder of
+        // whoever has the game
         void RenderForeignAnimations()
         {
             namespace Foreign = Components::ForeignAnimations;
             ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
-            ImGui::TextDisabled("Play Call of Duty 4's and Modern Warfare 2's campaign animations on actors. Pick the "
-                                "folder the game is installed in: they're built from your own copy. Open a demo again "
-                                "after a build, then search cod4 or mw2 in Browse...");
+            ImGui::TextDisabled("Play Call of Duty 4's, Modern Warfare 2's and 3's and Black Ops' animations on actors. "
+                                "Pick the folder the game is installed in: they're built from your own copy. Open a "
+                                "demo again after a build, then search cod4, mw2, mw3 or bo1 in Browse...");
             ImGui::PopTextWrapPos();
             for (const auto game : Foreign::GAMES)
             {
@@ -172,8 +173,7 @@ namespace IWXMVM::UI
                             Foreign::Build(game, *folder);
                     ImGui::SetItemTooltip("The folder %s is installed in (the one with its zone folder). Reading its "
                                           "campaign takes a minute or two",
-                                          game == Foreign::Game::CoD4 ? "Call of Duty 4: Modern Warfare (2007)"
-                                                                      : "Modern Warfare 2 (2009)");
+                                          Foreign::GetFullName(game));
                     if (status.built)
                     {
                         ImGui::SameLine();
@@ -3531,10 +3531,10 @@ namespace IWXMVM::UI
         if (!onFace && Components::ForeignAnimations::IsAvailable())
         {
             constexpr auto FOREIGN_POPUP = "##actorForeignAnimations";
-            if (ImGui::Button(ICON_FA_GAMEPAD " CoD4 and MW2 animations...", ImVec2(-FLT_MIN, 0)))
+            if (ImGui::Button(ICON_FA_GAMEPAD " CoD4, MW2, MW3 and BO1 animations...", ImVec2(-FLT_MIN, 0)))
                 ImGui::OpenPopup(FOREIGN_POPUP);
-            ImGui::SetItemTooltip("Adds Call of Duty 4's and Modern Warfare 2's campaign animations to Browse..., built "
-                                  "from your own copy of the game");
+            ImGui::SetItemTooltip("Adds Call of Duty 4's, Modern Warfare 2's and 3's and Black Ops' animations to "
+                                  "Browse..., built from your own copy of the game");
             if (ImGui::BeginPopup(FOREIGN_POPUP))
             {
                 RenderForeignAnimations();

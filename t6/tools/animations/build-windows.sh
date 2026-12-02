@@ -1,8 +1,9 @@
 #!/bin/bash
-# Builds bin/iwxanimpack.exe, the Windows (32-bit) build of iwxanimpack that T6iris runs to write Call of Duty 4's
-# and Modern Warfare 2's animations from a game folder its user picks (Components::ForeignAnimations), with MinGW on
-# Linux (i686-w64-mingw32-g++ 13 or later), statically linked. Run build.sh first: it fetches OpenAssetTools and
-# builds it for Linux. This compiles the parts for those two games of it (with iwxanimpack-loaders.cpp in place of its
+# Builds bin/iwxanimpack.exe, the Windows (32-bit) build of iwxanimpack that T6iris runs to write Call of Duty 4's,
+# Modern Warfare 2's, Modern Warfare 3's and Black Ops' animations from a game folder its user picks
+# (Components::ForeignAnimations), with MinGW on Linux (i686-w64-mingw32-g++ 13 or later), statically linked. Run
+# build.sh first: it fetches OpenAssetTools and builds it for Linux. This compiles the parts for those four games of
+# it (with iwxanimpack-loaders.cpp in place of its
 # table of every game's loaders), and generates their zone code again for a 32-bit program: what build.sh's 64-bit
 # generator writes looks pointers up, which the 32-bit loaders (ARCH_x86) don't record ("Zone referenced offset ...
 # which is larger than its size" from every zone).
@@ -37,7 +38,7 @@ open('Makefile.generator', 'w').write('ZoneCodeGenerator32: ' + ' '.join(objects
 PY
 mkdir -p genobj
 make -j"$(nproc)" -f Makefile.generator ZoneCodeGenerator32
-for game in IW3 IW4; do
+for game in IW3 IW4 IW5 T5; do
     mkdir -p "gen/Game/$game"
     ./ZoneCodeGenerator32 --no-color -h "$O/src/ZoneCode/Game/$game/${game}_ZoneCode.h" \
         -c "$O/src/ZoneCode/Game/$game/${game}_Commands.txt" -o "gen/Game/$game" -g ZoneLoad -g ZoneMark > /dev/null
@@ -51,7 +52,7 @@ def sources(project):
             for m in (re.match(r'^\$\(OBJDIR\)/\S+\.o: (\S+)$', l.strip()) for l in open(make)) if m]
 def ours(path):
     game = re.search(r'/Game/([A-Za-z0-9]+)/', path)
-    return not game or game.group(1) in ('IW3', 'IW4')
+    return not game or game.group(1) in ('IW3', 'IW4', 'IW5', 'T5')
 files = []
 for project in ('src/Utils', 'src/ZoneCommon', 'src/ZoneLoading', 'src/Cryptography', 'src/XMemCompress'):
     files += [(p, 'cxx') for p in sources(project) if ours(p) and not p.endswith('Loading/IZoneLoaderFactory.cpp')]

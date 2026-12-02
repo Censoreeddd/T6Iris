@@ -1,18 +1,23 @@
-// Writes the people's animations of Call of Duty 4's and Modern Warfare 2's zones (.ff) to an Iris Studio animation
-// pack, as t6xanimpack writes BO2's campaign's (see it for the format): the three games' people share a skeleton, and
-// their animations' data is laid out alike, so they're written as they are but for the spine, turned to BO2
-// multiplayer's as the campaign's is (CoD4's and MW2's j_spinelower is j_mainroot's child too), and the face, whose
-// bones BO2 turns another way: named so that no model has them.
+// Writes the people's animations of Call of Duty 4's, Modern Warfare 2's, Black Ops'(1) and Modern Warfare 3's zones
+// (.ff) to an Iris Studio animation pack, as t6xanimpack writes BO2's campaign's (see it for the format): the five
+// games' people share a skeleton (the same bones, the same rest pose), and their animations' data is laid out alike,
+// so they're written as they are but for the spine, turned to BO2 multiplayer's as the campaign's is (their
+// j_spinelower is j_mainroot's child too; those with torso_stabilizer, as Modern Warfare 3's and Black Ops'
+// multiplayer's have, have BO2's already), and the face, whose bones BO2 turns another way: named so that no model
+// has them.
 //
 // Built against OpenAssetTools (https://github.com/Laupetin/OpenAssetTools, GPL-3.0), whose zone loading reads the
 // zones: see build.sh.
 //
-// Usage: iwxanimpack out.bin cod4|mw2 zone.ff|@list.txt...   (a list's lines are zones; each animation's name after "cod4_" or "mw2_"; an
+// Usage: iwxanimpack out.bin cod4|mw2|mw3|bo1 zone.ff|@list.txt...   (a list's lines are zones; each animation's name
+//        after "cod4_", "mw2_", "mw3_" or "bo1_"; an
 //        animation in more than one zone is written once; a zone of another game, or one that doesn't read, is
 //        left out). A line for each zone, "<file>: <n> animations", then "<n> animations written to ...": T6iris
 //        shows how far it is by them (Components::ForeignAnimations). Fails without any animation.
 #include "Game/IW3/IW3.h"
 #include "Game/IW4/IW4.h"
+#include "Game/IW5/IW5.h"
+#include "Game/T5/T5.h"
 #include "Zone/Zone.h"
 #include "ZoneLoading.h"
 
@@ -382,13 +387,13 @@ int main(int argc, char** argv)
 {
     if (argc < 4)
     {
-        std::cerr << "usage: iwxanimpack out.bin cod4|mw2 zone.ff [zone.ff...]\n";
+        std::cerr << "usage: iwxanimpack out.bin cod4|mw2|mw3|bo1 zone.ff [zone.ff...]\n";
         return 1;
     }
     const std::string game = argv[2];
-    if (game != "cod4" && game != "mw2")
+    if (game != "cod4" && game != "mw2" && game != "mw3" && game != "bo1")
     {
-        std::cerr << "the game is cod4 or mw2\n";
+        std::cerr << "the game is cod4, mw2, mw3 or bo1\n";
         return 1;
     }
     const std::string prefix = game + "_";
@@ -410,7 +415,7 @@ int main(int argc, char** argv)
                 zoneFiles.push_back(line);
         }
     }
-    const auto wanted = game == "cod4" ? GameId::IW3 : GameId::IW4;
+    const auto wanted = game == "cod4" ? GameId::IW3 : game == "mw2" ? GameId::IW4 : game == "mw3" ? GameId::IW5 : GameId::T5;
     out.insert(out.end(), {'I', 'R', 'I', 'S', 'X', 'A', '0', '1'});
     Put(count);
     std::uint32_t unread = 0;
@@ -430,8 +435,12 @@ int main(int argc, char** argv)
             std::cerr << zoneFile << ": a zone of another game\n";
         else if (wanted == GameId::IW3)
             fromZone = PutZone<IW3::AssetXAnim>(**zone, prefix);
-        else
+        else if (wanted == GameId::IW4)
             fromZone = PutZone<IW4::AssetXAnim>(**zone, prefix);
+        else if (wanted == GameId::IW5)
+            fromZone = PutZone<IW5::AssetXAnim>(**zone, prefix);
+        else
+            fromZone = PutZone<T5::AssetXAnim>(**zone, prefix);
         std::cerr << zoneFile << ": " << fromZone << " animations" << std::endl;
     }
     std::memcpy(out.data() + 8, &count, sizeof(count));

@@ -51,8 +51,9 @@ namespace IWXMVM::Components::ForeignAnimations
         }
 
         // the campaign's zones of a zones' folder, common.ff first: not multiplayer's maps, the menus', the code's or
-        // the localized ones, which have no people's animations of their own
-        std::vector<std::filesystem::path> CampaignZones(const std::filesystem::path& zones)
+        // the localized ones, which have no people's animations of their own (but for Black Ops', whose multiplayer
+        // animations are in common_mp.ff, and not those of the zombies' maps)
+        std::vector<std::filesystem::path> CampaignZones(Game game, const std::filesystem::path& zones)
         {
             std::vector<std::filesystem::path> found;
             std::error_code error;
@@ -62,9 +63,11 @@ namespace IWXMVM::Components::ForeignAnimations
                     continue;
                 auto name = entry.path().stem().string();
                 std::ranges::transform(name, name.begin(), [](unsigned char c) { return std::tolower(c); });
+                const bool blackOpsMultiplayer = game == Game::BO1 && name == "common_mp";
                 if (name.starts_with("mp_") || name.starts_with("localized_") || name.starts_with("ui") ||
                     name.starts_with("code_") || name.starts_with("patch") || name.starts_with("dlc") ||
-                    name.ends_with("_load") || name.ends_with("_mp"))
+                    name.ends_with("_load") || (name.ends_with("_mp") && !blackOpsMultiplayer) ||
+                    (game == Game::BO1 && name.starts_with("zombie")))
                     continue;
                 found.push_back(entry.path());
             }
@@ -75,9 +78,9 @@ namespace IWXMVM::Components::ForeignAnimations
             return found;
         }
 
-        // Whether a zones' folder is the game's, by its common.ff: both games' zones start "IWff", then (after four
-        // more characters) their version, 5 in Call of Duty 4 and 276 or 277 in Modern Warfare 2. Another game's
-        // (2019's Modern Warfare has a common.ff too) isn't read at all
+        // Whether a zones' folder is the game's, by its common.ff: the games' zones start "IWff", then (after four
+        // more characters) their version, 5 in Call of Duty 4, 276 or 277 in Modern Warfare 2, 1 in Modern Warfare 3
+        // and 473 in Black Ops. Another game's (2019's Modern Warfare has a common.ff too) isn't read at all
         bool IsGamesZones(Game game, const std::filesystem::path& zones)
         {
             std::ifstream file(zones / "common.ff", std::ios::binary);
@@ -86,7 +89,18 @@ namespace IWXMVM::Components::ForeignAnimations
                 return false;
             std::uint32_t version = 0;
             std::memcpy(&version, header.data() + 8, 4);
-            return game == Game::CoD4 ? version == 5 : (version == 276 || version == 277);
+            switch (game)
+            {
+                case Game::CoD4:
+                    return version == 5;
+                case Game::MW2:
+                    return version == 276 || version == 277;
+                case Game::MW3:
+                    return version == 1;
+                case Game::BO1:
+                    return version == 473;
+            }
+            return false;
         }
 
         std::wstring Quoted(const std::filesystem::path& path)
@@ -116,7 +130,7 @@ namespace IWXMVM::Components::ForeignAnimations
 
         void Run(Game game, std::filesystem::path tool, std::filesystem::path zones)
         {
-            const auto files = CampaignZones(zones);
+            const auto files = CampaignZones(game, zones);
             if (files.empty())
                 return Finish(game, std::format("no zones in {}", zones.string()), true);
             const auto pack = GetPackFile(game);
@@ -132,8 +146,9 @@ namespace IWXMVM::Components::ForeignAnimations
                 if (!out)
                     return Finish(game, std::format("couldn't write {}", list.string()), true);
             }
-            const std::wstring command = Quoted(tool) + L" " + Quoted(building) +
-                                         (game == Game::CoD4 ? L" cod4 " : L" mw2 ") + L"\"@" + list.wstring() + L"\"";
+            const std::wstring command = Quoted(tool) + L" " + Quoted(building) + L" " +
+                                         std::filesystem::path(GetKey(game)).wstring() + L" \"@" + list.wstring() +
+                                         L"\"";
             std::wstring commandLine = command;
 
             // (what it says read through a pipe: a line a zone, "<file>: <n> animations")
@@ -222,19 +237,62 @@ namespace IWXMVM::Components::ForeignAnimations
             Finish(game,
                    std::format("{} animations ready. They're in the animation browser from the next demo you open "
                                "(search {})",
-                               count, game == Game::CoD4 ? "cod4" : "mw2"),
+                               count, GetKey(game)),
                    false);
         }
     }  // namespace
 
     const char* GetName(Game game)
     {
-        return game == Game::CoD4 ? "Call of Duty 4" : "Modern Warfare 2";
+        switch (game)
+        {
+            case Game::CoD4:
+                return "Call of Duty 4";
+            case Game::MW2:
+                return "Modern Warfare 2";
+            case Game::MW3:
+                return "Modern Warfare 3";
+            case Game::BO1:
+                return "Black Ops";
+        }
+        return "";
+    }
+
+    const char* GetKey(Game game)
+    {
+        switch (game)
+        {
+            case Game::CoD4:
+                return "cod4";
+            case Game::MW2:
+                return "mw2";
+            case Game::MW3:
+                return "mw3";
+            case Game::BO1:
+                return "bo1";
+        }
+        return "";
+    }
+
+    const char* GetFullName(Game game)
+    {
+        switch (game)
+        {
+            case Game::CoD4:
+                return "Call of Duty 4: Modern Warfare (2007)";
+            case Game::MW2:
+                return "Modern Warfare 2 (2009)";
+            case Game::MW3:
+                return "Modern Warfare 3 (2011)";
+            case Game::BO1:
+                return "Call of Duty: Black Ops (2010)";
+        }
+        return "";
     }
 
     std::filesystem::path GetPackFile(Game game)
     {
-        return GameFolder() / (game == Game::CoD4 ? "T6iris-cod4-animations.bin" : "T6iris-mw2-animations.bin");
+        return GameFolder() / std::format("T6iris-{}-animations.bin", GetKey(game));
     }
 
     Status GetStatus(Game game)
@@ -294,7 +352,7 @@ namespace IWXMVM::Components::ForeignAnimations
                 state.failed = true;
                 state.result = tool.empty() ? std::format("{} isn't in Plugins\\T6iris\\tools: copy it there from the release",
                                                           TOOL)
-                                            : std::format("{} has no zone\\english\\common.ff: pick the folder {} is "
+                                            : std::format("{} has no zone folder with a common.ff: pick the folder {} is "
                                                           "installed in",
                                                           folder.string(), GetName(game));
                 return;
@@ -303,9 +361,7 @@ namespace IWXMVM::Components::ForeignAnimations
             {
                 state.failed = true;
                 state.result = std::format("{} is another game's folder, not {}'s: pick the folder {} is installed in",
-                                           folder.string(), GetName(game),
-                                           game == Game::CoD4 ? "Call of Duty 4: Modern Warfare (2007)"
-                                                              : "Modern Warfare 2 (2009)");
+                                           folder.string(), GetName(game), GetFullName(game));
                 return;
             }
             state.building = true;
