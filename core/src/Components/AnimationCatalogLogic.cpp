@@ -501,11 +501,10 @@ namespace IWXMVM::AnimationCatalogLogic
                 Components::KillstreakLogic::IsMotion(animation.name))
                 continue;
             // (those built from another game's files, BO2's: a source of their own each, by their names' start)
-            constexpr std::array<std::pair<std::string_view, const char*>, 4> OTHER_GAMES{
+            constexpr std::array<std::pair<std::string_view, const char*>, 3> OTHER_GAMES{
                 {{"cod4_", "Call of Duty 4"},
                  {"mw2_", "Modern Warfare 2"},
-                 {"mw3_", "Modern Warfare 3"},
-                 {"bo1_", "Black Ops"}}};
+                 {"mw3_", "Modern Warfare 3"}}};
             std::size_t heading = SIZE_MAX;
             for (const auto& [prefix, game_] : OTHER_GAMES)
                 if (std::string_view(animation.name).starts_with(prefix))

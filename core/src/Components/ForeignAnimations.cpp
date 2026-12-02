@@ -51,9 +51,8 @@ namespace IWXMVM::Components::ForeignAnimations
         }
 
         // the campaign's zones of a zones' folder, common.ff first: not multiplayer's maps, the menus', the code's or
-        // the localized ones, which have no people's animations of their own (but for Black Ops', whose multiplayer
-        // animations are in common_mp.ff, and not those of the zombies' maps)
-        std::vector<std::filesystem::path> CampaignZones(Game game, const std::filesystem::path& zones)
+        // the localized ones, which have no people's animations of their own
+        std::vector<std::filesystem::path> CampaignZones(const std::filesystem::path& zones)
         {
             std::vector<std::filesystem::path> found;
             std::error_code error;
@@ -63,11 +62,9 @@ namespace IWXMVM::Components::ForeignAnimations
                     continue;
                 auto name = entry.path().stem().string();
                 std::ranges::transform(name, name.begin(), [](unsigned char c) { return std::tolower(c); });
-                const bool blackOpsMultiplayer = game == Game::BO1 && name == "common_mp";
                 if (name.starts_with("mp_") || name.starts_with("localized_") || name.starts_with("ui") ||
                     name.starts_with("code_") || name.starts_with("patch") || name.starts_with("dlc") ||
-                    name.ends_with("_load") || (name.ends_with("_mp") && !blackOpsMultiplayer) ||
-                    (game == Game::BO1 && name.find("zombie") != std::string::npos))
+                    name.ends_with("_load") || name.ends_with("_mp"))
                     continue;
                 found.push_back(entry.path());
             }
@@ -79,8 +76,8 @@ namespace IWXMVM::Components::ForeignAnimations
         }
 
         // Whether a zones' folder is the game's, by its common.ff: the games' zones start "IWff", then (after four
-        // more characters) their version, 5 in Call of Duty 4, 276 or 277 in Modern Warfare 2, 1 in Modern Warfare 3
-        // and 473 in Black Ops. Another game's (2019's Modern Warfare has a common.ff too) isn't read at all
+        // more characters) their version, 5 in Call of Duty 4, 276 or 277 in Modern Warfare 2 and 1 in Modern Warfare 3.
+        // Another game's (2019's Modern Warfare has a common.ff too) isn't read at all
         bool IsGamesZones(Game game, const std::filesystem::path& zones)
         {
             std::ifstream file(zones / "common.ff", std::ios::binary);
@@ -97,8 +94,6 @@ namespace IWXMVM::Components::ForeignAnimations
                     return version == 276 || version == 277;
                 case Game::MW3:
                     return version == 1;
-                case Game::BO1:
-                    return version == 473;
             }
             return false;
         }
@@ -130,7 +125,7 @@ namespace IWXMVM::Components::ForeignAnimations
 
         void Run(Game game, std::filesystem::path tool, std::filesystem::path zones)
         {
-            const auto files = CampaignZones(game, zones);
+            const auto files = CampaignZones(zones);
             if (files.empty())
                 return Finish(game, std::format("no zones in {}", zones.string()), true);
             const auto pack = GetPackFile(game);
@@ -253,8 +248,6 @@ namespace IWXMVM::Components::ForeignAnimations
                 return "Modern Warfare 2";
             case Game::MW3:
                 return "Modern Warfare 3";
-            case Game::BO1:
-                return "Black Ops";
         }
         return "";
     }
@@ -269,8 +262,6 @@ namespace IWXMVM::Components::ForeignAnimations
                 return "mw2";
             case Game::MW3:
                 return "mw3";
-            case Game::BO1:
-                return "bo1";
         }
         return "";
     }
@@ -285,8 +276,6 @@ namespace IWXMVM::Components::ForeignAnimations
                 return "Modern Warfare 2 (2009)";
             case Game::MW3:
                 return "Modern Warfare 3 (2011)";
-            case Game::BO1:
-                return "Call of Duty: Black Ops (2010)";
         }
         return "";
     }

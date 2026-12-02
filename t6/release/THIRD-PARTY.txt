@@ -28,7 +28,7 @@ The animations are Activision's, from the game; the file only lets the multiplay
 game use what the campaign already has.
 
 Plugins\T6iris\tools\iwxanimpack.exe (run when you build Call of Duty 4's, Modern
-Warfare 2's, Modern Warfare 3's or Black Ops' animations in Preferences; the plugin doesn't carry or write it) reads
+Warfare 2's or Modern Warfare 3's animations in Preferences; the plugin doesn't carry or write it) reads
 those games' zones from your own copy of them. It's T6iris's t6/tools/animations too, built
 against OpenAssetTools (GPL-3.0) with its libraries: zlib, LibTomCrypt, LibTomMath,
 salsa20, minilzo and lzx. Its source code is with

@@ -1,9 +1,9 @@
 #pragma once
 
-// Call of Duty 4's, Modern Warfare 2's and 3's and Black Ops' people's animations for BO2's actors: their skeleton is
+// Call of Duty 4's and Modern Warfare 2's and 3's people's animations for BO2's actors: their skeleton is
 // BO2's, so whoever has one of those games picks its folder and its campaign's animations are written from its zones
 // to an animation pack in BO2's folder (by iwxanimpack, t6/tools/animations, which the plugin carries and writes to
-// iris\tools), which T6iris reads with the next demo opened (their names after "cod4_", "mw2_", "mw3_" or "bo1_").
+// iris\tools), which T6iris reads with the next demo opened (their names after "cod4_", "mw2_" or "mw3_").
 // The games' files aren't shared: each builds the pack from their own.
 namespace IWXMVM::Components::ForeignAnimations
 {
@@ -12,12 +12,11 @@ namespace IWXMVM::Components::ForeignAnimations
         CoD4,
         MW2,
         MW3,
-        BO1,
     };
-    constexpr std::array GAMES{Game::CoD4, Game::MW2, Game::MW3, Game::BO1};
+    constexpr std::array GAMES{Game::CoD4, Game::MW2, Game::MW3};
 
     const char* GetName(Game game);  // "Call of Duty 4"
-    // what it is called in the animation browser's search and the animations' names: "cod4", "mw2", "mw3", "bo1"
+    // what it is called in the animation browser's search and the animations' names: "cod4", "mw2", "mw3"
     const char* GetKey(Game game);
     // the game as its folder is told of: "Call of Duty 4: Modern Warfare (2007)"
     const char* GetFullName(Game game);
