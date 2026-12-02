@@ -19,7 +19,8 @@ namespace IWXMVM::UI::IntroLogo
         };
         constexpr float PICTURE_WIDTH = 1920.0f, PICTURE_HEIGHT = 1080.0f;
         constexpr std::size_t ENTRY_BYTES = 16;
-        constexpr double START_DELAY = 1.0;  // seconds after the first frame the game draws
+        constexpr double MAX_STEP = 0.1;  // seconds, the most a frame moves the animation's clock on
+        constexpr int SMOOTH_FRAMES_BEFORE_START = 60;  // frames in a row drawn within MAX_STEP of each other
         constexpr double FADE_OUT = 0.35;    // seconds, when it is skipped
 
         std::vector<std::uint8_t> pack;
@@ -31,7 +32,9 @@ namespace IWXMVM::UI::IntroLogo
             Playing,
             Done,
         } state = State::Waiting;
-        double firstSeen = -1.0, startedAt = 0.0, skippedAt = -1.0;
+        double clock = 0.0, startedAt = 0.0, skippedAt = -1.0;
+        bool tried = false;
+        int smoothFrames = 0;
 
         struct Shown
         {
@@ -133,20 +136,26 @@ namespace IWXMVM::UI::IntroLogo
     {
         if (state == State::Done)
             return;
-        const auto now = ImGui::GetTime();
+        // (the animation's own clock: a frame the game was slow to draw, while it loads, moves it on by a tenth of a
+        // second at most, so no frames are skipped over)
+        const auto delta = static_cast<double>(ImGui::GetIO().DeltaTime);
+        clock += std::min(delta, MAX_STEP);
+        const auto now = clock;
         if (state == State::Waiting)
         {
-            if (firstSeen < 0.0)
+            if (!tried)
             {
                 // (once: its pack is read from the plugin's resources, and kept while it plays)
+                tried = true;
                 if (!PreferencesConfiguration::Get().showIntroLogo || !Load())
                 {
                     state = State::Done;
                     return;
                 }
-                firstSeen = now;
             }
-            if (now - firstSeen < START_DELAY)
+            // it starts once the game draws steadily, which it doesn't while it loads
+            smoothFrames = delta < MAX_STEP ? smoothFrames + 1 : 0;
+            if (smoothFrames < SMOOTH_FRAMES_BEFORE_START)
                 return;
             state = State::Playing;
             startedAt = now;
