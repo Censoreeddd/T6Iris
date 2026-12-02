@@ -57,7 +57,7 @@ namespace IWXMVM::Components::LightLogic
         emitter.shape = static_cast<Types::ParticleShape>(
             std::clamp(static_cast<int>(emitter.shape), 0, static_cast<int>(Types::ParticleShape::Line)));
         emitter.sprite = static_cast<Types::ParticleSprite>(
-            std::clamp(static_cast<int>(emitter.sprite), 0, static_cast<int>(Types::ParticleSprite::Glint)));
+            std::clamp(static_cast<int>(emitter.sprite), 0, static_cast<int>(Types::ParticleSprite::Drawing)));
         emitter.blend = static_cast<Types::ParticleBlend>(
             std::clamp(static_cast<int>(emitter.blend), 0, static_cast<int>(Types::ParticleBlend::Normal)));
         emitter.rate = std::clamp(finite(emitter.rate, 40.0f), 0.1f, MAX_PARTICLE_RATE);
@@ -82,6 +82,11 @@ namespace IWXMVM::Components::LightLogic
         emitter.stretch = std::clamp(finite(emitter.stretch, 0.0f), 0.0f, 1.0f);
         emitter.twinkle = std::clamp(finite(emitter.twinkle, 0.0f), 0.0f, 1.0f);
         emitter.softness = std::clamp(finite(emitter.softness, 0.0f), 0.0f, 500.0f);
+        emitter.spin = std::clamp(finite(emitter.spin, 0.0f), 0.0f, 5.0f);
+        if (emitter.drawing.size() != static_cast<std::size_t>(Types::PARTICLE_DRAWING_SIZE) * Types::PARTICLE_DRAWING_SIZE)
+            emitter.drawing.clear();
+        if (emitter.image.size() > 1024)
+            emitter.image.clear();
         emitter.trailSegments = std::clamp(emitter.trailSegments, 0, Types::MAX_PARTICLE_TRAIL_SEGMENTS);
         emitter.trailLength = std::clamp(finite(emitter.trailLength, 0.4f), 0.02f, 5.0f);
         emitter.trailFade = std::clamp(finite(emitter.trailFade, 1.0f), 0.0f, 1.0f);

@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include <glm/glm.hpp>
 
@@ -21,7 +23,12 @@ namespace IWXMVM::Types
         Spark,  // a bright core in a halo
         Smoke,  // a cloud, its edge broken up by noise
         Glint,  // a four pointed star
+        Image,    // a picture of the user's own (ParticleEmitter::image)
+        Drawing,  // one drawn by hand (ParticleEmitter::drawing)
     };
+
+    // The drawing is a square of this many cells each way, each cell how much of the sprite is there (0 to 255)
+    inline constexpr int PARTICLE_DRAWING_SIZE = 64;
 
     // How they are laid over the picture: added to it (glowing things), or over it (smoke and dust)
     enum class ParticleBlend
@@ -66,6 +73,16 @@ namespace IWXMVM::Types
         float stretch = 0.0f;   // seconds of its motion drawn behind it, as a streak
         float twinkle = 0.0f;   // 0 to 1: how much each flickers
         float softness = 12.0f; // units: how far from a surface it is before it is all there (soft against what it meets)
+
+        // a picture or a drawing as the sprite: the file's path, whether its black is clear (a picture on black with
+        // no see-through parts), whether it keeps its own colours (else it is a shape in the particle's colour), and
+        // how fast each turns (turns a second, each at its own angle; 0: upright)
+        std::string image;
+        bool imageBlackIsClear = false;
+        bool imageColors = true;
+        float spin = 0.0f;
+        // the drawing, row by row from the top; empty until one is drawn
+        std::vector<std::uint8_t> drawing;
 
         // a trail: a ribbon behind each, of this many pieces over this many seconds
         int trailSegments = 0;

@@ -7872,6 +7872,203 @@ namespace IWXMVM::UI
                           e.blend == Blend::Normal, "actors.particles.blend.normal"}}))
                     e.blend = static_cast<Blend>(*picked);
 
+                // a picture of your own, or one drawn here, as the sprite
+                const auto chooseImage = [&] {
+                    if (const auto path = PathUtils::OpenFileDialog(
+                            false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                            "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
+                    {
+                        e.image = path->string();
+                        e.sprite = Sprite::Image;
+                    }
+                };
+                BeginLightRow("Your own");
+                if (const auto picked = ButtonRow(
+                        "##particleCustom",
+                        {{ICON_FA_IMAGE, "Picture", "A picture of your own as each particle (a PNG keeps its see-through parts)",
+                          false, e.sprite == Sprite::Image, "actors.particles.sprite.image"},
+                         {ICON_FA_PEN, "Draw", "Draw each particle yourself", false, e.sprite == Sprite::Drawing,
+                          "actors.particles.sprite.drawing"}}))
+                {
+                    constexpr int N = Types::PARTICLE_DRAWING_SIZE;
+                    if (*picked == 0)
+                    {
+                        if (e.image.empty())
+                            chooseImage();
+                        else
+                            e.sprite = Sprite::Image;
+                    }
+                    else
+                    {
+                        e.sprite = Sprite::Drawing;
+                        // (a soft dot to start from, not a blank page)
+                        if (e.drawing.empty())
+                        {
+                            e.drawing.assign(N * N, 0);
+                            for (int y = 0; y < N; ++y)
+                                for (int x = 0; x < N; ++x)
+                                {
+                                    const float r = std::hypot((x + 0.5f) / N * 2.0f - 1.0f, (y + 0.5f) / N * 2.0f - 1.0f);
+                                    e.drawing[y * N + x] = static_cast<std::uint8_t>(
+                                        255.0f * std::pow(std::clamp(1.0f - r, 0.0f, 1.0f), 1.5f));
+                                }
+                        }
+                    }
+                }
+                if (e.sprite == Sprite::Image)
+                {
+                    BeginLightRow("File");
+                    if (ImGui::Button(std::format("{}##particleImage", e.image.empty()
+                                                                           ? std::string("Choose a picture...")
+                                                                           : std::filesystem::path(e.image)
+                                                                                 .filename()
+                                                                                 .string())
+                                          .c_str(),
+                                      ImVec2(-FLT_MIN, 0)))
+                        chooseImage();
+                    ImGuiEx::Keyframeable::Record("actors.particles.image.file");
+                    ImGui::SetItemTooltip("%s", e.image.empty() ? "A picture of your own"
+                                                                : (e.image + "\nAnother picture, in its place").c_str());
+                    BeginLightRow("Colors");
+                    if (const auto picked = ButtonRow(
+                            "##particleImageColors",
+                            {{ICON_FA_FILL_DRIP, "Its own", "Keeps the picture's colors (the color below tints them: "
+                                                            "white leaves them as they are)",
+                              false, e.imageColors, "actors.particles.image.colors.own"},
+                             {ICON_FA_CIRCLE, "Tinted", "Its shape only, in the particle's color", false,
+                              !e.imageColors, "actors.particles.image.colors.tinted"}}))
+                        e.imageColors = *picked == 0;
+                    BeginLightRow("Black");
+                    if (const auto picked = ButtonRow(
+                            "##particleImageBlack",
+                            {{ICON_FA_CIRCLE_XMARK, "Solid", "Black stays black", false, !e.imageBlackIsClear,
+                              "actors.particles.image.black.solid"},
+                             {ICON_FA_CIRCLE_CHECK, "Clear", "Black is see-through: for a picture on black that has "
+                                                              "no see-through parts of its own",
+                              false, e.imageBlackIsClear, "actors.particles.image.black.clear"}}))
+                        e.imageBlackIsClear = *picked == 1;
+                }
+                if (e.sprite == Sprite::Drawing)
+                {
+                    constexpr int N = Types::PARTICLE_DRAWING_SIZE;
+                    static bool erasing = false;
+                    static bool mirror = true;
+                    static float brush = 4.0f;
+                    static float soft = 0.6f;
+                    static ImVec2 last(-1.0f, -1.0f);
+                    if (e.drawing.size() != static_cast<std::size_t>(N) * N)
+                        e.drawing.assign(static_cast<std::size_t>(N) * N, 0);
+                    const float side =
+                        std::floor(std::clamp(ImGui::GetContentRegionAvail().x - 24.0f, 128.0f, 256.0f) / N) * N;
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max((ImGui::GetContentRegionAvail().x - side) / 2.0f, 0.0f));
+                    const ImVec2 min = ImGui::GetCursorScreenPos();
+                    ImGui::InvisibleButton("##particleCanvas", ImVec2(side, side),
+                                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+                    ImGuiEx::Keyframeable::Record("actors.particles.canvas");
+                    ImGui::SetItemTooltip("Drag to draw; right-drag does the other tool");
+                    const float cell = side / N;
+                    auto* list = ImGui::GetWindowDrawList();
+                    list->AddRectFilled(min, ImVec2(min.x + side, min.y + side), IM_COL32(24, 24, 28, 255));
+                    for (int y = 0; y < N; ++y)
+                        for (int x = 0; x < N; ++x)
+                            if (const auto v = e.drawing[y * N + x])
+                                list->AddRectFilled(ImVec2(min.x + x * cell, min.y + y * cell),
+                                                    ImVec2(min.x + (x + 1) * cell, min.y + (y + 1) * cell),
+                                                    IM_COL32(255, 255, 255, v));
+                    list->AddRect(min, ImVec2(min.x + side, min.y + side), IM_COL32(120, 120, 130, 255));
+                    const auto stamp = [&](ImVec2 at, bool erase) {
+                        const float hard = 1.0f - soft;
+                        for (int y = std::max(0, static_cast<int>(at.y - brush) - 1);
+                             y <= std::min(N - 1, static_cast<int>(at.y + brush) + 1); ++y)
+                            for (int x = std::max(0, static_cast<int>(at.x - brush) - 1);
+                                 x <= std::min(N - 1, static_cast<int>(at.x + brush) + 1); ++x)
+                            {
+                                const float t = std::hypot(x + 0.5f - at.x, y + 0.5f - at.y) / brush;
+                                if (t >= 1.0f)
+                                    continue;
+                                const float strength = t <= hard ? 1.0f : 1.0f - (t - hard) / std::max(1.0f - hard, 0.0001f);
+                                for (const int px : {x, N - 1 - x})
+                                {
+                                    auto& v = e.drawing[y * N + px];
+                                    v = erase ? static_cast<std::uint8_t>(v * (1.0f - strength))
+                                              : std::max(v, static_cast<std::uint8_t>(255.0f * strength));
+                                    if (!mirror)
+                                        break;
+                                }
+                            }
+                    };
+                    if (ImGui::IsItemActive())
+                    {
+                        const bool erase = erasing != ImGui::IsMouseDown(ImGuiMouseButton_Right);
+                        const ImVec2 mouse = ImGui::GetMousePos();
+                        const ImVec2 now((mouse.x - min.x) / cell, (mouse.y - min.y) / cell);
+                        if (last.x < 0.0f)
+                            last = now;
+                        const float reach = std::hypot(now.x - last.x, now.y - last.y);
+                        const int steps = std::max(1, static_cast<int>(std::ceil(reach / std::max(brush * 0.4f, 0.5f))));
+                        for (int i = 1; i <= steps; ++i)
+                        {
+                            const float along = static_cast<float>(i) / steps;
+                            stamp(ImVec2(last.x + (now.x - last.x) * along, last.y + (now.y - last.y) * along), erase);
+                        }
+                        last = now;
+                    }
+                    else
+                        last = ImVec2(-1.0f, -1.0f);
+
+                    BeginLightRow("Tool");
+                    if (const auto picked = ButtonRow(
+                            "##particleTool",
+                            {{ICON_FA_PEN, "Draw", "Paints it in", false, !erasing, "actors.particles.tool.draw"},
+                             {ICON_FA_ERASER, "Erase", "Rubs it out", false, erasing, "actors.particles.tool.erase"}}))
+                        erasing = *picked == 1;
+                    BeginLightRow("Brush");
+                    ImGui::SliderFloat("##particleBrush", &brush, 1.0f, 14.0f, "%.1f cells", ImGuiSliderFlags_AlwaysClamp);
+                    ImGuiEx::Keyframeable::Record("actors.particles.brush");
+                    BeginLightRow("Softness");
+                    ImGui::SliderFloat("##particleBrushSoft", &soft, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGuiEx::Keyframeable::Record("actors.particles.brushsoft");
+                    BeginLightRow("Mirror");
+                    if (const auto picked = ButtonRow(
+                            "##particleMirror",
+                            {{ICON_FA_CIRCLE_XMARK, "Off", "Draws only where you draw", false, !mirror,
+                              "actors.particles.mirror.off"},
+                             {ICON_FA_ARROWS_LEFT_RIGHT, "On", "Draws the other side too, as in a mirror", false, mirror,
+                              "actors.particles.mirror.on"}}))
+                        mirror = *picked == 1;
+                    BeginLightRow("Start from");
+                    if (const auto picked = ButtonRow(
+                            "##particleShapes",
+                            {{ICON_FA_TRASH, "Clear", "Rubs it all out", false, false, "actors.particles.shape.clear"},
+                             {ICON_FA_CIRCLE, "Dot", "A soft dot", false, false, "actors.particles.shape.dot"},
+                             {ICON_FA_CIRCLE_NOTCH, "Ring", "A ring", false, false, "actors.particles.shape.ring"},
+                             {ICON_FA_STAR, "Star", "A four pointed star", false, false,
+                              "actors.particles.shape.star"}}))
+                    {
+                        for (int y = 0; y < N; ++y)
+                            for (int x = 0; x < N; ++x)
+                            {
+                                const float u = (x + 0.5f) / N * 2.0f - 1.0f, v = (y + 0.5f) / N * 2.0f - 1.0f;
+                                const float r = std::hypot(u, v);
+                                float value = 0.0f;
+                                if (*picked == 1)
+                                    value = std::pow(std::clamp(1.0f - r, 0.0f, 1.0f), 1.5f);
+                                else if (*picked == 2)
+                                    value = std::clamp(1.0f - std::abs(r - 0.7f) / 0.18f, 0.0f, 1.0f);
+                                else if (*picked == 3)
+                                    value = std::clamp(std::exp(-std::min(std::abs(u), std::abs(v)) * 14.0f) *
+                                                               std::clamp(1.0f - std::max(std::abs(u), std::abs(v)), 0.0f, 1.0f) *
+                                                               1.1f +
+                                                           std::exp(-r * r * 14.0f),
+                                                       0.0f, 1.0f);
+                                e.drawing[y * N + x] = static_cast<std::uint8_t>(255.0f * value);
+                            }
+                    }
+                }
+                if (e.sprite == Sprite::Image || e.sprite == Sprite::Drawing)
+                    plain("Spin", e.spin, 0.0f, 5.0f, e.spin > 0.0f ? "%.2f turns/s" : "Upright",
+                          "How fast each turns, each at its own angle and way");
+
                 auto color = light.color;
                 const auto colorName = std::format("{} Color", actor.name);
                 if (ImGuiEx::Keyframeable::ColorEdit3("Color", &color.x,

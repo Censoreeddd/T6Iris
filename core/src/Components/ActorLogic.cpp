@@ -6718,7 +6718,26 @@ namespace IWXMVM::ActorLogic
                         {"friction", emitter->friction},
                         {"fixedFloor", emitter->fixedFloor},
                         {"floorDrop", emitter->floorDrop},
-                        {"seed", emitter->seed}};
+                        {"seed", emitter->seed},
+                        {"image", emitter->image},
+                        {"imageBlackIsClear", emitter->imageBlackIsClear},
+                        {"imageColors", emitter->imageColors},
+                        {"spin", emitter->spin}};
+                    // (the drawing as runs of a value: [value, how many, value, how many, ...]; mostly empty)
+                    if (!emitter->drawing.empty())
+                    {
+                        json runs = json::array();
+                        for (std::size_t i = 0; i < emitter->drawing.size();)
+                        {
+                            std::size_t end = i;
+                            while (end < emitter->drawing.size() && emitter->drawing[end] == emitter->drawing[i])
+                                ++end;
+                            runs.push_back(emitter->drawing[i]);
+                            runs.push_back(end - i);
+                            i = end;
+                        }
+                        list.back()["light"]["particles"]["drawing"] = runs;
+                    }
                 }
             }
             // (a prop's on its own)
@@ -6919,6 +6938,10 @@ namespace IWXMVM::ActorLogic
                         .stretch = e.value("stretch", d.stretch),
                         .twinkle = e.value("twinkle", d.twinkle),
                         .softness = e.value("softness", d.softness),
+                        .image = e.value("image", d.image),
+                        .imageBlackIsClear = e.value("imageBlackIsClear", d.imageBlackIsClear),
+                        .imageColors = e.value("imageColors", d.imageColors),
+                        .spin = e.value("spin", d.spin),
                         .trailSegments = e.value("trailSegments", d.trailSegments),
                         .trailLength = e.value("trailLength", d.trailLength),
                         .trailFade = e.value("trailFade", d.trailFade),
@@ -6929,6 +6952,23 @@ namespace IWXMVM::ActorLogic
                         .fixedFloor = e.value("fixedFloor", d.fixedFloor),
                         .floorDrop = e.value("floorDrop", d.floorDrop),
                         .seed = e.value("seed", d.seed)};
+                    if (const auto runs = e.find("drawing"); runs != e.end() && runs->is_array())
+                    {
+                        auto& cells = actor.light->particles->drawing;
+                        const std::size_t total =
+                            static_cast<std::size_t>(Types::PARTICLE_DRAWING_SIZE) * Types::PARTICLE_DRAWING_SIZE;
+                        for (std::size_t i = 0; i + 1 < runs->size() && cells.size() <= total; i += 2)
+                        {
+                            const auto value = std::clamp((*runs)[i].get<int>(), 0, 255);
+                            const auto count = std::clamp((*runs)[i + 1].get<std::int64_t>(), std::int64_t{0},
+                                                          static_cast<std::int64_t>(total));
+                            cells.insert(cells.end(), static_cast<std::size_t>(count),
+                                         static_cast<std::uint8_t>(value));
+                        }
+                        // (anything but a whole square is no drawing)
+                        if (cells.size() != total)
+                            cells.clear();
+                    }
                     Components::LightLogic::Normalize(*actor.light->particles);
                 }
             }

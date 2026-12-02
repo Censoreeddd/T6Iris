@@ -194,6 +194,13 @@ namespace IWXMVM::D3D11
         ID3D11Buffer* particleConstants = nullptr;
         ID3D11BlendState* particleBlendAdd = nullptr;
         ID3D11BlendState* particleBlendOver = nullptr;
+        // the sprites drawn by hand, as textures: by emitter, made again when the drawing changes
+        struct DrawnSprite
+        {
+            std::uint64_t hash = 0;
+            ID3D11ShaderResourceView* view = nullptr;
+        };
+        std::unordered_map<std::uint32_t, DrawnSprite> drawnSprites;
 
         // The volumetric light (SetVolumetrics): the sun's shafts through the air, from the depth buffer
         std::atomic<float> volumetricsStrength = 0.0f;  // the sun's shafts
@@ -541,6 +548,9 @@ namespace IWXMVM::D3D11
             SafeRelease(particleConstants);
             SafeRelease(particleBlendAdd);
             SafeRelease(particleBlendOver);
+            for (auto& [id, sprite] : drawnSprites)
+                SafeRelease(sprite.view);
+            drawnSprites.clear();
             particlesTried = false;
         }
 
@@ -5403,11 +5413,14 @@ cbuffer Particles : register(b0)
     float4 tail;       // pieces of trail, how soft against what it meets (units), 1 when it is laid over (not added)
     float4 color0;
     float4 color1;
+    float4 imageP;     // a picture's height over its width, how fast it turns (turns a second), 1 when black is clear, 1 for its own colours
     float4 pathPos[33];
     float4 pathAim[33];
 };
 Texture2D<float> depthBuffer : register(t0);
+Texture2D<float4> spriteImage : register(t1);
 SamplerState pointSampler : register(s0);
+SamplerState linearSampler : register(s1);
 struct VS_OUTPUT
 {
     float4 pos : SV_POSITION;
@@ -5625,7 +5638,7 @@ VS_OUTPUT vs(uint id : SV_VertexID)
         if (!pointAt(age, life, ph, p0, v0, tb, size, rnd, 1.0f, 1.0f, b))
             return o;
         a = b;
-        if (streak.x > 0.0f)
+        if (streak.x > 0.0f && counts.w != 4u)
         {
             if (!pointAt(max(age - streak.x, 0.0f), life, ph, p0, v0, tb, size, rnd, 0.4f, 0.5f, a))
                 return o;
@@ -5655,9 +5668,11 @@ VS_OUTPUT vs(uint id : SV_VertexID)
     float margin = 1.5f;
     float2 cs = float2((corner == 1u || corner == 4u || corner == 5u) ? 1.0f : 0.0f,
                        (corner == 2u || corner == 3u || corner == 5u) ? 1.0f : 0.0f);
-    float2 end = cs.x < 0.5f ? a.px - u * ((capped > 0.5f ? a.radius : 0.0f) + margin)
-                             : b.px + u * ((capped > 0.5f ? b.radius : 0.0f) + margin);
-    float2 pixel = end + vv * (cs.y * 2.0f - 1.0f) * (max(a.radius, b.radius) + margin);
+    // (a picture turned has corners: room for them)
+    float reach = counts.w == 4u ? 1.4143f : 1.0f;
+    float2 end = cs.x < 0.5f ? a.px - u * ((capped > 0.5f ? a.radius * reach : 0.0f) + margin)
+                             : b.px + u * ((capped > 0.5f ? b.radius * reach : 0.0f) + margin);
+    float2 pixel = end + vv * (cs.y * 2.0f - 1.0f) * (max(a.radius, b.radius) * reach + margin);
     o.pos = float4(pixel.x / viewport.x * 2.0f - 1.0f, 1.0f - pixel.y / viewport.y * 2.0f, 0.5f, 1.0f);
     o.seg = float4(a.px, b.px);
     o.info = float4(a.radius, b.radius, a.z, b.z);
@@ -5708,12 +5723,25 @@ float4 ps(VS_OUTPUT input) : SV_Target
         q = float2(0.0f, perp / w);
     }
     float r = length(q);
-    if (r >= 1.0f)
+    uint sprite = counts.w;
+    bool image = sprite == 4u && input.misc.z > 0.5f;
+    if (!image && r >= 1.0f)
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
     float shade = 0.0f;
     float white = 0.0f;
-    uint sprite = counts.w;
-    if (sprite == 1u)
+    float3 own = float3(1.0f, 1.0f, 1.0f);
+    if (image)
+    {
+        float turn = input.misc.x * 6.2832f + input.misc.y * imageP.y * 6.2832f * (frac(input.misc.x * 7.31f) > 0.5f ? 1.0f : -1.0f);
+        float2 rq = float2(q.x * cos(turn) - q.y * sin(turn), q.x * sin(turn) + q.y * cos(turn));
+        float2 ext = imageP.x <= 1.0f ? float2(1.0f, imageP.x) : float2(1.0f / imageP.x, 1.0f);
+        if (abs(rq.x) >= ext.x || abs(rq.y) >= ext.y)
+            return float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float4 tex = spriteImage.SampleLevel(linearSampler, rq / ext * 0.5f + 0.5f, 0.0f);
+        shade = imageP.z > 0.5f ? max(tex.r, max(tex.g, tex.b)) * tex.a : tex.a;
+        own = lerp(float3(1.0f, 1.0f, 1.0f), tex.rgb, imageP.w);
+    }
+    else if (sprite == 1u)
     {
         float core = exp(-r * r * 18.0f);
         shade = core + sq(saturate(1.0f - r)) * 0.4f;
@@ -5746,7 +5774,7 @@ float4 ps(VS_OUTPUT input) : SV_Target
     float seen = soft > 0.01f ? saturate(0.5f + gap / soft) : step(-1.0f, gap);
     float4 c = lerp(input.colA, input.colB, t);
     float alpha = saturate(c.a * shade * seen);
-    float3 rgb = lerp(c.rgb, float3(1.0f, 1.0f, 1.0f), white);
+    float3 rgb = lerp(c.rgb, float3(1.0f, 1.0f, 1.0f), white) * own;
     // added (a glow can be brighter than 1), or laid over what is there
     if (tail.z < 0.5f)
         return float4(rgb * c.a * shade * seen, 0.0f);
@@ -5773,6 +5801,7 @@ float4 ps(VS_OUTPUT input) : SV_Target
             float tail[4];
             float color0[4];
             float color1[4];
+            float imageP[4];
             float pathPos[PARTICLE_PATH_SAMPLES][4];
             float pathAim[PARTICLE_PATH_SAMPLES][4];
         };
@@ -5780,6 +5809,55 @@ float4 ps(VS_OUTPUT input) : SV_Target
 
         // (the most pieces of one emitter's drawn: its oldest particles go past that)
         constexpr std::uint64_t MAX_PARTICLE_PIECES = 150000;
+
+        // The texture of an emitter's drawing (its cells as the sprite's see-through-ness, white), kept until it changes
+        ID3D11ShaderResourceView* GetDrawnSprite(std::uint32_t emitter, const std::vector<std::uint8_t>& cells)
+        {
+            constexpr std::size_t CELLS =
+                static_cast<std::size_t>(Types::PARTICLE_DRAWING_SIZE) * Types::PARTICLE_DRAWING_SIZE;
+            if (cells.size() != CELLS)
+                return nullptr;
+            std::uint64_t hash = 1469598103934665603ull;
+            for (const auto cell : cells)
+                hash = (hash ^ cell) * 1099511628211ull;
+            auto& sprite = drawnSprites[emitter];
+            if (sprite.view && sprite.hash == hash)
+                return sprite.view;
+            SafeRelease(sprite.view);
+            if (drawnSprites.size() > 64)
+            {
+                for (auto it = drawnSprites.begin(); it != drawnSprites.end();)
+                {
+                    if (it->first != emitter)
+                    {
+                        SafeRelease(it->second.view);
+                        it = drawnSprites.erase(it);
+                    }
+                    else
+                        ++it;
+                }
+            }
+            std::vector<std::uint32_t> texels(CELLS);
+            for (std::size_t i = 0; i < CELLS; ++i)
+                texels[i] = 0x00FFFFFFu | (static_cast<std::uint32_t>(cells[i]) << 24);
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = desc.Height = Types::PARTICLE_DRAWING_SIZE;
+            desc.MipLevels = 1;
+            desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_IMMUTABLE;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            D3D11_SUBRESOURCE_DATA data{texels.data(), Types::PARTICLE_DRAWING_SIZE * 4u, 0};
+            ID3D11Texture2D* texture = nullptr;
+            if (SUCCEEDED(device->CreateTexture2D(&desc, &data, &texture)))
+            {
+                device->CreateShaderResourceView(texture, nullptr, &sprite.view);
+                texture->Release();
+            }
+            sprite.hash = hash;
+            return sprite.view;
+        }
 
         bool MakeParticles()
         {
@@ -5906,11 +5984,10 @@ float4 ps(VS_OUTPUT input) : SV_Target
             context->HSSetShader(nullptr, nullptr, 0);
             context->DSSetShader(nullptr, nullptr, 0);
             context->PSSetShader(particlePixelShader, nullptr, 0);
-            context->PSSetSamplers(0, 1, &pointSampler);
             context->VSSetConstantBuffers(0, 1, &particleConstants);
             context->PSSetConstantBuffers(0, 1, &particleConstants);
-            ID3D11ShaderResourceView* views[1] = {depthView};
-            context->PSSetShaderResources(0, 1, views);
+            ID3D11SamplerState* samplers[2] = {pointSampler, blurSampler};
+            context->PSSetSamplers(0, 2, samplers);
             const float blendFactor[4]{};
 
             for (const auto& system : drawn)
@@ -5918,6 +5995,25 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 const auto& e = system.emitter;
                 if (system.time < 0.0 || e.rate <= 0.0f || system.brightness <= 0.0f)
                     continue;
+                // (a picture or a drawing as the sprite: its texture; one that can't be had draws nothing)
+                ID3D11ShaderResourceView* sprite = nullptr;
+                float shape = 1.0f;
+                if (e.sprite == Types::ParticleSprite::Image)
+                {
+                    if (e.image.empty())
+                        continue;
+                    const auto& picture = GetPlaneImage(e.image);
+                    if (!picture.view)
+                        continue;
+                    sprite = picture.view;
+                    shape = picture.shape;
+                }
+                else if (e.sprite == Types::ParticleSprite::Drawing)
+                {
+                    sprite = GetDrawnSprite(system.id, e.drawing);
+                    if (!sprite)
+                        continue;
+                }
                 const int segments = std::clamp(e.trailSegments, 0, Types::MAX_PARTICLE_TRAIL_SEGMENTS);
                 const std::uint64_t pieces = static_cast<std::uint64_t>(segments) + 1;
                 // the numbers of the particles that are in the air: the last put out and the first still alive
@@ -5949,7 +6045,8 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 c.counts[0] = static_cast<std::uint32_t>(first);
                 c.counts[1] = static_cast<std::uint32_t>(pieces);
                 c.counts[2] = e.seed;
-                c.counts[3] = static_cast<std::uint32_t>(e.sprite);
+                c.counts[3] = static_cast<std::uint32_t>(
+                    e.sprite == Types::ParticleSprite::Drawing ? Types::ParticleSprite::Image : e.sprite);
                 c.timing[0] = e.rate;
                 c.timing[1] = static_cast<float>(system.emitSeconds);
                 c.timing[2] = e.lifetime;
@@ -5990,6 +6087,10 @@ float4 ps(VS_OUTPUT input) : SV_Target
                     c.color0[i] = std::clamp(system.color[i], 0.0f, 1.0f);
                     c.color1[i] = std::clamp(e.endColor[i], 0.0f, 1.0f);
                 }
+                c.imageP[0] = std::clamp(shape, 0.05f, 20.0f);
+                c.imageP[1] = e.spin;
+                c.imageP[2] = e.sprite == Types::ParticleSprite::Image && e.imageBlackIsClear ? 1.0f : 0.0f;
+                c.imageP[3] = e.sprite == Types::ParticleSprite::Image && e.imageColors ? 1.0f : 0.0f;
                 for (int i = 0; i < PARTICLE_PATH_SAMPLES; ++i)
                     for (int k = 0; k < 3; ++k)
                     {
@@ -5998,12 +6099,14 @@ float4 ps(VS_OUTPUT input) : SV_Target
                     }
                 if (!WriteConstants(particleConstants, c))
                     continue;
+                ID3D11ShaderResourceView* views[2] = {depthView, sprite};
+                context->PSSetShaderResources(0, 2, views);
                 context->OMSetBlendState(e.blend == Types::ParticleBlend::Normal ? particleBlendOver : particleBlendAdd,
                                          blendFactor, 0xFFFFFFFF);
                 context->Draw(static_cast<UINT>(count * pieces * 6), 0);
             }
-            ID3D11ShaderResourceView* none[1] = {};
-            context->PSSetShaderResources(0, 1, none);
+            ID3D11ShaderResourceView* none[2] = {};
+            context->PSSetShaderResources(0, 2, none);
             context->VSSetConstantBuffers(0, 1, &vertexConstants);
             SafeRelease(vertexConstants);
             state.Restore();

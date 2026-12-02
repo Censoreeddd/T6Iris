@@ -644,3 +644,35 @@ TEST("every particle look is within the limits, and a wild emitter is brought ba
     CHECK(wild.sizeVariation < 1.0f);
     CHECK(std::isfinite(wild.drag));
 }
+
+TEST("an emitter's picture and drawing are kept across a save, and a drawing of the wrong size is dropped")
+{
+    constexpr std::size_t cells = static_cast<std::size_t>(Types::PARTICLE_DRAWING_SIZE) * Types::PARTICLE_DRAWING_SIZE;
+    auto emitter = LightLogic::MakeParticles({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 60.0f}, 2000);
+    auto& e = *emitter.light->particles;
+    e.sprite = Types::ParticleSprite::Drawing;
+    e.drawing.assign(cells, 0);
+    // (long runs and short ones, and both ends)
+    for (std::size_t i = 0; i < cells; ++i)
+        e.drawing[i] = i < 700 ? 0 : (i % 7 < 3 ? 255 : static_cast<std::uint8_t>(i % 251));
+    e.image = "C:\\sprites\\star.png";
+    e.imageBlackIsClear = true;
+    e.imageColors = false;
+    e.spin = 1.5f;
+    ActorLogic::Scene scene;
+    scene.actors = {emitter};
+    const auto read = ActorLogic::SceneFromJson(ActorLogic::SceneToJson(scene, "test"), 100000).actors;
+    CHECK(read.size() == 1);
+    CHECK(read[0].light == emitter.light);
+    CHECK(read[0].light->particles->drawing.size() == cells);
+    CHECK(read[0].light->particles->image == e.image);
+
+    Types::ParticleEmitter wrong = e;
+    wrong.drawing.resize(cells - 5);
+    wrong.spin = 99.0f;
+    wrong.sprite = Types::ParticleSprite::Image;
+    LightLogic::Normalize(wrong);
+    CHECK(wrong.drawing.empty());
+    CHECK(wrong.spin <= 5.0f);
+    CHECK(wrong.sprite == Types::ParticleSprite::Image);
+}
