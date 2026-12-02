@@ -1,4 +1,4 @@
-# T6Iris 1.4.0
+# T6Iris 1.4.1
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,7 +6,7 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.4.0.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.4.1.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
@@ -49,6 +49,17 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ![The Normals pass: surfaces coloured by which way they face, with the list of streams](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/normals.webp)
 
 **Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **Depth**, **Normals** and **Wireframe**.
+
+## New in 1.4.1
+
+- **Logo animation.** A short logo animation plays once as the game starts (*Preferences: Logo animation at start* turns it off).
+- **Optical Flares colours.** A loaded preset can be recoloured: *Preset colors* in the Lens Flare section shifts its hue, tints it, or draws every part in one colour.
+
+Fixed:
+
+- Lens dirt, sky, wallpaper, picture and particle images chosen from a folder with letters outside the system's language (an accent, a symbol) didn't load; the file picker now keeps them. A path saved before with a `?` in it is picked again.
+- Filmtweaks did nothing, or turned the picture black, on a map with no colour grade of its own whose grade was only partly filled in; each missing part is now neutral. It also turns the game's `r_filmUseTweaks` off if something turns it on.
+- Modern Warfare 3's animations could crash the animation tool on some PCs. The tool never reads past the end of a zone's memory now, and a zone it still can't read is left out while the rest are read.
 
 ## New in 1.4.0
 
