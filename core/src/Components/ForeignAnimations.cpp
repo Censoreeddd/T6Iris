@@ -1,6 +1,8 @@
 #include "StdInclude.hpp"
 #include "ForeignAnimations.hpp"
 
+#include <cstring>
+
 #include "Mod.hpp"
 #include "Resources.hpp"
 #include "Utilities/PathUtils.hpp"
@@ -125,7 +127,7 @@ namespace IWXMVM::Components::ForeignAnimations
 
         void Run(Game game, std::filesystem::path tool, std::filesystem::path zones)
         {
-            const auto files = CampaignZones(zones);
+            auto files = CampaignZones(zones);
             if (files.empty())
                 return Finish(game, std::format("no zones in {}", zones.string()), true);
             const auto pack = GetPackFile(game);
@@ -134,81 +136,107 @@ namespace IWXMVM::Components::ForeignAnimations
             // (the zones in a list file: a command line of them all can be longer than Windows starts one with)
             auto list = pack;
             list += ".zones.txt";
+            std::vector<std::string> crashedZones;
+            std::string last;
+            DWORD code = 1;
+            std::error_code error;
+            // The tool runs once; when it crashes on a zone (a zone it can't read: a mod's, a different version's) that
+            // zone is left out and it runs again on the rest, so one bad zone doesn't leave the game with none.
+            for (int attempt = 0;; ++attempt)
             {
-                std::ofstream out(list, std::ios::trunc);
-                for (const auto& file : files)
-                    out << file.string() << "\n";
-                if (!out)
-                    return Finish(game, std::format("couldn't write {}", list.string()), true);
-            }
-            const std::wstring command = Quoted(tool) + L" " + Quoted(building) + L" " +
-                                         std::filesystem::path(GetKey(game)).wstring() + L" \"@" + list.wstring() +
-                                         L"\"";
-            std::wstring commandLine = command;
-
-            // (what it says read through a pipe: a line a zone, "<file>: <n> animations")
-            SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-            HANDLE read = nullptr, write = nullptr;
-            if (!CreatePipe(&read, &write, &inherit, 0))
-                return Finish(game, "couldn't start the tool (no pipe)", true);
-            SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
-            STARTUPINFOW startup{};
-            startup.cb = sizeof(startup);
-            startup.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-            startup.hStdOutput = write;
-            startup.hStdError = write;
-            startup.wShowWindow = SW_HIDE;
-            PROCESS_INFORMATION process{};
-            LOG_INFO("{}'s animations: {} zones of {}", GetName(game), files.size(), zones.string());
-            const auto started = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE,
-                                                CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr,
-                                                &startup, &process);
-            CloseHandle(write);
-            if (!started)
-            {
-                const auto code = GetLastError();
-                CloseHandle(read);
-                std::error_code ignored;
-                std::filesystem::remove(list, ignored);
-                return Finish(game, std::format("couldn't start {} (error {})", tool.string(), code), true);
-            }
-            LOG_INFO("{}'s animations: building {} from {} zones of {}", GetName(game), pack.string(), files.size(),
-                     zones.string());
-            std::string pending, last;
-            std::size_t done = 0;
-            std::array<char, 4096> buffer{};
-            DWORD got = 0;
-            while (ReadFile(read, buffer.data(), static_cast<DWORD>(buffer.size()), &got, nullptr) && got > 0)
-            {
-                pending.append(buffer.data(), got);
-                for (auto end = pending.find('\n'); end != std::string::npos; end = pending.find('\n'))
+                std::filesystem::remove(building, error);
                 {
-                    auto line = pending.substr(0, end);
-                    pending.erase(0, end + 1);
-                    if (!line.empty() && line.back() == '\r')
-                        line.pop_back();
-                    if (line.ends_with(" animations"))
+                    std::ofstream out(list, std::ios::trunc);
+                    for (const auto& file : files)
+                        out << file.string() << "\n";
+                    if (!out)
+                        return Finish(game, std::format("couldn't write {}", list.string()), true);
+                }
+                const std::wstring command = Quoted(tool) + L" " + Quoted(building) + L" " +
+                                             std::filesystem::path(GetKey(game)).wstring() + L" \"@" + list.wstring() +
+                                             L"\"";
+                std::wstring commandLine = command;
+
+                // (what it says read through a pipe: a line a zone, "<file>: <n> animations")
+                SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+                HANDLE read = nullptr, write = nullptr;
+                if (!CreatePipe(&read, &write, &inherit, 0))
+                    return Finish(game, "couldn't start the tool (no pipe)", true);
+                SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
+                STARTUPINFOW startup{};
+                startup.cb = sizeof(startup);
+                startup.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+                startup.hStdOutput = write;
+                startup.hStdError = write;
+                startup.wShowWindow = SW_HIDE;
+                PROCESS_INFORMATION process{};
+                LOG_INFO("{}'s animations: {} zones of {}", GetName(game), files.size(), zones.string());
+                const auto started = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE,
+                                                    CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr,
+                                                    &startup, &process);
+                CloseHandle(write);
+                if (!started)
+                {
+                    const auto failure = GetLastError();
+                    CloseHandle(read);
+                    std::filesystem::remove(list, error);
+                    return Finish(game, std::format("couldn't start {} (error {})", tool.string(), failure), true);
+                }
+                LOG_INFO("{}'s animations: building {} from {} zones of {}", GetName(game), pack.string(), files.size(),
+                         zones.string());
+                std::string pending, reading;
+                bool crashed = false;
+                last.clear();
+                std::size_t done = 0;
+                std::array<char, 4096> buffer{};
+                DWORD got = 0;
+                while (ReadFile(read, buffer.data(), static_cast<DWORD>(buffer.size()), &got, nullptr) && got > 0)
+                {
+                    pending.append(buffer.data(), got);
+                    for (auto end = pending.find('\n'); end != std::string::npos; end = pending.find('\n'))
                     {
-                        ++done;
-                        const auto next = done < files.size() ? files[done].filename().string() : std::string();
-                        SetProgress(game, next.empty() ? std::format("Writing the pack")
-                                                       : std::format("Reading {} ({} of {})", next, done + 1,
-                                                                     files.size()));
-                    }
-                    if (!line.empty())
-                    {
-                        LOG_DEBUG("{}: {}", TOOL, line);
-                        last = line;
+                        auto line = pending.substr(0, end);
+                        pending.erase(0, end + 1);
+                        if (!line.empty() && line.back() == '\r')
+                            line.pop_back();
+                        if (line.ends_with(" animations"))
+                        {
+                            ++done;
+                            const auto next = done < files.size() ? files[done].filename().string() : std::string();
+                            SetProgress(game, next.empty() ? std::format("Writing the pack")
+                                                           : std::format("Reading {} ({} of {})", next, done + 1,
+                                                                         files.size()));
+                        }
+                        if (line.ends_with(": reading"))
+                            reading = line.substr(0, line.size() - std::strlen(": reading"));
+                        if (line.find("crashed: exception") != std::string::npos)
+                            crashed = true;
+                        if (!line.empty())
+                        {
+                            LOG_DEBUG("{}: {}", TOOL, line);
+                            last = line;
+                        }
                     }
                 }
+                CloseHandle(read);
+                WaitForSingleObject(process.hProcess, INFINITE);
+                code = 1;
+                GetExitCodeProcess(process.hProcess, &code);
+                CloseHandle(process.hProcess);
+                CloseHandle(process.hThread);
+                if (code == 0 && std::filesystem::is_regular_file(building, error))
+                    break;
+                // (a crash while it read a zone: that zone left out, the rest read again)
+                const auto crashedAt = std::find_if(files.begin(), files.end(), [&](const auto& file) {
+                    return !reading.empty() && file.string() == reading;
+                });
+                if (!crashed || crashedAt == files.end() || attempt >= 12 || files.size() <= 1)
+                    break;
+                LOG_WARN("{}'s animations: the tool crashed reading {}: it's left out and the rest are read again",
+                         GetName(game), reading);
+                crashedZones.push_back(crashedAt->filename().string());
+                files.erase(crashedAt);
             }
-            CloseHandle(read);
-            WaitForSingleObject(process.hProcess, INFINITE);
-            DWORD code = 1;
-            GetExitCodeProcess(process.hProcess, &code);
-            CloseHandle(process.hProcess);
-            CloseHandle(process.hThread);
-            std::error_code error;
             std::filesystem::remove(list, error);
             if (code != 0 || !std::filesystem::is_regular_file(building, error))
             {
@@ -230,10 +258,16 @@ namespace IWXMVM::Components::ForeignAnimations
                 return Finish(game, std::format("couldn't write {}: {}", pack.string(), error.message()), true);
             // (the tool's last line: "<n> animations written to ...")
             const auto count = last.substr(0, last.find(' '));
+            std::string leftOut;
+            for (const auto& zone : crashedZones)
+                leftOut += (leftOut.empty() ? "" : ", ") + zone;
             Finish(game,
                    std::format("{} animations ready. They're in the animation browser from the next demo you open "
-                               "(search {})",
-                               count, GetKey(game)),
+                               "(search {}){}",
+                               count, GetKey(game),
+                               leftOut.empty() ? std::string()
+                                               : std::format(". The tool crashed reading {}, so {} left out",
+                                                             leftOut, crashedZones.size() == 1 ? "it was" : "they were")),
                    false);
         }
     }  // namespace

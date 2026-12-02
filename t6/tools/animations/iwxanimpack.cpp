@@ -389,6 +389,23 @@ namespace
 // (one zone's animations into the pack)
 void ReadZone(const std::string& zoneFile, const GameId wanted, const std::string& prefix, std::uint32_t& unread)
 {
+    // (the zone's first bytes and its size, for the log: what a zone this can't read is is told from them)
+    {
+        std::ifstream header(zoneFile, std::ios::binary | std::ios::ate);
+        const auto size = static_cast<std::uint64_t>(header ? static_cast<std::streamoff>(header.tellg()) : 0);
+        unsigned char bytes[24] = {};
+        header.seekg(0);
+        header.read(reinterpret_cast<char*>(bytes), sizeof(bytes));
+        std::string hex;
+        for (const auto byte : bytes)
+        {
+            static const char* digits = "0123456789abcdef";
+            hex += digits[byte >> 4];
+            hex += digits[byte & 15];
+            hex += ' ';
+        }
+        std::cerr << zoneFile << ": " << size << " bytes, starts " << hex << std::endl;
+    }
     auto zone = ZoneLoading::LoadZone(zoneFile, std::nullopt);
     if (!zone)
     {

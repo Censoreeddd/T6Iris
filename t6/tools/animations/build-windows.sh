@@ -12,6 +12,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 work="${WORK:-$here/build}"
 O="$work/OpenAssetTools"
 [ -d "$O/build/src/ZoneCode" ] || { echo "run build.sh first (no $O/build/src/ZoneCode)"; exit 1; }
+# (a change of ours to it, if build.sh hasn't made it: what is read from a zone never goes past the end of its block)
+git -C "$O" apply --check "$here/oat-bounds.patch" 2>/dev/null && git -C "$O" apply "$here/oat-bounds.patch"
 W="$work/windows"
 mkdir -p "$W/obj" "$W/inc"
 echo '#include <windows.h>' > "$W/inc/Windows.h"  # (as OpenAssetTools spells it)

@@ -1,0 +1,22 @@
+diff --git a/src/ZoneLoading/Zone/Stream/ZoneInputStream.cpp b/src/ZoneLoading/Zone/Stream/ZoneInputStream.cpp
+index 58b4465..1e23257 100644
+--- a/src/ZoneLoading/Zone/Stream/ZoneInputStream.cpp
++++ b/src/ZoneLoading/Zone/Stream/ZoneInputStream.cpp
+@@ -432,6 +432,17 @@ namespace
+     private:
+         void LoadDataFromBlock(const XBlock& block, void* dst, const size_t size)
+         {
++            // What is read never goes past the end of the block's memory. (The pointer sum of the checks before it
++            // wraps around in a 32-bit program when a size is huge: a zone it can't read then ran the end of the
++            // block over and the program crashed.)
++            {
++                const auto* start = block.m_buffer.get();
++                const auto* at = static_cast<const uint8_t*>(dst);
++                if (at < start || static_cast<size_t>(at - start) > block.m_buffer_size
++                    || size > block.m_buffer_size - static_cast<size_t>(at - start))
++                    throw BlockOverflowException(const_cast<XBlock*>(&block));
++            }
++
+             switch (block.m_type)
+             {
+             case XBlockType::BLOCK_TYPE_TEMP:

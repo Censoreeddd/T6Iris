@@ -14,6 +14,8 @@ if [ ! -d OpenAssetTools ]; then
         thirdparty/zlib thirdparty/json thirdparty/lz4 thirdparty/stb thirdparty/catch2
     mkdir -p OpenAssetTools/thirdparty/eigen  # (only its model writing needs it)
 fi
+# (a change of ours to it: what is read from a zone never goes past the end of its block, whatever its size says)
+git -C OpenAssetTools apply --check "$here/oat-bounds.patch" 2>/dev/null && git -C OpenAssetTools apply "$here/oat-bounds.patch"
 if [ ! -x premake/bin/release/premake5 ]; then
     git clone --depth 1 -b v5.0.0-beta8 https://github.com/premake/premake-core.git premake
     make -C premake -f Bootstrap.mak linux
