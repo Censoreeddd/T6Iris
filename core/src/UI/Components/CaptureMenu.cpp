@@ -162,6 +162,12 @@ namespace IWXMVM::UI
                 ImGui::Checkbox("World##keepWorld", &it->keepWorld);
                 ImGui::SetItemTooltip(it->type == PassType::Matte ? "The map is white too (only the sky is black)"
                                                                   : "The map stays too (the green only where the sky is)");
+                ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                ImGui::Checkbox("Effects##keepEffects", &it->keepEffects);
+                ImGui::SetItemTooltip(it->type == PassType::Matte
+                                          ? "The particle emitters are white too, hidden by what is kept in front of them"
+                                          : "The particle emitters stay over the green, hidden by what is kept in front "
+                                            "of them (the map's too when World is on)");
                 if (it->type == PassType::Default)
                 {
                     ImGui::SameLine();

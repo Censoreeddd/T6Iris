@@ -90,6 +90,10 @@ namespace IWXMVM::D3D11
         // nothing, and the stream is that layer over the screen's colour, or its alpha
         ID3D11PixelShader* effectsPassShader = nullptr;
         ID3D11PixelShader* effectsMattePassShader = nullptr;
+        // (and the layer laid over a Green screen's or Matte's own picture, as the Effects it keeps)
+        ID3D11PixelShader* effectsOverPassShader = nullptr;
+        ID3D11PixelShader* effectsMatteOverPassShader = nullptr;
+        ID3D11BlendState* effectsOverBlend = nullptr;
         ID3D11Texture2D* effectsTexture = nullptr;
         ID3D11RenderTargetView* effectsTarget = nullptr;
         ID3D11ShaderResourceView* effectsView = nullptr;
@@ -457,6 +461,9 @@ namespace IWXMVM::D3D11
             SafeRelease(mattePassShader);
             SafeRelease(effectsPassShader);
             SafeRelease(effectsMattePassShader);
+            SafeRelease(effectsOverPassShader);
+            SafeRelease(effectsMatteOverPassShader);
+            SafeRelease(effectsOverBlend);
             SafeRelease(effectsView);
             SafeRelease(effectsTarget);
             SafeRelease(effectsTexture);
@@ -1486,6 +1493,18 @@ float4 effectsMattePass(VS_OUTPUT input) : SV_Target
     float a = effectsAlpha(effectsLayer.SampleLevel(pointSampler, input.uv, 0));
     return float4(a, a, a, 1.0f);
 }
+// The layer laid over a stream's own picture (blended as premultiplied): a Green screen's effects over its green,
+// a Matte's as white
+float4 effectsOverPass(VS_OUTPUT input) : SV_Target
+{
+    float4 layer = effectsLayer.SampleLevel(pointSampler, input.uv, 0);
+    return float4(saturate(layer.rgb), effectsAlpha(layer));
+}
+float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
+{
+    float a = effectsAlpha(effectsLayer.SampleLevel(pointSampler, input.uv, 0));
+    return float4(a, a, a, a);
+}
 )";
 
         struct BlurConstants
@@ -2173,8 +2192,13 @@ float4 effectsMattePass(VS_OUTPUT input) : SV_Target
         void PrepareEffectsLayer(IDXGISwapChain* swapChain)
         {
             effectsLayerActive = false;
-            if (!device || !context || EffectsPassKind() == 0 ||
-                Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+            if (!device || !context || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            // (the Effects stream, or a Green screen or Matte that keeps the effects: they are drawn into the layer)
+            const bool kept = Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawPlayers &&
+                              !Components::Rendering::IsWireframe() &&
+                              (Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_Effects);
+            if (EffectsPassKind() == 0 && !kept)
                 return;
             ID3D11Texture2D* backBuffer = nullptr;
             if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
@@ -2295,6 +2319,33 @@ float4 effectsMattePass(VS_OUTPUT input) : SV_Target
                                                      &effectsMattePassShader)))
                     effectsMattePassShader = nullptr;
                 SafeRelease(effectsMatteCode);
+                ID3DBlob* overCode = nullptr;
+                if (CompileBlurShader("effectsOverPass", "ps_4_0", overCode) &&
+                    FAILED(device->CreatePixelShader(overCode->GetBufferPointer(), overCode->GetBufferSize(), nullptr,
+                                                     &effectsOverPassShader)))
+                    effectsOverPassShader = nullptr;
+                SafeRelease(overCode);
+                ID3DBlob* matteOverCode = nullptr;
+                if (CompileBlurShader("effectsMatteOverPass", "ps_4_0", matteOverCode) &&
+                    FAILED(device->CreatePixelShader(matteOverCode->GetBufferPointer(),
+                                                     matteOverCode->GetBufferSize(), nullptr,
+                                                     &effectsMatteOverPassShader)))
+                    effectsMatteOverPassShader = nullptr;
+                SafeRelease(matteOverCode);
+                {
+                    // (premultiplied, over what is there)
+                    D3D11_BLEND_DESC blendDesc{};
+                    blendDesc.RenderTarget[0].BlendEnable = TRUE;
+                    blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+                    blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+                    blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+                    blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+                    blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+                    blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+                    blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+                    if (FAILED(device->CreateBlendState(&blendDesc, &effectsOverBlend)))
+                        effectsOverBlend = nullptr;
+                }
                 ID3DBlob* depthDataCode = nullptr;
                 if (CompileBlurShader("depthDataPass", "ps_4_0", depthDataCode) &&
                     FAILED(device->CreatePixelShader(depthDataCode->GetBufferPointer(),
@@ -2424,11 +2475,22 @@ float4 effectsMattePass(VS_OUTPUT input) : SV_Target
             ID3D11ShaderResourceView* views[4] = {blurFrameView, nullptr, nullptr, hardwareView};
             context->PSSetShaderResources(0, 4, views);
             // (nothing in the layer where it failed to be made: the screen's colour alone)
-            ID3D11ShaderResourceView* layerView = (effectsPass || effectsMattePass) && effectsLayerActive ? effectsView
-                                                                                                           : nullptr;
+            ID3D11ShaderResourceView* layerView = effectsLayerActive ? effectsView : nullptr;
             context->PSSetShaderResources(8, 1, &layerView);
             context->PSSetShader(shader, nullptr, 0);
             context->Draw(3, 0);
+            // (a Green screen's or Matte's effects, over its own picture: the green, or the matte's black)
+            if (layerView && (greenPass || mattePass))
+            {
+                const auto over = mattePass ? effectsMatteOverPassShader : effectsOverPassShader;
+                if (over && effectsOverBlend)
+                {
+                    context->OMSetBlendState(effectsOverBlend, blendFactor, 0xFFFFFFFF);
+                    context->PSSetShader(over, nullptr, 0);
+                    context->Draw(3, 0);
+                    context->OMSetBlendState(opaqueBlendState, blendFactor, 0xFFFFFFFF);
+                }
+            }
             // (a capture's float EXR files: the Depth or Normals stream drawn again with its numbers whole, into a float
             // target, and copied to be read back by ReadDataFrame, see there)
             dataFresh = false;
@@ -6060,12 +6122,13 @@ float4 ps(VS_OUTPUT input) : SV_Target
             }
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
-            // (not in a stream that is a picture of its own: the depth, the players on green, the lines)
-            if (Components::Rendering::GetRenderingFlags() != Types::RenderingFlags_DrawEverything ||
-                Components::Rendering::IsWireframe())
-                return;
-            // (in the stream of the effects alone they are drawn, into their layer of their own: the frame is left)
+            // (in the stream of the effects alone, and a Green screen's or Matte's that keeps them, they are drawn into
+            // a layer of their own, the frame left as it is)
             const bool layer = effectsLayerActive;
+            // (not in a stream that is a picture of its own: the depth, the players on green, the lines)
+            if (!layer && (Components::Rendering::GetRenderingFlags() != Types::RenderingFlags_DrawEverything ||
+                           Components::Rendering::IsWireframe()))
+                return;
             if (!layer)
             {
                 auto& capture = Components::CaptureManager::Get();

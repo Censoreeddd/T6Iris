@@ -25,6 +25,7 @@ namespace IWXMVM::Components::Rendering
         GreenScreen_Props = 4,
         GreenScreen_Guns = 8,
         GreenScreen_World = 16,
+        GreenScreen_Effects = 32,
     };
     std::uint32_t GetGreenScreenKeeps();
     // the colour of a Green screen's screen, of the pass set last. Any thread.

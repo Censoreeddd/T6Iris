@@ -169,7 +169,7 @@ namespace IWXMVM::Components::Rendering
         SetWireframe(pass.type == PassType::Wireframe);
         greenScreenKeeps = (pass.keepPlayers ? GreenScreen_Players : 0u) | (pass.keepActors ? GreenScreen_Actors : 0u) |
                            (pass.keepProps ? GreenScreen_Props : 0u) | (pass.keepGuns ? GreenScreen_Guns : 0u) |
-                           (pass.keepWorld ? GreenScreen_World : 0u);
+                           (pass.keepWorld ? GreenScreen_World : 0u) | (pass.keepEffects ? GreenScreen_Effects : 0u);
         {
             const auto byte = [](float value) {
                 return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
