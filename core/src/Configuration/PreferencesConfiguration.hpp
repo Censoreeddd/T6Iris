@@ -71,6 +71,8 @@ namespace IWXMVM
         bool sceneInFilm = true;
         // the mod's blurs and lens effects drawn after ReShade's effects, not before them
         bool effectsAfterReShade = false;
+        // the logo animation played once as the game starts
+        bool showIntroLogo = true;
         // models drawn at their best detail while a film plays, however far they are
         bool bestModelDetail = true;
         // how near the camera something can be before it's cut away, in the game's units (the game's own: 4)

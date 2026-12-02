@@ -22,6 +22,7 @@
 #include "UI/Layout.hpp"
 #include "UI/GettingStarted.hpp"
 #include "UI/ActorActions.hpp"
+#include "UI/Components/IntroLogo.hpp"
 #include "UI/InputRouting.hpp"
 #include "Graphics/Graphics.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
@@ -164,6 +165,8 @@ namespace IWXMVM::UI
 
             GetUIComponent<DemoLoader>(Component::DemoLoader)->Send();
             Events::Invoke(EventType::OnFrame);
+            // (the logo as the game starts, over all of it)
+            IntroLogo::Draw();
 
             ImGui::EndFrame();
             // (the sections opened a moment ago unrolling, to what was drawn this frame)

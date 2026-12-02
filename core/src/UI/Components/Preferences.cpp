@@ -224,6 +224,8 @@ namespace IWXMVM::UI
                               "not under them. For ReShade effects that read the depth, like MXAO, which shade a "
                               "blurred picture with sharp shadows otherwise. ReShade's grain or sharpening gets blurred "
                               "with it then");
+        changed |= ImGui::Checkbox("Logo animation at start", &preferences.showIntroLogo);
+        ImGui::SetItemTooltip("The logo plays once as the game starts (a click or a key skips it)");
         if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
         {
             changed |= ImGui::Checkbox("Best model detail in demos", &preferences.bestModelDetail);

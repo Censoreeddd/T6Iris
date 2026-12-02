@@ -34,3 +34,6 @@ BEGIN
         VALUE "Translation", 0x409, 1200
     END
 END
+
+// the logo animation the editor plays once as the game starts (UI::IntroLogo): its frames, cropped, as PNGs
+T6IRIS_LOGO RCDATA "T6iris-logo.bin"

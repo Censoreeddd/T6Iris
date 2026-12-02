@@ -244,6 +244,7 @@
     <ClCompile Include="src\UI\Components\CaptureMenu.cpp" />
     <ClCompile Include="src\UI\Components\ControlsMenu.cpp" />
     <ClCompile Include="src\UI\Components\Credits.cpp" />
+    <ClCompile Include="src\UI\Components\IntroLogo.cpp" />
     <ClCompile Include="src\UI\Components\Timeline.cpp" />
     <ClCompile Include="src\UI\Components\TimelineGraph.cpp" />
     <ClCompile Include="src\UI\Components\ReloadStrip.cpp" />
@@ -424,6 +425,7 @@
     <ClInclude Include="src\UI\Components\CameraMenu.hpp" />
     <ClInclude Include="src\UI\Components\ControlsMenu.hpp" />
     <ClInclude Include="src\UI\Components\Credits.hpp" />
+    <ClInclude Include="src\UI\Components\IntroLogo.hpp" />
     <ClInclude Include="src\UI\Components\Timeline.hpp" />
     <ClInclude Include="src\UI\Components\TimelineGraph.hpp" />
     <ClInclude Include="src\UI\Components\ReloadStrip.hpp" />
