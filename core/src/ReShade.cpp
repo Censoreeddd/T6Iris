@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -358,6 +359,16 @@ namespace IWXMVM::ReShade
                 technique.label = TechniqueAnnotation(handle, "ui_label");
                 if (technique.label.empty())
                     technique.label = technique.name;
+                // (ReShade can list one technique of a file more than once, as the same effect loaded twice: each
+                // has an id of its own, the first as before, so a click on one's box isn't taken by the last)
+                for (std::size_t copy = 2; read->techniqueIndex.contains(technique.id); ++copy)
+                {
+                    technique.id = technique.file + "/technique:" + technique.name + "#" + std::to_string(copy);
+                    technique.label = std::format("{} ({})", TechniqueAnnotation(handle, "ui_label").empty()
+                                                                 ? technique.name
+                                                                 : TechniqueAnnotation(handle, "ui_label"),
+                                                  copy);
+                }
                 technique.tooltip = TechniqueAnnotation(handle, "ui_tooltip");
 
                 TechniqueState state{.handle = handle};

@@ -437,6 +437,13 @@ namespace IWXMVM::Components
                           .surfaceDraws = SurfaceDepth::GetStats().mapDraws,
                           .surfaceLeft = SurfaceDepth::GetLoad().drawn};
         }
+        if (passIndex == 0)
+        {
+            const auto tick = Playback::GetTimelineTick();
+            if (firstFrameTick < 0)
+                firstFrameTick = tick;
+            lastFrameTick = tick;
+        }
         capturedFrameCount++;
         if (settling)
             ++passSlot;
@@ -986,7 +993,7 @@ namespace IWXMVM::Components
             case OutputFormat::ImageSequence:
                 return std::format(
                     "{} -f rawvideo -pix_fmt {} -s {}x{} -r {} -i - -q:v 0 "
-                    "-vf scale={}:{} -y \"{}\\{}_%06d.tga\" 2>&1",
+                    "-vf scale={}:{} -fps_mode passthrough -y \"{}\\{}_%06d.tga\" 2>&1",
                     shortPath, GetInputPixelFormat(),
                     screenDimensions.width, screenDimensions.height, captureSettings.framerate,
                     captureSettings.resolution.width, captureSettings.resolution.height, outputDirectory.string(),
@@ -1105,6 +1112,8 @@ namespace IWXMVM::Components
         Playback::SetTickDelta(captureSettings.startTick - currentTick, true);
 
         capturedFrameCount = 0;
+        firstFrameTick = lastFrameTick = -1;
+        captureBegan = std::chrono::steady_clock::now();
         passSlot = 0;
         passSettle = MultiPassEnabled() ? std::max(Mod::GetGameInterface()->GetPassSettleFrames(), 0) : 0;
         if (passSettle > 0)
@@ -1249,6 +1258,19 @@ namespace IWXMVM::Components
     void CaptureManager::StopCapture()
     {
         LOG_INFO("Stopped capture (wrote {0} frames)", capturedFrameCount);
+        if (isCapturing && capturedFrameCount > 1 && firstFrameTick >= 0)
+        {
+            // (a frame is 1000 / framerate ms of the film: the film's span over the frames written should be that
+            // many times the frames, less the first)
+            const auto frames = capturedFrameCount / static_cast<std::int32_t>(std::max<std::size_t>(
+                                                         MultiPassEnabled() ? captureSettings.passes.size() : 1, 1));
+            const auto expected = static_cast<double>(std::max(frames - 1, 1)) * 1000.0 / std::max(captureSettings.framerate, 1);
+            const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - captureBegan).count();
+            LOG_INFO("Capture: {} frames at {} fps cover {} ms of the film from {} to {} ({:.0f} ms expected), "
+                     "taking {:.1f} s ({:.1f} frames/s)",
+                     frames, captureSettings.framerate, lastFrameTick - firstFrameTick, firstFrameTick, lastFrameTick,
+                     expected, seconds, seconds > 0.0 ? frames / seconds : 0.0);
+        }
         if (isCapturing && framesWithoutReShade > 0)
         {
             const auto note = RestartLogic::DescribeFramesWithoutReShade(framesWithoutReShade);

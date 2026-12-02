@@ -496,6 +496,10 @@ namespace IWXMVM::Components
         IDirect3DSurface9* tempSurface = nullptr;
         std::atomic_bool isCapturing = false;
         std::int32_t capturedFrameCount = 0;
+        // the film's time at the first and the last frame written, and when the capture began (for the log: whether
+        // the frames cover the film's time as the framerate says)
+        std::int32_t firstFrameTick = -1, lastFrameTick = -1;
+        std::chrono::steady_clock::time_point captureBegan{};
         // a multi-pass capture's frames with the game's settle frames (GameInterface::GetPassSettleFrames): each
         // frame drawn since the capture began, recorded or not, and how many each pass settles
         std::atomic<std::int64_t> passSlot = 0;
