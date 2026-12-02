@@ -73,12 +73,6 @@ namespace IWXMVM
         bool effectsAfterReShade = false;
         // the logo animation played once as the game starts
         bool showIntroLogo = true;
-        // Campaign gore (Components::GoreLogic): a burst of the mod's own particles where the game plays blood, with
-        // the game's own kept or left out, how much of it and how big
-        bool goreEnabled = false;
-        bool goreKeepGameBlood = false;
-        float goreAmount = 1.0f;
-        float goreSize = 1.0f;
         // models drawn at their best detail while a film plays, however far they are
         bool bestModelDetail = true;
         // how near the camera something can be before it's cut away, in the game's units (the game's own: 4)
