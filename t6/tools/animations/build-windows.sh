@@ -89,7 +89,7 @@ open('Makefile', 'w').write('\n'.join([
     'OBJS=' + ' '.join(objects), f'MAIN={main}',
     # (through an archive, so that what the tool doesn't use isn't linked)
     'iwxanimpack.exe: $(OBJS) $(MAIN)\n\trm -f liball.a\n\ti686-w64-mingw32-ar rcs liball.a $(OBJS)\n'
-    '\t$(CXX) -O2 -static -s -o $@ $(MAIN) -Wl,--start-group liball.a -Wl,--end-group',
+    '\t$(CXX) -O2 -static -s -Wl,--large-address-aware -Wl,--stack,33554432 -o $@ $(MAIN) -Wl,--start-group liball.a -Wl,--end-group',
     *rules]) + '\n')
 PY
 make -j"$(nproc)" iwxanimpack.exe

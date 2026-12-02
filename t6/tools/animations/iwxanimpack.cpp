@@ -32,6 +32,9 @@
 #include <string_view>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 
 namespace
@@ -383,8 +386,54 @@ namespace
     }
 } // namespace
 
+// (one zone's animations into the pack)
+void ReadZone(const std::string& zoneFile, const GameId wanted, const std::string& prefix, std::uint32_t& unread)
+{
+    auto zone = ZoneLoading::LoadZone(zoneFile, std::nullopt);
+    if (!zone)
+    {
+        // (one that doesn't read is left out: a mod's, a later patch's)
+        std::cerr << zoneFile << ": " << zone.error() << "\n";
+        std::cerr << zoneFile << ": 0 animations" << std::endl;
+        ++unread;
+        return;
+    }
+    std::uint32_t fromZone = 0;
+    if ((*zone)->m_game_id != wanted)
+        std::cerr << zoneFile << ": a zone of another game\n";
+    else if (wanted == GameId::IW3)
+        fromZone = PutZone<IW3::AssetXAnim>(**zone, prefix);
+    else if (wanted == GameId::IW4)
+        fromZone = PutZone<IW4::AssetXAnim>(**zone, prefix);
+    else if (wanted == GameId::IW5)
+        fromZone = PutZone<IW5::AssetXAnim>(**zone, prefix);
+    else
+        fromZone = PutZone<T5::AssetXAnim>(**zone, prefix);
+    std::cerr << zoneFile << ": " << fromZone << " animations" << std::endl;
+}
+
+#ifdef _WIN32
+namespace
+{
+    // (what ended it, for the log of whoever started it: a crash otherwise ends with no word)
+    LONG WINAPI Crashed(EXCEPTION_POINTERS* info)
+    {
+        char text[160];
+        std::snprintf(text, sizeof(text), "crashed: exception %#lx at %p\n",
+                      static_cast<unsigned long>(info->ExceptionRecord->ExceptionCode),
+                      info->ExceptionRecord->ExceptionAddress);
+        std::fputs(text, stderr);
+        std::fflush(stderr);
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+}
+#endif
+
 int main(int argc, char** argv)
 {
+#ifdef _WIN32
+    SetUnhandledExceptionFilter(Crashed);
+#endif
     if (argc < 4)
     {
         std::cerr << "usage: iwxanimpack out.bin cod4|mw2|mw3|bo1 zone.ff [zone.ff...]\n";
@@ -421,27 +470,17 @@ int main(int argc, char** argv)
     std::uint32_t unread = 0;
     for (const auto& zoneFile : zoneFiles)
     {
-        auto zone = ZoneLoading::LoadZone(zoneFile, std::nullopt);
-        if (!zone)
+        std::cerr << zoneFile << ": reading" << std::endl;
+        try
         {
-            // (one that doesn't read is left out: a mod's, a later patch's)
-            std::cerr << zoneFile << ": " << zone.error() << "\n";
-            std::cerr << zoneFile << ": 0 animations" << std::endl;
-            ++unread;
-            continue;
+            ReadZone(zoneFile, wanted, prefix, unread);
         }
-        std::uint32_t fromZone = 0;
-        if ((*zone)->m_game_id != wanted)
-            std::cerr << zoneFile << ": a zone of another game\n";
-        else if (wanted == GameId::IW3)
-            fromZone = PutZone<IW3::AssetXAnim>(**zone, prefix);
-        else if (wanted == GameId::IW4)
-            fromZone = PutZone<IW4::AssetXAnim>(**zone, prefix);
-        else if (wanted == GameId::IW5)
-            fromZone = PutZone<IW5::AssetXAnim>(**zone, prefix);
-        else
-            fromZone = PutZone<T5::AssetXAnim>(**zone, prefix);
-        std::cerr << zoneFile << ": " << fromZone << " animations" << std::endl;
+        catch (const std::exception& exception)
+        {
+            // (out of memory, say: that zone is left out, not the pack)
+            std::cerr << zoneFile << ": " << exception.what() << "\n" << zoneFile << ": 0 animations" << std::endl;
+            ++unread;
+        }
     }
     std::memcpy(out.data() + 8, &count, sizeof(count));
     std::ofstream(argv[1], std::ios::binary)

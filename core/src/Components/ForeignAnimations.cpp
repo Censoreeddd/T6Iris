@@ -67,7 +67,7 @@ namespace IWXMVM::Components::ForeignAnimations
                 if (name.starts_with("mp_") || name.starts_with("localized_") || name.starts_with("ui") ||
                     name.starts_with("code_") || name.starts_with("patch") || name.starts_with("dlc") ||
                     name.ends_with("_load") || (name.ends_with("_mp") && !blackOpsMultiplayer) ||
-                    (game == Game::BO1 && name.starts_with("zombie")))
+                    (game == Game::BO1 && name.contains("zombie")))
                     continue;
                 found.push_back(entry.path());
             }
@@ -219,8 +219,9 @@ namespace IWXMVM::Components::ForeignAnimations
             {
                 std::filesystem::remove(building, error);
                 return Finish(game,
-                              std::format("no {} campaign animations were found in {}{}", GetName(game),
-                                          zones.string(), last.empty() ? "" : " (" + last + ")"),
+                              std::format("no {} campaign animations were found in {}{} (the tool ended with code {:#x})",
+                                          GetName(game), zones.string(), last.empty() ? "" : " (" + last + ")",
+                                          static_cast<unsigned long>(code)),
                               true);
             }
             std::filesystem::rename(building, pack, error);

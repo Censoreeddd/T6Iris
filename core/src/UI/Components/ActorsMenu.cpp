@@ -1133,6 +1133,34 @@ namespace IWXMVM::UI
         ImGuiEx::Keyframeable::Record("browser.from");
         ImGui::SetItemTooltip("Multiplayer's, the campaign's common ones and those of each level, Zombies'...");
 
+        // a tab for each other game's animations that are loaded (built from its files, BO2): their names' start
+        // is the source's heading (AnimationCatalogLogic), a click on one shows them alone, on All every source
+        std::vector<std::string> gameTabs;
+        for (const char* game_ : {"Call of Duty 4", "Modern Warfare 2", "Modern Warfare 3", "Black Ops"})
+            if (std::ranges::find(listed.headings, std::string(game_)) != listed.headings.end() &&
+                std::ranges::any_of(listed.animations, [&](const Listed& animation) {
+                    return listed.headings[animation.heading] == game_;
+                }))
+                gameTabs.emplace_back(game_);
+        if (!gameTabs.empty())
+        {
+            const auto tab = [&](const std::string& label, const std::string& source) {
+                const bool selected = from == source;
+                if (selected)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+                if (ImGui::SmallButton((label + "##gameTab").c_str()))
+                    from = source;
+                if (selected)
+                    ImGui::PopStyleColor();
+                ImGuiEx::Keyframeable::Record("browser.tab." + Underscored(label));
+                ImGui::SameLine();
+            };
+            tab("All", "");
+            for (const auto& game_ : gameTabs)
+                tab(game_, game_);
+            ImGui::NewLine();
+        }
+
         // the rows: a heading wherever they come from somewhere else, then the animations from there
         struct Row
         {
@@ -1154,7 +1182,7 @@ namespace IWXMVM::UI
         hovered.clear();
         const Listed* highlightedListed = nullptr;
         if (ImGui::BeginChild("##animationList",
-                              ImVec2(listWidth, height - 2 * ImGui::GetFrameHeightWithSpacing()), true) &&
+                              ImVec2(listWidth, height - (gameTabs.empty() ? 2 : 3) * ImGui::GetFrameHeightWithSpacing()), true) &&
             ImGui::BeginTable("##animationTable", 3, ImGuiTableFlags_SizingFixedFit))
         {
             ImGui::TableSetupColumn("##favorite", ImGuiTableColumnFlags_WidthFixed);
