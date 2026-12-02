@@ -86,6 +86,15 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* greenPassShader = nullptr;
         ID3D11PixelShader* normalPassShader = nullptr;
         ID3D11PixelShader* mattePassShader = nullptr;
+        // the effects alone (PassType::Effects, EffectsMatte): the particles are drawn into a layer of their own, over
+        // nothing, and the stream is that layer over the screen's colour, or its alpha
+        ID3D11PixelShader* effectsPassShader = nullptr;
+        ID3D11PixelShader* effectsMattePassShader = nullptr;
+        ID3D11Texture2D* effectsTexture = nullptr;
+        ID3D11RenderTargetView* effectsTarget = nullptr;
+        ID3D11ShaderResourceView* effectsView = nullptr;
+        UINT effectsWidth = 0, effectsHeight = 0;
+        bool effectsLayerActive = false;  // this frame's effects go to the layer, not the frame
         // a capture's float EXR streams (Depth, Normals): the stream drawn again into a float target and read back
         ID3D11PixelShader* depthDataPassShader = nullptr;
         ID3D11PixelShader* normalDataPassShader = nullptr;
@@ -194,6 +203,8 @@ namespace IWXMVM::D3D11
         ID3D11Buffer* particleConstants = nullptr;
         ID3D11BlendState* particleBlendAdd = nullptr;
         ID3D11BlendState* particleBlendOver = nullptr;
+        ID3D11BlendState* particleLayerAdd = nullptr;   // the same into the effects' layer, with the alpha kept
+        ID3D11BlendState* particleLayerOver = nullptr;
         // the sprites drawn by hand, as textures: by emitter, made again when the drawing changes
         struct DrawnSprite
         {
@@ -444,6 +455,13 @@ namespace IWXMVM::D3D11
             SafeRelease(greenPassShader);
             SafeRelease(normalPassShader);
             SafeRelease(mattePassShader);
+            SafeRelease(effectsPassShader);
+            SafeRelease(effectsMattePassShader);
+            SafeRelease(effectsView);
+            SafeRelease(effectsTarget);
+            SafeRelease(effectsTexture);
+            effectsWidth = effectsHeight = 0;
+            effectsLayerActive = false;
             SafeRelease(depthDataPassShader);
             SafeRelease(normalDataPassShader);
             SafeRelease(dataTarget);
@@ -548,6 +566,8 @@ namespace IWXMVM::D3D11
             SafeRelease(particleConstants);
             SafeRelease(particleBlendAdd);
             SafeRelease(particleBlendOver);
+            SafeRelease(particleLayerAdd);
+            SafeRelease(particleLayerOver);
             for (auto& [id, sprite] : drawnSprites)
                 SafeRelease(sprite.view);
             drawnSprites.clear();
@@ -1447,6 +1467,25 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
     }
     return float4(z, 0.0f, 0.0f, 1.0f);
 }
+// The effects alone: what they drew into their own layer (DrawParticles), over the screen's colour (in pin and
+// followPoint, as the players' green is), or as their alpha. A glow is added, with no alpha of its own: where it is
+// bright it is there
+Texture2D<float4> effectsLayer : register(t8);
+float effectsAlpha(float4 layer)
+{
+    return saturate(max(layer.a, max(layer.r, max(layer.g, layer.b))));
+}
+float4 effectsPass(VS_OUTPUT input) : SV_Target
+{
+    float4 layer = effectsLayer.SampleLevel(pointSampler, input.uv, 0);
+    float a = effectsAlpha(layer);
+    return float4(saturate(layer.rgb) + float3(pin, followPoint) * (1.0f - a), 1.0f);
+}
+float4 effectsMattePass(VS_OUTPUT input) : SV_Target
+{
+    float a = effectsAlpha(effectsLayer.SampleLevel(pointSampler, input.uv, 0));
+    return float4(a, a, a, 1.0f);
+}
 )";
 
         struct BlurConstants
@@ -2106,6 +2145,81 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             state.Restore();
         }
 
+        // The stream of the effects alone being recorded, or looked at in the Record tab: 1 for the one on the screen's
+        // colour, 2 for the one that is their alpha, 0 for neither
+        int EffectsPassKind()
+        {
+            auto& capture = Components::CaptureManager::Get();
+            std::optional<Components::PassType> type;
+            if (capture.IsCapturing())
+            {
+                if (capture.MultiPassEnabled())
+                    type = capture.GetCurrentPass().type;
+            }
+            else
+            {
+                const auto menu =
+                    UI::UIManager::Get().GetUIComponent<UI::CaptureMenu>(UI::Component::Component::CaptureMenu);
+                const auto& settings = capture.GetCaptureSettings();
+                if (const auto index = menu ? menu->GetDisplayPassIndex() : std::nullopt;
+                    index && *index >= 0 && static_cast<std::size_t>(*index) < settings.passes.size())
+                    type = settings.passes[*index].type;
+            }
+            return type == Components::PassType::Effects ? 1 : type == Components::PassType::EffectsMatte ? 2 : 0;
+        }
+
+        // The layer the effects are drawn into while one of those streams is on, as big as the frame and empty: made
+        // when the frame begins, so that what draws effects (DrawParticles) finds it
+        void PrepareEffectsLayer(IDXGISwapChain* swapChain)
+        {
+            effectsLayerActive = false;
+            if (!device || !context || EffectsPassKind() == 0 ||
+                Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            D3D11_TEXTURE2D_DESC backDesc{};
+            backBuffer->GetDesc(&backDesc);
+            backBuffer->Release();
+            if (backDesc.Width < 1 || backDesc.Height < 1)
+                return;
+            if (!effectsTarget || effectsWidth != backDesc.Width || effectsHeight != backDesc.Height)
+            {
+                SafeRelease(effectsView);
+                SafeRelease(effectsTarget);
+                SafeRelease(effectsTexture);
+                D3D11_TEXTURE2D_DESC desc{};
+                desc.Width = backDesc.Width;
+                desc.Height = backDesc.Height;
+                desc.MipLevels = 1;
+                desc.ArraySize = 1;
+                desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                desc.SampleDesc.Count = 1;
+                desc.Usage = D3D11_USAGE_DEFAULT;
+                desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                if (FAILED(device->CreateTexture2D(&desc, nullptr, &effectsTexture)) ||
+                    FAILED(device->CreateRenderTargetView(effectsTexture, nullptr, &effectsTarget)) ||
+                    FAILED(device->CreateShaderResourceView(effectsTexture, nullptr, &effectsView)))
+                {
+                    static bool told = false;
+                    if (!std::exchange(told, true))
+                        LOG_WARN("Couldn't make the layer for the effects stream ({}x{}); it shows nothing",
+                                 backDesc.Width, backDesc.Height);
+                    SafeRelease(effectsView);
+                    SafeRelease(effectsTarget);
+                    SafeRelease(effectsTexture);
+                    effectsWidth = effectsHeight = 0;
+                    return;
+                }
+                effectsWidth = backDesc.Width;
+                effectsHeight = backDesc.Height;
+            }
+            const float clear[4]{};
+            context->ClearRenderTargetView(effectsTarget, clear);
+            effectsLayerActive = true;
+        }
+
         // A multi-pass capture's pass drawn over the frame before it's recorded: Depth (white near, black from the
         // pass distance on) from the depth buffer, or the players' green behind what's drawn (the game leaves the
         // world out of that pass's frames, see Components::Rendering's flags); also while a players' pass is looked
@@ -2133,6 +2247,10 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             const bool mattePass = !depthPass && !normalPass &&
                                    ((passes && capture.GetCurrentPass().type == Components::PassType::Matte) ||
                                     previewed == Components::PassType::Matte);
+            // (the effects alone: their layer over the screen's colour, or its alpha)
+            const int effectsKind = depthPass || normalPass || mattePass ? 0 : EffectsPassKind();
+            const bool effectsPass = effectsKind == 1;
+            const bool effectsMattePass = effectsKind == 2;
             // (not a Wireframe that shows only some of the scene, which is drawn on black as it is)
             const bool greenPass = !depthPass && !normalPass && !mattePass && !Components::Rendering::IsWireframe() &&
                                    Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawPlayers;
@@ -2140,7 +2258,7 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             const auto wire = !depthPass && !normalPass && !mattePass && !greenPass ? Components::Rendering::GetWireColors()
                                                                       : std::nullopt;
             const bool wirePass = wire && (wire->line != glm::vec3(1.0f) || wire->background != glm::vec3(0.0f));
-            if (!depthPass && !greenPass && !normalPass && !wirePass && !mattePass)
+            if (!depthPass && !greenPass && !normalPass && !wirePass && !mattePass && !effectsPass && !effectsMattePass)
                 return;
             if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
                 return;
@@ -2164,6 +2282,19 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                                                      &mattePassShader)))
                     mattePassShader = nullptr;
                 SafeRelease(matteCode);
+                ID3DBlob* effectsCode = nullptr;
+                if (CompileBlurShader("effectsPass", "ps_4_0", effectsCode) &&
+                    FAILED(device->CreatePixelShader(effectsCode->GetBufferPointer(), effectsCode->GetBufferSize(),
+                                                     nullptr, &effectsPassShader)))
+                    effectsPassShader = nullptr;
+                SafeRelease(effectsCode);
+                ID3DBlob* effectsMatteCode = nullptr;
+                if (CompileBlurShader("effectsMattePass", "ps_4_0", effectsMatteCode) &&
+                    FAILED(device->CreatePixelShader(effectsMatteCode->GetBufferPointer(),
+                                                     effectsMatteCode->GetBufferSize(), nullptr,
+                                                     &effectsMattePassShader)))
+                    effectsMattePassShader = nullptr;
+                SafeRelease(effectsMatteCode);
                 ID3DBlob* depthDataCode = nullptr;
                 if (CompileBlurShader("depthDataPass", "ps_4_0", depthDataCode) &&
                     FAILED(device->CreatePixelShader(depthDataCode->GetBufferPointer(),
@@ -2197,7 +2328,9 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                 SafeRelease(depthCode);
                 SafeRelease(greenCode);
             }
-            const auto shader = depthPass    ? depthPassShader
+            const auto shader = effectsMattePass ? effectsMattePassShader
+                                : effectsPass    ? effectsPassShader
+                                : depthPass      ? depthPassShader
                                 : normalPass ? normalPassShader
                                 : mattePass  ? mattePassShader
                                 : wirePass   ? wirePassShader
@@ -2214,9 +2347,10 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                 return;
             }
             const auto [where, zNear] = Components::LensFlare::GetDepthBuffer();
-            // (a Wireframe's needs none)
-            const auto hardwareView = wirePass ? nullptr : UsableDepth(where, "depth buffer");
-            if (!hardwareView && !wirePass)
+            // (a Wireframe's needs none, nor do the effects, which were hidden by it when drawn)
+            const bool needsDepth = !wirePass && !effectsPass && !effectsMattePass;
+            const auto hardwareView = needsDepth ? UsableDepth(where, "depth buffer") : nullptr;
+            if (!hardwareView && needsDepth)
             {
                 static bool told = false;
                 if (!std::exchange(told, true))
@@ -2245,7 +2379,7 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
                 constants.focalLength = wire->background.g;
                 constants.fNumber = wire->background.b;
             }
-            if (greenPass)
+            if (greenPass || effectsPass)
             {
                 const auto key = Components::Rendering::GetKeyColor();
                 constants.point[0] = key.r;
@@ -2289,6 +2423,10 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             context->PSSetConstantBuffers(0, 1, &blurConstants);
             ID3D11ShaderResourceView* views[4] = {blurFrameView, nullptr, nullptr, hardwareView};
             context->PSSetShaderResources(0, 4, views);
+            // (nothing in the layer where it failed to be made: the screen's colour alone)
+            ID3D11ShaderResourceView* layerView = (effectsPass || effectsMattePass) && effectsLayerActive ? effectsView
+                                                                                                           : nullptr;
+            context->PSSetShaderResources(8, 1, &layerView);
             context->PSSetShader(shader, nullptr, 0);
             context->Draw(3, 0);
             // (a capture's float EXR files: the Depth or Normals stream drawn again with its numbers whole, into a float
@@ -2349,6 +2487,8 @@ float4 depthResolvePass(VS_OUTPUT input) : SV_Target
             }
             ID3D11ShaderResourceView* none[4] = {};
             context->PSSetShaderResources(0, 4, none);
+            ID3D11ShaderResourceView* noLayer = nullptr;
+            context->PSSetShaderResources(8, 1, &noLayer);
             state.Restore();
         }
 
@@ -5878,6 +6018,7 @@ float4 ps(VS_OUTPUT input) : SV_Target
             SafeRelease(pixelCode);
             made = made && MakeConstantBuffer(sizeof(ParticleConstants), particleConstants);
             // (the shader's colour is already as much as it is to be: added, or over what is there, premultiplied)
+            for (const bool layer : {false, true})
             for (const bool over : {false, true})
             {
                 D3D11_BLEND_DESC blendDesc{};
@@ -5885,12 +6026,16 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
                 blendDesc.RenderTarget[0].DestBlend = over ? D3D11_BLEND_INV_SRC_ALPHA : D3D11_BLEND_ONE;
                 blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-                blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
-                blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+                // (the layer for the effects alone keeps the alpha too: laid over as the colour is, and what is added
+                // has none)
+                blendDesc.RenderTarget[0].SrcBlendAlpha = layer ? D3D11_BLEND_ONE : D3D11_BLEND_ZERO;
+                blendDesc.RenderTarget[0].DestBlendAlpha = layer && over ? D3D11_BLEND_INV_SRC_ALPHA : D3D11_BLEND_ONE;
                 blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
                 blendDesc.RenderTarget[0].RenderTargetWriteMask =
-                    D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
-                made = made && SUCCEEDED(device->CreateBlendState(&blendDesc, over ? &particleBlendOver : &particleBlendAdd));
+                    layer ? D3D11_COLOR_WRITE_ENABLE_ALL
+                          : (D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE);
+                made = made && SUCCEEDED(device->CreateBlendState(&blendDesc, layer ? (over ? &particleLayerOver : &particleLayerAdd)
+                                                                                   : (over ? &particleBlendOver : &particleBlendAdd)));
             }
             if (!made)
             {
@@ -5919,6 +6064,9 @@ float4 ps(VS_OUTPUT input) : SV_Target
             if (Components::Rendering::GetRenderingFlags() != Types::RenderingFlags_DrawEverything ||
                 Components::Rendering::IsWireframe())
                 return;
+            // (in the stream of the effects alone they are drawn, into their layer of their own: the frame is left)
+            const bool layer = effectsLayerActive;
+            if (!layer)
             {
                 auto& capture = Components::CaptureManager::Get();
                 if (capture.IsCapturing() && capture.MultiPassEnabled() &&
@@ -5975,7 +6123,8 @@ float4 ps(VS_OUTPUT input) : SV_Target
             D3D11_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
             context->RSSetViewports(1, &viewport);
             context->RSSetState(blurRasterizer);
-            context->OMSetRenderTargets(1, &backBufferView, nullptr);
+            ID3D11RenderTargetView* particleTarget = layer ? effectsTarget : backBufferView;
+            context->OMSetRenderTargets(1, &particleTarget, nullptr);
             context->OMSetDepthStencilState(blurDepthState, 0);
             context->IASetInputLayout(nullptr);
             context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -6101,7 +6250,9 @@ float4 ps(VS_OUTPUT input) : SV_Target
                     continue;
                 ID3D11ShaderResourceView* views[2] = {depthView, sprite};
                 context->PSSetShaderResources(0, 2, views);
-                context->OMSetBlendState(e.blend == Types::ParticleBlend::Normal ? particleBlendOver : particleBlendAdd,
+                const bool over = e.blend == Types::ParticleBlend::Normal;
+                context->OMSetBlendState(layer ? (over ? particleLayerOver : particleLayerAdd)
+                                               : (over ? particleBlendOver : particleBlendAdd),
                                          blendFactor, 0xFFFFFFFF);
                 context->Draw(static_cast<UINT>(count * pieces * 6), 0);
             }
@@ -9198,6 +9349,8 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             capturedThisFrame = false;
             try
             {
+                // (the layer for the stream of the effects alone, empty for this frame's)
+                PrepareEffectsLayer(swapChain);
                 if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
                     ProbeRequestedDepth();
                 DrawSky(swapChain);

@@ -53,7 +53,9 @@ namespace IWXMVM::UI
             // (nor, there, the frame without the first person gun)
             const bool plain = preset.type == PassType::Default && preset.elements == VisibleElements::WorldAndPlayers;
             return !(d3d11 && (preset.elements == VisibleElements::OnlyGun || plain)) &&
-                   (wireframe || preset.type != PassType::Wireframe) && (d3d11 || preset.type != PassType::Matte);
+                   (wireframe || preset.type != PassType::Wireframe) &&
+                   (d3d11 || (preset.type != PassType::Matte && preset.type != PassType::Effects &&
+                              preset.type != PassType::EffectsMatte));
         };
 
         // (a game that tells its people apart: BO2's, see its Props)
@@ -167,6 +169,20 @@ namespace IWXMVM::UI
                                       ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
                     ImGui::SetItemTooltip("The screen's color: green, or any other to key against (blue, black, ...)");
                 }
+            }
+
+            // (the effects alone: the screen's colour, and what is in them)
+            if (it->type == PassType::Effects)
+            {
+                ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                ImGui::ColorEdit3("Color##effectsKeyColor", glm::value_ptr(it->keyColor),
+                                  ImGuiColorEditFlags_NoInputs);
+                ImGui::SetItemTooltip("The screen's color: green, or any other to key against (blue, black, ...)");
+            }
+            if (it->type == PassType::Effects || it->type == PassType::EffectsMatte)
+            {
+                ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                ImGui::TextDisabled("The particle emitters, hidden by the map and players in front of them");
             }
 
             // (a Wireframe's: its lines' colour and what is behind them)

@@ -23,6 +23,8 @@ namespace IWXMVM::Components
         Normal,
         Wireframe,
         Matte,  // white where the chosen elements are drawn, black elsewhere: their alpha
+        Effects,       // the scene's particle effects alone, on the screen's colour (a D3D11 game's)
+        EffectsMatte,  // and their alpha, white on black
         Count
     };
 
@@ -101,6 +103,10 @@ namespace IWXMVM::Components
         {"Gun only", "The first person gun alone", PassType::Default, VisibleElements::OnlyGun},
         {"Matte", "The alpha of the players and props kept, white on black (as a Green screen keeps them)", PassType::Matte,
          VisibleElements::OnlyPlayers},
+        {"Effects", "The particle effects alone on a green background, for keying", PassType::Effects,
+         VisibleElements::Everything},
+        {"Effects matte", "The alpha of the particle effects, white on black", PassType::EffectsMatte,
+         VisibleElements::Everything},
         {"Depth", "White near, fading to black far away: for fog, focus and depth effects", PassType::Depth,
          VisibleElements::Everything},
         {"Normals", "Which way surfaces face, as colours: for relighting", PassType::Normal,
@@ -117,6 +123,8 @@ namespace IWXMVM::Components
                            ? std::string(preset.name) + " (" + pass.WireShows() + ")"
                            : std::string(preset.name);
         const char* kind = pass.type == PassType::Matte       ? "Matte"
+                           : pass.type == PassType::Effects   ? "Effects"
+                           : pass.type == PassType::EffectsMatte ? "Effects matte"
                            : pass.type == PassType::Depth     ? "Depth"
                            : pass.type == PassType::Normal    ? "Normals"
                            : pass.type == PassType::Wireframe ? "Wireframe"

@@ -296,7 +296,7 @@ namespace IWXMVM::Components
         {
             // an EXR capture: the frame is handed to the thread that writes the files, not piped to ffmpeg
             const auto type = MultiPassEnabled() ? captureSettings.passes[passIndex].type : PassType::Default;
-            const auto kind = type == PassType::Matte                              ? ExrSequence::Kind::Matte
+            const auto kind = (type == PassType::Matte || type == PassType::EffectsMatte) ? ExrSequence::Kind::Matte
                               : (type == PassType::Depth || type == PassType::Normal) ? ExrSequence::Kind::Data
                                                                                       : ExrSequence::Kind::Colour;
             // (a take's streams have a folder each, and numbers from 0 as HLAE's do; else one folder, a stream's files by name)
