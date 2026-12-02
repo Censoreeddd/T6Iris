@@ -126,6 +126,7 @@
     <ClCompile Include="src\Components\LensFlare.cpp" />
     <ClCompile Include="src\Components\Tracking.cpp" />
     <ClCompile Include="src\Components\SkyReplace.cpp" />
+    <ClCompile Include="src\Components\GoreLogic.cpp" />
     <ClCompile Include="src\Components\LensDirt.cpp" />
     <ClCompile Include="src\Components\Lens.cpp" />
     <ClCompile Include="src\Components\ProjectEffects.cpp" />
@@ -305,6 +306,7 @@
     <ClInclude Include="src\Components\LensFlare.hpp" />
     <ClInclude Include="src\Components\Tracking.hpp" />
     <ClInclude Include="src\Components\SkyReplace.hpp" />
+    <ClInclude Include="src\Components\GoreLogic.hpp" />
     <ClInclude Include="src\Components\LensDirt.hpp" />
     <ClInclude Include="src\Components\Lens.hpp" />
     <ClInclude Include="src\Components\ProjectEffects.hpp" />

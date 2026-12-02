@@ -228,6 +228,38 @@ namespace IWXMVM::UI
         ImGui::SetItemTooltip("The logo plays once as the game starts (a click or a key skips it)");
         if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
         {
+            changed |= ImGui::Checkbox("Campaign gore", &preferences.goreEnabled);
+            ImGui::SetItemTooltip("Where the game plays blood (a bullet's hit, a fatal wound, a head shot) a burst of "
+                                  "the mod's own particles is thrown: droplets that fall, a red mist and, for a death, "
+                                  "heavy gobs, as the campaign's gore is. Seen in the demo and in recordings (the "
+                                  "Effects streams keep it)");
+            if (preferences.goreEnabled)
+            {
+                ImGui::Indent();
+                changed |= ImGui::Checkbox("Keep the game's own blood too", &preferences.goreKeepGameBlood);
+                ImGui::SetItemTooltip("Off, the burst is the only blood. On, the game's puff plays under it");
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+                ImGui::SliderFloat("Gore amount", &preferences.goreAmount, 0.1f, 4.0f, "%.2f",
+                                   ImGuiSliderFlags_AlwaysClamp);
+                changed |= ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::SetItemTooltip("How many droplets each burst throws (1 is the usual). Right-click for 1");
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+                {
+                    preferences.goreAmount = 1.0f;
+                    changed = true;
+                }
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+                ImGui::SliderFloat("Gore size", &preferences.goreSize, 0.3f, 3.0f, "%.2f",
+                                   ImGuiSliderFlags_AlwaysClamp);
+                changed |= ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::SetItemTooltip("How big the droplets, mist and gobs are (1 is the usual). Right-click for 1");
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+                {
+                    preferences.goreSize = 1.0f;
+                    changed = true;
+                }
+                ImGui::Unindent();
+            }
             changed |= ImGui::Checkbox("Best model detail in demos", &preferences.bestModelDetail);
             ImGui::SetItemTooltip("Guns, characters and the map's models are drawn at their most detailed however far they "
                               "are. Off, the game simplifies them with distance, and some guns turn to boxes");

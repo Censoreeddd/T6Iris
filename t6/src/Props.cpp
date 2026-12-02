@@ -6,6 +6,7 @@
 #include <mutex>
 #include <set>
 #include <shared_mutex>
+#include <unordered_map>
 
 #include "Addresses.hpp"
 #include "Functions.hpp"
@@ -23,6 +24,7 @@
 #include "Components/KillstreakLogic.hpp"
 #include "Components/DropLogic.hpp"
 #include "Components/GrenadeLogic.hpp"
+#include "Components/GoreLogic.hpp"
 #include "Components/VehicleLogic.hpp"
 #include "Components/CharacterLogic.hpp"
 #include "Components/CameraManager.hpp"
@@ -2515,6 +2517,19 @@ namespace IWXMVM::T6::Props
         typedef void(__cdecl * CG_SetNextSnap_t)(int localClientNum, std::uint8_t* snapshot);
         CG_SetNextSnap_t CG_SetNextSnap_Trampoline = nullptr;
         void __cdecl CG_SetNextSnap_Hook(int localClientNum, std::uint8_t* snapshot);
+
+        // (every effect the game spawns, to see the blood in it: Campaign gore, see FX_SpawnEffect_Hook)
+        typedef std::int32_t(__cdecl * FX_SpawnEffectFn)(
+            void* system, const void* def, std::int32_t msecBegin, const float* origin, const float (*axis)[3],
+            std::uint32_t dobjHandle, std::uint32_t bone, std::uint32_t sortOrder, std::uint32_t owner,
+            std::uint32_t markEntnum, const float* offset, std::int32_t, std::int32_t, std::int32_t, float scale,
+            std::int32_t);
+        FX_SpawnEffectFn FX_SpawnEffect_Trampoline = nullptr;
+        std::int32_t __cdecl FX_SpawnEffect_Hook(void* system, const void* def, std::int32_t msecBegin,
+                                                 const float* origin, const float (*axis)[3], std::uint32_t dobjHandle,
+                                                 std::uint32_t bone, std::uint32_t sortOrder, std::uint32_t owner,
+                                                 std::uint32_t markEntnum, const float* offset, std::int32_t a,
+                                                 std::int32_t b, std::int32_t c, float scale, std::int32_t extra);
     }  // namespace
 
     void Install()
@@ -2529,6 +2544,8 @@ namespace IWXMVM::T6::Props
         HookManager::CreateHook(GetGameAddresses().FX_GetBoneOrientation(),
                                 reinterpret_cast<std::uintptr_t>(FX_GetBoneOrientation_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&FX_GetBoneOrientation_Trampoline));
+        HookManager::CreateHook(GetGameAddresses().FX_SpawnEffect(), reinterpret_cast<std::uintptr_t>(FX_SpawnEffect_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&FX_SpawnEffect_Trampoline));
         HookManager::CreateHook(GetGameAddresses().XModelGetLodForDist(),
                                 reinterpret_cast<std::uintptr_t>(XModelGetLodForDist_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&XModelGetLodForDist_Trampoline));
@@ -3491,6 +3508,48 @@ namespace IWXMVM::T6::Props
         // the effects by name, from the game's FX assets (33), for actors' events
         constexpr std::int32_t ASSET_TYPE_FX = 33;
         std::map<std::string, const void*, std::less<>> effectDefs;
+
+        // The effects that are blood (Components::GoreLogic::Classify), by definition: what the hook below looks the
+        // effect the game plays up in. Made with the effects, when a film's are known; read on the game's thread.
+        std::mutex goreDefsMutex;
+        std::unordered_map<const void*, Components::GoreLogic::Kind> goreDefs;
+
+        // (the game's bullet hits, deaths and the scripts' playfx all spawn through here, and so do our own actors'
+        // events)
+        std::int32_t __cdecl FX_SpawnEffect_Hook(void* system, const void* def, std::int32_t msecBegin,
+                                                 const float* origin, const float (*axis)[3], std::uint32_t dobjHandle,
+                                                 std::uint32_t bone, std::uint32_t sortOrder, std::uint32_t owner,
+                                                 std::uint32_t markEntnum, const float* offset, std::int32_t a,
+                                                 std::int32_t b, std::int32_t c, float scale, std::int32_t extra)
+        {
+            // Campaign gore: where the game spawns a blood effect (a bullet's flesh hit, a fatal wound's exit), a burst
+            // of the mod's own particles is put there, thrown the way the effect points; the game's own is let play or
+            // left out, as the setting says. (One bolted to a model, whose place is on its bone, is the game's alone.)
+            const auto gore = Components::GoreLogic::IsEnabled() ? Components::GoreLogic::Get()
+                                                                 : Components::GoreLogic::Settings{};
+            if (gore.enabled && def && origin && axis && dobjHandle == 0x7FF)
+            {
+                std::optional<Components::GoreLogic::Kind> kind;
+                {
+                    std::lock_guard lock(goreDefsMutex);
+                    if (const auto found = goreDefs.find(def); found != goreDefs.end())
+                        kind = found->second;
+                }
+                if (kind && std::isfinite(origin[0]) && std::isfinite(origin[1]) && std::isfinite(origin[2]))
+                {
+                    float axes[3][3];
+                    std::memcpy(axes, axis, sizeof(axes));
+                    Components::GoreLogic::Add(glm::vec3(origin[0], origin[1], origin[2]),
+                                               Components::GoreLogic::GetDirection(axes), *kind,
+                                               Components::Playback::GetActorTick(), scale);
+                    // (no effect: the callers look their handle up, and a handle of 0 is none)
+                    if (!gore.keepGameBlood)
+                        return 0;
+                }
+            }
+            return FX_SpawnEffect_Trampoline(system, def, msecBegin, origin, axis, dobjHandle, bone, sortOrder, owner,
+                                             markEntnum, offset, a, b, c, scale, extra);
+        }
 
         // What an effect looks like, for the effect browser's icons. FxEffectDef's elements (FxElemDef, 0x124 bytes:
         // the looping ones, those that play once and those emitted, as many as its u16s at +0x8, +0xA and +0xC say,
@@ -4601,12 +4660,26 @@ namespace IWXMVM::T6::Props
         effectDefs.clear();
         impactEffects.clear();
         footstepEffects.clear();
+        std::unordered_map<const void*, Components::GoreLogic::Kind> bloodDefs;
+        std::string bloodNames;
         ForEachAsset([&](const XAssetEntry& entry) {
             if (entry.type != ASSET_TYPE_FX)
                 return;
             if (const auto name = GetAssetName(entry); name && *name && *name != ',')
+            {
                 effectDefs.emplace(name, entry.header);
+                // (the blood the game plays: Campaign gore's, by what it is called)
+                if (const auto kind = Components::GoreLogic::Classify(name))
+                    if (bloodDefs.emplace(entry.header, *kind).second && bloodNames.size() < 1500)
+                        bloodNames += std::format(" {}", name);
+            }
         });
+        LOG_INFO("T6: {} of the game's effects are blood (Campaign gore puts its own where they play):{}",
+                 bloodDefs.size(), bloodNames);
+        {
+            std::lock_guard lock(goreDefsMutex);
+            goreDefs = std::move(bloodDefs);
+        }
         for (const auto& [name, def] : effectDefs)
         {
             catalog->effects.push_back(name);

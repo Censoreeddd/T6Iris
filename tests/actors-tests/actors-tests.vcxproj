@@ -87,6 +87,7 @@
     <ClCompile Include="..\..\core\src\Components\MapMenuLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\FrozenSpans.cpp" />
     <ClCompile Include="..\..\core\src\Components\KeyframeLogic.cpp" />
+    <ClCompile Include="..\..\core\src\Components\GoreLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\LightLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\PropLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\AreaLogic.cpp" />
@@ -156,6 +157,7 @@
     <ClCompile Include="VehicleTests.cpp" />
     <ClCompile Include="InputRoutingTests.cpp" />
     <ClCompile Include="KeyframeLogicTests.cpp" />
+    <ClCompile Include="GoreTests.cpp" />
     <ClCompile Include="LightTests.cpp" />
     <ClCompile Include="PropTests.cpp" />
     <ClCompile Include="FaceTests.cpp" />

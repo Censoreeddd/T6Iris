@@ -3,7 +3,9 @@
 
 #include "Addresses.hpp"
 #include "Functions.hpp"
+#include "Configuration/PreferencesConfiguration.hpp"
 #include "Components/Actors.hpp"
+#include "Components/GoreLogic.hpp"
 #include "Components/LightLogic.hpp"
 #include "Components/Lights.hpp"
 #include "Components/Playback.hpp"
@@ -199,12 +201,105 @@ namespace IWXMVM::T6::Lights
             }
             out.push_back(std::move(system));
         }
+
+        // the floors of the gore's bursts (what is under each, found once as it began: the trace is the game's)
+        std::map<std::uint32_t, float> goreFloors;
+        // the most emitters of gore at once (a burst is two or three)
+        constexpr std::size_t MAX_GORE_SYSTEMS = 72;
+
+        // Campaign gore: each burst the game's blood asked for, as the emitters of its layers at this tick (Components::
+        // GoreLogic), fixed where it began and pointing the way it was thrown. The newest bursts come first when
+        // there are more than the renderer is handed.
+        std::vector<D3D11::ParticleSystem> MakeGore(std::uint32_t tick)
+        {
+            std::vector<D3D11::ParticleSystem> out;
+            // (the Preferences' setting, which the game's blood hook reads: set here, each frame of a film)
+            {
+                const auto& preferences = PreferencesConfiguration::Get();
+                Components::GoreLogic::Set({.enabled = preferences.goreEnabled,
+                                            .keepGameBlood = preferences.goreKeepGameBlood,
+                                            .amount = preferences.goreAmount,
+                                            .size = preferences.goreSize});
+            }
+            const auto settings = Components::GoreLogic::Get();
+            if (!settings.enabled)
+            {
+                goreFloors.clear();
+                return out;
+            }
+            const auto bursts = Components::GoreLogic::GetActive(tick);
+            std::erase_if(goreFloors, [&](const auto& floor) {
+                return std::ranges::none_of(bursts, [&](const auto& burst) { return burst.seed == floor.first; });
+            });
+            for (auto burst = bursts.rbegin(); burst != bursts.rend() && out.size() < MAX_GORE_SYSTEMS; ++burst)
+            {
+                const double since = (static_cast<double>(tick) - static_cast<double>(burst->tick)) / 1000.0;
+                if (since < 0.0)
+                    continue;
+                std::uint32_t index = 0;
+                // (an effect played bigger or smaller, as an actor's Hit event's Size makes it, is its burst's)
+                auto sized = settings;
+                sized.size = settings.size * burst->scale;
+                for (const auto& layer : Components::GoreLogic::MakeLayers(burst->kind, sized, burst->seed))
+                {
+                    ++index;
+                    if (since > layer.ends || out.size() >= MAX_GORE_SYSTEMS)
+                        continue;
+                    const auto& emitter = layer.emitter;
+                    const double maxLife = static_cast<double>(emitter.lifetime) *
+                                           (1.0 + static_cast<double>(emitter.lifetimeVariation));
+                    D3D11::ParticleSystem system;
+                    system.id = 0x40000000u + burst->seed * 8u + index;
+                    system.emitter = emitter;
+                    system.color = glm::clamp(layer.color, 0.0f, 1.0f);
+                    system.brightness = layer.brightness;
+                    system.radius = layer.radius;
+                    system.spread = layer.spread;
+                    system.time = since;
+                    system.emitSeconds = layer.emitSeconds;
+                    system.history = static_cast<float>(std::min(maxLife, since));
+                    system.maxRate = emitter.rate;
+                    system.maxLife = maxLife;
+                    // (it doesn't move: every sample of its path is where it began)
+                    system.path.fill(burst->origin);
+                    system.aim.fill(burst->direction);
+                    D3D11::ParticleSystem::Birth born;
+                    born.life = emitter.lifetime;
+                    born.lifeVariation = emitter.lifetimeVariation;
+                    born.speed = emitter.speed;
+                    born.speedVariation = emitter.speedVariation;
+                    born.size = emitter.size;
+                    born.sizeVariation = emitter.sizeVariation;
+                    born.rate = 1.0f;
+                    born.spread = layer.spread;
+                    born.radius = layer.radius;
+                    system.birth.fill(born);
+                    if (emitter.bounce)
+                    {
+                        auto floor = goreFloors.find(burst->seed);
+                        if (floor == goreFloors.end())
+                        {
+                            const auto hit = Functions::TraceMap(burst->origin + glm::vec3(0.0f, 0.0f, 4.0f),
+                                                                 burst->origin - glm::vec3(0.0f, 0.0f, 3000.0f));
+                            // (none found: a body's height down, where a person stands)
+                            floor = goreFloors.emplace(burst->seed, hit ? hit->z : burst->origin.z - 48.0f).first;
+                        }
+                        system.floorZ = floor->second;
+                    }
+                    out.push_back(std::move(system));
+                }
+            }
+            return out;
+        }
     }  // namespace
 
     void OnFilmStarted()
     {
         // (the catalog is the props', Props::OnFilmStarted)
         followed.clear();
+        // (the blood of the film before)
+        Components::GoreLogic::Clear();
+        goreFloors.clear();
         // (the lights of the film before, and the generation they were read at: this film's scene is read again)
         sceneGeneration.reset();
         scene.clear();
@@ -278,10 +373,12 @@ namespace IWXMVM::T6::Lights
                     pelvis({Types::BoneCameraTargetKind::Actor, static_cast<std::int32_t>(actor.id)});
             D3D11::SetWeatherPeople(std::move(people));
         }
+        // (Campaign gore's bursts: the blood the game played, as particles)
+        auto gore = MakeGore(Components::Playback::GetActorTick());
         if (std::ranges::none_of(scene, [](const Types::Actor& actor) { return actor.light.has_value(); }))
         {
             D3D11::SetVolumeLights({});
-            D3D11::SetParticleSystems({});
+            D3D11::SetParticleSystems(std::move(gore));
             return;
         }
 
@@ -411,6 +508,8 @@ namespace IWXMVM::T6::Lights
                 AddOmni(*state, placed.position);
         }
         D3D11::SetVolumeLights(std::move(volume));
+        particleSystems.insert(particleSystems.end(), std::make_move_iterator(gore.begin()),
+                               std::make_move_iterator(gore.end()));
         D3D11::SetParticleSystems(std::move(particleSystems));
         if (reporting)
             LOG_DEBUG("T6: lights added this frame:{}; the scene's lights now {}, r_dlightLimit {}", report,

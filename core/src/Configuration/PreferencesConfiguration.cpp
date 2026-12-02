@@ -58,6 +58,12 @@ namespace IWXMVM
         Configuration::ReadValueInto<bool>(j, "effectsAfterReShade", effectsAfterReShade);
         Configuration::ReadValueInto<bool>(j, "bestModelDetail", bestModelDetail);
         Configuration::ReadValueInto<bool>(j, "showIntroLogo", showIntroLogo);
+        Configuration::ReadValueInto<bool>(j, "goreEnabled", goreEnabled);
+        Configuration::ReadValueInto<bool>(j, "goreKeepGameBlood", goreKeepGameBlood);
+        Configuration::ReadValueInto<float>(j, "goreAmount", goreAmount);
+        Configuration::ReadValueInto<float>(j, "goreSize", goreSize);
+        goreAmount = std::isfinite(goreAmount) ? std::clamp(goreAmount, 0.1f, 4.0f) : 1.0f;
+        goreSize = std::isfinite(goreSize) ? std::clamp(goreSize, 0.3f, 3.0f) : 1.0f;
         Configuration::ReadValueInto<float>(j, "nearClip", nearClip);
         Configuration::ReadValueInto<int>(j, "compositionGuide", compositionGuide);
         Configuration::ReadValueInto<int>(j, "compositionGuideTurn", compositionGuideTurn);
@@ -154,6 +160,10 @@ namespace IWXMVM
         j["effectsAfterReShade"] = effectsAfterReShade;
         j["bestModelDetail"] = bestModelDetail;
         j["showIntroLogo"] = showIntroLogo;
+        j["goreEnabled"] = goreEnabled;
+        j["goreKeepGameBlood"] = goreKeepGameBlood;
+        j["goreAmount"] = goreAmount;
+        j["goreSize"] = goreSize;
         j["nearClip"] = nearClip;
         j["compositionGuide"] = compositionGuide;
         j["compositionGuideTurn"] = compositionGuideTurn;
