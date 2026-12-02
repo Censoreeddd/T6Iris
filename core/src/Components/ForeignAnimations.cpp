@@ -67,7 +67,7 @@ namespace IWXMVM::Components::ForeignAnimations
                 if (name.starts_with("mp_") || name.starts_with("localized_") || name.starts_with("ui") ||
                     name.starts_with("code_") || name.starts_with("patch") || name.starts_with("dlc") ||
                     name.ends_with("_load") || (name.ends_with("_mp") && !blackOpsMultiplayer) ||
-                    (game == Game::BO1 && name.contains("zombie")))
+                    (game == Game::BO1 && name.find("zombie") != std::string::npos))
                     continue;
                 found.push_back(entry.path());
             }
