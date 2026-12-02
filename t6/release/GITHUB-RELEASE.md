@@ -1,4 +1,4 @@
-# T6Iris 1.3.13
+# T6Iris 1.4.0
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,7 +6,7 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.3.13.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.4.0.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
@@ -49,6 +49,24 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ![The Normals pass: surfaces coloured by which way they face, with the list of streams](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/normals.webp)
 
 **Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **Depth**, **Normals** and **Wireframe**.
+
+## New in 1.4.0
+
+- **Weather.** A *Weather* section in the Look tab: rain, snow, a blizzard, a sandstorm, ash, embers and mist, drawn as a pass that knows the depth of the scene (it falls behind walls and in front of the sky), with lightning for rain and storm, and ground effects: rain rings and splashes, wet ground, puddles, and snow, ash or sand lying on what faces up. Characters and the view gun are left clean.
+- **Particles.** Emitters of your own in the Actors tab (sparks, embers, smoke, dust, fog, trails and glints) that bounce off the floor, can use pictures of your own or sprites you draw, and have every slider (and the end colour and wind) keyable. The *Effects* and *Effects matte* streams, and the *Green screen* and *Matte* streams, can keep them.
+- **Ambient occlusion and volumetric light.** *Occlusion and Rays* in the Look tab: horizon-based ambient occlusion that holds still as the view moves, volumetric light and fog lit by the sun, your lights and glowing things, and a glow that keeps the colour of what shines.
+- **Sky.** A far speck or splatter beside the sky (the game's blood marks on a map's far walls) is the sky, so blood no longer shows the old sky through a replaced one (*Far Is Sky*). A big HDRI is read at most 4096 across as it loads and, if one can't be drawn, says why.
+- **Hit and Effect events** have *Strength* (plays the effect more than once at the same moment: blood is thin) and *Size*.
+- **Recording.** EXR sequences (16 bit half or 32 bit float, with an alpha channel), a *Matte* stream with soft edges, Depth and Normals as real floats with a Z channel, and an **HLAE take** (a folder of its own, a `camera.cam` file the After Effects tools read, a folder a stream).
+- **Lens.** A second point kept sharp in the *Lens (Bokeh)* blur (a tracked player or a spot of the map). Lens flares can load an Optical Flares preset (`.ofp`) and draw each of its objects on its own.
+- **Modern Warfare 3 animations.** On actors, built from your own copy of the game like Call of Duty 4's and Modern Warfare 2's (an actor's Animation section, *CoD4, MW2 and MW3 animations...*; search `mw3` in the animation browser). The animation browser has a tab for each of those games' animations that are loaded. Each pack takes tens of megabytes of the game's memory (Modern Warfare 3's is about 250 MB on disk), so turn on one or two at a time.
+- **Film seeking** restarts the film (the *Preparing* screen) less often.
+
+Fixed:
+
+- In the ReShade tab, an effect listed twice had its box taken by the last one (clicking the first turned the second off); each now has its own.
+- Image sequences recorded at 250 frames a second or more could repeat or drop frames; every frame is now written.
+- A lens flare with a *Max Distance* of 1 unit was hidden.
 
 ## New in 1.3.13
 
