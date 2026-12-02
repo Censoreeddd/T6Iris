@@ -4901,7 +4901,7 @@ namespace IWXMVM::T6::Props
             return entity && drawn.obj && Bones::GetWorldBone(entity, drawn.obj, ScriptString(tag), axis, origin);
         }
 
-        void PlayEffect(const void* def, const float (&origin)[3], const float (&axis)[3][3])
+        void PlayEffect(const void* def, const float (&origin)[3], const float (&axis)[3][3], float scale = 1.0f)
         {
             if (!def)
                 return;
@@ -4913,7 +4913,7 @@ namespace IWXMVM::T6::Props
                 return;
             const auto time = *reinterpret_cast<const std::int32_t*>(cg + 0x4808C);
             reinterpret_cast<FX_PlayOrientedEffect_t>(GetGameAddresses().FX_PlayOrientedEffect())(0, def, time, origin,
-                                                                                                 axis, 1.0f, 0);
+                                                                                                 axis, scale, 0);
         }
 
         void PlaySound(const char* alias, const float (&origin)[3])
@@ -6930,7 +6930,11 @@ namespace IWXMVM::T6::Props
                         axis[2][0] = -1.0f;
                         LOG_DEBUG("T6: actor {}'s bone {} not found for its event; played at its place", actor.id, tag);
                     }
-                    PlayEffect(def->second, origin, axis);
+                    // (as many plays as the event says, at its size: the game's blood is thin)
+                    const auto plays = std::clamp(event.strength, 1u, 8u);
+                    const auto scale = std::clamp(event.scale, 0.1f, 6.0f);
+                    for (std::uint32_t play = 0; play < plays; ++play)
+                        PlayEffect(def->second, origin, axis, scale);
                     break;
                 }
                 default:

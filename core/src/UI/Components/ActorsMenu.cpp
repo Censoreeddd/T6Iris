@@ -5641,6 +5641,21 @@ namespace IWXMVM::UI
                     event.tag = name;
             ImGui::EndCombo();
         }
+
+        // (the game's own blood is thin: more plays of it, and a bigger one, make it fuller)
+        Label("Strength");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        int strength = static_cast<int>(event.strength);
+        if (ImGui::SliderInt("##eventStrength", &strength, 1, 8, "%dx", ImGuiSliderFlags_AlwaysClamp))
+            event.strength = static_cast<std::uint32_t>(std::clamp(strength, 1, 8));
+        ImGuiEx::Keyframeable::Record("actors.event.strength");
+        ImGui::SetItemTooltip("How many times the effect plays at once: each lays more of it (blood is thin, and "
+                              "plays on top of each other build up to a fuller spray)");
+        Label("Size");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SliderFloat("##eventScale", &event.scale, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+        ImGuiEx::Keyframeable::Record("actors.event.scale");
+        ImGui::SetItemTooltip("How big the effect is, times its own size");
     }
 
     // What a Look event looks at (how fast it turns is in the Advanced fold)

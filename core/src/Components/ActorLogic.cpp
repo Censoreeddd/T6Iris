@@ -6556,6 +6556,8 @@ namespace IWXMVM::ActorLogic
                     {"rockets", event.rockets},
                     {"effect", event.effect},
                     {"tag", event.tag},
+                    {"strength", event.strength},
+                    {"scale", event.scale},
                     {"lookTarget", static_cast<int>(event.lookTarget)},
                     {"lookPoint", {event.lookPoint.x, event.lookPoint.y, event.lookPoint.z}},
                     {"lookActor", looked != scene.actors.end() && event.lookActor != 0
@@ -7044,6 +7046,8 @@ namespace IWXMVM::ActorLogic
                 event.rockets = eventNode.value("rockets", false);
                 event.effect = eventNode.value("effect", "");
                 event.tag = eventNode.value("tag", "");
+                event.strength = std::clamp(eventNode.value("strength", 1u), 1u, 8u);
+                event.scale = std::clamp(eventNode.value("scale", 1.0f), 0.1f, 6.0f);
                 event.lookTarget = static_cast<Types::ActorLookTarget>(std::clamp(
                     eventNode.value("lookTarget", 1), 0, static_cast<int>(Types::ActorLookTarget::Player)));
                 const auto lookPoint = eventNode.value("lookPoint", std::vector<float>{0, 0, 0});

@@ -417,6 +417,10 @@ namespace IWXMVM::Types
         bool rockets = false;          // Fire: a killstreak's rockets in place of its gun (the Gunship's)
         std::string effect;            // Hit, Effect: the game's effect, e.g. impacts/fx_flesh_hit
         std::string tag;               // Hit, Effect: the bone it plays on, e.g. j_spine4
+        // Hit, Effect: how many times it plays at once (the game's blood is thin: each play lays more of it, and
+        // each is its own spray), and how big (times the effect's own size)
+        std::uint32_t strength = 1;
+        float scale = 1.0f;
         ActorLookTarget lookTarget = ActorLookTarget::Camera;  // Look
         glm::vec3 lookPoint{};         // Look at a Point
         std::uint32_t lookActor = 0;   // Look at an Actor: its id

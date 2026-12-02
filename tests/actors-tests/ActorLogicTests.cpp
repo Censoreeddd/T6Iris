@@ -564,7 +564,7 @@ TEST("a scene is saved and read back as it was")
     actor.camo = 15;
     actor.followGround = false;
     actor.events = {{.type = Types::ActorEventType::Fire, .tick = 500, .shots = 4, .interval = 80, .tracers = false},
-                    {.type = Types::ActorEventType::Effect, .tick = 900, .effect = "fx", .tag = "j_head"},
+                    {.type = Types::ActorEventType::Effect, .tick = 900, .effect = "fx", .tag = "j_head", .strength = 3, .scale = 1.5f},
                     {.type = Types::ActorEventType::Look,
                      .tick = 950,
                      .lookTarget = Types::ActorLookTarget::Point,
