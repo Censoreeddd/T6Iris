@@ -2723,15 +2723,19 @@ namespace IWXMVM::T6::Props
 
         // The characters of the multiplayer game's other factions (their zones aren't loaded in a match): built from a pack
         // (T6iris-mp-characters.bin, next to the game's .exe) in a film, as the models of the game, with the textures
-        // read from the game's archives. Switched off for now (the Character list is as it was before the pack: set this
-        // to true to bring the 68 back; the pack file isn't touched). The campaign's people (Woods...) are off too: same
-        // pack format, and the file they used is "T6iris-campaign-models.bin".
-        constexpr bool kCampaignModels = false;
+        // read from the game's archives. Preferences' More multiplayer characters asks for them (on by default); it is
+        // read as a film plays, so switching it on builds them within a few seconds, and switched off nothing more is
+        // built (what was built stays, and is kept up with, till the game closes). The campaign's people (Woods...) are
+        // off: same pack format, and the file they used is "T6iris-campaign-models.bin".
+        bool ExtraCharactersWanted()
+        {
+            return PreferencesConfiguration::Get().extraCharacters;
+        }
         constexpr const char* CHARACTER_PACK = "T6iris-mp-characters.bin";
 
         void BuildCampaignModels()
         {
-            if (!kCampaignModels)
+            if (!ExtraCharactersWanted())
                 return;
             const auto donors = CollectDonors();
             LOG_INFO("T6: character pack: {}", CampaignModels::Load(GameFolder() / CHARACTER_PACK, donors));
@@ -2744,7 +2748,8 @@ namespace IWXMVM::T6::Props
         // The campaign models' textures from the game's sp.ipak (in zone/all), and their materials made with them
         void GiveCampaignTextures()
         {
-            if (!kCampaignModels)
+            // (a refresh after a new film gives the built models' textures again whether or not it is still asked for)
+            if (!ExtraCharactersWanted() && !characterPackDone)
                 return;
             const auto donors = CollectDonors();
             LOG_INFO("T6: campaign textures: {}",
@@ -2905,11 +2910,13 @@ namespace IWXMVM::T6::Props
         // (the other factions' characters: built a few seconds into a film, when the game's materials are there; again
         // a few times if they weren't, and their textures in the frame after. A film loaded again has new script strings
         // and materials: the built models are given theirs again, a few seconds in and then now and then)
-        if (kCampaignModels && loadingPack.empty())
+        // (built, they are kept up with whether or not Preferences still asks for them: actors may be made of them)
+        const bool extraWanted = ExtraCharactersWanted();
+        if ((extraWanted || characterPackDone) && loadingPack.empty())
         {
             characterDemoFrames =
                 Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo ? characterDemoFrames + 1 : 0;
-            if (!characterPackDone && characterDemoFrames >= 180 && characterDemoFrames % 180 == 0)
+            if (extraWanted && !characterPackDone && characterDemoFrames >= 180 && characterDemoFrames % 180 == 0)
             {
                 std::error_code error;
                 if (!std::filesystem::is_regular_file(GameFolder() / CHARACTER_PACK, error) || ++characterPackTries > 5)

@@ -231,6 +231,12 @@ namespace IWXMVM::UI
             changed |= ImGui::Checkbox("Best model detail in demos", &preferences.bestModelDetail);
             ImGui::SetItemTooltip("Guns, characters and the map's models are drawn at their most detailed however far they "
                               "are. Off, the game simplifies them with distance, and some guns turn to boxes");
+            changed |= ImGui::Checkbox("More multiplayer characters", &preferences.extraCharacters);
+            ImGui::SetItemTooltip("The other factions' characters (PLA, PMC, SEALs, FBI, ISA and Cordis, with their snow, "
+                                  "wet and sand looks) join the Actors tab's Character list, up to 68 beside the map's "
+                                  "own. They are built a few seconds into a film from T6iris-mp-characters.bin, next to "
+                                  "the game's .exe. Switched off, none are built; the ones already built stay until the "
+                                  "game closes");
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
             ImGui::DragFloat("Camera near clip", &preferences.nearClip, 0.02f, 0.1f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             changed |= ImGui::IsItemDeactivatedAfterEdit();
