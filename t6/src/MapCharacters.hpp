@@ -12,6 +12,8 @@
 #include <string_view>
 #include <vector>
 
+#include "CampaignPeople.hpp"
+
 // The multiplayer game's characters by the maps they are on.
 //
 // A multiplayer map puts two factions in its match (the game's mp/mapsTable.csv: columns 1 and 2 of the map's row, the
@@ -206,6 +208,8 @@ namespace IWXMVM::T6::MapCharacters
         std::string model;
         bool original = false;    // the game has loaded it itself
         bool multiTeam = false;   // a faction that isn't one of the map's two, which only a multi-team match brings
+        bool campaign = false;    // one of the campaign's named people (CampaignPeople), listed under its mission
+        std::string also;         // a campaign person's other mission that has the model too
     };
 
     struct MapGroup
@@ -230,8 +234,9 @@ namespace IWXMVM::T6::MapCharacters
     // ones built from the pack) by their maps. current is the film's map (its name, "mp_hijacked"; empty or not one of
     // the maps for none): its own come first as "this map's", with the game's own models among them tagged original and
     // the rest of the game's own after them; where the map isn't known, "this map's" are just the game's own. Every
-    // other map follows with its two factions' models, by the maps' names, those with none left out. A model that isn't
-    // one of a multiplayer faction's is listed on the film's map (as before).
+    // other map follows with its two factions' models, by the maps' names, those with none left out. The campaign's named
+    // people (CampaignPeople) that are there come between: each under its mission. A model that isn't one of those or of
+    // a multiplayer faction's is listed on the film's map (as before).
     inline Arrangement Arrange(const std::vector<std::string>& bodies,
                                const std::function<bool(std::string_view)>& isOriginal, std::string_view current)
     {
@@ -240,10 +245,14 @@ namespace IWXMVM::T6::MapCharacters
 
         std::map<Parsed, std::string> models;
         std::vector<std::string> loose;
+        // (the campaign's named people that are there: listed under their missions, not loose on the film's map)
+        std::set<std::string, std::less<>> campaignBodies;
         for (const auto& body : bodies)
         {
             if (const auto parsed = Parse(body))
                 models.emplace(*parsed, body);
+            else if (CampaignPeople::Find(body))
+                campaignBodies.insert(body);
             else
                 loose.push_back(body);
         }
@@ -319,6 +328,32 @@ namespace IWXMVM::T6::MapCharacters
                     result.entries.push_back(entry(key, model, "", false));
             for (const auto& model : loose)
                 result.entries.push_back(looseEntry(model));
+        }
+
+        // The campaign's named people under their missions, the 1980s' first, right after the film's own map: a mission
+        // that has none of its people there is left out. A mission's heading is "Angola (Campaign)".
+        for (const auto& mission : CampaignPeople::MISSIONS)
+        {
+            std::vector<Entry> list;
+            for (const auto& person : CampaignPeople::PEOPLE)
+            {
+                if (person.mission != mission.ref || !campaignBodies.contains(person.model))
+                    continue;
+                Entry made;
+                made.model = std::string(person.model);
+                made.id = std::format("campaign/{}/{}", mission.ref, person.model);
+                made.name = std::string(person.name);
+                made.level = std::format("campaign/{}", mission.ref);
+                made.original = isOriginal(person.model);
+                made.campaign = true;
+                made.also = std::string(person.also);
+                list.push_back(std::move(made));
+            }
+            if (list.empty())
+                continue;
+            result.maps.push_back({std::format("campaign/{}", mission.ref), std::string(mission.name), "Campaign"});
+            for (auto& each : list)
+                result.entries.push_back(std::move(each));
         }
 
         std::vector<const Map*> others;

@@ -78,6 +78,10 @@ namespace IWXMVM
         // Black Ops 2: the multiplayer game's other factions' characters (68 models) joining the Actors tab's list, built
         // from T6iris-mp-characters.bin (next to the game's .exe) a few seconds into a film
         bool extraCharacters = true;
+        // Black Ops 2: the campaign's named people (Woods, Hudson, Menendez, Harper, Salazar...: 26 models) joining the
+        // Actors tab's list under their missions, built from T6iris-campaign-models.bin (next to the game's .exe) a little
+        // after the multiplayer ones
+        bool campaignCharacters = true;
         // how near the camera something can be before it's cut away, in the game's units (the game's own: 4)
         float nearClip = 1.0f;
         // a guide for framing drawn over the view (only the editor shows it): 0 none, 1 the rule of thirds, 2 the

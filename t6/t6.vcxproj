@@ -146,6 +146,7 @@
     <ClInclude Include="src\Lights.hpp" />
     <ClInclude Include="src\Props.hpp" />
     <ClInclude Include="src\CampaignModels.hpp" />
+    <ClInclude Include="src\CampaignPeople.hpp" />
     <ClInclude Include="src\IPakReader.hpp" />
     <ClInclude Include="src\Cursor.hpp" />
     <ClInclude Include="src\Filmtweaks.hpp" />

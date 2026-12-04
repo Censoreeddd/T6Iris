@@ -2575,8 +2575,7 @@ namespace IWXMVM::T6::Props
         // (Developer tools: the campaign's people, built from the model pack in the game's folder)
         std::atomic<bool> campaignModelsAsked = false;
         std::atomic<bool> campaignTexturesAsked = false;
-        bool characterPackDone = false;
-        int characterDemoFrames = 0, characterPackTries = 0;
+        int characterDemoFrames = 0;
         std::atomic<bool> materialTableAsked = false;
 
         // A Direct3D buffer's description as text, "none" for a null, "not a buffer" for what isn't one (guarded: the
@@ -2737,35 +2736,72 @@ namespace IWXMVM::T6::Props
             return donors;
         }
 
-        // The characters of the multiplayer game's other factions (their zones aren't loaded in a match): built from a pack
-        // (T6iris-mp-characters.bin, next to the game's .exe) in a film, as the models of the game, with the textures
-        // read from the game's archives. Preferences' More multiplayer characters asks for them (on by default); it is
-        // read as a film plays, so switching it on builds them within a few seconds, and switched off nothing more is
-        // built (what was built stays, and is kept up with, till the game closes). The campaign's people (Woods...) are
-        // off: same pack format, and the file they used is "T6iris-campaign-models.bin".
+        // The characters the multiplayer game hasn't loaded in a film: those of its other factions (their zones aren't
+        // loaded in a match) and the campaign's named people (whose zones it can't load at all). Each set is built from a
+        // pack next to the game's .exe in a film, as models of the game, with the textures read from the game's
+        // archives. Preferences asks for them (More multiplayer characters, Campaign characters: on by default); a pack
+        // is read as a film plays, the campaign's a little after the multiplayer one so that their pauses don't add up,
+        // so switching one on builds it within a few seconds, and switched off nothing more is built (what was built
+        // stays, and is kept up with, till the game closes).
         bool ExtraCharactersWanted()
         {
             return PreferencesConfiguration::Get().extraCharacters;
         }
-        constexpr const char* CHARACTER_PACK = "T6iris-mp-characters.bin";
-
-        void BuildCampaignModels()
+        bool CampaignCharactersWanted()
         {
-            if (!ExtraCharactersWanted())
-                return;
+            return PreferencesConfiguration::Get().campaignCharacters;
+        }
+        struct CharacterPack
+        {
+            const char* file;
+            bool (*wanted)();
+            int firstFrame;       // the frame of a film (counted in Update, 60 a second) it is first tried at
+            bool built = false;
+            bool gaveUp = false;  // its file isn't there, or the game still had no materials to give it after five tries
+            int tries = 0;
+        };
+        std::array<CharacterPack, 2> characterPacks{{
+            {"T6iris-mp-characters.bin", ExtraCharactersWanted, 180},
+            {"T6iris-campaign-models.bin", CampaignCharactersWanted, 300},
+        }};
+        // (a pack that couldn't be built is tried again three seconds on)
+        constexpr int CHARACTER_PACK_RETRY_FRAMES = 180;
+
+        bool AnyCharacterPackWanted()
+        {
+            return std::ranges::any_of(characterPacks, [](const CharacterPack& pack) { return pack.wanted(); });
+        }
+        bool AnyCharacterPackBuilt()
+        {
+            return std::ranges::any_of(characterPacks, [](const CharacterPack& pack) { return pack.built; });
+        }
+
+        // Builds a pack's models (the game's thread); whether it built any
+        bool BuildCharacterPack(const CharacterPack& pack)
+        {
             const auto donors = CollectDonors();
-            LOG_INFO("T6: character pack: {}", CampaignModels::Load(GameFolder() / CHARACTER_PACK, donors));
+            const auto before = CampaignModels::GetAll().size();
+            LOG_INFO("T6: character pack: {}", CampaignModels::Load(GameFolder() / pack.file, donors));
             BuildCatalog();
             // (an actor whose character wasn't in the catalog when the film loaded, the pack's not built yet, tried and
             // gave up on it: it looks again now)
             failedModels.clear();
+            return CampaignModels::GetAll().size() > before;
         }
 
-        // The campaign models' textures from the game's sp.ipak (in zone/all), and their materials made with them
+        // Every pack Preferences asks for that isn't built yet, now (the Developer tools' test)
+        void BuildCampaignModels()
+        {
+            for (auto& pack : characterPacks)
+                if (pack.wanted() && !pack.built && BuildCharacterPack(pack))
+                    pack.built = true;
+        }
+
+        // The campaign models' textures from the game's archives (in zone/all), and their materials made with them
         void GiveCampaignTextures()
         {
             // (a refresh after a new film gives the built models' textures again whether or not it is still asked for)
-            if (!ExtraCharactersWanted() && !characterPackDone)
+            if (!AnyCharacterPackWanted() && !AnyCharacterPackBuilt())
                 return;
             const auto donors = CollectDonors();
             LOG_INFO("T6: campaign textures: {}",
@@ -2927,27 +2963,34 @@ namespace IWXMVM::T6::Props
         // a few times if they weren't, and their textures in the frame after. A film loaded again has new script strings
         // and materials: the built models are given theirs again, a few seconds in and then now and then)
         // (built, they are kept up with whether or not Preferences still asks for them: actors may be made of them)
-        const bool extraWanted = ExtraCharactersWanted();
-        if ((extraWanted || characterPackDone) && loadingPack.empty())
+        const bool packsWanted = AnyCharacterPackWanted();
+        const bool packsBuilt = AnyCharacterPackBuilt();
+        if ((packsWanted || packsBuilt) && loadingPack.empty())
         {
             characterDemoFrames =
                 Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo ? characterDemoFrames + 1 : 0;
-            if (extraWanted && !characterPackDone && characterDemoFrames >= 180 && characterDemoFrames % 180 == 0)
+            // (a pack that is asked for and not built is tried from its first frame on, every few seconds, five times;
+            // one at a time)
+            CharacterPack* due = nullptr;
+            for (auto& pack : characterPacks)
+                if (pack.wanted() && !pack.built && !pack.gaveUp && characterDemoFrames >= pack.firstFrame &&
+                    (characterDemoFrames - pack.firstFrame) % CHARACTER_PACK_RETRY_FRAMES == 0)
+                {
+                    due = &pack;
+                    break;
+                }
+            if (due)
             {
                 std::error_code error;
-                if (!std::filesystem::is_regular_file(GameFolder() / CHARACTER_PACK, error) || ++characterPackTries > 5)
-                    characterPackDone = true;
-                else
+                if (!std::filesystem::is_regular_file(GameFolder() / due->file, error) || ++due->tries > 5)
+                    due->gaveUp = true;
+                else if (BuildCharacterPack(*due))
                 {
-                    BuildCampaignModels();
-                    if (!CampaignModels::GetAll().empty())
-                    {
-                        characterPackDone = true;
-                        campaignTexturesAsked = true;
-                    }
+                    due->built = true;
+                    campaignTexturesAsked = true;
                 }
             }
-            else if (characterPackDone && characterDemoFrames >= 120 && characterDemoFrames % 120 == 0)
+            else if (packsBuilt && characterDemoFrames >= 120 && characterDemoFrames % 120 == 0)
             {
                 const auto donors = CollectDonors();
                 if (CampaignModels::NeedsRefresh(donors))
@@ -2960,7 +3003,7 @@ namespace IWXMVM::T6::Props
                 else
                     CampaignModels::LogSurfaceDraws();
             }
-            else if (characterPackDone && characterDemoFrames >= 60 && characterDemoFrames % 120 == 60)
+            else if (packsBuilt && characterDemoFrames >= 60 && characterDemoFrames % 120 == 60)
                 CampaignModels::LogSurfaceDraws();
         }
         if (materialTableAsked.exchange(false))
@@ -4728,9 +4771,13 @@ namespace IWXMVM::T6::Props
                 character.name = entry.name;
                 character.level = entry.level;
                 character.original = entry.original;
-                character.note = entry.original ? "The game's own model, loaded in this film"
-                                                : "Built from T6iris-mp-characters.bin (Preferences: More multiplayer "
-                                                  "characters)";
+                character.note = entry.original   ? "The game's own model, loaded in this film"
+                                 : entry.campaign ? "A campaign model, built from T6iris-campaign-models.bin "
+                                                    "(Preferences: Campaign characters)"
+                                                  : "Built from T6iris-mp-characters.bin (Preferences: More multiplayer "
+                                                    "characters)";
+                if (!entry.also.empty())
+                    character.note += "\nThe " + entry.also + " mission has it too";
                 if (entry.multiTeam)
                     character.note += "\nOf a faction that isn't one of this map's two: its models come with a "
                                       "multi-team match";

@@ -58,6 +58,7 @@ namespace IWXMVM
         Configuration::ReadValueInto<bool>(j, "effectsAfterReShade", effectsAfterReShade);
         Configuration::ReadValueInto<bool>(j, "bestModelDetail", bestModelDetail);
         Configuration::ReadValueInto<bool>(j, "extraCharacters", extraCharacters);
+        Configuration::ReadValueInto<bool>(j, "campaignCharacters", campaignCharacters);
         Configuration::ReadValueInto<bool>(j, "showIntroLogo", showIntroLogo);
         Configuration::ReadValueInto<float>(j, "nearClip", nearClip);
         Configuration::ReadValueInto<int>(j, "compositionGuide", compositionGuide);
@@ -155,6 +156,7 @@ namespace IWXMVM
         j["effectsAfterReShade"] = effectsAfterReShade;
         j["bestModelDetail"] = bestModelDetail;
         j["extraCharacters"] = extraCharacters;
+        j["campaignCharacters"] = campaignCharacters;
         j["showIntroLogo"] = showIntroLogo;
         j["nearClip"] = nearClip;
         j["compositionGuide"] = compositionGuide;

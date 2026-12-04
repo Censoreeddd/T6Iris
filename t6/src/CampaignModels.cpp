@@ -374,6 +374,13 @@ namespace IWXMVM::T6::CampaignModels
         }
         // the images a donor's slots had before an "inplace" try changed them: the image and its view
         std::map<std::uint8_t*, void*> changedImages;
+        // A material made in place (hair) is the donor itself, which every hair of the same donor shares: whichever
+        // hair's pictures came last are what it shows. So each such material keeps which of the donor's slots (by the
+        // sampler's name hash) it put its pictures in, with the pictures' names, and where each picture of the pack keeps
+        // its view (a place the draw-time check reads, as it reads a picture's first field): the surfaces of the
+        // material are given those as their own, and the check puts them back where another hair's are bound.
+        std::map<std::string, std::vector<std::pair<std::uint32_t, std::string>>> inPlaceSlots;
+        std::map<std::string, void*> viewPlaces;
 
         // (the face bones of the model BuildModel made last, which Load keeps with it)
         FaceRig lastRig;
@@ -1169,6 +1176,8 @@ namespace IWXMVM::T6::CampaignModels
             const auto* table = *reinterpret_cast<const std::uint8_t* const*>(donor + 0x60);
             if (!table || !count)
                 return donor;
+            auto& slotsUsed = inPlaceSlots[packed.name];
+            slotsUsed.clear();
             for (const auto& texture : packed.textures)
             {
                 const auto view = textures.find(texture.image);
@@ -1200,6 +1209,8 @@ namespace IWXMVM::T6::CampaignModels
                         break;
                     changedImages.try_emplace(image, *reinterpret_cast<void**>(image));
                     Store<void*>(image, 0, view->second);
+                    slotsUsed.emplace_back(hash, texture.image);
+                    viewPlaces[texture.image] = view->second;
                     LOG_INFO("T6: campaign hair: the donor's slot {:08x} now has {}", hash, texture.image);
                     break;
                 }
@@ -1296,6 +1307,20 @@ namespace IWXMVM::T6::CampaignModels
                     entry.indexCount = 3u * triangles;
                     entry.tag = static_cast<std::uint32_t>(labels.size());
                     MaterialPlaces(given->second, entry.own);
+                    // (a material made in place is the donor with the pictures of the hair that came last: this
+                    // surface's own are those its material put in the donor's slots)
+                    if (const auto slots = inPlaceSlots.find(record.materials[s]); slots != inPlaceSlots.end())
+                        for (const auto& [hash, imageName] : slots->second)
+                        {
+                            const auto place = viewPlaces.find(imageName);
+                            if (place == viewPlaces.end())
+                                continue;
+                            const auto same = std::ranges::find_if(entry.own, [&](const auto& own) { return own.first == hash; });
+                            if (same != entry.own.end())
+                                same->second = &place->second;
+                            else
+                                entry.own.emplace_back(hash, &place->second);
+                        }
                     std::ranges::sort(entry.own);
                     family(given->second);
                     std::string donorName = "-";

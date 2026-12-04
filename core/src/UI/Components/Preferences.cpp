@@ -237,6 +237,12 @@ namespace IWXMVM::UI
                                   "own. They are built a few seconds into a film from T6iris-mp-characters.bin, next to "
                                   "the game's .exe. Switched off, none are built; the ones already built stay until the "
                                   "game closes");
+            changed |= ImGui::Checkbox("Campaign characters", &preferences.campaignCharacters);
+            ImGui::SetItemTooltip("The campaign's named people (Woods, Hudson, Menendez, Harper, Salazar, Briggs, Savimbi "
+                                  "and others, 26 outfits) join the Actors tab's Character list under their missions. "
+                                  "They are built a little after the multiplayer ones from T6iris-campaign-models.bin, "
+                                  "next to the game's .exe. Their faces are still: only the eyes turn and the lids blink. "
+                                  "Switched off, none are built; the ones already built stay until the game closes");
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
             ImGui::DragFloat("Camera near clip", &preferences.nearClip, 0.02f, 0.1f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             changed |= ImGui::IsItemDeactivatedAfterEdit();
