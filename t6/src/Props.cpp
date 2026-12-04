@@ -1343,6 +1343,17 @@ namespace IWXMVM::T6::Props
                 // (an additive one by as much as it's shown: 1 adds all it does)
                 weights[position] += entry.weight * (position < normal ? WEIGHT_SCALE : 1.0f);
             }
+            // (the face's: animations of the face's bones alone, weighed as much as the clips' together by what the
+            // actor shows of them, as T5's actors have them)
+            for (const auto& entry : shown.faces)
+            {
+                const auto at = std::ranges::find(drawn.animations, entry.animation);
+                if (at == drawn.animations.end())
+                    continue;
+                const auto position = static_cast<std::size_t>(at - drawn.animations.begin());
+                times[position] = GetAnimationTime(animationParts.at(entry.animation), entry.time, entry.loop);
+                weights[position] += entry.weight * (position < normal ? WEIGHT_SCALE : 1.0f);
+            }
             // Each frame, every one that shows given its weight with the plain variant, which sets it without
             // touching the others. Only one the tree has no node for yet goes through the knob variant first, which
             // makes the node (the plain one does nothing without it) but clears its siblings: each of them knobbed
@@ -1405,13 +1416,31 @@ namespace IWXMVM::T6::Props
             return shut * shut * (3.0f - 2.0f * shut);
         }
 
-        // The eyes and lids of a campaign person (CampaignModels::FaceRig), posed as the game draws it. The multiplayer
-        // animations don't move them and the game leaves them unposed, so each is worked out from the head's pose as
-        // it rides on the head (its base pose carried along), then the lids shut for a blink (the eyes look straight
-        // ahead). A bone's pose is a DObjAnimMat in the DObj's skeleton (at +0x54):
-        // a quaternion, then where it is, in the model's own space. The bones are asked for first, so the game has
-        // worked them out and leaves what is put here (as HidePlayerGun's are).
-        void PoseFace(std::uint32_t key, void* obj, void* pose, glm::vec3, glm::vec3, float)
+        // The names (script strings) of the bones an animation moves, by the animation: read once from its parts
+        const std::vector<std::uint16_t>& AnimationBones(const std::string& animation)
+        {
+            static std::map<std::string, std::vector<std::uint16_t>> kept;
+            const auto [at, added] = kept.try_emplace(animation);
+            if (added)
+                if (const auto parts = animationParts.find(animation); parts != animationParts.end())
+                {
+                    const auto names = *reinterpret_cast<const std::uint16_t* const*>(parts->second + 0x40);
+                    const auto count = *(parts->second + 0x18 + 9);
+                    if (names && count && !IsBadReadPtr(names, count * sizeof(std::uint16_t)))
+                        at->second.assign(names, names + count);
+                }
+            return at->second;
+        }
+
+        // The face of a campaign person (CampaignModels::FaceRig), posed as the game draws it. Where an animation of
+        // the tree moves a bone of the face (a face clip, or a scene's clip that has the face in it) the game's own
+        // work stands; the rest of the face's bones are carried along with the head by T6iris: the game leaves a
+        // bone no animation moves as it was, unworked out, so each is worked out from the head's pose as it rides on
+        // the head (its base pose carried along). Of those the eyes look straight ahead and the lids shut for a
+        // blink. A bone's pose is a DObjAnimMat in the DObj's skeleton (at +0x54): a quaternion, then where it is,
+        // in the model's own space. The bones are asked for first, so the game has worked them out and leaves what
+        // is put here (as HidePlayerGun's are).
+        void PoseFace(std::uint32_t key, void* obj, void* pose, const ActorLogic::TreeWeights* shown)
         {
             constexpr std::size_t DOBJ_NUM_MODELS = 9, DOBJ_SKEL = 0x54, DOBJ_MODELS = 0x78, MODEL_BASE_MATS = 0x1C;
             struct SkelBone
@@ -1434,17 +1463,48 @@ namespace IWXMVM::T6::Props
             const auto baseMats = *reinterpret_cast<const float* const*>(models[0] + MODEL_BASE_MATS);
             if (!baseMats)
                 return;
+
+            // the bones the tree's animations move now (by name): a face's while it shows, and a clip's with the face
+            // in it (the campaign's scenes), left as the game worked them out
+            const bool faces = PreferencesConfiguration::Get().movingFaces;
+            std::vector<std::uint16_t> moved;
+            if (shown && faces)
+            {
+                constexpr float SHOWING = 1e-4f;
+                for (const auto& entry : shown->faces)
+                    if (entry.weight > SHOWING)
+                    {
+                        const auto& names = AnimationBones(entry.animation);
+                        moved.insert(moved.end(), names.begin(), names.end());
+                    }
+                for (const auto& entry : shown->animations)
+                    if (entry.weight > SHOWING)
+                    {
+                        const auto& names = AnimationBones(entry.clip ? entry.clip->animation : entry.animation);
+                        moved.insert(moved.end(), names.begin(), names.end());
+                    }
+                std::ranges::sort(moved);
+            }
+            const auto isMoved = [&](std::uint16_t name) { return std::ranges::binary_search(moved, name); };
+
+            // the bones to pose: the face's that no animation moves, the eyes and lids among them
+            std::vector<int> carried;
+            for (const auto& bone : rig->bones)
+                if (!isMoved(bone.name))
+                    carried.push_back(bone.index);
+            const auto isCarried = [&](int bone) { return bone >= 0 && std::ranges::find(carried, bone) != carried.end(); };
+
             int highest = rig->head;
-            const int posed[] = {rig->eye[0], rig->eye[1], rig->lidTop[0], rig->lidTop[1], rig->lidBottom[0],
-                                 rig->lidBottom[1]};
-            for (const auto bone : posed)
-                highest = std::max(highest, bone);
             float axis[3][3]{}, at[3]{};
             if (!Bones::GetWorldBoneByIndex(pose, obj, static_cast<std::uint8_t>(rig->head), axis, at))
                 return;
-            for (const auto bone : posed)
-                if (bone >= 0 && !Bones::GetWorldBoneByIndex(pose, obj, static_cast<std::uint8_t>(bone), axis, at))
-                    return;
+            // (a bone the game doesn't have, or won't work out, is left out)
+            std::erase_if(carried, [&](int bone) {
+                return bone < 0 || bone >= 160 ||
+                       !Bones::GetWorldBoneByIndex(pose, obj, static_cast<std::uint8_t>(bone), axis, at);
+            });
+            for (const auto bone : carried)
+                highest = std::max(highest, bone);
             const auto skel = *reinterpret_cast<SkelBone* const*>(bytes + DOBJ_SKEL);
             if (!skel || IsBadWritePtr(skel, (highest + 1) * sizeof(SkelBone)))
                 return;
@@ -1454,7 +1514,7 @@ namespace IWXMVM::T6::Props
             const glm::vec3 headAt(skel[rig->head].trans[0], skel[rig->head].trans[1], skel[rig->head].trans[2]);
             const auto headBase = quatOf(base(rig->head));
             const glm::vec3 headBaseAt(base(rig->head)[4], base(rig->head)[5], base(rig->head)[6]);
-            // (how far the head has moved from its base pose: what its eyes and lids are carried by)
+            // (how far the head has moved from its base pose: what the face's bones are carried by)
             const glm::quat carry = headNow * glm::inverse(headBase);
             const auto put = [&](int bone, glm::quat q, const glm::vec3& t) {
                 q = glm::normalize(q);
@@ -1473,19 +1533,39 @@ namespace IWXMVM::T6::Props
             };
             const auto carriedQuat = [&](int bone) { return carry * quatOf(base(bone)); };
 
+            // (the eyes and lids are posed below)
+            const auto isEyeOrLid = [&](int bone) {
+                return bone == rig->eye[0] || bone == rig->eye[1] || bone == rig->lidTop[0] || bone == rig->lidTop[1] ||
+                       bone == rig->lidBottom[0] || bone == rig->lidBottom[1];
+            };
+            for (const auto bone : carried)
+                if (!isEyeOrLid(bone))
+                    put(bone, carriedQuat(bone), carriedAt(bone));
+            const float shut = BlinkAmount(key, Components::Playback::GetActorTick());
+            const glm::vec3 sideways = carry * glm::vec3(0.0f, 1.0f, 0.0f);
             for (int side = 0; side < 2; ++side)
             {
-                if (const int bone = rig->eye[side]; bone >= 0)
-                {
-                    // (the eyes look straight ahead, along the head: as the model is made)
+                // (the eyes look straight ahead, along the head: as the model is made)
+                if (const int bone = rig->eye[side]; isCarried(bone))
                     put(bone, carriedQuat(bone), carriedAt(bone));
-                }
-                const float shut = BlinkAmount(key, Components::Playback::GetActorTick());
-                const glm::vec3 sideways = carry * glm::vec3(0.0f, 1.0f, 0.0f);
-                if (const int bone = rig->lidTop[side]; bone >= 0)
+                if (const int bone = rig->lidTop[side]; isCarried(bone))
                     put(bone, glm::angleAxis(shut * glm::radians(48.0f), sideways) * carriedQuat(bone), carriedAt(bone));
-                if (const int bone = rig->lidBottom[side]; bone >= 0)
+                if (const int bone = rig->lidBottom[side]; isCarried(bone))
                     put(bone, glm::angleAxis(-shut * glm::radians(12.0f), sideways) * carriedQuat(bone), carriedAt(bone));
+            }
+
+            // (what it did, as that changes: for the log)
+            static std::map<std::uint32_t, std::pair<std::size_t, std::size_t>> lastFace;
+            const auto now = std::make_pair(rig->bones.size() - carried.size(), carried.size());
+            if (auto& last = lastFace[key]; last != now)
+            {
+                last = now;
+                std::string clips;
+                if (shown && faces)
+                    for (const auto& entry : shown->faces)
+                        clips += std::format(" {} {:.2f}", entry.animation, entry.weight);
+                LOG_DEBUG("T6: actor {} face: {} of {} bones moved by animations, {} carried with the head{}", key,
+                          now.first, rig->bones.size(), now.second, clips.empty() ? "" : "; face clips:" + clips);
             }
         }
 
@@ -1505,6 +1585,11 @@ namespace IWXMVM::T6::Props
                     if (animationParts.contains(name) && std::ranges::find(animations, name) == animations.end())
                         animations.push_back(name);
                 }
+                // (and its face's: those of the animations of the face that show)
+                for (const auto& entry : shown->faces)
+                    if (animationParts.contains(entry.animation) &&
+                        std::ranges::find(animations, entry.animation) == animations.end())
+                        animations.push_back(entry.animation);
             }
             auto found = drawnModels.find(key);
             const auto lacks = [&](const Drawn& drawn) {
@@ -1947,7 +2032,8 @@ namespace IWXMVM::T6::Props
                 const auto values = reinterpret_cast<const float*>(set + 8);
                 constOverride(camo.mask, 0xB5, values[0], values[1], values[2], 1.0f, &overrides);
             }
-            PoseFace(key, drawn.obj, entity, origin, angles, scale);
+            // (what the tree's animations move is only left to the game where there is a tree to move it)
+            PoseFace(key, drawn.obj, entity, drawn.tree ? shown : nullptr);
             reinterpret_cast<R_AddDObjToScene_t>(GetGameAddresses().R_AddDObjToScene())(
                 drawn.obj, entity, drawn.handle, 0, &lighting.x, &zeros[0], &zeros[1], -1, overrides, nullptr, 0.0f,
                 std::max(scale, 0.01f), 0);
@@ -4904,12 +4990,21 @@ namespace IWXMVM::T6::Props
                 kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::Dog;
             else if (view.starts_with("ai_") || view.starts_with("zombie") || view.starts_with("ch_"))
                 kind = Types::AnimationKind::FullBody, family = Types::AnimationFamily::SpHuman;
-            // (only people's and the dogs' (multiplayer's german_shepherd_*): not faces, props' or vehicles')
-            if (family != Types::AnimationFamily::MpPlayer && family != Types::AnimationFamily::SpHuman &&
-                family != Types::AnimationFamily::Dog)
+            // (the players' faces, pf_*, are listed as faces, which the Actors tab plays over the actors' faces; only
+            // people's and the dogs' (multiplayer's german_shepherd_*) besides: not other faces, props' or vehicles')
+            const bool playersFace = view.starts_with("pf_");
+            if (!playersFace && family != Types::AnimationFamily::MpPlayer &&
+                family != Types::AnimationFamily::SpHuman && family != Types::AnimationFamily::Dog)
                 return;
-            if (kind == Types::AnimationKind::Face)
+            if (playersFace)
+            {
+                catalog->animations.push_back({.name = name,
+                                               .duration = GetDuration(parts),
+                                               .loop = *(parts + PARTS_LOOP) != 0,
+                                               .kind = Types::AnimationKind::Face,
+                                               .family = Types::AnimationFamily::Human});
                 return;
+            }
             if (auto read = ReadNotetracks(parts); !read.empty())
                 notetracks.emplace(name, std::move(read));
             catalog->animations.push_back({.name = name,
@@ -8486,6 +8581,10 @@ namespace IWXMVM::T6::Props
             const auto layers = Components::Actors::GetLayers(actor, tick, Components::Actors::GetBody(actor));
             auto shown = ActorLogic::WeighLayers(
                 layers, [](const std::string&) { return PoseLogic::SpineKind::AtRest; });
+            // (Preferences: Moving faces off, the faces stay still)
+            const bool movingFaces = PreferencesConfiguration::Get().movingFaces;
+            if (!movingFaces)
+                shown.faces.clear();
             // (the animation browser's preview on the selected actor: the animation alone, playing from when it was
             // first hovered, over and over)
             // (once hovered a moment: going down the list doesn't make the actor's tree again for each one passed)
@@ -8579,6 +8678,18 @@ namespace IWXMVM::T6::Props
                 for (const auto i : order)
                     if (std::ranges::find(upcoming, actor.clips[i].animation) == upcoming.end())
                         upcoming.push_back(actor.clips[i].animation);
+                // (and its face's, so a face changing doesn't make its tree again: the players' faces its Auto has,
+                // and those of its Face row)
+                if (movingFaces)
+                {
+                    if (actor.face == Types::ActorFace::Auto)
+                        for (const auto face : ActorLogic::FACE_ANIMATIONS)
+                            if (std::ranges::find(upcoming, face) == upcoming.end())
+                                upcoming.emplace_back(face);
+                    for (const auto& clip : actor.faceClips)
+                        if (std::ranges::find(upcoming, clip.animation) == upcoming.end())
+                            upcoming.push_back(clip.animation);
+                }
             }
             // (a killstreak as the game's vehicle code moves it: a car on the ground under its wheels, leaning; a
             // helicopter tilted and drifting where it hovers; the care package falling from its drone)

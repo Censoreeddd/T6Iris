@@ -427,6 +427,16 @@ namespace IWXMVM::T6::CampaignModels
                 lastBoneNames.push_back(text);
                 Store<std::uint16_t>(boneNames, 2u * b, donors.scriptString(text.c_str()));
                 const int at = static_cast<int>(b);
+                // (the face's bones, as t6xmodelpack's IsFaceBone has them)
+                for (const std::string_view prefix : {"j_bridge", "j_brow", "j_cheek", "j_chin", "j_forehead", "j_jaw",
+                                                      "j_levator", "j_lip", "j_mouth", "j_nose", "j_tarsal", "j_tongue",
+                                                      "j_eyeball", "j_eye_lid"})
+                    if (text.starts_with(prefix))
+                    {
+                        lastRig.bones.push_back(
+                            {at, static_cast<std::uint16_t>(donors.scriptString(text.c_str()) & 0xFFFF)});
+                        break;
+                    }
                 if (text == "j_head")
                     lastRig.head = at;
                 else if (text == "j_eyeball_le")

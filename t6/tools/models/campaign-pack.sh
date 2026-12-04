@@ -12,7 +12,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 out="${1:?usage: campaign-pack.sh out.bin zone-folder}"
 Z="${2:?usage: campaign-pack.sh out.bin zone-folder}"
 exec "$here/build.sh" "$out" "$Z/faction_cd_mp.ff" c_mul_mp_cordis_smg_fb \
-    "$Z/angola.ff" "" --whole-heads c_afr_savimbi_fb c_usa_angola_hudson_fb c_usa_angola_woods_fb \
+    "$Z/angola.ff" "" --whole-heads --face-weights c_afr_savimbi_fb c_usa_angola_hudson_fb c_usa_angola_woods_fb \
     --zone "$Z/angola_2.ff" c_usa_angola_hudson_wet_fb \
     --zone "$Z/karma_2.ff" c_mul_defalco_karma_cin_fb c_usa_unioninsp_harper_cin_fb c_usa_unioninsp_harper_scar_cin_fb \
         c_usa_unioninsp_salazar_cin_fb \

@@ -56,14 +56,22 @@ namespace IWXMVM::T6::CampaignModels
     // seconds, game's thread.
     void LogSurfaceDraws();
 
-    // The bones of a built model's face that T6iris poses itself (the eyes turn and the lids blink: the multiplayer
-    // animations don't move them): their indices in its skeleton, -1 where it hasn't one
+    // The bones of a built model's face: the eyes and lids that T6iris poses itself (the eyes turn and the lids blink,
+    // where no face animation moves them), their indices in its skeleton, -1 where it hasn't one; and all the face's
+    // bones (the brows, cheeks, lips, jaw, nose, eyes and lids), which the face animations move by name and T6iris
+    // carries along with the head where none does
     struct FaceRig
     {
         int head = -1;
         int eye[2] = {-1, -1};     // left, right
         int lidTop[2] = {-1, -1};  // left, right
         int lidBottom[2] = {-1, -1};
+        struct Bone
+        {
+            int index;
+            std::uint16_t name;  // its script string, which an animation's bone list holds
+        };
+        std::vector<Bone> bones;
     };
     // the face rig of a built model (its XModel); null for any other. Any thread.
     const FaceRig* GetFaceRig(const void* xmodel);

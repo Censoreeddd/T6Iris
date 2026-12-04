@@ -4,10 +4,13 @@
 // Built against OpenAssetTools (https://github.com/Laupetin/OpenAssetTools, GPL-3.0), whose zone loading reads the
 // zones: see build.sh.
 //
-// Usage: t6xmodelpack out.bin donor.ff donorModel source.ff ipaks [--whole-heads] sourceModel [sourceModel...]
+// Usage: t6xmodelpack out.bin donor.ff donorModel source.ff ipaks [--whole-heads] [--face-weights] sourceModel...
 //   donor: a multiplayer person (c_mul_mp_cordis_smg_fb of faction_cd_mp.ff) whose skeleton the models are put on.
 //   --whole-heads: leave each head whole, with its crown (the campaign's people have their hair painted into the
 //     head's picture); without it a head's crown is cut off as a surface of its own, drawn bald (the multiplayer people).
+//   --face-weights: keep the weights of the face's bones (brows, cheeks, lips, jaw, nose, eyes, lids) instead of
+//     folding them into j_head, and make the rest of the donor's face bones chain to the source's base pose, so the
+//     face animations (pf_*, which move them by name) can move the face (the campaign's people).
 //   ipaks: the archives (comma apart) the source's images are streamed from (sp.ipak): their pixels aren't in the zone.
 //
 // The campaign's and multiplayer's people are one rig (their bones the same place and way up, but for a few of the
@@ -131,10 +134,64 @@ namespace
         return nullptr;
     }
 
+    // --face-weights: the campaign's people keep the weights of their face's bones (the brows, cheeks, lips, jaw, nose,
+    // eyes and lids), where the multiplayer people's collapse to j_head, so that the face animations (which move those
+    // bones by name) can move the face. For that the bones have to stand where the mesh was made for them: see Rebuild
+    bool faceWeights = false;
+
+    // a bone of the face rig the face animations move (not j_head_end, j_helmet or tag_eye, which only carry things)
+    bool IsFaceBone(const std::string& name)
+    {
+        for (const char* prefix : {"j_bridge", "j_brow", "j_cheek", "j_chin", "j_forehead", "j_jaw", "j_levator", "j_lip",
+                                   "j_mouth", "j_nose", "j_tarsal", "j_tongue", "j_eyeball", "j_eye_lid"})
+            if (name.rfind(prefix, 0) == 0)
+                return true;
+        return false;
+    }
+
+    struct Quat
+    {
+        double x = 0, y = 0, z = 0, w = 1;
+    };
+    Quat Multiply(const Quat& a, const Quat& b)
+    {
+        return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+                a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+    }
+    Quat Conjugate(const Quat& q)
+    {
+        return {-q.x, -q.y, -q.z, q.w};
+    }
+    Quat Normalized(const Quat& q)
+    {
+        const double length = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+        return length > 1e-12 ? Quat{q.x / length, q.y / length, q.z / length, q.w / length} : Quat{};
+    }
+    std::array<double, 3> Rotate(const Quat& q, const std::array<double, 3>& v)
+    {
+        // v + 2 u x (u x v + w v), u the quaternion's vector
+        const std::array<double, 3> u{q.x, q.y, q.z};
+        const auto cross = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+            return std::array<double, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+        };
+        auto inner = cross(u, v);
+        for (int k = 0; k < 3; ++k)
+            inner[k] += q.w * v[k];
+        const auto outer = cross(u, inner);
+        return {v[0] + 2 * outer[0], v[1] + 2 * outer[1], v[2] + 2 * outer[2]};
+    }
+    Quat ToQuat(const XModelQuat& q)
+    {
+        return {q.v[0] / 32768.0, q.v[1] / 32768.0, q.v[2] / 32768.0, q.v[3] / 32768.0};
+    }
+
     // The donor's bones, then the source's the donor has not
     Skeleton Rebuild(const Skeleton& donor, const Skeleton& source, std::vector<int>& sourceToNew)
     {
         Skeleton result = donor;
+        // (the donor's bones whose parent is another than the source's: the donor's rest, in its parent's space, isn't
+        // where the source's base pose has the bone, see the end)
+        std::vector<char> restless(result.bones.size(), 0);
         std::map<std::string, int> byName;
         for (std::size_t i = 0; i < result.bones.size(); ++i)
             byName[result.bones[i].name] = static_cast<int>(i);
@@ -170,6 +227,8 @@ namespace
                     mine.quat = bone.quat;
                     std::memcpy(mine.trans, bone.trans, sizeof(mine.trans));
                 }
+                else if (faceWeights && IsFaceBone(bone.name) && bone.parent >= 0 && mine.parent >= 0)
+                    restless[found->second] = 1;
                 continue;
             }
             Bone added = bone;
@@ -182,6 +241,104 @@ namespace
             sourceToNew[i] = static_cast<int>(result.bones.size());
             byName[bone.name] = sourceToNew[i];
             result.bones.push_back(added);
+        }
+        if (faceWeights)
+        {
+            // The game places a bone no animation moves by its rest (its quat and trans, in its parent's space), and
+            // moves one an animation turns from its rest too: the face's bones the donor has hang under the donor's
+            // "head" (a bone the source hasn't), their rest the donor's, a unit from where the source's base pose, which
+            // the mesh lies on, has them (the eyes sank into the head, the lips and cheeks shifted from their skin). So a
+            // face bone of those has its rest made again from the base pose, to chain to where the source's base pose has
+            // it from j_head (the body's bones keep the donor's rest, which its animations are made for: where a body's
+            // proportions aren't the donor's, as a child's, j_head chains to another place than its base pose has it,
+            // and the face goes with it as one)
+            int headBone = -1;
+            for (std::size_t i = 0; i < result.bones.size(); ++i)
+                if (result.bones[i].name == "j_head")
+                    headBone = static_cast<int>(i);
+            const auto quatOf = [](const DObjAnimMat& mat) {
+                return Normalized({mat.quat.v[0], mat.quat.v[1], mat.quat.v[2], mat.quat.v[3]});
+            };
+            const auto atOf = [](const DObjAnimMat& mat) {
+                return std::array<double, 3>{mat.trans.v[0], mat.trans.v[1], mat.trans.v[2]};
+            };
+            std::vector<Quat> worldQuat(result.bones.size());
+            std::vector<std::array<double, 3>> worldAt(result.bones.size());
+            std::size_t mended = 0;
+            double worstAway = 0.0, worstTurn = 1.0;
+            for (std::size_t i = 0; i < result.bones.size(); ++i)
+            {
+                auto& bone = result.bones[i];
+                const Quat baseQuat = quatOf(bone.base);
+                const auto baseAt = atOf(bone.base);
+                if (bone.parent < 0)
+                {
+                    worldQuat[i] = baseQuat;
+                    worldAt[i] = baseAt;
+                    continue;
+                }
+                const bool wanted = headBone >= 0 && static_cast<int>(i) > headBone && IsFaceBone(bone.name);
+                // (and under j_head, as the source has them: the donor's "head" between is a bone nothing moves, which
+                // the game may leave unworked out, with the face's bones that an animation moves under it)
+                if (i < restless.size() && restless[i] && wanted)
+                    bone.parent = headBone;
+                const auto& parentQuat = worldQuat[bone.parent];
+                const auto parentAt = worldAt[bone.parent];
+                // where the source's base pose has the bone from j_head, carried to where j_head chains to
+                Quat targetQuat = baseQuat;
+                std::array<double, 3> targetAt = baseAt;
+                if (wanted)
+                {
+                    const auto headBase = result.bones[headBone].base;
+                    const auto shift = Multiply(worldQuat[headBone], Conjugate(quatOf(headBase)));
+                    const auto headBaseAt = atOf(headBase);
+                    const auto offset = Rotate(shift, {baseAt[0] - headBaseAt[0], baseAt[1] - headBaseAt[1],
+                                                       baseAt[2] - headBaseAt[2]});
+                    targetQuat = Normalized(Multiply(shift, baseQuat));
+                    targetAt = {worldAt[headBone][0] + offset[0], worldAt[headBone][1] + offset[1],
+                                worldAt[headBone][2] + offset[2]};
+                }
+                if (i < restless.size() && restless[i] && wanted)
+                {
+                    const auto local = Normalized(Multiply(Conjugate(parentQuat), targetQuat));
+                    const auto localAt = Rotate(Conjugate(parentQuat), {targetAt[0] - parentAt[0], targetAt[1] - parentAt[1],
+                                                                        targetAt[2] - parentAt[2]});
+                    const std::array<double, 4> parts{local.x, local.y, local.z, local.w};
+                    for (int k = 0; k < 4; ++k)
+                        bone.quat.v[k] = static_cast<std::int16_t>(std::lround(std::clamp(parts[k], -1.0, 1.0) * 32767.0));
+                    for (int k = 0; k < 3; ++k)
+                        bone.trans[k] = static_cast<float>(localAt[k]);
+                    ++mended;
+                }
+                const auto local = Normalized(ToQuat(bone.quat));
+                const auto localAt = Rotate(parentQuat, {bone.trans[0], bone.trans[1], bone.trans[2]});
+                worldQuat[i] = Multiply(parentQuat, local);
+                worldAt[i] = {parentAt[0] + localAt[0], parentAt[1] + localAt[1], parentAt[2] + localAt[2]};
+                // (how far the rest chains from there now, of the face's bones: that is the check)
+                if (wanted)
+                {
+                    const auto away = std::hypot(worldAt[i][0] - targetAt[0], worldAt[i][1] - targetAt[1],
+                                                 worldAt[i][2] - targetAt[2]);
+                    if (away > 0.05)
+                        std::fprintf(stderr, "face weights: %s chains %.3f from where the base pose has it (parent %s)\n",
+                                     bone.name.c_str(), away, result.bones[bone.parent].name.c_str());
+                    worstAway = std::max(worstAway, away);
+                    const auto& q = worldQuat[i];
+                    worstTurn = std::min(worstTurn, std::abs(q.x * targetQuat.x + q.y * targetQuat.y +
+                                                             q.z * targetQuat.z + q.w * targetQuat.w));
+                }
+            }
+            if (headBone >= 0)
+                std::fprintf(stderr,
+                             "face weights: j_head chains %.3f from its base pose; the face's rest is within %.4f of "
+                             "where the base pose has it from j_head (quat dot %.5f)\n",
+                             std::hypot(worldAt[headBone][0] - atOf(result.bones[headBone].base)[0],
+                                        worldAt[headBone][1] - atOf(result.bones[headBone].base)[1],
+                                        worldAt[headBone][2] - atOf(result.bones[headBone].base)[2]),
+                             worstAway, worstTurn);
+            else
+                std::fprintf(stderr, "face weights: the skeleton has no j_head: the face's rest is as it was\n");
+            std::fprintf(stderr, "face weights: %zu bones' rest made again from the base pose\n", mended);
         }
         return result;
     }
@@ -399,11 +556,14 @@ namespace
         for (std::size_t i = 0; i < skin.size(); ++i)
         {
             int bone = skin[i];
+            // (--face-weights: a face bone keeps its own, the face animations move it: see IsFaceBone)
+            if (faceWeights && IsFaceBone(source.bones[i].name))
+                continue;
             while (bone >= static_cast<int>(donor.bones.size()))
                 bone = skeleton.bones[bone].parent;
             // (the face's bones the donor has are no better off: its animations don't pose them either, the eyes
             // were buried in the head: the whole face, from j_head down, follows j_head; but for the eyeballs and the
-            // lids, which T6iris poses itself, as the eyes turn and blink)
+            // lids, which T6iris poses itself, as the eyes turn and blink; --face-weights, above, keeps them all)
             const auto& own = skeleton.bones[bone].name;
             const bool posed = own == "j_eyeball_le" || own == "j_eyeball_ri" || own == "j_eye_lid_top_le" ||
                                own == "j_eye_lid_top_ri" || own == "j_eye_lid_bot_le" || own == "j_eye_lid_bot_ri";
@@ -666,6 +826,10 @@ namespace
             Put(surface.baseVertIndex);
             unsigned bits[5];
             RemapPartBits(surface.partBits, bits, skin);
+            // (a surface written rigid on j_head needs that bone worked out, which its bits may not have where its
+            // weights were on the face's bones: --face-weights)
+            if (asRigid)
+                bits[headBone / 32] |= 1u << (31 - headBone % 32);
             PutBytes(bits, sizeof(bits));
             const std::int16_t noCounts[4] = {0, 0, 0, 0};
             PutBytes(asRigid ? noCounts : surface.vertInfo.vertCount, 8);
@@ -824,6 +988,8 @@ int main(int argc, char** argv)
             groups.push_back({argv[++a], {}});
         else if (std::string(argv[a]) == "--whole-heads")
             wholeHeads = true;
+        else if (std::string(argv[a]) == "--face-weights")
+            faceWeights = true;
         else
             groups.back().models.push_back(argv[a]);
     }

@@ -82,6 +82,9 @@ namespace IWXMVM
         // Actors tab's list under their missions, built from T6iris-campaign-models.bin (next to the game's .exe) a little
         // after the multiplayer ones
         bool campaignCharacters = true;
+        // Black Ops 2: the actors' faces move with the face animations the game has (pf_*), as its players' faces do
+        // (the Actors tab's Face: Auto and the Face row); off, they stay still but for the eyes turning and the lids blinking
+        bool movingFaces = true;
         // how near the camera something can be before it's cut away, in the game's units (the game's own: 4)
         float nearClip = 1.0f;
         // a guide for framing drawn over the view (only the editor shows it): 0 none, 1 the rule of thirds, 2 the
