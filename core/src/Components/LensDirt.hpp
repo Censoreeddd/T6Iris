@@ -53,4 +53,7 @@ namespace IWXMVM::Components::LensDirt
     };
     Settings GetSettings();
     void SetSettings(const Settings& settings);
+    // Why the image at `path` couldn't be loaded (from the renderer): empty while it's fine or not tried yet
+    void SetImageError(const std::string& path, const std::string& error);
+    std::string GetImageError(const std::string& path);
 }  // namespace IWXMVM::Components::LensDirt

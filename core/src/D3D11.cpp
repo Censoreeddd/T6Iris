@@ -26,6 +26,7 @@
 #include "Components/LensDirt.hpp"
 #include "Components/Lens.hpp"
 #include "Components/Rendering.hpp"
+#include "Utilities/Faults.hpp"
 #include "Utilities/HdrImage.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "UI/UIManager.hpp"
@@ -381,6 +382,330 @@ namespace IWXMVM::D3D11
             {
                 object->Release();
                 object = nullptr;
+            }
+        }
+
+        // ---- What goes wrong in a 32 bit program with little of its address space left ----
+        // (two crashes of 2026-12-04 were this: an image read that never finished, and the shader compiler faulting in
+        // its own message code with another add-on's crash dump failing for lack of memory in the same moment. Nothing
+        // caught either, so the game ended, and then hung in its own teardown for good.)
+
+        // A fault in code that isn't ours (the shader compiler, the image reader): what and where
+        struct Fault
+        {
+            bool happened = false;
+            DWORD code = 0;
+            std::uintptr_t address = 0;
+        };
+
+        LONG NoteFault(EXCEPTION_POINTERS* info, Fault* fault)
+        {
+            fault->happened = true;
+            fault->code = info->ExceptionRecord->ExceptionCode;
+            fault->address = reinterpret_cast<std::uintptr_t>(info->ExceptionRecord->ExceptionAddress);
+            return EXCEPTION_EXECUTE_HANDLER;
+        }
+
+        std::string DescribeFault(const Fault& fault)
+        {
+            return std::format("exception {:#x} at {}", fault.code, Faults::DescribeAddress(fault.address));
+        }
+
+        // A message at the bottom of the view for what the game's memory can't do, at most every 10 s
+        void ToastMemory(const std::string& text)
+        {
+            static std::uint64_t lastToast = 0;
+            const auto now = GetTickCount64();
+            if (lastToast && now - lastToast < 10000)
+                return;
+            lastToast = now;
+            UI::Toasts::Show(text);
+        }
+
+        // A failure of the frame's drawing may come every frame: it is logged once in a while, with how many were left out
+        void LogDrawFailure(const std::string& what, const std::string& why)
+        {
+            struct Seen
+            {
+                std::uint64_t at = 0;
+                std::uint32_t skipped = 0;
+            };
+            static std::map<std::string, Seen> seen;
+            auto& entry = seen[what];
+            const auto now = GetTickCount64();
+            if (entry.at && now - entry.at < 5000)
+            {
+                ++entry.skipped;
+                return;
+            }
+            entry.at = now;
+            if (entry.skipped)
+                LOG_ERROR("{} failed: {} ({} more failures since this was last logged)", what, why,
+                          std::exchange(entry.skipped, 0u));
+            else
+                LOG_ERROR("{} failed: {}", what, why);
+        }
+
+        // The shader compiler (D3DCOMPILER_43, the SDK's old one) was seen to fault in its own message code, writing
+        // through a null pointer, with the game at the end of its address space. So it isn't run with too little room,
+        // and a fault in it is a compile that failed (the effect isn't drawn), not the end of the game. Twice, and it
+        // isn't run again: what it faulted in may be left in a state it can't be trusted from.
+        int compilerFaults = 0;
+        constexpr std::uint64_t COMPILE_MIN_FREE = 192ull << 20;
+        constexpr std::uint64_t COMPILE_MIN_BLOCK = 48ull << 20;
+
+        // (a function with __try has no C++ objects to unwind)
+        HRESULT CompileCatching(LPCVOID source, SIZE_T size, LPCSTR name, const D3D_SHADER_MACRO* defines,
+                                ID3DInclude* include, LPCSTR entry, LPCSTR target, UINT flags1, UINT flags2,
+                                ID3DBlob** code, ID3DBlob** errors, Fault* fault)
+        {
+            __try
+            {
+                return D3DCompile(source, size, name, defines, include, entry, target, flags1, flags2, code, errors);
+            }
+            __except (NoteFault(GetExceptionInformation(), fault))
+            {
+                *code = nullptr;
+                *errors = nullptr;
+                return E_FAIL;
+            }
+        }
+
+        // D3DCompile, with its arguments, that doesn't crash the game
+        HRESULT GuardedCompile(LPCVOID source, SIZE_T size, LPCSTR name, const D3D_SHADER_MACRO* defines,
+                               ID3DInclude* include, LPCSTR entry, LPCSTR target, UINT flags1, UINT flags2,
+                               ID3DBlob** code, ID3DBlob** errors)
+        {
+            if (!code || !errors)
+                return E_INVALIDARG;
+            *code = nullptr;
+            *errors = nullptr;
+            const char* const shader = name ? name : "a shader";
+            // (what it faulted in was said then)
+            if (compilerFaults >= 2)
+                return E_FAIL;
+            const auto before = Faults::ReadMemory();
+            if (before.freeAddressSpace < COMPILE_MIN_FREE || before.largestFreeBlock < COMPILE_MIN_BLOCK)
+            {
+                LOG_ERROR("Not compiling the {}'s {}: the game is nearly out of memory ({})", shader, entry,
+                          Faults::DescribeMemory(before));
+                ToastMemory(std::format("T6Iris can't prepare the {} effect, the game is out of memory: save your "
+                                        "work, then restart the game",
+                                        shader));
+                return E_OUTOFMEMORY;
+            }
+            const auto started = GetTickCount64();
+            Fault fault;
+            const auto result = CompileCatching(source, size, name, defines, include, entry, target, flags1, flags2,
+                                                code, errors, &fault);
+            const auto took = GetTickCount64() - started;
+            if (fault.happened)
+            {
+                ++compilerFaults;
+                LOG_ERROR("The shader compiler faulted compiling the {}'s {} after {} ms ({}). Memory before it: {}. "
+                          "Now: {}",
+                          shader, entry, took, DescribeFault(fault), Faults::DescribeMemory(before),
+                          Faults::DescribeMemory());
+                ToastMemory(std::format("The shader compiler failed on the {} effect: it isn't drawn. Save your work "
+                                        "and restart the game",
+                                        shader));
+                return E_FAIL;
+            }
+            // (a slow one is what freezes the game for those seconds: said with the room it had)
+            if (took >= 1000 || FAILED(result))
+                LOG_INFO("Compiled the {}'s {} in {} ms ({}){}", shader, entry, took, Faults::DescribeMemory(before),
+                         FAILED(result) ? ": it failed" : "");
+            else
+                LOG_DEBUG("Compiled the {}'s {} in {} ms", shader, entry, took);
+            return result;
+        }
+
+        // ---- Images ----
+        constexpr std::uintmax_t MAX_IMAGE_FILE_BYTES = 256ull << 20;
+        constexpr UINT MAX_IMAGE_SIDE = 16384;  // the graphics card's own limit
+
+        // How many bytes a pixel of this format takes once D3DX11 has made it a texture (4 where it isn't told)
+        std::uint64_t ImageBytesPerPixel(DXGI_FORMAT format)
+        {
+            const auto value = static_cast<int>(format);
+            if (value >= 1 && value <= 4)
+                return 16;
+            if (value >= 5 && value <= 8)
+                return 12;
+            if ((value >= 9 && value <= 14) || (value >= 15 && value <= 18))
+                return 8;
+            if (value >= 48 && value <= 59)  // R8G8, R16
+                return 2;
+            if (value >= 60 && value <= 65)  // R8, A8
+                return 1;
+            if (value >= 70 && value <= 84)  // the block compressed ones
+                return 1;
+            if (value >= 94 && value <= 99)
+                return 1;
+            return 4;
+        }
+
+        // (a function with __try has no C++ objects to unwind)
+        HRESULT ImageInfoCatching(const void* data, SIZE_T size, D3DX11_IMAGE_INFO* info, Fault* fault)
+        {
+            __try
+            {
+                HRESULT result = S_OK;
+                const auto read = D3DX11GetImageInfoFromMemory(data, size, nullptr, info, &result);
+                return FAILED(read) ? read : result;
+            }
+            __except (NoteFault(GetExceptionInformation(), fault))
+            {
+                return E_FAIL;
+            }
+        }
+
+        HRESULT ViewCatching(const void* data, SIZE_T size, ID3D11ShaderResourceView** view, Fault* fault)
+        {
+            __try
+            {
+                return D3DX11CreateShaderResourceViewFromMemory(device, data, size, nullptr, nullptr, view, nullptr);
+            }
+            __except (NoteFault(GetExceptionInformation(), fault))
+            {
+                *view = nullptr;
+                return E_FAIL;
+            }
+        }
+
+        // An image (the bytes of a file) made a texture of by D3DX11, or null and why not (`problem`, for the editor,
+        // to follow "Not drawn: "). Nothing is thrown, and a picture the game hasn't the room for is left alone: it is
+        // read whole, decoded, and made a texture with every mip, several times its size at once and the first of them
+        // in one piece (the lens dirt's was a picture that ended the game, with no line in the log after it).
+        ID3D11ShaderResourceView* MakeImageView(const void* data, std::size_t size, std::string& problem)
+        {
+            problem.clear();
+            if (!device || !data || size == 0)
+            {
+                problem = "there is nothing in it to read";
+                return nullptr;
+            }
+            Fault fault;
+            D3DX11_IMAGE_INFO info{};
+            const auto infoResult = ImageInfoCatching(data, size, &info, &fault);
+            if (fault.happened)
+            {
+                problem = "the game's image reader failed on it";
+                LOG_ERROR("D3DX11 faulted on the header of an image of {} bytes ({}); {}", size, DescribeFault(fault),
+                          Faults::DescribeMemory());
+                return nullptr;
+            }
+            if (FAILED(infoResult))
+            {
+                problem = std::format("it isn't a picture the game can read ({:#x})",
+                                      static_cast<std::uint32_t>(infoResult));
+                return nullptr;
+            }
+            if (info.Width > MAX_IMAGE_SIDE || info.Height > MAX_IMAGE_SIDE)
+            {
+                problem = std::format("it is {}x{}, and the graphics card takes at most {} pixels across", info.Width,
+                                      info.Height, MAX_IMAGE_SIDE);
+                return nullptr;
+            }
+            auto bytesPerPixel = ImageBytesPerPixel(info.Format);
+            // (a file that isn't a DDS is decoded to at least 8 bits a channel)
+            if (info.ImageFileFormat != D3DX11_IFF_DDS)
+                bytesPerPixel = std::max<std::uint64_t>(bytesPerPixel, 4);
+            const std::uint64_t picture = static_cast<std::uint64_t>(info.Width) * info.Height *
+                                          std::max<UINT>(info.Depth, 1) * std::max<UINT>(info.ArraySize, 1) *
+                                          bytesPerPixel;
+            const auto memory = Faults::ReadMemory();
+            // (the picture in one piece, and room for it several times over: its mips, and what the driver keeps)
+            if (memory.largestFreeBlock < picture + picture / 2 ||
+                memory.freeAddressSpace < picture * 4 + (128ull << 20))
+            {
+                problem = std::format("it is {}x{}, which needs about {} MB of the game's memory, and {} MB is left "
+                                      "(the largest piece {} MB): use a smaller image, or restart the game",
+                                      info.Width, info.Height, (picture * 4) >> 20, memory.freeAddressSpace >> 20,
+                                      memory.largestFreeBlock >> 20);
+                LOG_ERROR("An image of {}x{} ({} bytes) isn't read: {}", info.Width, info.Height, size,
+                          Faults::DescribeMemory(memory));
+                ToastMemory("T6Iris can't read that image, the game hasn't the memory for it: use a smaller one");
+                return nullptr;
+            }
+            ID3D11ShaderResourceView* view = nullptr;
+            const auto result = ViewCatching(data, size, &view, &fault);
+            if (fault.happened)
+            {
+                problem = "the game's image reader failed on it";
+                LOG_ERROR("D3DX11 faulted making a texture of an image of {}x{} ({} bytes): {}; {}", info.Width,
+                          info.Height, size, DescribeFault(fault), Faults::DescribeMemory());
+                return nullptr;
+            }
+            if (FAILED(result) || !view)
+            {
+                problem = std::format("it couldn't be made a texture ({:#x})", static_cast<std::uint32_t>(result));
+                SafeRelease(view);
+                return nullptr;
+            }
+            LOG_DEBUG("An image of {}x{} (about {} MB of memory) was made a texture; {}", info.Width, info.Height,
+                      (picture * 3) >> 20, Faults::DescribeMemory());
+            return view;
+        }
+
+        // An image file made a texture of, or null and why not (see MakeImageView); the file's size is known before
+        // anything is allocated for it
+        ID3D11ShaderResourceView* ReadImageView(const std::string& path, std::string& problem)
+        {
+            problem.clear();
+            try
+            {
+                const auto file = PathUtils::FromUtf8(path);
+                std::error_code error;
+                const auto size = std::filesystem::file_size(file, error);
+                if (error)
+                {
+                    problem = "the file couldn't be opened";
+                    return nullptr;
+                }
+                if (size == 0)
+                {
+                    problem = "the file is empty";
+                    return nullptr;
+                }
+                if (size > MAX_IMAGE_FILE_BYTES)
+                {
+                    problem = std::format("the file is {} MB, and the most it takes is {} MB", size >> 20,
+                                          MAX_IMAGE_FILE_BYTES >> 20);
+                    return nullptr;
+                }
+                std::ifstream stream(file, std::ios::binary);
+                if (!stream)
+                {
+                    problem = "the file couldn't be opened";
+                    return nullptr;
+                }
+                std::vector<char> bytes(static_cast<std::size_t>(size));
+                stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+                if (static_cast<std::size_t>(stream.gcount()) != bytes.size())
+                {
+                    problem = "the file couldn't be read all the way through";
+                    return nullptr;
+                }
+                return MakeImageView(bytes.data(), bytes.size(), problem);
+            }
+            catch (const std::bad_alloc&)
+            {
+                problem = "the game is out of memory for it: use a smaller image, or restart the game";
+                LOG_ERROR("Out of memory reading the image {}; {}", path, Faults::DescribeMemory());
+                ToastMemory("T6Iris can't read that image, the game hasn't the memory for it: use a smaller one");
+                return nullptr;
+            }
+            catch (const std::exception& exception)
+            {
+                problem = std::format("it couldn't be read ({})", exception.what());
+                return nullptr;
+            }
+            catch (...)
+            {
+                problem = "it couldn't be read";
+                LOG_ERROR("The image {} couldn't be read: {}", path, Faults::DescribeLast());
+                return nullptr;
             }
         }
 
@@ -1549,8 +1874,8 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
         {
             ID3DBlob* errors = nullptr;
-            const auto result = D3DCompile(SCREEN_BLUR_SHADER, sizeof(SCREEN_BLUR_SHADER) - 1, "ScreenBlur", nullptr,
-                                           nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+            const auto result = GuardedCompile(SCREEN_BLUR_SHADER, sizeof(SCREEN_BLUR_SHADER) - 1, "ScreenBlur", nullptr,
+                                                nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
             if (FAILED(result))
                 LOG_ERROR("Couldn't compile the screen blur's {} ({})", entry,
                           errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
@@ -3525,8 +3850,8 @@ float4 ps(VS_OUT input) : SV_Target
                 return thumbnailPixelShader != nullptr;
             const auto compile = [](const char* entry, const char* target, ID3DBlob*& code) {
                 ID3DBlob* errors = nullptr;
-                const auto result = D3DCompile(THUMBNAIL_SHADER, sizeof(THUMBNAIL_SHADER) - 1, "Thumbnail", nullptr,
-                                               nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                const auto result = GuardedCompile(THUMBNAIL_SHADER, sizeof(THUMBNAIL_SHADER) - 1, "Thumbnail", nullptr,
+                                                    nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
                 if (FAILED(result))
                     LOG_ERROR("Couldn't compile the models' pictures' {} ({})", entry,
                               errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
@@ -3851,17 +4176,11 @@ float4 ps(VS_OUT input) : SV_Target
             if (planeImages.size() >= 64)
                 ForgetPlaneImages();
             auto& image = planeImages[path];
-            std::ifstream file(PathUtils::FromUtf8(path), std::ios::binary);
-            const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-            HRESULT result = S_OK;
-            if (bytes.empty() ||
-                FAILED(D3DX11CreateShaderResourceViewFromMemory(device, bytes.data(), bytes.size(), nullptr, nullptr,
-                                                                &image.view, &result)) ||
-                !image.view)
+            std::string problem;
+            image.view = ReadImageView(path, problem);
+            if (!image.view)
             {
-                LOG_ERROR("Couldn't read the image {} ({:#x}): it isn't drawn", path,
-                          static_cast<std::uint32_t>(result));
-                SafeRelease(image.view);
+                LOG_ERROR("Couldn't read the image {}: {}; it isn't drawn", path, problem);
                 return image;
             }
             ID3D11Resource* resource = nullptr;
@@ -4612,8 +4931,8 @@ float4 sky(VS_OUTPUT input) : SV_Target
                 return skyPixelShader != nullptr;
             const auto compile = [](const char* entry, const char* target, ID3DBlob*& code) {
                 ID3DBlob* errors = nullptr;
-                const auto result = D3DCompile(SKY_SHADER, sizeof(SKY_SHADER) - 1, "Sky", nullptr, nullptr, entry,
-                                               target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                const auto result = GuardedCompile(SKY_SHADER, sizeof(SKY_SHADER) - 1, "Sky", nullptr, nullptr, entry,
+                                                    target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
                 if (FAILED(result))
                     LOG_ERROR("Couldn't compile the sky's {} ({})", entry,
                               errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
@@ -4713,17 +5032,12 @@ float4 sky(VS_OUTPUT input) : SV_Target
                 return;
             }
             // (the file's bytes to D3DX, as the texture pack's are: its defaults make every mip)
-            std::ifstream file(PathUtils::FromUtf8(path), std::ios::binary);
-            const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-            HRESULT result = S_OK;
-            if (bytes.empty() ||
-                FAILED(D3DX11CreateShaderResourceViewFromMemory(device, bytes.data(), bytes.size(), nullptr, nullptr,
-                                                                &skyImageView, &result)) ||
-                !skyImageView)
+            std::string problem;
+            skyImageView = ReadImageView(path, problem);
+            if (!skyImageView)
             {
-                LOG_ERROR("Couldn't read the sky's image {} ({:#x})", path, static_cast<std::uint32_t>(result));
-                Components::SkyReplace::SetImageError(path, "the file couldn't be read as an image");
-                SafeRelease(skyImageView);
+                LOG_ERROR("Couldn't read the sky's image {}: {}", path, problem);
+                Components::SkyReplace::SetImageError(path, problem);
                 return;
             }
             ID3D11Resource* resource = nullptr;
@@ -5016,8 +5330,8 @@ float4 shine(VS_OUTPUT input) : SV_Target
                 return shinePixelShader != nullptr;
             const auto compile = [](const char* entry, const char* target, ID3DBlob*& code) {
                 ID3DBlob* errors = nullptr;
-                const auto result = D3DCompile(SHINE_SHADER, sizeof(SHINE_SHADER) - 1, "Shine", nullptr, nullptr, entry,
-                                               target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                const auto result = GuardedCompile(SHINE_SHADER, sizeof(SHINE_SHADER) - 1, "Shine", nullptr, nullptr, entry,
+                                                    target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
                 if (FAILED(result))
                     LOG_ERROR("Couldn't compile the shine's {} ({})", entry,
                               errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
@@ -5838,8 +6152,8 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
                                  const char* target, ID3DBlob*& code)
         {
             ID3DBlob* errors = nullptr;
-            const auto result = D3DCompile(source, size, name, nullptr, nullptr, entry, target,
-                                           D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+            const auto result = GuardedCompile(source, size, name, nullptr, nullptr, entry, target,
+                                                D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
             if (FAILED(result))
                 LOG_ERROR("Couldn't compile the {}'s {} ({})", name, entry,
                           errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
@@ -8163,8 +8477,8 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
                 return dirtPixelShader != nullptr;
             ID3DBlob* code = nullptr;
             ID3DBlob* errors = nullptr;
-            bool made = SUCCEEDED(D3DCompile(DIRT_SHADER, sizeof(DIRT_SHADER) - 1, "LensDirt", nullptr, nullptr,
-                                             "lensDirt", "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors));
+            bool made = SUCCEEDED(GuardedCompile(DIRT_SHADER, sizeof(DIRT_SHADER) - 1, "LensDirt", nullptr, nullptr,
+                                                  "lensDirt", "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors));
             if (!made)
                 LOG_ERROR("Couldn't compile the lens dirt ({})",
                           errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
@@ -8195,18 +8509,17 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
             dirtImagePath = path;
             SafeRelease(dirtImageView);
             dirtImageWidth = dirtImageHeight = 0;
+            Components::LensDirt::SetImageError(path, std::string());
             if (path.empty())
                 return;
-            std::ifstream file(PathUtils::FromUtf8(path), std::ios::binary);
-            const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-            HRESULT result = S_OK;
-            if (bytes.empty() ||
-                FAILED(D3DX11CreateShaderResourceViewFromMemory(device, bytes.data(), bytes.size(), nullptr, nullptr,
-                                                                &dirtImageView, &result)) ||
-                !dirtImageView)
+            // (a picture the game hasn't the memory for, or a file that isn't one, is said so in the editor and left
+            // out: this once ended the game, with nothing in the log after it)
+            std::string problem;
+            dirtImageView = ReadImageView(path, problem);
+            if (!dirtImageView)
             {
-                LOG_ERROR("Couldn't read the lens dirt's image {} ({:#x})", path, static_cast<std::uint32_t>(result));
-                SafeRelease(dirtImageView);
+                LOG_ERROR("Couldn't read the lens dirt's image {}: {}", path, problem);
+                Components::LensDirt::SetImageError(path, problem);
                 return;
             }
             ID3D11Resource* resource = nullptr;
@@ -8453,8 +8766,8 @@ float4 lensBend(VS_OUTPUT input) : SV_Target
                 return lensBendShader != nullptr;
             ID3DBlob* code = nullptr;
             ID3DBlob* errors = nullptr;
-            bool made = SUCCEEDED(D3DCompile(LENS_SHADER, sizeof(LENS_SHADER) - 1, "Lens", nullptr, nullptr, "lensBend",
-                                             "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors));
+            bool made = SUCCEEDED(GuardedCompile(LENS_SHADER, sizeof(LENS_SHADER) - 1, "Lens", nullptr, nullptr, "lensBend",
+                                                  "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors));
             if (!made)
                 LOG_ERROR("Couldn't compile the lens ({})",
                           errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
@@ -9182,8 +9495,8 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
                 return flarePixelShader != nullptr;
             const auto compile = [](const char* entry, const char* target, ID3DBlob*& code) {
                 ID3DBlob* errors = nullptr;
-                const auto result = D3DCompile(FLARE_SHADER, sizeof(FLARE_SHADER) - 1, "LensFlare", nullptr, nullptr,
-                                               entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                const auto result = GuardedCompile(FLARE_SHADER, sizeof(FLARE_SHADER) - 1, "LensFlare", nullptr, nullptr,
+                                                    entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
                 if (FAILED(result))
                     LOG_ERROR("Couldn't compile the lens flare's {} ({})", entry,
                               errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
@@ -9544,8 +9857,8 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 return shutterOutShader != nullptr;
             const auto compile = [](const char* entry, const char* target, ID3DBlob*& code) {
                 ID3DBlob* errors = nullptr;
-                const auto result = D3DCompile(SHUTTER_SHADER, sizeof(SHUTTER_SHADER) - 1, "Shutter", nullptr, nullptr,
-                                               entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                const auto result = GuardedCompile(SHUTTER_SHADER, sizeof(SHUTTER_SHADER) - 1, "Shutter", nullptr, nullptr,
+                                                    entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
                 if (FAILED(result))
                     LOG_ERROR("Couldn't compile the shutter's {} ({})", entry,
                               errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
@@ -9795,7 +10108,13 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("Drawing the screen blur or the shutter failed: {}", e.what());
+                LogDrawFailure("Drawing the screen blur or the shutter", e.what());
+            }
+            catch (...)
+            {
+                // (not one of C++'s: a fault in the drawing, or in what it called. It isn't left to end the game; the
+                // frame's other drawing goes on)
+                LogDrawFailure("Drawing the screen blur or the shutter", Faults::DescribeLast());
             }
         }
 
@@ -9819,7 +10138,13 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("Drawing the sky, the occlusion, the shine, the volumetric light or the weather failed: {}", e.what());
+                LogDrawFailure("Drawing the sky, the occlusion, the shine, the volumetric light or the weather",
+                               e.what());
+            }
+            catch (...)
+            {
+                LogDrawFailure("Drawing the sky, the occlusion, the shine, the volumetric light or the weather",
+                               Faults::DescribeLast());
             }
             // (after ReShade's effects only while it draws them: its stage after them doesn't come otherwise)
             effectsPending = beforeReShade && PreferencesConfiguration::Get().effectsAfterReShade &&
@@ -9922,7 +10247,12 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("Drawing the UI over the D3D11 frame in ReShade's present failed: {}", e.what());
+                LogDrawFailure("Drawing the UI over the D3D11 frame in ReShade's present", e.what());
+                frameSwapChain = nullptr;
+            }
+            catch (...)
+            {
+                LogDrawFailure("Drawing the UI over the D3D11 frame in ReShade's present", Faults::DescribeLast());
                 frameSwapChain = nullptr;
             }
         }
@@ -9981,7 +10311,11 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("Drawing the UI over the D3D11 frame failed: {}", e.what());
+                LogDrawFailure("Drawing the UI over the D3D11 frame", e.what());
+            }
+            catch (...)
+            {
+                LogDrawFailure("Drawing the UI over the D3D11 frame", Faults::DescribeLast());
             }
             frameSwapChain = nullptr;
             frameAwaitsInner = false;
@@ -10009,7 +10343,12 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 }
                 catch (const std::exception& e)
                 {
-                    LOG_ERROR("Drawing the UI over the D3D11 frame after the wrapper's effects failed: {}", e.what());
+                    LogDrawFailure("Drawing the UI over the D3D11 frame after the wrapper's effects", e.what());
+                }
+                catch (...)
+                {
+                    LogDrawFailure("Drawing the UI over the D3D11 frame after the wrapper's effects",
+                                   Faults::DescribeLast());
                 }
                 frameSwapChain = nullptr;
             }
@@ -10117,8 +10456,8 @@ float4 main(PS_INPUT input) : SV_Target
                 gameViewShaderTried = true;
                 ID3DBlob* code = nullptr;
                 ID3DBlob* errors = nullptr;
-                if (SUCCEEDED(D3DCompile(GAME_VIEW_SHADER, sizeof(GAME_VIEW_SHADER) - 1, "GameView", nullptr, nullptr,
-                                         "main", "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors)))
+                if (SUCCEEDED(GuardedCompile(GAME_VIEW_SHADER, sizeof(GAME_VIEW_SHADER) - 1, "GameView", nullptr, nullptr,
+                                              "main", "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors)))
                 {
                     if (FAILED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
                                                          &gameViewShader)))
@@ -10285,6 +10624,8 @@ float4 main(PS_INPUT input) : SV_Target
 
     void Initialize()
     {
+        // (what is raised from here on is noted as it is, so a catch (...) in the drawing can say what it caught)
+        Faults::InstallRecorder();
         void* present = nullptr;
         void* resizeBuffers = nullptr;
         if (!FindSwapChainFunctions(present, resizeBuffers))
@@ -10648,9 +10989,13 @@ float4 main(PS_INPUT input) : SV_Target
         if (!device)
             return false;
 
-        ID3D11ShaderResourceView* view = nullptr;
-        if (FAILED(D3DX11CreateShaderResourceViewFromMemory(device, data, size, nullptr, nullptr, &view, nullptr)))
+        std::string problem;
+        ID3D11ShaderResourceView* view = MakeImageView(data, size, problem);
+        if (!view)
+        {
+            LOG_WARN("Couldn't make a texture of {} bytes of an image: {}", size, problem);
             return false;
+        }
 
         ID3D11Resource* resource = nullptr;
         view->GetResource(&resource);

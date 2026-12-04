@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "Utilities/PathUtils.hpp"
+#include "Utilities/Faults.hpp"
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "UIManager.hpp"
 
@@ -98,6 +99,38 @@ namespace IWXMVM::UI
         return false;
     }
 
+    namespace
+    {
+        // A frame of the interface that threw part-way is dropped: ImGui's half-built frame is ended, and the next one
+        // starts anew. (It used to break into a debugger, which with none was the end of the game; and a message box
+        // inside the game's present, for what wasn't C++'s.) It's said in the log once in a while, with how many went
+        // unsaid.
+        void RecoverFromFrameError(const std::string& what)
+        {
+            static std::uint64_t lastLogged = 0;
+            static std::uint32_t unsaid = 0;
+            const auto now = GetTickCount64();
+            if (lastLogged && now - lastLogged < 5000)
+                ++unsaid;
+            else
+            {
+                lastLogged = now;
+                LOG_CRITICAL("An exception occurred while rendering the {} user interface: {}{}",
+                             ModName(Mod::GetGameInterface()->GetGame()), what,
+                             unsaid ? std::format(" ({} more frames failed since this was last logged)", unsaid)
+                                    : std::string());
+                unsaid = 0;
+            }
+            try
+            {
+                ImGui::EndFrame();
+            }
+            catch (...)
+            {
+            }
+        }
+    }  // namespace
+
     void UIManager::RunImGuiFrame()
     {
         try
@@ -176,20 +209,14 @@ namespace IWXMVM::UI
             ScaleDrawDataToBackBuffer(ImGui::GetDrawData());
             Renderer::RenderImGui(ImGui::GetDrawData());
         }
-        catch (std::exception& e)
+        catch (const std::exception& e)
         {
-            LOG_CRITICAL("An exception occurred while rendering the {0} user interface: {1}",
-                         ModName(Mod::GetGameInterface()->GetGame()), e.what());
-            __debugbreak();
+            RecoverFromFrameError(e.what());
         }
         catch (...)
         {
-            const auto message = std::format("An error occurred while rendering the {} user interface",
-                                             ModName(Mod::GetGameInterface()->GetGame()));
-            LOG_CRITICAL("{}", message);
-
-            // TODO: panic function
-            MessageBox(NULL, message.c_str(), "FATAL ERROR", MB_OK);
+            // (not one of C++'s: a fault in the drawing of the interface, or in what it called)
+            RecoverFromFrameError(Faults::DescribeLast());
         }
     }
 

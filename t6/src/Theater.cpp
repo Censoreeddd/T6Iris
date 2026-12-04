@@ -18,6 +18,7 @@
 #include "Structures.hpp"
 #include "Components/Playback.hpp"
 #include "Utilities/Inflate.hpp"
+#include "Utilities/Faults.hpp"
 #include "Utilities/HookManager.hpp"
 
 // The party's auto start (0x7F8EE0; the session in eax, one argument on the stack, the caller pops it): a lobby with
@@ -594,28 +595,26 @@ namespace IWXMVM::T6::Theater
             return std::format("{:#x}", address);
         }
 
-        LONG CALLBACK LogCrash(EXCEPTION_POINTERS* info)
+        // What an exception was, for the log: where, the registers, the game's code addresses on the stack (most of
+        // them return addresses) and its plugins' (by module), and the memory left (a 32-bit game short of it fails its
+        // allocations, and goes on with null pointers)
+        void LogException(const EXCEPTION_POINTERS* info, const char* what)
         {
             const auto code = info->ExceptionRecord->ExceptionCode;
-            const bool crash = code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION ||
-                               code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_STACK_OVERFLOW ||
-                               code == EXCEPTION_PRIV_INSTRUCTION || code == 0xC0000374;  // STATUS_HEAP_CORRUPTION
-            if (!crash || inCrashLog || GetTickCount64() > crashWatchUntil || crashesLogged.fetch_add(1) >= 4)
-                return EXCEPTION_CONTINUE_SEARCH;
-            inCrashLog = true;
-
             const auto* c = info->ContextRecord;
-            std::string line = std::format("T6: exception {:#x} at {}", static_cast<std::uint32_t>(code),
+            std::string line = std::format("T6: {} {:#x} at {}", what, static_cast<std::uint32_t>(code),
                                            DescribeAddress(reinterpret_cast<std::uintptr_t>(
                                                info->ExceptionRecord->ExceptionAddress)));
             if (code == EXCEPTION_ACCESS_VIOLATION && info->ExceptionRecord->NumberParameters >= 2)
                 line += std::format(" ({} {:#x})", info->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading",
                                     info->ExceptionRecord->ExceptionInformation[1]);
+            // (a C++ exception's own address is where the runtime raised it: its type and message say more)
+            if (const auto cpp = Faults::DescribeCpp(info->ExceptionRecord); !cpp.empty())
+                line += ", a C++ exception: " + cpp;
             line += std::format("; eax={:#x} ebx={:#x} ecx={:#x} edx={:#x} esi={:#x} edi={:#x} ebp={:#x} esp={:#x}",
                                 c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
             LOG_ERROR("{}", line);
 
-            // the game's code addresses on the stack, most of them return addresses, and its plugins' (by module)
             std::string stack;
             std::string plugins;
             int found = 0;
@@ -641,29 +640,19 @@ namespace IWXMVM::T6::Theater
             LOG_ERROR("T6: the game's addresses on the stack:{}", stack);
             if (!plugins.empty())
                 LOG_ERROR("T6: plugins' addresses on the stack:{}", plugins);
+            LOG_ERROR("T6: memory: {}", Faults::DescribeMemory());
+        }
 
-            // the address space left: a 32-bit game short of it fails its allocations, and goes on with null pointers
-            std::uint64_t freeBytes = 0;
-            std::uint64_t largest = 0;
-            MEMORY_BASIC_INFORMATION region{};
-            for (std::uintptr_t address = 0x10000;
-                 VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) == sizeof(region);)
-            {
-                if (region.State == MEM_FREE)
-                {
-                    freeBytes += region.RegionSize;
-                    largest = std::max<std::uint64_t>(largest, region.RegionSize);
-                }
-                const auto next = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize;
-                if (next <= address)
-                    break;
-                address = next;
-            }
-            PROCESS_MEMORY_COUNTERS_EX counters{};
-            GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
-                                 sizeof(counters));
-            LOG_ERROR("T6: address space free {} MB (largest block {} MB), the game's own memory {} MB",
-                      freeBytes >> 20, largest >> 20, static_cast<std::uint64_t>(counters.PrivateUsage) >> 20);
+        LONG CALLBACK LogCrash(EXCEPTION_POINTERS* info)
+        {
+            const auto code = info->ExceptionRecord->ExceptionCode;
+            const bool crash = code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION ||
+                               code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_STACK_OVERFLOW ||
+                               code == EXCEPTION_PRIV_INSTRUCTION || code == 0xC0000374;  // STATUS_HEAP_CORRUPTION
+            if (!crash || inCrashLog || GetTickCount64() > crashWatchUntil || crashesLogged.fetch_add(1) >= 4)
+                return EXCEPTION_CONTINUE_SEARCH;
+            inCrashLog = true;
+            LogException(info, "exception");
             inCrashLog = false;
             return EXCEPTION_CONTINUE_SEARCH;
         }
@@ -747,15 +736,33 @@ namespace IWXMVM::T6::Theater
                     IsGameCode(eip)};
         }
 
+        // The memory left, as a line in the log every so often: how a game that ran out of it got there (a 32-bit game
+        // fails what it allocates, and goes on or ends as that falls out). A warning when it is nearly gone.
+        constexpr std::uint64_t MEMORY_LOG_MS = 30000;
+        void LogMemory()
+        {
+            const auto stats = Faults::ReadMemory();
+            if (stats.freeAddressSpace < (384ull << 20) || stats.largestFreeBlock < (96ull << 20))
+                LOG_WARN("T6: the game is nearly out of memory: {}", Faults::DescribeMemory(stats));
+            else
+                LOG_INFO("T6: memory: {}", Faults::DescribeMemory(stats));
+        }
+
         void WatchForFreezes()
         {
             static std::once_flag started;
             std::call_once(started, []() {
                 std::thread([]() {
                     std::uint64_t reportedAt = 0;
+                    std::uint64_t lastMemoryLogAt = 0;
                     for (;;)
                     {
                         Sleep(1000);
+                        if (const auto tick = GetTickCount64(); tick - lastMemoryLogAt >= MEMORY_LOG_MS)
+                        {
+                            lastMemoryLogAt = tick;
+                            LogMemory();
+                        }
                         const auto last = lastFrameAt.load();
                         const auto now = GetTickCount64();
                         if (last == 0 || now - last < FREEZE_MS)
@@ -766,8 +773,8 @@ namespace IWXMVM::T6::Theater
                         if (reportedAt != 0 && now - reportedAt < FREEZE_AGAIN_MS)
                             continue;
                         reportedAt = now;
-                        LOG_WARN("T6: the game hasn't drawn a frame for {} s; what its threads are doing:",
-                                 (now - last) / 1000);
+                        LOG_WARN("T6: the game hasn't drawn a frame for {} s; memory: {}; what its threads are doing:",
+                                 (now - last) / 1000, Faults::DescribeMemory());
                         // (all read first, then logged: those running the game's code first, as a busy one is
                         // likely what it's stuck in, then the drawing thread, then the rest)
                         const auto mainId = mainThreadId.load();
@@ -800,6 +807,66 @@ namespace IWXMVM::T6::Theater
             (void)handler;
             crashesLogged = 0;
             crashWatchUntil = GetTickCount64() + milliseconds;
+            LOG_DEBUG("T6: watching for crashes for {} s; memory: {}", milliseconds / 1000, Faults::DescribeMemory());
+        }
+
+        // ---- The game's last-chance exception filter (0x68B930): ReportFault, then Com_Error(0, "Unhandled exception
+        // caught\n"). With a film playing that ends the film (0x67B870, 0x66DDA0) and then waits for good on an event its
+        // own teardown never sets: both crashes of 2026-12-04 left the game frozen for minutes, until it was killed, and
+        // said nothing of what had crashed it. So a crash that gets this far is logged in full, whatever it is and
+        // whenever it comes (the watch above is for the first ones, which the game may handle itself), and a film that
+        // was playing ends the game here, as the crash would have.
+        // (the filter is the game's, which returns with a plain ret, so this does: the same convention)
+        LONG(__cdecl* UnhandledFilter_Trampoline)(EXCEPTION_POINTERS*) = nullptr;
+
+        LONG __cdecl UnhandledFilter_Hook(EXCEPTION_POINTERS* info)
+        {
+            static std::atomic<bool> entered = false;
+            if (info && !entered.exchange(true))
+            {
+                bool film = false;
+                try
+                {
+                    film = IsFilmPlaying();
+                }
+                catch (...)
+                {
+                }
+                // (logged by another thread, and waited for a few seconds only: a crash inside the log's own lock, or
+                // the loader's, would hang here for good otherwise, which is what this is to keep from)
+                const auto thread = GetCurrentThreadId();
+                const auto done = std::make_shared<std::atomic<bool>>(false);
+                try
+                {
+                    std::thread([info, film, thread, done]() {
+                        try
+                        {
+                            LOG_ERROR("T6: the game crashed (its last-chance exception filter ran), on thread {}, {}",
+                                      thread,
+                                      thread == mainThreadId.load() ? "the game's main thread"
+                                                                    : "not the game's main thread");
+                            LogException(info, "exception");
+                            LOG_ERROR("T6: {}",
+                                      film ? "a film was playing: the game ends here (the game's own handling of this "
+                                             "would wait for good on the film's teardown)"
+                                           : "the game's own handling of it follows");
+                        }
+                        catch (...)
+                        {
+                            // (the log was all this was for)
+                        }
+                        done->store(true);
+                    }).detach();
+                    for (int waited = 0; waited < 3000 && !done->load(); waited += 10)
+                        Sleep(10);
+                }
+                catch (...)
+                {
+                }
+                if (film)
+                    TerminateProcess(GetCurrentProcess(), info->ExceptionRecord->ExceptionCode);
+            }
+            return UnhandledFilter_Trampoline(info);
         }
 
         // the lobby's chosen film (SetTheaterFileInfo, 0x977330, copies it to 0x3208198 through 0x585130)
@@ -1038,6 +1105,17 @@ namespace IWXMVM::T6::Theater
                                 reinterpret_cast<std::uintptr_t*>(&XPartyGo_Trampoline));
         HookManager::CreateHook(GetGameAddresses().partyAutoStart(),
                                 reinterpret_cast<std::uintptr_t>(&PartyAutoStart_Hook), &t6irisAutoStartTrampoline);
+        // (the game's last-chance exception filter: a crash is logged in full, and a film isn't left frozen: see above)
+        try
+        {
+            HookManager::CreateHook(GetGameAddresses().unhandledFilter(),
+                                    reinterpret_cast<std::uintptr_t>(UnhandledFilter_Hook),
+                                    reinterpret_cast<std::uintptr_t*>(&UnhandledFilter_Trampoline));
+        }
+        catch (const std::exception& e)
+        {
+            LOG_WARN("T6: the game's last-chance exception filter couldn't be hooked ({}): a crash isn't logged here", e.what());
+        }
     }
 
     std::string PlayFilmFromLobby(const std::filesystem::path& file)

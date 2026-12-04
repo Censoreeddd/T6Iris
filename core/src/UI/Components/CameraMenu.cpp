@@ -1255,6 +1255,9 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip("%s", settings.imagePath.empty()
                                             ? "A lens dirt texture: the dirt light on black (it fills the picture)"
                                             : settings.imagePath.c_str());
+            if (!settings.imagePath.empty())
+                if (const auto problem = Dirt::GetImageError(settings.imagePath); !problem.empty())
+                    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.4f, 1.0f), "Not drawn: %s", problem.c_str());
             slider("Rotation", "##lensDirtRotation", &settings.imageRotation, -180, 180, "%.0f\xC2\xB0");
             slider("Scale", "##lensDirtScale", &settings.imageScale, 0.25f, 4, "%.2fx");
             ImGui::SetItemTooltip("1 fills the picture; smaller leaves black (no dirt) round it");

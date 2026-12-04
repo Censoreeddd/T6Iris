@@ -382,6 +382,11 @@ namespace IWXMVM::T6::Signatures
         Sig("?? ?? ?? ?? ?? F0 E8 ?? ?? ?? ?? 56 8B E8 E8 ?? ?? ?? ?? 56 8B F8 E8 ?? ?? ?? ?? 83 C4 08 3B F8 8B C6 0F 95 "
             "C3 E8",
             GAType::Code, 0) > partyAutoStart;
+        // the game's last-chance exception filter (0x68B930, set with SetUnhandledExceptionFilter at 0x5F335F): the
+        // exception's ReportFault, then Com_Error(0, "Unhandled exception caught\n") (0x58FC30), which with a film
+        // playing ends the film and then waits for good on an event its teardown never sets (see Theater.cpp)
+        Sig("?? ?? ?? ?? ?? 00 50 E8 ?? ?? ?? ?? 68 ?? ?? ?? ?? 6A 00 E8 ?? ?? ?? ?? 83 C4 08 B8 01 00 00 00 C3",
+            GAType::Code, 0) > unhandledFilter;
         // the session's modes (0x2562AC4; the LUI's SessionModeSet* set its bits, 2 the online game), read by the
         // test of bit 2 at 0x510930
         Sig("A0 ?? ?? ?? ?? C0 E8 02 24 01 C3", GAType::Data, 1, Lambda::DereferenceAddress) > sessionModes;
