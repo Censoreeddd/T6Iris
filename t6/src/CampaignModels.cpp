@@ -434,7 +434,7 @@ namespace IWXMVM::T6::CampaignModels
                     if (text.starts_with(prefix))
                     {
                         lastRig.bones.push_back(
-                            {at, static_cast<std::uint16_t>(donors.scriptString(text.c_str()) & 0xFFFF)});
+                            {at, static_cast<std::uint16_t>(donors.scriptString(text.c_str()) & 0xFFFF), text});
                         break;
                     }
                 if (text == "j_head")

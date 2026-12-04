@@ -70,6 +70,7 @@ namespace IWXMVM::T6::CampaignModels
         {
             int index;
             std::uint16_t name;  // its script string, which an animation's bone list holds
+            std::string text;
         };
         std::vector<Bone> bones;
     };

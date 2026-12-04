@@ -1494,17 +1494,75 @@ namespace IWXMVM::T6::Props
                     carried.push_back(bone.index);
             const auto isCarried = [&](int bone) { return bone >= 0 && std::ranges::find(carried, bone) != carried.end(); };
 
+            // The bones of the campaign's face rig that none of the players' face animations moves (a lip's middle,
+            // the cheeks' other bones, the lids' edges: the players' rig is smaller), each with the bones next to it
+            // that they do move, whose movement it takes as its own. The middle of the lower lip carried with the head
+            // stayed there as the jaw dropped from it, a flap of lip across the open mouth
+            struct Helper
+            {
+                int bone;
+                std::vector<std::pair<int, float>> from;
+            };
+            static std::map<const CampaignModels::FaceRig*, std::vector<Helper>> helperLinks;
+            auto links = helperLinks.find(rig);
+            if (links == helperLinks.end())
+            {
+                std::vector<Helper> made;
+                const auto find = [&](const std::string& text) {
+                    for (const auto& bone : rig->bones)
+                        if (bone.text == text)
+                            return bone.index;
+                    return -1;
+                };
+                for (const auto& bone : rig->bones)
+                {
+                    const std::string_view text = bone.text;
+                    const std::string side = text.ends_with("_le") ? "_le" : text.ends_with("_ri") ? "_ri" : "";
+                    // (with how much each counts: the tarsal is much nearer the brow than the lid)
+                    std::vector<std::pair<std::string, float>> goesWith;
+                    if (text == "j_lip_bot")
+                        goesWith = {{"j_lip_bot_le", 1.0f}, {"j_lip_bot_ri", 1.0f}};
+                    else if (text == "j_lip_top")
+                        goesWith = {{"j_lip_top_le", 1.0f}, {"j_lip_top_ri", 1.0f}};
+                    else if (!side.empty() && text.starts_with("j_cheek_down_"))
+                        goesWith = {{"j_cheek" + side, 1.0f}, {"j_levator" + side, 1.0f}, {"j_lip_upper_out" + side, 1.0f}};
+                    else if (!side.empty() && text.starts_with("j_cheek_high_"))
+                        goesWith = {{"j_cheekpuff" + side, 1.0f}, {"j_cheek" + side, 1.0f}};
+                    else if (!side.empty() && text.starts_with("j_cheek_out_"))
+                        goesWith = {{"j_cheek" + side, 1.0f}};
+                    else if (!side.empty() && text.starts_with("j_tarsal_"))
+                        goesWith = {{"j_brow" + side, 2.0f}, {"j_eye_lid_top" + side, 1.0f}};
+                    else
+                        continue;
+                    Helper helper{bone.index, {}};
+                    for (const auto& [name, weight] : goesWith)
+                        if (const int at = find(name); at >= 0)
+                            helper.from.emplace_back(at, weight);
+                    made.push_back(std::move(helper));
+                }
+                links = helperLinks.emplace(rig, std::move(made)).first;
+            }
+            std::array<bool, 160> isHelper{};
+            for (const auto& helper : links->second)
+                if (helper.bone >= 0 && helper.bone < 160)
+                    isHelper[helper.bone] = true;
+
             int highest = rig->head;
             float axis[3][3]{}, at[3]{};
             if (!Bones::GetWorldBoneByIndex(pose, obj, static_cast<std::uint8_t>(rig->head), axis, at))
                 return;
-            // (a bone the game doesn't have, or won't work out, is left out)
-            std::erase_if(carried, [&](int bone) {
-                return bone < 0 || bone >= 160 ||
-                       !Bones::GetWorldBoneByIndex(pose, obj, static_cast<std::uint8_t>(bone), axis, at);
-            });
-            for (const auto bone : carried)
-                highest = std::max(highest, bone);
+            // (each of the face's bones is asked for, those an animation moves too: the game has worked them out then,
+            // which the helpers' poses are made from, and leaves what is put here; one the game doesn't have, or won't
+            // work out, is left out)
+            std::array<bool, 160> asked{};
+            for (const auto& bone : rig->bones)
+                if (bone.index >= 0 && bone.index < 160 &&
+                    Bones::GetWorldBoneByIndex(pose, obj, static_cast<std::uint8_t>(bone.index), axis, at))
+                {
+                    asked[bone.index] = true;
+                    highest = std::max(highest, bone.index);
+                }
+            std::erase_if(carried, [&](int bone) { return bone < 0 || bone >= 160 || !asked[bone]; });
             const auto skel = *reinterpret_cast<SkelBone* const*>(bytes + DOBJ_SKEL);
             if (!skel || IsBadWritePtr(skel, (highest + 1) * sizeof(SkelBone)))
                 return;
@@ -1539,7 +1597,7 @@ namespace IWXMVM::T6::Props
                        bone == rig->lidBottom[0] || bone == rig->lidBottom[1];
             };
             for (const auto bone : carried)
-                if (!isEyeOrLid(bone))
+                if (!isEyeOrLid(bone) && !isHelper[bone])
                     put(bone, carriedQuat(bone), carriedAt(bone));
             const float shut = BlinkAmount(key, Components::Playback::GetActorTick());
             const glm::vec3 sideways = carry * glm::vec3(0.0f, 1.0f, 0.0f);
@@ -1553,10 +1611,46 @@ namespace IWXMVM::T6::Props
                 if (const int bone = rig->lidBottom[side]; isCarried(bone))
                     put(bone, glm::angleAxis(-shut * glm::radians(12.0f), sideways) * carriedQuat(bone), carriedAt(bone));
             }
+            // The helpers, after the bones they go with: how far each of those has moved from its base pose (a turn and
+            // a shift), averaged by how much each counts, put on the helper's base pose
+            for (const auto& helper : links->second)
+            {
+                if (!isCarried(helper.bone))
+                    continue;
+                glm::quat turn(0.0f, 0.0f, 0.0f, 0.0f), first(1.0f, 0.0f, 0.0f, 0.0f);
+                glm::vec3 shift(0.0f);
+                float total = 0.0f;
+                for (const auto& [from, weight] : helper.from)
+                {
+                    if (from < 0 || from >= 160 || !asked[from])
+                        continue;
+                    const glm::vec3 nowAt(skel[from].trans[0], skel[from].trans[1], skel[from].trans[2]);
+                    const glm::vec3 thenAt(base(from)[4], base(from)[5], base(from)[6]);
+                    glm::quat movedBy = quatOf(skel[from].quat) * glm::inverse(quatOf(base(from)));
+                    if (total == 0.0f)
+                        first = movedBy;
+                    else if (glm::dot(movedBy, first) < 0.0f)
+                        movedBy = -movedBy;
+                    turn += movedBy * weight;
+                    shift += (nowAt - movedBy * thenAt) * weight;
+                    total += weight;
+                }
+                if (total == 0.0f)
+                {
+                    put(helper.bone, carriedQuat(helper.bone), carriedAt(helper.bone));
+                    continue;
+                }
+                turn = glm::normalize(turn);
+                shift /= total;
+                const glm::vec3 helperAt(base(helper.bone)[4], base(helper.bone)[5], base(helper.bone)[6]);
+                put(helper.bone, turn * quatOf(base(helper.bone)), turn * helperAt + shift);
+            }
 
             // (what it did, as that changes: for the log)
-            static std::map<std::uint32_t, std::pair<std::size_t, std::size_t>> lastFace;
-            const auto now = std::make_pair(rig->bones.size() - carried.size(), carried.size());
+            static std::map<std::uint32_t, std::array<std::size_t, 3>> lastFace;
+            const auto following = static_cast<std::size_t>(
+                std::ranges::count_if(carried, [&](int bone) { return isHelper[bone]; }));
+            const std::array<std::size_t, 3> now{rig->bones.size() - carried.size(), carried.size() - following, following};
             if (auto& last = lastFace[key]; last != now)
             {
                 last = now;
@@ -1564,8 +1658,9 @@ namespace IWXMVM::T6::Props
                 if (shown && faces)
                     for (const auto& entry : shown->faces)
                         clips += std::format(" {} {:.2f}", entry.animation, entry.weight);
-                LOG_DEBUG("T6: actor {} face: {} of {} bones moved by animations, {} carried with the head{}", key,
-                          now.first, rig->bones.size(), now.second, clips.empty() ? "" : "; face clips:" + clips);
+                LOG_DEBUG("T6: actor {} face: {} of {} bones moved by animations, {} carried with the head, {} following "
+                          "the bones next to them{}",
+                          key, now[0], rig->bones.size(), now[1], now[2], clips.empty() ? "" : "; face clips:" + clips);
             }
         }
 
