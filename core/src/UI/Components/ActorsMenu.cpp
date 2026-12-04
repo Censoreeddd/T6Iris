@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "ActorsMenu.hpp"
+#include <cstring>
 #include "imgui_internal.h"
 #include "Renderer.hpp"
 #include "D3D11.hpp"
@@ -2915,6 +2916,15 @@ namespace IWXMVM::UI
             return Components::CharacterLogic::Describe(character, catalog.levels);
         };
         ImGui::SetNextItemWidth(-FLT_MIN);
+        // A list with sections that open and close is a fixed height: a popup is as tall as what is in it (up to the
+        // screen's) and sits where that fits, so a section opening would move the whole list from under the pointer.
+        // (A constraint, not a size: the combo places its popup by the height the constraints leave it.)
+        if (std::ranges::any_of(catalog.levels, &Catalog::Pack::collapsible))
+        {
+            const float height = std::min(ImGui::GetTextLineHeightWithSpacing() * 36.0f,
+                                          ImGui::GetMainViewport()->WorkSize.y * 0.9f);
+            ImGui::SetNextWindowSizeConstraints({0.0f, height}, {FLT_MAX, height});
+        }
         const bool open = ImGui::BeginCombo(id, preview.c_str(), ImGuiComboFlags_HeightLargest);
         if (!open)
         {
@@ -2938,8 +2948,12 @@ namespace IWXMVM::UI
             if (peopleOnly && character.kind != Types::Character::Kind::Human &&
                 character.kind != Types::Character::Kind::Zombie)
                 return false;
-            return character.burntOf.empty() && (MatchesFilter(describe(character), filter) ||
-                                                 MatchesFilter(character.id, filter));
+            // (a map's heading says more than its name: "snow", "SEALs vs SDC"; and the tag "original")
+            const auto level = std::ranges::find(catalog.levels, character.level, &Catalog::Pack::name);
+            return character.burntOf.empty() &&
+                   (MatchesFilter(describe(character), filter) || MatchesFilter(character.id, filter) ||
+                    (character.original && MatchesFilter("original", filter)) ||
+                    (level != catalog.levels.end() && level->collapsible && MatchesFilter(level->group, filter)));
         };
         const auto row = [&](const Types::Character& character, const char* section) {
             ImGui::PushID(section);
@@ -2958,7 +2972,9 @@ namespace IWXMVM::UI
             const bool unavailable = zones && !loaded && !character.level.empty() &&
                                      !Components::Actors::IsCharacterZoneAvailable(character.zone);
             const auto bones = CountCharacterBones(catalog, character);
-            const auto label = std::format("{}{}", character.name,
+            // (a favourite says which level it is of: the same name may be of several)
+            const auto label = std::format("{}{}", std::strcmp(section, "favorites") == 0 ? describe(character)
+                                                                                          : character.name,
                                            loaded        ? ""
                                            : unavailable ? "  " ICON_FA_TRIANGLE_EXCLAMATION
                                                          : "  " ICON_FA_DOWNLOAD);
@@ -2969,6 +2985,17 @@ namespace IWXMVM::UI
             {
                 choose(&character);
                 ImGui::CloseCurrentPopup();
+            }
+            // "original" at the row's right edge, in the dim of a hint: what the game has loaded itself (not left off
+            // when the name is long enough to reach it)
+            if (character.original)
+            {
+                const char* tag = "original";
+                const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+                const float width = ImGui::CalcTextSize(tag).x;
+                const float x = max.x - width - ImGui::GetStyle().ItemSpacing.x;
+                if (x > min.x + ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().ItemSpacing.x * 2.0f)
+                    ImGui::GetWindowDrawList()->AddText({x, min.y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), tag);
             }
             ImGui::EndDisabled();
             ImGuiEx::Keyframeable::Record(rowRecord + "." + character.id);
@@ -2982,9 +3009,9 @@ namespace IWXMVM::UI
                                    : unavailable ? "\nIts zone wasn't built: run tools/t5-characters/setup.ps1 again"
                                    : zones       ? "\nNot loaded: it loads when it is chosen (a second or so)"
                                                  : "\nNot loaded: its level's characters load when it is chosen";
-                ImGui::SetTooltip("%s%s%s\n%u bones%s", describe(character).c_str(),
+                ImGui::SetTooltip("%s%s%s\n%u bones%s%s%s", describe(character).c_str(),
                                   character.loose ? "\nA model the level's scripts use" : "", models.c_str(), bones,
-                                  state);
+                                  state, character.note.empty() ? "" : "\n", character.note.c_str());
             }
             ImGui::PopID();
             ImGui::PopID();
@@ -3003,23 +3030,44 @@ namespace IWXMVM::UI
 
         bool any = !favorites.empty();
         std::string section;
+        // (whether the heading's characters are shown: the heading of a game's many levels opens and closes)
+        bool sectionOpen = true;
         for (const auto& character : catalog.characters)
         {
             if (!matches(character))
                 continue;
             const auto level = std::ranges::find(catalog.levels, character.level, &Catalog::Pack::name);
-            const auto heading = character.kind == Types::Character::Kind::Killstreak ? std::string("Killstreaks")
-                                 : character.level.empty()                                ? std::string("This map")
+            const bool killstreak = character.kind == Types::Character::Kind::Killstreak;
+            // (the map's own under the map's name where the game says it)
+            const auto heading = killstreak ? std::string("Killstreaks")
+                                 : character.level.empty()
+                                     ? (catalog.mapName.empty() ? std::string("This map")
+                                                                : "This map: " + catalog.mapName)
                                  : level != catalog.levels.end()
                                      ? std::format("{} ({})", level->displayName, level->group)
                                      : character.level;
             if (heading != section)
             {
                 section = heading;
-                ImGui::SeparatorText(section.c_str());
+                if (!killstreak && !character.level.empty() && level != catalog.levels.end() && level->collapsible)
+                {
+                    // closed until opened (the state kept for when the list is open again); while there is a search,
+                    // every heading with a match is open, as what is looked for is in it (and not kept)
+                    ImGui::PushID(filter.empty() ? "closed" : "searching");
+                    if (!filter.empty())
+                        ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+                    sectionOpen = ImGui::CollapsingHeader(section.c_str());
+                    ImGui::PopID();
+                }
+                else
+                {
+                    ImGui::SeparatorText(section.c_str());
+                    sectionOpen = true;
+                }
             }
-            row(character, "all");
             any = true;
+            if (sectionOpen)
+                row(character, "all");
         }
         if (!any)
             ImGui::TextDisabled("Nothing found");

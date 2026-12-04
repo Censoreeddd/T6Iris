@@ -125,7 +125,10 @@ namespace IWXMVM::Types
         {
             std::string name;  // the zone, e.g. vorkuta
             std::string displayName;
-            std::string group;  // Campaign or Zombies
+            std::string group;  // Campaign or Zombies; for a multiplayer map who fights on it ("SEALs vs SDC")
+            // the character picker lists its characters under a heading that opens and closes, closed until opened
+            // (a game with many levels, such as BO2's maps)
+            bool collapsible = false;
         };
 
         struct Animation
@@ -190,6 +193,9 @@ namespace IWXMVM::Types
         // loaded), and the levels these come from, in campaign order
         std::vector<Character> characters;
         std::vector<Pack> levels;
+        // the map the game is on, as the picker names the map's own characters ("Hijacked (SEALs vs SDC)"); empty
+        // when the game doesn't say
+        std::string mapName;
         // the character zones loaded (see Components::Actors::GetWantedCharacterZones), and why one didn't load
         std::vector<std::string> loadedZones;
         std::string zoneError;

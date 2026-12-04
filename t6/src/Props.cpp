@@ -2,6 +2,7 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Props.hpp"
 #include "CampaignModels.hpp"
+#include "MapCharacters.hpp"
 
 #include <mutex>
 #include <set>
@@ -4585,10 +4586,32 @@ namespace IWXMVM::T6::Props
             return;
         }
         std::optional<std::uint8_t> mapZone;
+        std::vector<std::string> clipMapNames;
         ForEachAsset([&](const XAssetEntry& entry) {
-            if (entry.type == ASSET_TYPE_CLIPMAP_MP && !mapZone)
+            if (entry.type != ASSET_TYPE_CLIPMAP_MP)
+                return;
+            if (!mapZone)
                 mapZone = entry.zoneIndex;
+            if (const auto name = entry.header ? GetAssetName(entry) : nullptr; name && *name)
+                clipMapNames.emplace_back(name);
         });
+        // the map the film is on (its name, "mp_hijacked"): as its clipmap is called, else as the game's mapname says
+        std::string currentMap, mapNameDvar;
+        for (const auto& name : clipMapNames)
+            if (const auto map = MapCharacters::FindMapIn(name))
+            {
+                currentMap = map->ref;
+                break;
+            }
+        if (const auto dvar = Functions::FindDvar("mapname");
+            dvar && dvar->type == Structures::DVAR_TYPE_STRING && dvar->current.string &&
+            !IsBadReadPtr(dvar->current.string, 1))
+        {
+            mapNameDvar = dvar->current.string;
+            if (currentMap.empty())
+                if (const auto map = MapCharacters::FindMapIn(mapNameDvar))
+                    currentMap = map->ref;
+        }
         std::set<std::string> names, mapNames;
         std::map<std::string, std::uint32_t> bonesOf;
         modelPointers.clear();
@@ -4606,6 +4629,8 @@ namespace IWXMVM::T6::Props
             if (mapZone && entry.zoneIndex == *mapZone)
                 mapNames.emplace(name);
         });
+        // (what the game has loaded itself, before the pack's models join them: those are the "original" ones)
+        const std::set<std::string, std::less<>> gameNames(names.begin(), names.end());
         // (the campaign's people built from their pack: models of the game as any other from here)
         for (const auto& built : CampaignModels::GetAll())
         {
@@ -4660,11 +4685,8 @@ namespace IWXMVM::T6::Props
                     return std::string(name.substr(0, at));
             return std::string(name);
         };
-        for (const auto& model : catalog->models)
-        {
+        const auto makeCharacter = [&](const Types::ActorCatalog::Model& model) {
             using Kind = Types::ActorCatalog::ModelKind;
-            if (model.kind != Kind::Body && model.kind != Kind::FullBody)
-                continue;
             Types::Character character{.id = "map/" + model.name, .name = model.name, .body = model.name};
             if (model.kind == Kind::Body)
             {
@@ -4681,7 +4703,53 @@ namespace IWXMVM::T6::Props
             character.bodies = {character.body};
             if (!character.head.empty())
                 character.heads = {character.head};
-            catalog->characters.push_back(std::move(character));
+            return character;
+        };
+        // The characters by their maps (MapCharacters::Arrange): the film's map's own first, those the game has loaded
+        // itself tagged original, then the other maps', which the game hasn't loaded unless it shares their factions
+        // (the pack's models, built a few seconds into a film)
+        std::vector<Types::Character> ofMap, ofOthers, ofKillstreaks, ofDogs;
+        {
+            using Kind = Types::ActorCatalog::ModelKind;
+            std::vector<std::string> bodies;
+            for (const auto& model : catalog->models)
+                if (model.kind == Kind::Body || model.kind == Kind::FullBody)
+                    bodies.push_back(model.name);
+            const auto arranged = MapCharacters::Arrange(
+                bodies, [&](std::string_view model) { return gameNames.contains(model); }, currentMap);
+            std::size_t originals = 0, own = 0;
+            for (const auto& entry : arranged.entries)
+            {
+                const auto model = catalog->FindModel(entry.model);
+                if (!model)
+                    continue;
+                auto character = makeCharacter(*model);
+                character.id = entry.id;
+                character.name = entry.name;
+                character.level = entry.level;
+                character.original = entry.original;
+                character.note = entry.original ? "The game's own model, loaded in this film"
+                                                : "Built from T6iris-mp-characters.bin (Preferences: More multiplayer "
+                                                  "characters)";
+                if (entry.multiTeam)
+                    character.note += "\nOf a faction that isn't one of this map's two: its models come with a "
+                                      "multi-team match";
+                if (entry.level.empty())
+                {
+                    ++own;
+                    originals += entry.original;
+                }
+                (entry.level.empty() ? ofMap : ofOthers).push_back(std::move(character));
+            }
+            for (const auto& map : arranged.maps)
+                catalog->levels.push_back(
+                    {.name = map.ref, .displayName = map.name, .group = map.sides, .collapsible = true});
+            catalog->mapName = arranged.mapName;
+            LOG_INFO("T6: characters by map: the film is on {} (clipmap {}; mapname \"{}\"): {} of its own, {} of them the "
+                     "game's, {} on {} other maps",
+                     currentMap.empty() ? "an unknown map" : currentMap,
+                     clipMapNames.empty() ? std::string("none") : clipMapNames.front(), mapNameDvar, own, originals,
+                     ofOthers.size(), arranged.maps.size());
         }
         // the killstreaks and dogs it has loaded: their models, and a character of each (its looks its bodies)
         {
@@ -4706,7 +4774,7 @@ namespace IWXMVM::T6::Props
                         addModel(std::string(model));
                         character.bodies.emplace_back(model);
                     }
-                catalog->characters.push_back(std::move(character));
+                ofKillstreaks.push_back(std::move(character));
             }
             for (const auto dog : Components::CharacterLogic::MAP_DOGS)
             {
@@ -4719,10 +4787,16 @@ namespace IWXMVM::T6::Props
                 character.kind = Types::Character::Kind::Dog;
                 character.body = std::string(dog);
                 character.bodies = {character.body};
-                catalog->characters.push_back(std::move(character));
+                character.original = true;
+                ofDogs.push_back(std::move(character));
             }
             LogKillstreakAssets(names, modelPointers);
         }
+        // (the map's own people and dogs under one heading, the killstreaks, then the other maps': the picker
+        // starts a heading wherever the section changes)
+        for (auto* list : {&ofMap, &ofDogs, &ofKillstreaks, &ofOthers})
+            for (auto& character : *list)
+                catalog->characters.push_back(std::move(character));
         catalog->mapProps.assign(mapNames.begin(), mapNames.end());
 
         // the animations: how long, whether they loop, and what they're for by their names (the players' pb_ of the
@@ -4888,8 +4962,8 @@ namespace IWXMVM::T6::Props
             else
                 LOG_INFO("T6: measured how {} animations move", measured);
         }
-        LOG_INFO("T6: {} models loaded for props, {} of them the map's (zone {}); {} character models, {} characters, "
-                 "{} animations",
+        LOG_INFO("T6: {} models loaded for props, {} of them the map's (zone {}); {} character models, {} characters "
+                 "(listed by map: a model is one for each map that has it), {} animations",
                  catalog->props.size(), catalog->mapProps.size(), mapZone ? std::to_string(*mapZone) : "not found",
                  catalog->models.size(), catalog->characters.size(), catalog->animations.size());
         for (const auto& animation : catalog->animations)

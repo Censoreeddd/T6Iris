@@ -18,9 +18,12 @@ namespace IWXMVM::Types
             Killstreak,
         };
 
-        std::string id;     // "khe_sanh/c_usa_jungmar_banres_khesanh"; "map/<body>" for the map's own characters
-        std::string name;   // "Woods"
-        std::string level;  // the zone it comes from ("khe_sanh"), empty for the map's own
+        std::string id;    // "khe_sanh/c_usa_jungmar_banres_khesanh"; "map/<body>" for the map's own characters (and
+                           // "map/mp_dockside/<body>" for those of another multiplayer map)
+        std::string name;  // "Woods"
+        // the zone it comes from ("khe_sanh"), or the name of the multiplayer map it is on ("mp_dockside") where the
+        // game lists its characters by their maps (see ActorCatalog::levels); empty for the map's own
+        std::string level;
         Kind kind = Kind::Human;
         std::string team;                   // allies, axis, ...
         std::string body, head, hat, gear;  // empty for none
@@ -36,6 +39,11 @@ namespace IWXMVM::Types
         // made of a model only the level's own scripts use, which no character script names (the field agent of
         // Reznov's reveal, the Zombies crew; a shrunk zombie of Shangri-La)
         bool loose = false;
+        // a model the game has loaded itself, as against one built from a pack of the game's models it hasn't loaded
+        // (the character picker tags it "original")
+        bool original = false;
+        // a line for the picker's tooltip, if there is one
+        std::string note;
 
         // the models it is made of as the game makes it: the body first, then the head, hat and gear it has
         std::vector<std::string> GetModels() const
