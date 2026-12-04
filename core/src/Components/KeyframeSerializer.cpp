@@ -47,6 +47,12 @@ namespace IWXMVM::Components
     // a key's Bezier handles (the graph's; older builds skip them)
     constexpr std::string_view NODE_HANDLE_IN = "handleIn";
     constexpr std::string_view NODE_HANDLE_OUT = "handleOut";
+    // the numbered cameras after the first (camera 1 is the campath property, as it was before there were more): each
+    // its keys and constant speed, which one is edited and, when it is off, that the cuts aren't followed (older builds
+    // skip them)
+    constexpr std::string_view NODE_CAMERAS = "cameras";
+    constexpr std::string_view NODE_EDITED_CAMERA = "editedCamera";
+    constexpr std::string_view NODE_FOLLOW_CUTS = "followCuts";
     // the bone camera's settings (older builds skip them)
     constexpr std::string_view NODE_BONE_CAMERA = "boneCamera";
     // what the lens's Track focus and the lens flare follow (Types::ScreenTrack), and the flare's light
@@ -109,6 +115,53 @@ namespace IWXMVM::Components
         return settings;
     }
 
+    // a property's keys as a file has them
+    static nlohmann::json WriteKeys(const Types::KeyframeableProperty& p, const std::vector<Types::Keyframe>& ks)
+    {
+        nlohmann::json keyframeList = nlohmann::json::array();
+        for (const auto& k : ks)
+        {
+            nlohmann::json keyframeObject;
+            keyframeObject[NODE_TICK] = k.tick;
+
+            nlohmann::json keyframeValueObject;
+            keyframeValueObject[NODE_TYPE] = magic_enum::enum_name(p.valueType);
+
+            nlohmann::json keyframeValuesArray;
+            keyframeValuesArray = nlohmann::json::array();
+            for (int i = 0; i < p.GetValueCount(); i++)
+            {
+                keyframeValuesArray.push_back(k.value.GetByIndex(i));
+            }
+            keyframeValueObject[NODE_VALUES] = keyframeValuesArray;
+
+            keyframeObject[NODE_VALUE] = keyframeValueObject;
+            if (k.interpolation != Types::KeyInterpolation::Auto)
+                keyframeObject[NODE_INTERPOLATION] = magic_enum::enum_name(k.interpolation);
+            if (k.easeIn > 0.0f)
+                keyframeObject[NODE_EASE_IN] = k.easeIn;
+            if (k.easeOut > 0.0f)
+                keyframeObject[NODE_EASE_OUT] = k.easeOut;
+            if (k.autoEaseIn)
+                keyframeObject[NODE_AUTO_EASE_IN] = true;
+            if (k.autoEaseOut)
+                keyframeObject[NODE_AUTO_EASE_OUT] = true;
+            // its Bezier handles, when it has them: how far along (influence) and each value's slope
+            const auto writeHandle = [&](std::string_view node, const Types::Keyframe::Handle& handle) {
+                if (!handle.set)
+                    return;
+                keyframeObject[node] = {{"influence", handle.influence},
+                                        {"slope", std::vector<float>(handle.slope.begin(),
+                                                                     handle.slope.begin() + std::clamp(p.GetValueCount(), 1, 7))}};
+            };
+            writeHandle(NODE_HANDLE_IN, k.handleIn);
+            writeHandle(NODE_HANDLE_OUT, k.handleOut);
+            keyframeList.push_back(keyframeObject);
+        }
+
+        return keyframeList;
+    }
+
     // the keys as a file has them
     static nlohmann::json ToJson()
     {
@@ -143,55 +196,42 @@ namespace IWXMVM::Components
             {
                 propertyObject[NODE_PROPERTY] = magic_enum::enum_name(p.type);
             }
-            if (p.type == Types::KeyframeablePropertyType::CampathCamera && KeyframeManager::Get().IsConstantSpeed())
+            // (camera 1's: the file's campath, which older builds read as the only one)
+            if (p.type == Types::KeyframeablePropertyType::CampathCamera && KeyframeManager::Get().IsCameraConstantSpeed(0))
                 propertyObject[NODE_CONSTANT_SPEED] = true;
 
-            json keyframeList = json::array();
-            for (auto& k : ks)
-            {
-                json keyframeObject;
-                keyframeObject[NODE_TICK] = k.tick;
-
-                json keyframeValueObject;
-                keyframeValueObject[NODE_TYPE] = magic_enum::enum_name(p.valueType);
-
-                json keyframeValuesArray;
-                keyframeValuesArray = json::array();
-                for (int i = 0; i < p.GetValueCount(); i++)
-                {
-                    keyframeValuesArray.push_back(k.value.GetByIndex(i));
-                }
-                keyframeValueObject[NODE_VALUES] = keyframeValuesArray;
-
-                keyframeObject[NODE_VALUE] = keyframeValueObject;
-                if (k.interpolation != Types::KeyInterpolation::Auto)
-                    keyframeObject[NODE_INTERPOLATION] = magic_enum::enum_name(k.interpolation);
-                if (k.easeIn > 0.0f)
-                    keyframeObject[NODE_EASE_IN] = k.easeIn;
-                if (k.easeOut > 0.0f)
-                    keyframeObject[NODE_EASE_OUT] = k.easeOut;
-                if (k.autoEaseIn)
-                    keyframeObject[NODE_AUTO_EASE_IN] = true;
-                if (k.autoEaseOut)
-                    keyframeObject[NODE_AUTO_EASE_OUT] = true;
-                // its Bezier handles, when it has them: how far along (influence) and each value's slope
-                const auto writeHandle = [&](std::string_view node, const Types::Keyframe::Handle& handle) {
-                    if (!handle.set)
-                        return;
-                    keyframeObject[node] = {{"influence", handle.influence},
-                                            {"slope", std::vector<float>(handle.slope.begin(),
-                                                                         handle.slope.begin() + std::clamp(p.GetValueCount(), 1, 7))}};
-                };
-                writeHandle(NODE_HANDLE_IN, k.handleIn);
-                writeHandle(NODE_HANDLE_OUT, k.handleOut);
-                keyframeList.push_back(keyframeObject);
-            }
-
+            const auto& written = p.type == Types::KeyframeablePropertyType::CampathCamera
+                                      ? KeyframeManager::Get().GetCameraNodes(0)
+                                      : ks;
+            const auto keyframeList = WriteKeys(p, written);
             propertyObject[NODE_KEYFRAMES] = keyframeList;
             properties.push_back(propertyObject);
         }
 
         rootNode[NODE_PROPERTIES] = properties;
+
+        // the cameras after the first (a file with one has none of this: it is as it was before there were more)
+        {
+            const auto& manager = KeyframeManager::Get();
+            const auto count = manager.GetCameraCount();
+            if (count > 1)
+            {
+                const auto& campath = manager.GetProperty(Types::KeyframeablePropertyType::CampathCamera);
+                json cameras = json::array();
+                for (int i = 1; i < count; ++i)
+                {
+                    json camera;
+                    if (manager.IsCameraConstantSpeed(i))
+                        camera[NODE_CONSTANT_SPEED] = true;
+                    camera[NODE_KEYFRAMES] = WriteKeys(campath, manager.GetCameraNodes(i));
+                    cameras.push_back(camera);
+                }
+                rootNode[NODE_CAMERAS] = cameras;
+                rootNode[NODE_EDITED_CAMERA] = manager.GetEditedCamera();
+            }
+            if (!manager.AreCutsFollowed())
+                rootNode[NODE_FOLLOW_CUTS] = false;
+        }
 
         // the timeline's markers (older builds read the file without them)
         json markers = json::array();
@@ -291,6 +331,51 @@ namespace IWXMVM::Components
         return type;
     }
 
+    // A property's keys read from a file's list of them, added to keyframes
+    static void ReadKeys(const Types::KeyframeableProperty& property, const nlohmann::json& list,
+                         std::vector<Types::Keyframe>& keyframes)
+    {
+        for (auto keyframe = list.begin(); keyframe != list.end(); ++keyframe)
+        {
+            auto tick = keyframe->at(NODE_TICK).get<uint32_t>();
+            auto valueNode = keyframe->at(NODE_VALUE);
+            auto valueTypeName = valueNode[NODE_TYPE].get<std::string>();
+            auto valueType = magic_enum::enum_cast<Types::KeyframeValueType>(valueTypeName);
+            if (!valueType.has_value())
+            {
+                LOG_ERROR("Unknown value type \"{0}\"", valueTypeName);
+                throw std::runtime_error("Unknown value type encountered");
+            }
+            // (a ReShade value whose effect has another type of value now)
+            if (valueType.value() != property.valueType)
+                continue;
+            Types::KeyframeValue value = ReadValueOfType(valueType.value(), valueNode[NODE_VALUES]);
+
+            Types::Keyframe read(property, tick, Types::KeyframeValue(value));
+            // (one a later build adds is read as Auto)
+            read.interpolation =
+                magic_enum::enum_cast<Types::KeyInterpolation>(keyframe->value(NODE_INTERPOLATION, "Auto"))
+                    .value_or(Types::KeyInterpolation::Auto);
+            read.easeIn = std::clamp(keyframe->value(NODE_EASE_IN, 0.0f), 0.0f, 1.0f);
+            read.easeOut = std::clamp(keyframe->value(NODE_EASE_OUT, 0.0f), 0.0f, 1.0f);
+            read.autoEaseIn = keyframe->value(NODE_AUTO_EASE_IN, false);
+            read.autoEaseOut = keyframe->value(NODE_AUTO_EASE_OUT, false);
+            const auto readHandle = [&](std::string_view node, Types::Keyframe::Handle& handle) {
+                if (!keyframe->contains(node) || !(*keyframe)[node].is_object())
+                    return;
+                const auto& h = (*keyframe)[node];
+                handle.set = true;
+                handle.influence = std::clamp(h.value("influence", 1.0f / 3.0f), 0.01f, 1.0f);
+                if (h.contains("slope") && h["slope"].is_array())
+                    for (std::size_t i = 0; i < h["slope"].size() && i < handle.slope.size(); ++i)
+                        handle.slope[i] = h["slope"][i].is_number() ? h["slope"][i].get<float>() : 0.0f;
+            };
+            readHandle(NODE_HANDLE_IN, read.handleIn);
+            readHandle(NODE_HANDLE_OUT, read.handleOut);
+            keyframes.push_back(KeyframeLogic::Normalize(read, property.type));
+        }
+    }
+
     // keys as a file has them, read into the demo's (with requireDemoMatch, only a file of this demo's name)
     static void ReadRoot(nlohmann::json rootNode, bool requireDemoMatch)
     {
@@ -363,50 +448,14 @@ namespace IWXMVM::Components
                 // (the manager's own: each key read keeps a reference to it, KeyframeLogic::IsPath reads it)
                 const auto& property = Components::KeyframeManager::Get().GetProperty(propertyType.value());
                 if (property.type == Types::KeyframeablePropertyType::CampathCamera)
-                    Components::KeyframeManager::Get().LoadConstantSpeed(
-                        propertyObject->value(NODE_CONSTANT_SPEED, false));
+                    Components::KeyframeManager::Get().LoadCameraConstantSpeed(
+                        0, propertyObject->value(NODE_CONSTANT_SPEED, false));
 
-                auto& keyframes = Components::KeyframeManager::Get().GetKeyframes(property);
-                for (json::iterator keyframe = propertyObject->at(NODE_KEYFRAMES).begin();
-                     keyframe != propertyObject->at(NODE_KEYFRAMES).end(); ++keyframe)
-                {
-                    auto tick = keyframe->at(NODE_TICK).get<uint32_t>();
-                    auto valueNode = keyframe->at(NODE_VALUE);
-                    auto valueTypeName = valueNode[NODE_TYPE].get<std::string>();
-                    auto valueType = magic_enum::enum_cast<Types::KeyframeValueType>(valueTypeName);
-                    if (!valueType.has_value())
-                    {
-                        LOG_ERROR("Unknown value type \"{0}\"", valueTypeName);
-                        throw std::runtime_error("Unknown value type encountered");
-                    }
-                    // (a ReShade value whose effect has another type of value now)
-                    if (valueType.value() != property.valueType)
-                        continue;
-                    Types::KeyframeValue value = ReadValueOfType(valueType.value(), valueNode[NODE_VALUES]);
-
-                    Types::Keyframe read(property, tick, Types::KeyframeValue(value));
-                    // (one a later build adds is read as Auto)
-                    read.interpolation =
-                        magic_enum::enum_cast<Types::KeyInterpolation>(keyframe->value(NODE_INTERPOLATION, "Auto"))
-                            .value_or(Types::KeyInterpolation::Auto);
-                    read.easeIn = std::clamp(keyframe->value(NODE_EASE_IN, 0.0f), 0.0f, 1.0f);
-                    read.easeOut = std::clamp(keyframe->value(NODE_EASE_OUT, 0.0f), 0.0f, 1.0f);
-                    read.autoEaseIn = keyframe->value(NODE_AUTO_EASE_IN, false);
-                    read.autoEaseOut = keyframe->value(NODE_AUTO_EASE_OUT, false);
-                    const auto readHandle = [&](std::string_view node, Types::Keyframe::Handle& handle) {
-                        if (!keyframe->contains(node) || !(*keyframe)[node].is_object())
-                            return;
-                        const auto& h = (*keyframe)[node];
-                        handle.set = true;
-                        handle.influence = std::clamp(h.value("influence", 1.0f / 3.0f), 0.01f, 1.0f);
-                        if (h.contains("slope") && h["slope"].is_array())
-                            for (std::size_t i = 0; i < h["slope"].size() && i < handle.slope.size(); ++i)
-                                handle.slope[i] = h["slope"][i].is_number() ? h["slope"][i].get<float>() : 0.0f;
-                    };
-                    readHandle(NODE_HANDLE_IN, read.handleIn);
-                    readHandle(NODE_HANDLE_OUT, read.handleOut);
-                    keyframes.push_back(KeyframeLogic::Normalize(read, property.type));
-                }
+                // (camera 1's nodes, the file's campath, are the first camera's wherever the edited camera is)
+                auto& keyframes = property.type == Types::KeyframeablePropertyType::CampathCamera
+                                      ? Components::KeyframeManager::Get().GetCameraNodes(0)
+                                      : Components::KeyframeManager::Get().GetKeyframes(property);
+                ReadKeys(property, propertyObject->at(NODE_KEYFRAMES), keyframes);
                 if (property.valueType == Types::KeyframeValueType::CameraData &&
                     !rootNode.value(NODE_ANGLES_KEPT, false))
                 {
@@ -414,6 +463,34 @@ namespace IWXMVM::Components
                     KeyframeLogic::KeepShortTurns(keyframes);
                 }
             }
+
+            // the cameras after the first, added to those there are (as a file's keys are to the demo's)
+            if (rootNode.contains(NODE_CAMERAS) && rootNode[NODE_CAMERAS].is_array())
+            {
+                auto& manager = Components::KeyframeManager::Get();
+                const auto& campath = manager.GetProperty(Types::KeyframeablePropertyType::CampathCamera);
+                const auto& cameras = rootNode[NODE_CAMERAS];
+                manager.EnsureCameras(static_cast<int>(cameras.size()) + 1);
+                for (std::size_t i = 0; i < cameras.size() && i + 1 < static_cast<std::size_t>(KeyframeLogic::MAX_CAMERAS);
+                     ++i)
+                {
+                    const auto& camera = cameras[i];
+                    if (!camera.is_object())
+                        continue;
+                    const auto index = static_cast<int>(i) + 1;
+                    if (camera.value(NODE_CONSTANT_SPEED, false))
+                        manager.LoadCameraConstantSpeed(index, true);
+                    if (camera.contains(NODE_KEYFRAMES) && camera[NODE_KEYFRAMES].is_array())
+                    {
+                        auto& nodes = manager.GetCameraNodes(index);
+                        ReadKeys(campath, camera[NODE_KEYFRAMES], nodes);
+                        std::ranges::stable_sort(nodes, {}, &Types::Keyframe::tick);
+                    }
+                }
+                manager.LoadEditedCamera(rootNode.value(NODE_EDITED_CAMERA, 0));
+            }
+            if (rootNode.contains(NODE_FOLLOW_CUTS))
+                Components::KeyframeManager::Get().LoadCutsFollowed(rootNode.value(NODE_FOLLOW_CUTS, true));
 
             if (rootNode.contains(NODE_MARKERS))
             {
@@ -527,6 +604,10 @@ namespace IWXMVM::Components
                 for (const auto& property : *properties)
                     if (property.is_object() && nonEmpty(property, NODE_KEYFRAMES))
                         return true;
+            if (const auto cameras = rootNode.find(NODE_CAMERAS); cameras != rootNode.end() && cameras->is_array())
+                for (const auto& camera : *cameras)
+                    if (camera.is_object() && nonEmpty(camera, NODE_KEYFRAMES))
+                        return true;
             return nonEmpty(rootNode, NODE_MARKERS) || nonEmpty(rootNode, NODE_FROZEN_SPANS);
         }
 
@@ -535,6 +616,10 @@ namespace IWXMVM::Components
         {
             for (const auto& [property, keys] : KeyframeManager::Get().GetKeyframes())
                 if (!keys.empty())
+                    return true;
+            // (the cameras the campath property doesn't hold: it holds the edited one's)
+            for (int i = 0; i < KeyframeManager::Get().GetCameraCount(); ++i)
+                if (!KeyframeManager::Get().GetCameraNodes(i).empty())
                     return true;
             return !Markers::GetAll().empty() || !Components::Playback::GetFrozenSpans()->empty();
         }

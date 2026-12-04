@@ -933,3 +933,333 @@ TEST("two values of a node are the same camera however its angles are written, a
     CHECK(KeyframeLogic::GetNodeDragVerb(camera, moved) == "move");
     CHECK(KeyframeLogic::GetNodeDragVerb(camera, turned) == "turn");
 }
+
+namespace
+{
+    const Types::KeyframeableProperty CUT_PROPERTY(Types::KeyframeablePropertyType::CameraCut, "Camera Cut",
+                                                   Types::KeyframeValueType::FloatingPoint, 1,
+                                                   KeyframeLogic::MAX_CAMERAS);
+
+    Types::Keyframe Cut(std::uint32_t tick, float camera)
+    {
+        Types::Keyframe cut(CUT_PROPERTY, tick, camera);
+        cut.interpolation = KeyInterpolation::Hold;
+        return cut;
+    }
+}  // namespace
+
+TEST("cuts are a stepped property of whole camera numbers, from 1 to the most cameras there are")
+{
+    using Type = Types::KeyframeablePropertyType;
+    CHECK(KeyframeLogic::IsStepped(Type::CameraCut));
+    CHECK(KeyframeLogic::GetStepValue(Type::CameraCut, 0.0f) == 1.0f);
+    CHECK(KeyframeLogic::GetStepValue(Type::CameraCut, 2.4f) == 2.0f);
+    CHECK(KeyframeLogic::GetStepValue(Type::CameraCut, 2.6f) == 3.0f);
+    CHECK(KeyframeLogic::GetStepValue(Type::CameraCut, 99.0f) == static_cast<float>(KeyframeLogic::MAX_CAMERAS));
+
+    // (a cut made from the free value a control holds: Hold, with no eases, and a camera's number)
+    auto cut = Cut(100, 3.4f);
+    cut.interpolation = KeyInterpolation::Smooth;
+    cut.easeIn = 0.5f;
+    const auto normalized = KeyframeLogic::Normalize(cut, Type::CameraCut);
+    CHECK(normalized.interpolation == KeyInterpolation::Hold);
+    CHECK(normalized.easeIn == 0.0f);
+    CHECK(normalized.value.floatingPoint == 3.0f);
+}
+
+TEST("the camera the cuts have playing: the first until a cut, then each cut's until the next")
+{
+    const std::vector<Types::Keyframe> none;
+    CHECK(KeyframeLogic::GetCutCamera(none, 0, 4) == 0);
+    CHECK(KeyframeLogic::GetCutCamera(none, 5000, 4) == 0);
+
+    const std::vector cuts = {Cut(200, 2.0f), Cut(500, 4.0f), Cut(900, 1.0f)};
+    CHECK(KeyframeLogic::GetCutCamera(cuts, 0, 4) == 0);
+    CHECK(KeyframeLogic::GetCutCamera(cuts, 199, 4) == 0);
+    // (a cut plays at its own tick)
+    CHECK(KeyframeLogic::GetCutCamera(cuts, 200, 4) == 1);
+    CHECK(KeyframeLogic::GetCutCamera(cuts, 499, 4) == 1);
+    CHECK(KeyframeLogic::GetCutCamera(cuts, 500, 4) == 3);
+    CHECK(KeyframeLogic::GetCutCamera(cuts, 899, 4) == 3);
+    CHECK(KeyframeLogic::GetCutCamera(cuts, 900, 4) == 0);
+    CHECK(KeyframeLogic::GetCutCamera(cuts, 100000, 4) == 0);
+
+    // (cuts that aren't in order go by their ticks)
+    const std::vector shuffled = {Cut(900, 1.0f), Cut(200, 2.0f), Cut(500, 4.0f)};
+    for (const std::uint32_t tick : {0u, 199u, 200u, 499u, 500u, 899u, 900u})
+        CHECK(KeyframeLogic::GetCutCamera(shuffled, tick, 4) == KeyframeLogic::GetCutCamera(cuts, tick, 4));
+
+    // (a cut to a camera there isn't plays the last there is)
+    CHECK(KeyframeLogic::GetCutCamera(cuts, 600, 3) == 2);
+    CHECK(KeyframeLogic::GetCutCamera(cuts, 600, 1) == 0);
+}
+
+TEST("deleting a camera takes the cuts to it away and moves the cuts to the cameras after it up")
+{
+    const std::vector cuts = {Cut(100, 1.0f), Cut(200, 2.0f), Cut(300, 3.0f), Cut(400, 4.0f)};
+
+    // camera 2 (index 1) deleted: its cut goes, camera 3 and 4's are cameras 2 and 3 now
+    auto without = KeyframeLogic::CutsWithoutCamera(cuts, 1);
+    CHECK(without.size() == 3u);
+    if (without.size() != 3u)
+        return;
+    CHECK(without[0].tick == 100 && without[0].value.floatingPoint == 1.0f);
+    CHECK(without[1].tick == 300 && without[1].value.floatingPoint == 2.0f);
+    CHECK(without[2].tick == 400 && without[2].value.floatingPoint == 3.0f);
+
+    // the first camera: the others move up, and the cut to it goes
+    without = KeyframeLogic::CutsWithoutCamera(cuts, 0);
+    CHECK(without.size() == 3u);
+    if (without.size() != 3u)
+        return;
+    CHECK(without[0].value.floatingPoint == 1.0f && without[1].value.floatingPoint == 2.0f &&
+          without[2].value.floatingPoint == 3.0f);
+
+    // the last: nothing moves
+    without = KeyframeLogic::CutsWithoutCamera(cuts, 3);
+    CHECK(without.size() == 3u);
+    if (without.size() != 3u)
+        return;
+    CHECK(without[2].value.floatingPoint == 3.0f);
+
+    // (a camera with no cuts to it changes none; and the keys keep their ids, which a step to undo refers to)
+    without = KeyframeLogic::CutsWithoutCamera(std::vector{Cut(100, 1.0f)}, 2);
+    CHECK(without.size() == 1 && without[0].value.floatingPoint == 1.0f);
+}
+
+namespace
+{
+    // a campath of nodes at these ticks, the camera's number as the node's x so they can be told apart
+    std::vector<Types::Keyframe> PathOf(float camera, std::vector<std::uint32_t> ticks)
+    {
+        std::vector<Types::Keyframe> nodes;
+        for (const auto tick : ticks)
+            nodes.push_back(Node(tick, {camera, 0, 0}, {0, 0, 0}, 90, KeyInterpolation::Linear));
+        return nodes;
+    }
+
+    // whose nodes these are: their x, or -1 for none or a mix
+    float WhoseNodes(const std::vector<Types::Keyframe>& nodes)
+    {
+        if (nodes.empty())
+            return -1.0f;
+        const auto x = nodes.front().value.cameraData.position.x;
+        return std::ranges::all_of(nodes, [x](const Types::Keyframe& node) {
+                   return node.value.cameraData.position.x == x;
+               })
+                   ? x
+                   : -1.0f;
+    }
+
+    // a bank of count cameras, camera i with nodes i + 1 (as x) at 3 ticks each, the one at edited being edited
+    struct Bank
+    {
+        KeyframeLogic::CameraBank bank;
+        std::vector<Types::Keyframe> live;
+        bool constantSpeed = false;
+        std::vector<Types::Keyframe> cuts;
+
+        Bank(int count, int edited)
+        {
+            live = PathOf(1.0f, {10, 20, 30});
+            for (int i = 1; i < count; ++i)
+            {
+                bank.Add(live, constantSpeed);
+                live = PathOf(static_cast<float>(i + 1), {10, 20, 30});
+            }
+            bank.Switch(edited, live, constantSpeed);
+        }
+    };
+}  // namespace
+
+TEST("switching cameras keeps each camera's nodes and constant speed where they are, and puts the edited one's live")
+{
+    KeyframeLogic::CameraBank bank;
+    std::vector<Types::Keyframe> live = PathOf(1.0f, {100, 200});
+    bool constantSpeed = true;
+    CHECK(bank.GetCount() == 1 && bank.GetEdited() == 0);
+
+    // (a new camera has no nodes and isn't at constant speed, and is the edited one)
+    CHECK(bank.Add(live, constantSpeed));
+    CHECK(bank.GetCount() == 2 && bank.GetEdited() == 1);
+    CHECK(live.empty() && !constantSpeed);
+    live = PathOf(2.0f, {300, 400, 500});
+
+    CHECK(bank.Switch(0, live, constantSpeed));
+    CHECK(WhoseNodes(live) == 1.0f && live.size() == 2 && constantSpeed);
+    CHECK(WhoseNodes(bank.GetNodes(1, live)) == 2.0f && bank.GetNodes(1, live).size() == 3);
+    CHECK(bank.IsConstantSpeed(0, constantSpeed) && !bank.IsConstantSpeed(1, constantSpeed));
+
+    // (the edited camera's nodes are the live ones, whichever it is)
+    CHECK(&bank.GetNodes(0, live) == &live);
+    CHECK(&bank.GetNodes(1, live) != &live);
+
+    // none to switch to, or the edited one already
+    CHECK(!bank.Switch(0, live, constantSpeed));
+    CHECK(!bank.Switch(2, live, constantSpeed));
+    CHECK(!bank.Switch(-1, live, constantSpeed));
+    CHECK(WhoseNodes(live) == 1.0f);
+
+    // (and back: camera 2's are as they were, and camera 1's are stored)
+    CHECK(bank.Switch(1, live, constantSpeed));
+    CHECK(WhoseNodes(live) == 2.0f && live.size() == 3 && !constantSpeed);
+    CHECK(WhoseNodes(bank.GetNodes(0, live)) == 1.0f && bank.GetNodes(0, live).size() == 2);
+
+    // constant speed set for a camera that isn't edited stays its own
+    bank.SetConstantSpeed(0, false, constantSpeed);
+    bank.SetConstantSpeed(1, true, constantSpeed);
+    CHECK(constantSpeed && !bank.IsConstantSpeed(0, constantSpeed));
+    CHECK(bank.Switch(0, live, constantSpeed));
+    CHECK(!constantSpeed && bank.IsConstantSpeed(1, constantSpeed));
+}
+
+TEST("there are no more cameras than the most there can be")
+{
+    Bank b(KeyframeLogic::MAX_CAMERAS, 0);
+    CHECK(b.bank.GetCount() == KeyframeLogic::MAX_CAMERAS);
+    CHECK(!b.bank.Add(b.live, b.constantSpeed));
+    CHECK(b.bank.GetCount() == KeyframeLogic::MAX_CAMERAS);
+    // (every camera has its own nodes)
+    for (int i = 0; i < KeyframeLogic::MAX_CAMERAS; ++i)
+        CHECK(WhoseNodes(b.bank.GetNodes(i, b.live)) == static_cast<float>(i + 1));
+
+    // (a file with more is read as the most, with at least as many as it says)
+    KeyframeLogic::CameraBank bank;
+    bank.Ensure(3);
+    CHECK(bank.GetCount() == 3);
+    bank.Ensure(2);
+    CHECK(bank.GetCount() == 3);
+    bank.Ensure(100);
+    CHECK(bank.GetCount() == KeyframeLogic::MAX_CAMERAS);
+    bank.Ensure(0);
+    CHECK(bank.GetCount() == KeyframeLogic::MAX_CAMERAS);
+}
+
+TEST("deleting a camera takes its nodes and the cuts to it, and the edited camera stays the one it was")
+{
+    // cameras 1 to 4 (x 1 to 4), camera 3 edited, a cut to each
+    Bank b(4, 2);
+    b.cuts = {Cut(100, 1.0f), Cut(200, 2.0f), Cut(300, 3.0f), Cut(400, 4.0f)};
+    CHECK(WhoseNodes(b.live) == 3.0f);
+
+    // camera 2 deleted: camera 3 is camera 2 now, still the edited one, with its nodes live
+    CHECK(b.bank.Remove(1, b.live, b.constantSpeed, b.cuts));
+    CHECK(b.bank.GetCount() == 3 && b.bank.GetEdited() == 1);
+    CHECK(WhoseNodes(b.live) == 3.0f && b.live.size() == 3);
+    CHECK(WhoseNodes(b.bank.GetNodes(0, b.live)) == 1.0f);
+    CHECK(WhoseNodes(b.bank.GetNodes(2, b.live)) == 4.0f);
+    CHECK(b.cuts.size() == 3);
+    CHECK(b.cuts[0].value.floatingPoint == 1.0f && b.cuts[1].tick == 300 && b.cuts[1].value.floatingPoint == 2.0f &&
+          b.cuts[2].tick == 400 && b.cuts[2].value.floatingPoint == 3.0f);
+
+    // the edited camera deleted: the camera after it is edited, as it moved up (camera 4 is 3, and now 2)
+    CHECK(b.bank.Remove(1, b.live, b.constantSpeed, b.cuts));
+    CHECK(b.bank.GetCount() == 2 && b.bank.GetEdited() == 1);
+    CHECK(WhoseNodes(b.live) == 4.0f && WhoseNodes(b.bank.GetNodes(0, b.live)) == 1.0f);
+
+    // the edited camera at the end deleted: the one before it is edited
+    CHECK(b.bank.Remove(1, b.live, b.constantSpeed, b.cuts));
+    CHECK(b.bank.GetCount() == 1 && b.bank.GetEdited() == 0);
+    CHECK(WhoseNodes(b.live) == 1.0f);
+
+    // never the only camera, or one there isn't
+    CHECK(!b.bank.Remove(0, b.live, b.constantSpeed, b.cuts));
+    CHECK(!b.bank.Remove(3, b.live, b.constantSpeed, b.cuts));
+    CHECK(b.bank.GetCount() == 1 && WhoseNodes(b.live) == 1.0f);
+
+    // a camera before the edited one deleted: the edited one moves down with the numbers
+    Bank c(3, 2);
+    CHECK(c.bank.Remove(0, c.live, c.constantSpeed, c.cuts));
+    CHECK(c.bank.GetEdited() == 1 && WhoseNodes(c.live) == 3.0f);
+    CHECK(WhoseNodes(c.bank.GetNodes(0, c.live)) == 2.0f);
+
+    // a camera after the edited one deleted: it stays
+    Bank d(3, 0);
+    CHECK(d.bank.Remove(2, d.live, d.constantSpeed, d.cuts));
+    CHECK(d.bank.GetEdited() == 0 && WhoseNodes(d.live) == 1.0f);
+    CHECK(WhoseNodes(d.bank.GetNodes(1, d.live)) == 2.0f);
+}
+
+TEST("a step of the cameras taken back puts everything as it was, nodes edited since or not")
+{
+    Bank b(3, 1);
+    b.cuts = {Cut(100, 2.0f)};
+    b.constantSpeed = true;
+    const auto setup = [&] { return b.bank.Capture(b.live, b.constantSpeed, b.cuts); };
+    const auto restore = [&](const KeyframeLogic::CameraSetup& s) {
+        b.bank.Restore(s, b.live, b.constantSpeed, b.cuts);
+    };
+    const auto same = [&](const KeyframeLogic::CameraSetup& a, const KeyframeLogic::CameraSetup& c) {
+        if (a.edited != c.edited || a.slots.size() != c.slots.size() || a.cuts.size() != c.cuts.size() ||
+            a.followCuts != c.followCuts)
+            return false;
+        for (std::size_t i = 0; i < a.slots.size(); ++i)
+        {
+            if (a.slots[i].nodes.size() != c.slots[i].nodes.size() ||
+                a.slots[i].constantSpeed != c.slots[i].constantSpeed ||
+                WhoseNodes(a.slots[i].nodes) != WhoseNodes(c.slots[i].nodes))
+                return false;
+        }
+        return true;
+    };
+
+    const auto s0 = setup();
+    CHECK(s0.slots[1].nodes.size() == 3 && s0.slots[1].constantSpeed);  // (the edited one's slot has its nodes in)
+
+    // a switch, then a node added to the camera switched to, then the camera deleted
+    CHECK(b.bank.Switch(2, b.live, b.constantSpeed));
+    const auto s1 = setup();
+    b.live.push_back(Node(99, {3, 0, 0}, {0, 0, 0}, 90, KeyInterpolation::Linear));
+    const auto s2 = setup();
+    CHECK(b.bank.Remove(2, b.live, b.constantSpeed, b.cuts));
+    b.bank.SetCutsFollowed(false);
+    const auto s3 = setup();
+    CHECK(!same(s2, s3));
+
+    // each taken back in turn (the undo history's order)
+    restore(s2);
+    CHECK(same(setup(), s2) && b.bank.GetEdited() == 2 && b.live.size() == 4 && b.bank.AreCutsFollowed());
+    restore(s1);
+    CHECK(same(setup(), s1) && b.live.size() == 3);
+    restore(s0);
+    CHECK(same(setup(), s0));
+    CHECK(b.bank.GetEdited() == 1 && WhoseNodes(b.live) == 2.0f && b.constantSpeed && b.cuts.size() == 1);
+    CHECK(WhoseNodes(b.bank.GetNodes(0, b.live)) == 1.0f && WhoseNodes(b.bank.GetNodes(2, b.live)) == 3.0f);
+    // and done again
+    restore(s3);
+    CHECK(same(setup(), s3) && !b.bank.AreCutsFollowed() && b.bank.GetCount() == 2);
+
+    // (a setup is a copy: restoring it twice gives the same)
+    restore(s0);
+    restore(s0);
+    CHECK(same(setup(), s0));
+}
+
+TEST("the dolly camera plays the camera the cuts have playing, or the edited one's")
+{
+    Bank b(3, 0);
+    b.constantSpeed = false;
+    // no cuts: the edited camera, whatever the tick
+    CHECK(b.bank.GetPlaying(b.cuts, 0) == 0 && b.bank.GetPlaying(b.cuts, 999) == 0);
+
+    b.cuts = {Cut(200, 3.0f), Cut(500, 2.0f)};
+    CHECK(b.bank.GetPlaying(b.cuts, 100) == 0);
+    CHECK(b.bank.GetPlaying(b.cuts, 200) == 2);
+    CHECK(b.bank.GetPlaying(b.cuts, 600) == 1);
+    const auto playing = b.bank.GetPlayingNodes(b.cuts, 300, b.live, b.constantSpeed);
+    CHECK(WhoseNodes(playing.nodes) == 3.0f);
+
+    // the edited camera's nodes are the live ones, edited as they are
+    b.live.push_back(Node(40, {1, 0, 0}, {0, 0, 0}, 90, KeyInterpolation::Linear));
+    CHECK(b.bank.GetPlayingNodes(b.cuts, 100, b.live, b.constantSpeed).nodes.size() == 4);
+
+    // cuts that aren't followed play the edited camera, anywhere on the timeline
+    b.bank.SetCutsFollowed(false);
+    CHECK(b.bank.GetPlaying(b.cuts, 300) == 0 && b.bank.GetPlaying(b.cuts, 600) == 0);
+    b.bank.SetCutsFollowed(true);
+
+    // a camera deleted meanwhile (the cuts to it go with it)
+    CHECK(b.bank.Remove(2, b.live, b.constantSpeed, b.cuts));
+    CHECK(b.bank.GetPlaying(b.cuts, 300) == 0);  // (the first, until the next cut)
+    CHECK(b.bank.GetPlaying(b.cuts, 600) == 1);
+}

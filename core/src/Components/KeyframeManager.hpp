@@ -45,17 +45,46 @@ namespace IWXMVM::Components
         // Nothing for a click that moved nothing, or a node gone since
         void EndNodeDrag(const KeyframeLogic::KeyDrag::Taken& drag);
 
+        // ---- The numbered cameras (the Camera tab's, Alt+1 to Alt+8) ----
+        // Each camera has its own campath, to shoot a scene from several places. The campath property's keys (the
+        // timeline's, the nodes placed with K) are always those of the edited camera: switching puts its nodes there
+        // and keeps the others' here. Which camera the dolly camera plays is the edited one's, or with cuts (the Camera
+        // Cut property's keys, a camera's number each) the one they have playing at the tick, so a take goes from shot
+        // to shot by itself. Cameras are counted from 0 here (Camera 1 is 0). Switching, adding and deleting a camera
+        // are steps of the undo history, as the keys that change after them are of their camera.
+        int GetCameraCount() const;
+        int GetEditedCamera() const;
+        // false when there is no such camera, it is the edited one, or a key is being dragged
+        bool SetEditedCamera(int index);
+        // a new empty camera, edited from now on; false at KeyframeLogic::MAX_CAMERAS
+        bool AddCamera();
+        // deletes a camera and its nodes, and the cuts to it; the cameras after it move up. false for the only camera.
+        bool RemoveCamera(int index);
+        // whether the dolly camera follows the cuts (when there are some), else it plays the edited camera; saved with
+        // the keys
+        bool AreCutsFollowed() const;
+        void SetCutsFollowed(bool on);
+        // the camera the dolly camera plays at a tick
+        int GetPlayingCamera(std::uint32_t tick) const;
+        // The campath camera the dolly camera has at a tick (the playing camera's path), nothing when that has no
+        // nodes. Copies the nodes it goes along, so the game's thread can ask it while the UI edits them.
+        std::optional<Types::CameraData> EvaluateCampath(std::uint32_t tick) const;
+        // the nodes of a camera (the edited one's are the campath property's keys)
+        const std::vector<Types::Keyframe>& GetCameraNodes(int index) const;
+        std::vector<Types::Keyframe>& GetCameraNodes(int index);
+        bool IsCameraConstantSpeed(int index) const;
+        // as a file has them (no step): at least this many cameras, the edited one, and a camera's constant speed
+        void EnsureCameras(int count);
+        void LoadEditedCamera(int index);
+        void LoadCameraConstantSpeed(int index, bool on);
+        void LoadCutsFollowed(bool on);
+
         // The campath at constant speed (KeyframeLogic::Retiming): one step to undo, saved with the keys
         bool IsConstantSpeed() const
         {
             return constantSpeed;
         }
         void SetConstantSpeed(bool on);
-        // as a file has it, without a step
-        void LoadConstantSpeed(bool on)
-        {
-            constantSpeed = on;
-        }
         // Auto Ease, a preference (every demo): the campath eases out of its first node
         // and into its last on the sides of nodes that follow it, those made with it on until changed by hand
         // (KeyframeLogic::ApplyAutoEase). Worked out again after every change of the nodes, an undo's too, so the ease
@@ -249,6 +278,21 @@ namespace IWXMVM::Components
             std::unique_ptr<KeyframeManager::KeyframeAction> GetUndoAction() const final;
         };
 
+        // all the cameras as they are now, for a step of the undo history to put back (KeyframeLogic::CameraBank)
+        KeyframeLogic::CameraSetup CaptureCameras() const;
+        void RestoreCameras(KeyframeLogic::CameraSetup setup);
+        // changes the cameras (switches, adds, deletes) as one step of the undo history named label
+        void ChangeCameras(std::string label, const std::function<void()>& change);
+        // a path's value at a tick: with the nodes and the speed it has
+        Types::KeyframeValue EvaluateNodes(const Types::KeyframeableProperty& property,
+                                           const std::vector<Types::Keyframe>& nodes, bool atConstantSpeed,
+                                           float tick) const;
+        // (the campath property's keys, the edited camera's nodes, and the Camera Cut property's)
+        std::vector<Types::Keyframe>& LiveNodes();
+        const std::vector<Types::Keyframe>& LiveNodes() const;
+        std::vector<Types::Keyframe>& Cuts();
+        const std::vector<Types::Keyframe>& Cuts() const;
+
         // a change that was just made becomes a step of the undo history with this name
         void AddActionToHistory(std::shared_ptr<KeyframeAction> action, std::string label);
 
@@ -259,6 +303,9 @@ namespace IWXMVM::Components
         std::unordered_map<uint32_t, Types::KeyframeValue> beginningValueMap;
 
         bool constantSpeed = false;
+        KeyframeLogic::CameraBank cameras;
+        // (the game's thread evaluates the campath while the UI switches cameras)
+        mutable std::mutex camerasMutex;
         std::vector<UnkeyedValues> unkeyedValues;
         // the nodes the retimings were worked out for, the latest last
         mutable std::mutex retimingMutex;

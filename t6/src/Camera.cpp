@@ -47,21 +47,18 @@ namespace IWXMVM::T6::Camera
         // the theater's camera mode from before the editor flew the camera, to go back to afterwards
         std::optional<std::int32_t> savedTheaterMode;
 
-        // The dolly camera: the campath at the timeline's tick. The keyframes are copied first, as the UI may be
-        // editing them on the render thread. TODO(T6): copy them at the render thread's sync, as T5iris does.
+        // The dolly camera: the campath at the timeline's tick, of the camera the cuts have playing then (else the
+        // edited camera's). The nodes are copied first, as the UI may be editing them on the render thread.
+        // TODO(T6): copy them at the render thread's sync, as T5iris does.
         void ApplyDollyCamera(CameraState& state)
         {
-            auto& keyframeManager = Components::KeyframeManager::Get();
-            const auto& property = keyframeManager.GetProperty(Types::KeyframeablePropertyType::CampathCamera);
-            const auto keyframes = keyframeManager.GetKeyframes(property);
-            if (keyframes.empty())
+            const auto value = Components::KeyframeManager::Get().EvaluateCampath(Components::Playback::GetTimelineTick());
+            if (!value)
                 return;
 
-            const auto value =
-                keyframeManager.Interpolate(property, keyframes, Components::Playback::GetTimelineTick());
-            state.position = value.cameraData.position;
-            state.rotation = value.cameraData.rotation;
-            state.fov = value.cameraData.fov;
+            state.position = value->position;
+            state.rotation = value->rotation;
+            state.fov = value->fov;
         }
 
         CameraState GetCameraState()

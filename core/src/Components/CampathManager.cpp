@@ -106,6 +106,54 @@ namespace IWXMVM::Components
                 Playback::SetTickDelta(nodes.front().tick - Playback::GetTimelineTick(), true);
         }
 
+        // The edited camera, switched to (Alt+1 to Alt+8)
+        void SwitchCamera(int index)
+        {
+            auto& keyframeManager = KeyframeManager::Get();
+            if (keyframeManager.SetEditedCamera(index))
+                UI::Toasts::Show(std::format("Camera {}", index + 1), true);
+        }
+
+        std::optional<std::string> WhyCantSwitchCamera(int index)
+        {
+            if (auto reason = NotInDemo())
+                return reason;
+            const auto& keyframeManager = KeyframeManager::Get();
+            if (index >= keyframeManager.GetCameraCount())
+                return std::format("There is no camera {}: add one in the Camera tab", index + 1);
+            return std::nullopt;
+        }
+
+        // A cut to the edited camera at the playhead (on the timeline's Camera Cut lane); one already there is changed
+        void CutHere()
+        {
+            auto& keyframeManager = KeyframeManager::Get();
+            const auto& property = keyframeManager.GetProperty(Types::KeyframeablePropertyType::CameraCut);
+            auto& cuts = keyframeManager.GetKeyframes(property);
+            const auto tick = Playback::GetTimelineTick();
+            const auto camera = static_cast<float>(keyframeManager.GetEditedCamera() + 1);
+            if (const auto here = std::ranges::find(cuts, tick, &Types::Keyframe::tick); here != cuts.end())
+            {
+                if (here->value.floatingPoint == camera)
+                {
+                    UI::Toasts::Show(std::format("There's already a cut to camera {} at {}", keyframeManager.GetEditedCamera() + 1,
+                                                 UI::Toasts::FormatTime(tick)));
+                    return;
+                }
+                auto changed = *here;
+                changed.value = Types::KeyframeValue(camera);
+                keyframeManager.ChangeKeyframes(property, {changed}, "change a cut");
+            }
+            else
+            {
+                keyframeManager.AddKeyframe(property, Types::Keyframe(property, tick, Types::KeyframeValue(camera)));
+                keyframeManager.SortAndSaveKeyframes(cuts);
+            }
+            UI::Toasts::Show(
+                std::format("Cut to camera {} at {}", keyframeManager.GetEditedCamera() + 1, UI::Toasts::FormatTime(tick)),
+                true);
+        }
+
         void TogglePov()
         {
             auto& cameraManager = CameraManager::Get();
@@ -214,6 +262,54 @@ namespace IWXMVM::Components
                                      true);
                 },
             .keywords = "dolly path retime even speed velocity",
+        });
+        // The numbered cameras (the bare number keys are the camera modes')
+        // (a command keeps views of its names, which these hold)
+        static std::array<std::string, KeyframeLogic::MAX_CAMERAS> slotIds, slotLabels;
+        for (int i = 0; i < KeyframeLogic::MAX_CAMERAS; ++i)
+        {
+            slotIds[i] = std::format("camera.slot{}", i + 1);
+            slotLabels[i] = std::format("Camera {} (edit and play its campath)", i + 1);
+            UI::Commands::Register({
+                .id = slotIds[i],
+                .label = slotLabels[i],
+                .category = "Camera",
+                .defaults = {static_cast<ImGuiKeyChord>(ImGuiMod_Alt | (ImGuiKey_1 + i))},
+                .contexts = flyingOrNot,
+                .unavailable = [i] { return WhyCantSwitchCamera(i); },
+                .run = [i] { SwitchCamera(i); },
+                .keywords = "numbered cameras shot angle switch",
+            });
+        }
+        UI::Commands::Register({
+            .id = "camera.add",
+            .label = "Add a camera",
+            .category = "Camera",
+            .contexts = flyingOrNot,
+            .unavailable =
+                []() -> std::optional<std::string> {
+                if (auto reason = NotInDemo())
+                    return reason;
+                if (KeyframeManager::Get().GetCameraCount() >= KeyframeLogic::MAX_CAMERAS)
+                    return std::format("There are {} cameras already", KeyframeLogic::MAX_CAMERAS);
+                return std::nullopt;
+            },
+            .run =
+                [] {
+                    if (KeyframeManager::Get().AddCamera())
+                        UI::Toasts::Show(std::format("Camera {} added", KeyframeManager::Get().GetCameraCount()), true);
+                },
+            .keywords = "numbered cameras shot angle new",
+        });
+        UI::Commands::Register({
+            .id = "camera.cutHere",
+            .label = "Cut to this camera here",
+            .category = "Camera",
+            .defaults = {static_cast<ImGuiKeyChord>(ImGuiMod_Alt | ImGuiKey_C)},
+            .contexts = flyingOrNot,
+            .unavailable = NotInDemo,
+            .run = CutHere,
+            .keywords = "numbered cameras shot switch cut edit multicam",
         });
         UI::Commands::Register({
             .id = "camera.togglePov",

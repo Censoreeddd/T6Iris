@@ -16,17 +16,13 @@ namespace IWXMVM::Components
         if (Rewinding::IsRewinding() )
             return;
 
-        auto& keyframeManager = KeyframeManager::Get();
-        const auto& property = keyframeManager.GetProperty(Types::KeyframeablePropertyType::CampathCamera);
-
-        if (keyframeManager.GetKeyframes(property).empty())
+        // (the camera the cuts have playing at this tick, else the edited camera's path)
+        const auto value = KeyframeManager::Get().EvaluateCampath(Playback::GetTimelineTick());
+        if (!value)
             return;
 
-        const auto currentTick = Playback::GetTimelineTick();
-        const auto interpolatedValue = keyframeManager.Interpolate(property, currentTick);
-
-        this->GetPosition() = interpolatedValue.cameraData.position;
-        this->GetRotation() = interpolatedValue.cameraData.rotation;
-        this->GetFov() = interpolatedValue.cameraData.fov;
+        this->GetPosition() = value->position;
+        this->GetRotation() = value->rotation;
+        this->GetFov() = value->fov;
     }
 }  // namespace IWXMVM::Components

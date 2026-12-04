@@ -491,7 +491,7 @@ namespace IWXMVM::KeyframeLogic
             return runtime->steps != Components::RuntimeProperties::Steps::None;
         return type == Type::FilmtweakEnabled || type == Type::FilmtweakInvert || type == Type::DepthOfFieldEnabled ||
                type == Type::DepthOfFieldBlurType || type == Type::DepthOfFieldBokehBlades ||
-               type == Type::DepthOfFieldFocusMode || type == Type::ScreenBlurType;
+               type == Type::DepthOfFieldFocusMode || type == Type::ScreenBlurType || type == Type::CameraCut;
     }
 
     float GetStepValue(float value)
@@ -510,6 +510,9 @@ namespace IWXMVM::KeyframeLogic
         // (the Blur section's none, directional and radial)
         if (type == Types::KeyframeablePropertyType::ScreenBlurType)
             return std::clamp(std::round(value), 0.0f, 2.0f);
+        // (a camera's number)
+        if (type == Types::KeyframeablePropertyType::CameraCut)
+            return std::clamp(std::round(value), 1.0f, static_cast<float>(MAX_CAMERAS));
         // (the bokeh's blades: none for round, or 3 to 9)
         if (type == Types::KeyframeablePropertyType::DepthOfFieldBokehBlades)
             return std::clamp(std::round(value), 0.0f, 9.0f);
@@ -525,6 +528,158 @@ namespace IWXMVM::KeyframeLogic
         key.easeOut = 0.0f;
         key.value.floatingPoint = GetStepValue(type, key.value.floatingPoint);
         return key;
+    }
+
+    int GetCutCamera(std::span<const Types::Keyframe> cuts, std::uint32_t tick, int count)
+    {
+        const Types::Keyframe* latest = nullptr;
+        for (const auto& cut : cuts)
+        {
+            if (cut.tick <= tick && (!latest || cut.tick >= latest->tick))
+                latest = &cut;
+        }
+        if (!latest)
+            return 0;
+        // (a cut's number is a whole number from 1: the camera it names, as the cameras are counted from 0)
+        return std::clamp(static_cast<int>(std::lround(latest->value.floatingPoint)) - 1, 0, std::max(count - 1, 0));
+    }
+
+    std::vector<Types::Keyframe> CutsWithoutCamera(std::span<const Types::Keyframe> cuts, int index)
+    {
+        std::vector<Types::Keyframe> kept;
+        for (auto cut : cuts)
+        {
+            const auto camera = static_cast<int>(std::lround(cut.value.floatingPoint)) - 1;
+            if (camera == index)
+                continue;
+            if (camera > index)
+                cut.value.floatingPoint = static_cast<float>(camera);  // (its number, one less than it was)
+            kept.push_back(cut);
+        }
+        return kept;
+    }
+
+    const std::vector<Types::Keyframe>& CameraBank::GetNodes(int index, const std::vector<Types::Keyframe>& live) const
+    {
+        index = std::clamp(index, 0, GetCount() - 1);
+        return index == edited ? live : slots[index].nodes;
+    }
+
+    std::vector<Types::Keyframe>& CameraBank::GetNodes(int index, std::vector<Types::Keyframe>& live)
+    {
+        index = std::clamp(index, 0, GetCount() - 1);
+        return index == edited ? live : slots[index].nodes;
+    }
+
+    bool CameraBank::IsConstantSpeed(int index, bool liveConstantSpeed) const
+    {
+        index = std::clamp(index, 0, GetCount() - 1);
+        return index == edited ? liveConstantSpeed : slots[index].constantSpeed;
+    }
+
+    void CameraBank::SetConstantSpeed(int index, bool on, bool& liveConstantSpeed)
+    {
+        index = std::clamp(index, 0, GetCount() - 1);
+        (index == edited ? liveConstantSpeed : slots[index].constantSpeed) = on;
+    }
+
+    namespace
+    {
+        // the edited camera's nodes put in its slot, and the next camera's taken from theirs
+        void MoveLive(std::vector<CameraSlot>& slots, int from, int to, std::vector<Types::Keyframe>& live,
+                      bool& constantSpeed)
+        {
+            slots[from].nodes = live;
+            slots[from].constantSpeed = constantSpeed;
+            // (swapped in, so another thread copying the nodes meets whole ones)
+            live.swap(slots[to].nodes);
+            slots[to].nodes.clear();
+            constantSpeed = slots[to].constantSpeed;
+        }
+    }  // namespace
+
+    bool CameraBank::Switch(int index, std::vector<Types::Keyframe>& live, bool& constantSpeed)
+    {
+        if (index < 0 || index >= GetCount() || index == edited)
+            return false;
+        MoveLive(slots, edited, index, live, constantSpeed);
+        edited = index;
+        return true;
+    }
+
+    bool CameraBank::Add(std::vector<Types::Keyframe>& live, bool& constantSpeed)
+    {
+        if (GetCount() >= MAX_CAMERAS)
+            return false;
+        slots.emplace_back();
+        MoveLive(slots, edited, GetCount() - 1, live, constantSpeed);
+        edited = GetCount() - 1;
+        return true;
+    }
+
+    bool CameraBank::Remove(int index, std::vector<Types::Keyframe>& live, bool& constantSpeed,
+                            std::vector<Types::Keyframe>& cuts)
+    {
+        if (index < 0 || index >= GetCount() || GetCount() < 2)
+            return false;
+        // (what the edited camera was keeps its place among the others, the deleted one's or not)
+        slots[edited].nodes = live;
+        slots[edited].constantSpeed = constantSpeed;
+        slots.erase(slots.begin() + index);
+        cuts = CutsWithoutCamera(cuts, index);
+        const auto last = GetCount() - 1;
+        const auto now = edited == index ? std::min(index, last) : edited > index ? edited - 1 : edited;
+        // (the nodes in the live place are in the slot of the one now edited, as the swap takes them from there)
+        live.swap(slots[now].nodes);
+        slots[now].nodes.clear();
+        constantSpeed = slots[now].constantSpeed;
+        edited = now;
+        return true;
+    }
+
+    void CameraBank::Ensure(int count)
+    {
+        count = std::clamp(count, 1, MAX_CAMERAS);
+        if (GetCount() < count)
+            slots.resize(count);
+    }
+
+    CameraSetup CameraBank::Capture(const std::vector<Types::Keyframe>& live, bool constantSpeed,
+                                    const std::vector<Types::Keyframe>& cuts) const
+    {
+        CameraSetup setup{slots, edited, cuts, followCuts};
+        setup.slots[edited].nodes = live;
+        setup.slots[edited].constantSpeed = constantSpeed;
+        return setup;
+    }
+
+    void CameraBank::Restore(CameraSetup setup, std::vector<Types::Keyframe>& live, bool& constantSpeed,
+                             std::vector<Types::Keyframe>& cuts)
+    {
+        slots = std::move(setup.slots);
+        if (slots.empty())
+            slots.resize(1);
+        edited = std::clamp(setup.edited, 0, GetCount() - 1);
+        followCuts = setup.followCuts;
+        cuts = std::move(setup.cuts);
+        live.swap(slots[edited].nodes);
+        slots[edited].nodes.clear();
+        constantSpeed = slots[edited].constantSpeed;
+    }
+
+    int CameraBank::GetPlaying(std::span<const Types::Keyframe> cuts, std::uint32_t tick) const
+    {
+        if (!followCuts || cuts.empty())
+            return edited;
+        return GetCutCamera(cuts, tick, GetCount());
+    }
+
+    CameraBank::Playing CameraBank::GetPlayingNodes(std::span<const Types::Keyframe> cuts, std::uint32_t tick,
+                                                    const std::vector<Types::Keyframe>& live,
+                                                    bool liveConstantSpeed) const
+    {
+        const auto camera = GetPlaying(cuts, tick);
+        return {GetNodes(camera, live), IsConstantSpeed(camera, liveConstantSpeed)};
     }
 
     bool ApplyAutoEase(std::span<Types::Keyframe> nodes, float start, float end, Types::AutoEaseNodes which)

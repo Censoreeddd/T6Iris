@@ -273,6 +273,10 @@ namespace IWXMVM::Components
     Types::KeyframeableProperty screenBlurType(Types::KeyframeablePropertyType::ScreenBlurType,
                                                ICON_FA_WIND " Blur Type", Types::KeyframeValueType::FloatingPoint, 0, 2);
 
+    // (the numbered cameras' cuts: a camera's number each, held until the next)
+    Types::KeyframeableProperty cameraCut(Types::KeyframeablePropertyType::CameraCut, ICON_FA_FILM " Camera Cut",
+                                          Types::KeyframeValueType::FloatingPoint, 1, KeyframeLogic::MAX_CAMERAS);
+
     Types::KeyframeableProperty lensFlareIntensity(Types::KeyframeablePropertyType::LensFlareIntensity,
                                                    ICON_FA_SUN " Lens Flare Intensity",
                                                    Types::KeyframeValueType::FloatingPoint, 0, 3);
@@ -346,6 +350,7 @@ namespace IWXMVM::Components
         InitializeProperty(cameraShakePosition);
         InitializeProperty(lensFlareIntensity);
         InitializeProperty(screenBlurType);
+        InitializeProperty(cameraCut);
 
         static bool justLoadedDemo = false;
 
@@ -369,6 +374,8 @@ namespace IWXMVM::Components
             Markers::Clear();
             Components::Playback::SetFrozenSpans({});
             constantSpeed = false;
+            // (one camera, as a demo starts with)
+            cameras = {};
             justLoadedDemo = true;
         });
 
@@ -417,6 +424,22 @@ namespace IWXMVM::Components
     void KeyframeManager::ClearKeyframes()
     {
         UndoHistory::Get().BeginGroup("clear all keyframes");
+        // (the other cameras' nodes too: the loop below goes through the edited one's)
+        {
+            bool others = false;
+            for (int i = 0; i < cameras.GetCount(); ++i)
+                others = others || (i != cameras.GetEdited() && !cameras.GetNodes(i, LiveNodes()).empty());
+            if (others)
+            {
+                ChangeCameras("clear cameras", [this] {
+                    for (int i = 0; i < cameras.GetCount(); ++i)
+                    {
+                        if (i != cameras.GetEdited())
+                            cameras.GetNodes(i, LiveNodes()).clear();
+                    }
+                });
+            }
+        }
         for (auto& [p, k] : keyframes)
         {
             ClearKeyframes(p);
@@ -566,6 +589,178 @@ namespace IWXMVM::Components
             on ? "constant speed" : "speed by the nodes' times", [set, on] { set(!on); }, [set, on] { set(on); });
     }
 
+    std::vector<Types::Keyframe>& KeyframeManager::LiveNodes()
+    {
+        return keyframes[GetProperty(Types::KeyframeablePropertyType::CampathCamera)];
+    }
+
+    const std::vector<Types::Keyframe>& KeyframeManager::LiveNodes() const
+    {
+        return keyframes.at(GetProperty(Types::KeyframeablePropertyType::CampathCamera));
+    }
+
+    std::vector<Types::Keyframe>& KeyframeManager::Cuts()
+    {
+        return keyframes[GetProperty(Types::KeyframeablePropertyType::CameraCut)];
+    }
+
+    const std::vector<Types::Keyframe>& KeyframeManager::Cuts() const
+    {
+        return keyframes.at(GetProperty(Types::KeyframeablePropertyType::CameraCut));
+    }
+
+    int KeyframeManager::GetCameraCount() const
+    {
+        std::lock_guard lock(camerasMutex);
+        return cameras.GetCount();
+    }
+
+    int KeyframeManager::GetEditedCamera() const
+    {
+        return cameras.GetEdited();
+    }
+
+    bool KeyframeManager::AreCutsFollowed() const
+    {
+        return cameras.AreCutsFollowed();
+    }
+
+    void KeyframeManager::LoadCutsFollowed(bool on)
+    {
+        cameras.SetCutsFollowed(on);
+    }
+
+    KeyframeLogic::CameraSetup KeyframeManager::CaptureCameras() const
+    {
+        return cameras.Capture(LiveNodes(), constantSpeed, Cuts());
+    }
+
+    void KeyframeManager::RestoreCameras(KeyframeLogic::CameraSetup setup)
+    {
+        {
+            std::lock_guard lock(camerasMutex);
+            cameras.Restore(std::move(setup), LiveNodes(), constantSpeed, Cuts());
+        }
+        // (keys of the cameras before may be gone)
+        UI::TimelineSelection::Clear();
+        beginningTickMap.clear();
+        beginningValueMap.clear();
+        Components::KeyframeSerializer::WriteRecentSoon();
+    }
+
+    void KeyframeManager::ChangeCameras(std::string label, const std::function<void()>& change)
+    {
+        auto before = CaptureCameras();
+        {
+            std::lock_guard lock(camerasMutex);
+            change();
+        }
+        UI::TimelineSelection::Clear();
+        Components::KeyframeSerializer::WriteRecentSoon();
+        auto after = CaptureCameras();
+        UndoHistory::Get().Push(
+            std::move(label), [before = std::move(before)] { KeyframeManager::Get().RestoreCameras(before); },
+            [after = std::move(after)] { KeyframeManager::Get().RestoreCameras(after); });
+    }
+
+    bool KeyframeManager::SetEditedCamera(int index)
+    {
+        if (index < 0 || index >= GetCameraCount() || index == cameras.GetEdited() || AreKeyframesBeingModified())
+            return false;
+        ChangeCameras(std::format("switch to camera {}", index + 1),
+                      [this, index] { cameras.Switch(index, LiveNodes(), constantSpeed); });
+        return true;
+    }
+
+    bool KeyframeManager::AddCamera()
+    {
+        if (GetCameraCount() >= KeyframeLogic::MAX_CAMERAS || AreKeyframesBeingModified())
+            return false;
+        ChangeCameras(std::format("add camera {}", GetCameraCount() + 1),
+                      [this] { cameras.Add(LiveNodes(), constantSpeed); });
+        return true;
+    }
+
+    bool KeyframeManager::RemoveCamera(int index)
+    {
+        if (index < 0 || index >= GetCameraCount() || GetCameraCount() < 2 || AreKeyframesBeingModified())
+            return false;
+        ChangeCameras(std::format("delete camera {}", index + 1),
+                      [this, index] { cameras.Remove(index, LiveNodes(), constantSpeed, Cuts()); });
+        return true;
+    }
+
+    void KeyframeManager::SetCutsFollowed(bool on)
+    {
+        if (cameras.AreCutsFollowed() == on)
+            return;
+        ChangeCameras(on ? "follow the cuts" : "play the edited camera", [this, on] { cameras.SetCutsFollowed(on); });
+    }
+
+    int KeyframeManager::GetPlayingCamera(std::uint32_t tick) const
+    {
+        std::lock_guard lock(camerasMutex);
+        return cameras.GetPlaying(Cuts(), tick);
+    }
+
+    Types::KeyframeValue KeyframeManager::EvaluateNodes(const Types::KeyframeableProperty& property,
+                                                        const std::vector<Types::Keyframe>& nodes,
+                                                        bool atConstantSpeed, float tick) const
+    {
+        if (nodes.empty())
+            return Types::KeyframeValue::GetDefaultValue(property.valueType);
+        if (atConstantSpeed && nodes.size() >= 2)
+            return KeyframeLogic::EvaluateRetimed(*GetRetiming(nodes), nodes, tick);
+        return KeyframeLogic::Evaluate(property.valueType, nodes, tick);
+    }
+
+    std::optional<Types::CameraData> KeyframeManager::EvaluateCampath(std::uint32_t tick) const
+    {
+        const auto& property = GetProperty(Types::KeyframeablePropertyType::CampathCamera);
+        KeyframeLogic::CameraBank::Playing playing;
+        {
+            // (copied, as the UI may be editing the nodes)
+            std::lock_guard lock(camerasMutex);
+            playing = cameras.GetPlayingNodes(Cuts(), tick, LiveNodes(), constantSpeed);
+        }
+        if (playing.nodes.empty())
+            return std::nullopt;
+        return EvaluateNodes(property, playing.nodes, playing.constantSpeed, static_cast<float>(tick)).cameraData;
+    }
+
+    const std::vector<Types::Keyframe>& KeyframeManager::GetCameraNodes(int index) const
+    {
+        return cameras.GetNodes(index, LiveNodes());
+    }
+
+    std::vector<Types::Keyframe>& KeyframeManager::GetCameraNodes(int index)
+    {
+        return cameras.GetNodes(index, LiveNodes());
+    }
+
+    bool KeyframeManager::IsCameraConstantSpeed(int index) const
+    {
+        return cameras.IsConstantSpeed(index, constantSpeed);
+    }
+
+    void KeyframeManager::EnsureCameras(int count)
+    {
+        std::lock_guard lock(camerasMutex);
+        cameras.Ensure(count);
+    }
+
+    void KeyframeManager::LoadEditedCamera(int index)
+    {
+        std::lock_guard lock(camerasMutex);
+        cameras.Switch(index, LiveNodes(), constantSpeed);
+    }
+
+    void KeyframeManager::LoadCameraConstantSpeed(int index, bool on)
+    {
+        std::lock_guard lock(camerasMutex);
+        cameras.SetConstantSpeed(index, on, constantSpeed);
+    }
+
     namespace
     {
         // whether two lists of nodes make the same campath
@@ -590,7 +785,8 @@ namespace IWXMVM::Components
         // (the UI's nodes and the game thread's copy of them, which differ for a frame while they change)
         auto retiming = std::make_shared<const KeyframeLogic::Retiming>(KeyframeLogic::MakeRetiming(nodes));
         retimings.emplace_back(nodes, retiming);
-        if (retimings.size() > 2)
+        // (the edited camera's and those the cuts play)
+        if (retimings.size() > 4)
             retimings.erase(retimings.begin());
         return retiming;
     }

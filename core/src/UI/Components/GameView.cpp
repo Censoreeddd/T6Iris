@@ -18,6 +18,7 @@
 #include "Graphics/Graphics.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Components/Playback.hpp"
+#include "Components/KeyframeManager.hpp"
 #include "UI/Commands.hpp"
 #include "UI/Toasts.hpp"
 #include "UI/Layout.hpp"
@@ -593,6 +594,33 @@ namespace IWXMVM::UI
                 }
             }
             ImGui::EndCombo();
+        }
+
+        // the numbered cameras, once there are more than one: the edited one lit, the one the cuts have playing
+        // marked, a click or Alt+number switches
+        auto& keyframeManager = Components::KeyframeManager::Get();
+        const auto cameraCount = keyframeManager.GetCameraCount();
+        if (cameraCount > 1)
+        {
+            const auto edited = keyframeManager.GetEditedCamera();
+            const auto playing = keyframeManager.GetPlayingCamera(Components::Playback::GetTimelineTick());
+            for (int i = 0; i < cameraCount; ++i)
+            {
+                ImGui::SameLine();
+                ImGui::PushID(i);
+                const bool selected = i == edited;
+                if (selected)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+                const auto command = std::format("camera.slot{}", i + 1);
+                if (ImGui::Button(std::format("{}", i + 1).c_str(), ImVec2(ImGui::GetFrameHeight(), 0)))
+                    Commands::Run(command);
+                if (selected)
+                    ImGui::PopStyleColor();
+                const auto key = Commands::GetShortcut(command);
+                ImGui::SetItemTooltip("Camera %d%s%s%s", i + 1, i == playing ? " (plays now)" : "",
+                                      key.empty() ? "" : " - ", key.c_str());
+                ImGui::PopID();
+            }
         }
     }
 

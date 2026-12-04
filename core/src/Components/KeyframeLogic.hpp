@@ -138,6 +138,92 @@ namespace IWXMVM::KeyframeLogic
     // are
     Types::Keyframe Normalize(Types::Keyframe key, Types::KeyframeablePropertyType type);
 
+    // The numbered cameras (the Camera tab's): each has its own campath, and cuts (the Camera Cut property's keys, a
+    // camera's number each, held until the next) say which one the dolly camera plays when
+    constexpr int MAX_CAMERAS = 8;
+    // The camera (0-based) the cuts have playing at a tick: the first until the first cut, then each cut's until the
+    // next. A cut to a camera there isn't (count cameras) plays the last. No cuts: the first.
+    int GetCutCamera(std::span<const Types::Keyframe> cuts, std::uint32_t tick, int count);
+    // The cuts once the camera at index (0-based) is deleted: the cuts to it go, and those to the cameras after it
+    // are to the camera before, which they are now
+    std::vector<Types::Keyframe> CutsWithoutCamera(std::span<const Types::Keyframe> cuts, int index);
+
+    // The numbered cameras' nodes. The edited camera's are not in its slot: they are `live`, where the caller keeps
+    // the campath's keys (every edit of nodes goes through them), with whether it is at constant speed; a switch swaps
+    // them with the next camera's, so none are ever in two places, and one undo of it puts everything as it was. A
+    // slot of the edited camera holds no nodes.
+    struct CameraSlot
+    {
+        std::vector<Types::Keyframe> nodes;
+        bool constantSpeed = false;
+    };
+    // all the cameras as they were, for a step of the undo history to put back (the edited one's slot has its nodes in)
+    struct CameraSetup
+    {
+        std::vector<CameraSlot> slots;
+        int edited = 0;
+        std::vector<Types::Keyframe> cuts;
+        bool followCuts = true;
+    };
+    class CameraBank
+    {
+       public:
+        int GetCount() const
+        {
+            return static_cast<int>(slots.size());
+        }
+        int GetEdited() const
+        {
+            return edited;
+        }
+        bool AreCutsFollowed() const
+        {
+            return followCuts;
+        }
+        void SetCutsFollowed(bool on)
+        {
+            followCuts = on;
+        }
+
+        // the nodes of a camera: live for the edited one
+        const std::vector<Types::Keyframe>& GetNodes(int index, const std::vector<Types::Keyframe>& live) const;
+        std::vector<Types::Keyframe>& GetNodes(int index, std::vector<Types::Keyframe>& live);
+        bool IsConstantSpeed(int index, bool liveConstantSpeed) const;
+        void SetConstantSpeed(int index, bool on, bool& liveConstantSpeed);
+
+        // the edited camera, switched to (false for none, or the one edited)
+        bool Switch(int index, std::vector<Types::Keyframe>& live, bool& constantSpeed);
+        // a new empty camera, edited from now on (false at MAX_CAMERAS)
+        bool Add(std::vector<Types::Keyframe>& live, bool& constantSpeed);
+        // deletes a camera, and the cuts to it; the edited camera stays, or the next (the one before at the end) if it
+        // was deleted. false for the only camera or none.
+        bool Remove(int index, std::vector<Types::Keyframe>& live, bool& constantSpeed,
+                    std::vector<Types::Keyframe>& cuts);
+        // at least this many cameras (as a file has them)
+        void Ensure(int count);
+
+        CameraSetup Capture(const std::vector<Types::Keyframe>& live, bool constantSpeed,
+                            const std::vector<Types::Keyframe>& cuts) const;
+        void Restore(CameraSetup setup, std::vector<Types::Keyframe>& live, bool& constantSpeed,
+                     std::vector<Types::Keyframe>& cuts);
+
+        // the camera the cuts have playing at a tick: the edited one's when they aren't followed or there are none
+        int GetPlaying(std::span<const Types::Keyframe> cuts, std::uint32_t tick) const;
+        // the nodes of the camera playing at a tick, and its constant speed
+        struct Playing
+        {
+            std::vector<Types::Keyframe> nodes;
+            bool constantSpeed = false;
+        };
+        Playing GetPlayingNodes(std::span<const Types::Keyframe> cuts, std::uint32_t tick,
+                                const std::vector<Types::Keyframe>& live, bool liveConstantSpeed) const;
+
+       private:
+        std::vector<CameraSlot> slots = std::vector<CameraSlot>(1);
+        int edited = 0;
+        bool followCuts = true;
+    };
+
     // Auto Ease: the campath eases out of its first node and into its last by the amounts
     // given (0 to 1), on the sides of nodes that follow it (Keyframe::autoEaseIn, autoEaseOut); their other sides that
     // follow it have none, so a node that is no longer an end lets its ease go and the new end takes it. With all nodes

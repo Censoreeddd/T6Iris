@@ -587,6 +587,83 @@ namespace IWXMVM::UI
         }
     }
 
+    // The numbered cameras, above the campath: a button for each (the edited one lit, and the one the cuts have playing
+    // at the playhead marked), + for another, how the dolly camera picks its camera, and cutting to this one here
+    void DrawCameras()
+    {
+        auto& keyframeManager = Components::KeyframeManager::Get();
+        if (!ImGuiEx::Keyframeable::PanelSection(ICON_FA_FILM "  Cameras", "cameras"))
+            return;
+
+        const auto count = keyframeManager.GetCameraCount();
+        const auto edited = keyframeManager.GetEditedCamera();
+        const auto tick = Components::Playback::GetTimelineTick();
+        const auto playing = keyframeManager.GetPlayingCamera(tick);
+        const auto& cuts =
+            keyframeManager.GetKeyframes(keyframeManager.GetProperty(Types::KeyframeablePropertyType::CameraCut));
+        const bool followed = keyframeManager.AreCutsFollowed() && !cuts.empty();
+
+        ImGui::PushID("cameras");
+        const auto spacing = ImGui::GetStyle().ItemSpacing.x;
+        const auto perRow = std::min(KeyframeLogic::MAX_CAMERAS, 5);
+        const auto width = std::floor((ImGui::GetContentRegionAvail().x - spacing * (perRow - 1)) / perRow);
+        for (int i = 0; i < count; ++i)
+        {
+            if (i % perRow != 0)
+                ImGui::SameLine();
+            ImGui::PushID(i);
+            const bool selected = i == edited;
+            if (selected)
+                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            const auto label = std::format("{}{}", followed && i == playing ? ICON_FA_CARET_RIGHT " " : "", i + 1);
+            if (ImGui::Button(label.c_str(), ImVec2(width, 0)))
+                Commands::Run(std::format("camera.slot{}", i + 1));
+            if (selected)
+                ImGui::PopStyleColor();
+            ImGuiEx::Keyframeable::Record(std::format("cameras.{}", i + 1));
+            const auto key = Commands::GetShortcut(std::format("camera.slot{}", i + 1));
+            ImGui::SetItemTooltip("Camera %d: %zu nodes%s%s%s", i + 1, keyframeManager.GetCameraNodes(i).size(),
+                                  followed && i == playing ? ", playing here" : "", key.empty() ? "" : " (",
+                                  key.empty() ? "" : (key + ")").c_str());
+            ImGui::PopID();
+        }
+        if (count < KeyframeLogic::MAX_CAMERAS)
+        {
+            if (count % perRow != 0)
+                ImGui::SameLine();
+            ImGui::PushID("add");
+            CommandButton(ICON_FA_PLUS, "camera.add", "cameras.add", ImVec2(width, 0));
+            ImGui::PopID();
+        }
+
+        // which camera the dolly camera plays, and the cuts
+        ImGui::AlignTextToFramePadding();
+        if (followed)
+            ImGui::TextDisabled("The dolly camera plays camera %d here, as the cuts say", playing + 1);
+        else
+            ImGui::TextDisabled("The dolly camera plays camera %d%s", edited + 1,
+                                cuts.empty() ? "" : " (the cuts are off)");
+
+        const auto half = std::floor((ImGui::GetContentRegionAvail().x - spacing) / 2);
+        CommandButton(ICON_FA_SCISSORS " Cut here", "camera.cutHere", "cameras.cut", ImVec2(half, 0));
+        ImGui::SameLine();
+        ImGui::BeginDisabled(count < 2);
+        if (ImGui::Button(ICON_FA_TRASH_CAN " Delete", ImVec2(half, 0)))
+            keyframeManager.RemoveCamera(edited);
+        ImGui::EndDisabled();
+        ImGuiEx::Keyframeable::Record("cameras.delete");
+        ImGui::SetItemTooltip("Delete camera %d, its nodes and the cuts to it", edited + 1);
+
+        bool follow = keyframeManager.AreCutsFollowed();
+        if (ImGui::Checkbox("Follow the cuts", &follow))
+            keyframeManager.SetCutsFollowed(follow);
+        ImGuiEx::Keyframeable::Record("cameras.follow");
+        ImGui::SetItemTooltip("Cuts are on the timeline's Camera Cut lane. Off, the dolly camera plays the edited camera");
+        if (cuts.empty())
+            ImGui::TextDisabled("Cut here puts a cut to camera %d on the timeline, and the take switches to it", edited + 1);
+        ImGui::PopID();
+    }
+
     // The campath, under every camera's settings: the node at the playhead with its diamond, its position, angles and
     // field of view (changing them keys them there, as on the Visuals tab), its interpolation and eases, and how fast
     // the camera goes along the path
@@ -1486,6 +1563,7 @@ namespace IWXMVM::UI
         }
 
         DrawLens();
+        DrawCameras();
         DrawCampath();
         DrawAutoEase();
         DrawCameraShake();
