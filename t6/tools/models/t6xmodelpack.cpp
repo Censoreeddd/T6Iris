@@ -4,8 +4,10 @@
 // Built against OpenAssetTools (https://github.com/Laupetin/OpenAssetTools, GPL-3.0), whose zone loading reads the
 // zones: see build.sh.
 //
-// Usage: t6xmodelpack out.bin donor.ff donorModel source.ff ipaks sourceModel [sourceModel...]
+// Usage: t6xmodelpack out.bin donor.ff donorModel source.ff ipaks [--whole-heads] sourceModel [sourceModel...]
 //   donor: a multiplayer person (c_mul_mp_cordis_smg_fb of faction_cd_mp.ff) whose skeleton the models are put on.
+//   --whole-heads: leave each head whole, with its crown (the campaign's people have their hair painted into the
+//     head's picture); without it a head's crown is cut off as a surface of its own, drawn bald (the multiplayer people).
 //   ipaks: the archives (comma apart) the source's images are streamed from (sp.ipak): their pixels aren't in the zone.
 //
 // The campaign's and multiplayer's people are one rig (their bones the same place and way up, but for a few of the
@@ -286,6 +288,10 @@ namespace
     std::vector<std::unique_ptr<IIPak>> ipaks;
     std::set<std::string> writtenImages;
     std::size_t imagesFound = 0, imagesMissing = 0;
+    // --whole-heads: the heads are written whole, with no crown cut off them. The campaign's people have their hair
+    // painted into the head's picture (the crown's triangles have their own places in it: two domes of hair), so
+    // their crowns keep the picture's coordinates; the cut below is for the multiplayer people's bald heads
+    bool wholeHeads = false;
 
     // (bytes of a mip level: DXGI's block formats and the plain ones the characters' images have)
     std::size_t MipSize(unsigned format, unsigned width, unsigned height)
@@ -474,7 +480,7 @@ namespace
                     const int s = model.lodInfo[l].surfIndex + k;
                     const XSurface& surface = model.surfs[s];
                     const auto name = nameOf(s);
-                    const bool head = eyes && name.find("head") != std::string::npos &&
+                    const bool head = !wholeHeads && eyes && name.find("head") != std::string::npos &&
                                       name.find("gear") == std::string::npos && surface.vertInfo.vertsBlend != nullptr &&
                                       surface.vertListCount == 0 && surface.verts0 && surface.triIndices &&
                                       surface.vertCount > 100;
@@ -816,6 +822,8 @@ int main(int argc, char** argv)
     {
         if (std::string(argv[a]) == "--zone" && a + 1 < argc)
             groups.push_back({argv[++a], {}});
+        else if (std::string(argv[a]) == "--whole-heads")
+            wholeHeads = true;
         else
             groups.back().models.push_back(argv[a]);
     }
