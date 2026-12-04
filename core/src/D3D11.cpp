@@ -1,10 +1,13 @@
 #include "StdInclude.hpp"
 #include "Utilities/PathUtils.hpp"
+#include <bitset>
 #include <map>
+#include <mutex>
 #include <set>
 #include <tuple>
 #include <shared_mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include "UI/Toasts.hpp"
 #include "D3D11.hpp"
 
@@ -3109,6 +3112,262 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                           retroCounts[0].exchange(0), retroCounts[1].exchange(0), retroCounts[2].exchange(0),
                           retroCounts[3].exchange(0));
         }
+        // ---- Surfaces' views ---------------------------------------------------------------------------------------
+        //
+        // (SetSurfaceViews) The draws of surfaces whose buffers the caller made: found by the index buffer bound, and
+        // for each, the views bound for the draw looked at, and put back for the surface's own where they're another
+        // material's (see the header). Looked at only where the draw's index count is one of the surfaces' (a bitmap,
+        // so the thousands of other draws a frame cost a test), and a few others now and then for the views of the
+        // surfaces' pictures, to find where the surfaces are drawn if not as expected.
+        constexpr std::size_t SURFACE_COUNTS = 3u * 65536u;  // the most an index count is: three a triangle, 16 bits of them
+        constexpr UINT SURFACE_SLOTS = 32;
+        constexpr std::size_t SURFACE_SIGNATURES = 6;  // the ways of binding each surface keeps to report
+        constexpr int SURFACE_LOOKS = 400;             // draws looked at that aren't a surface's, between two takes
+        constexpr int SURFACE_OTHERS = 40;             // those reported, in all
+        struct SurfaceTable
+        {
+            std::vector<SurfaceViews> surfaces;
+            std::unordered_map<void*, std::uint32_t> byBuffer;  // index buffer -> surface
+            std::unordered_map<void*, std::uint32_t> kinds;     // view -> sampler's name hash (0: more than one)
+            std::unique_ptr<std::atomic<std::uint32_t>[]> draws;
+            std::unique_ptr<std::atomic<std::uint32_t>[]> swapped;
+            std::unique_ptr<std::atomic<std::uint64_t>[]> signatures;  // SURFACE_SIGNATURES a surface
+            std::mutex mutex;                                          // (the lists below, and `seen`)
+            std::vector<SurfaceBinding> bindings;
+            std::vector<SurfaceBinding> others;
+            std::unordered_set<std::uint64_t> seen;
+            std::atomic<int> othersLeft = SURFACE_OTHERS;
+            std::atomic<int> looksLeft = SURFACE_LOOKS;
+            std::atomic<std::uint32_t> looked = 0;
+        };
+        std::atomic<bool> surfacesActive = false;
+        std::shared_mutex surfaceLock;  // (surfaceTable: replaced whole, read by whichever thread draws one)
+        std::shared_ptr<SurfaceTable> surfaceTable;
+        // The index counts of the surfaces' draws, a byte each: read by every indexed draw of every thread, with no
+        // lock (while the table is being replaced a draw may see the old ones or the new: it's looked at again under
+        // the lock). Set by SetSurfaceViews.
+        std::array<std::atomic<std::uint8_t>, SURFACE_COUNTS> surfaceCounts{};
+
+        BoundView DescribeView(UINT slot, ID3D11ShaderResourceView* view)
+        {
+            BoundView bound;
+            bound.slot = slot;
+            bound.view = view;
+            D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
+            view->GetDesc(&viewDesc);
+            bound.format = static_cast<std::uint32_t>(viewDesc.Format);
+            ID3D11Resource* resource = nullptr;
+            view->GetResource(&resource);
+            if (resource)
+            {
+                ID3D11Texture2D* texture = nullptr;
+                if (SUCCEEDED(resource->QueryInterface(IID_PPV_ARGS(&texture))) && texture)
+                {
+                    D3D11_TEXTURE2D_DESC desc{};
+                    texture->GetDesc(&desc);
+                    bound.width = desc.Width;
+                    bound.height = desc.Height;
+                    if (!bound.format)
+                        bound.format = static_cast<std::uint32_t>(desc.Format);
+                    texture->Release();
+                }
+                resource->Release();
+            }
+            return bound;
+        }
+
+        // A draw of a surface, around the game's call: the views put back for the surface's own are set as they were
+        // when it ends (the game keeps its own record of what it has bound, and wouldn't set them again)
+        struct SurfaceDrawGuard
+        {
+            ID3D11DeviceContext* of;
+            ID3D11ShaderResourceView* held[SURFACE_SLOTS] = {};  // what was bound (references kept to the end)
+            std::uint32_t put = 0;                               // the slots set to something else
+            explicit SurfaceDrawGuard(ID3D11DeviceContext* context) : of(context) {}
+            SurfaceDrawGuard(const SurfaceDrawGuard&) = delete;
+            SurfaceDrawGuard& operator=(const SurfaceDrawGuard&) = delete;
+            ~SurfaceDrawGuard()
+            {
+                if (put)
+                {
+                    const bool was = std::exchange(retroOwnDrawing, true);
+                    for (UINT slot = 0; slot < SURFACE_SLOTS; ++slot)
+                        if (put & (1u << slot))
+                            of->PSSetShaderResources(slot, 1, &held[slot]);
+                    retroOwnDrawing = was;
+                }
+                for (auto& view : held)
+                    SafeRelease(view);
+            }
+        };
+
+        // (the first of a draw's arguments: its index count)
+        template <typename First, typename... Rest> UINT SurfaceIndexCount(First first, Rest...)
+        {
+            return static_cast<UINT>(first);
+        }
+
+        // Before a draw of a context with `indexCount` indices: looks at what it draws, and sets the views right
+        void SurfaceBefore(ID3D11DeviceContext* of, UINT indexCount, SurfaceDrawGuard& guard)
+        {
+            const bool counted = indexCount < SURFACE_COUNTS && surfaceCounts[indexCount].load(std::memory_order_relaxed);
+            thread_local std::uint32_t drawsSeen = 0;
+            const bool sampled = !counted && (++drawsSeen & 63u) == 0;
+            if (!counted && !sampled)
+                return;
+            std::shared_ptr<SurfaceTable> table;
+            {
+                std::shared_lock lock(surfaceLock);
+                table = surfaceTable;
+            }
+            if (!table)
+                return;
+            ID3D11Buffer* indices = nullptr;
+            std::uint32_t surface = ~0u;
+            if (counted)
+            {
+                DXGI_FORMAT format{};
+                UINT offset = 0;
+                of->IAGetIndexBuffer(&indices, &format, &offset);
+                if (indices)
+                    if (const auto found = table->byBuffer.find(indices); found != table->byBuffer.end())
+                        surface = found->second;
+                table->looked.fetch_add(1, std::memory_order_relaxed);
+            }
+            else
+            {
+                // (a draw looked at in passing: whose index buffer it is is read only if it binds one of the pictures)
+            }
+            const bool ours = surface != ~0u;
+            if (!ours && table->looksLeft.fetch_sub(1, std::memory_order_relaxed) <= 0)
+            {
+                SafeRelease(indices);
+                return;
+            }
+            const bool was = std::exchange(retroOwnDrawing, true);
+            of->PSGetShaderResources(0, SURFACE_SLOTS, guard.held);
+            retroOwnDrawing = was;
+
+            if (!ours)
+            {
+                // a draw that isn't a surface's, with one of the surfaces' pictures bound: reported (once for each way)
+                bool any = false;
+                std::uint64_t signature = 1469598103934665603ull;
+                for (UINT slot = 0; slot < SURFACE_SLOTS; ++slot)
+                    if (guard.held[slot] && table->kinds.contains(guard.held[slot]))
+                        any = true;
+                if (any && table->othersLeft.load(std::memory_order_relaxed) > 0)
+                {
+                    if (!indices)
+                    {
+                        DXGI_FORMAT format{};
+                        UINT offset = 0;
+                        of->IAGetIndexBuffer(&indices, &format, &offset);
+                    }
+                    ID3D11Buffer* vertices = nullptr;
+                    UINT stride = 0, offset = 0;
+                    of->IAGetVertexBuffers(0, 1, &vertices, &stride, &offset);
+                    signature = (signature ^ reinterpret_cast<std::uintptr_t>(indices)) * 1099511628211ull;
+                    signature = (signature ^ reinterpret_cast<std::uintptr_t>(vertices)) * 1099511628211ull;
+                    signature = (signature ^ indexCount) * 1099511628211ull;
+                    for (UINT slot = 0; slot < SURFACE_SLOTS; ++slot)
+                        if (guard.held[slot])
+                        {
+                            signature = (signature ^ slot) * 1099511628211ull;
+                            signature = (signature ^ reinterpret_cast<std::uintptr_t>(guard.held[slot])) * 1099511628211ull;
+                        }
+                    bool added = false;
+                    {
+                        std::lock_guard lock(table->mutex);
+                        added = table->seen.insert(signature).second;
+                    }
+                    if (added && table->othersLeft.fetch_sub(1, std::memory_order_relaxed) > 0)
+                    {
+                        SurfaceBinding binding;
+                        binding.tag = ~0u;
+                        binding.indexCount = indexCount;
+                        binding.indexBuffer = indices;
+                        binding.vertexBuffer = vertices;
+                        for (UINT slot = 0; slot < SURFACE_SLOTS; ++slot)
+                            if (guard.held[slot])
+                                binding.views.push_back(DescribeView(slot, guard.held[slot]));
+                        std::lock_guard lock(table->mutex);
+                        table->others.push_back(std::move(binding));
+                    }
+                    SafeRelease(vertices);
+                }
+                SafeRelease(indices);
+                return;
+            }
+            SafeRelease(indices);
+
+            // a surface's draw: the pictures of other materials put back for its own
+            const auto& surfaceViews = table->surfaces[surface];
+            table->draws[surface].fetch_add(1, std::memory_order_relaxed);
+            std::uint64_t signature = 1469598103934665603ull;
+            std::uint32_t changed = 0;
+            for (UINT slot = 0; slot < SURFACE_SLOTS; ++slot)
+            {
+                auto* view = guard.held[slot];
+                if (!view)
+                    continue;
+                signature = (signature ^ slot) * 1099511628211ull;
+                signature = (signature ^ reinterpret_cast<std::uintptr_t>(view)) * 1099511628211ull;
+                const auto kind = table->kinds.find(view);
+                if (kind == table->kinds.end() || !kind->second)
+                    continue;
+                for (const auto& [name, place] : surfaceViews.own)
+                {
+                    if (name != kind->second)
+                        continue;
+                    void* const mine = place ? *place : nullptr;
+                    if (mine && mine != view)
+                    {
+                        auto* wanted = static_cast<ID3D11ShaderResourceView*>(mine);
+                        const bool before = std::exchange(retroOwnDrawing, true);
+                        of->PSSetShaderResources(slot, 1, &wanted);
+                        retroOwnDrawing = before;
+                        guard.put |= 1u << slot;
+                        changed |= 1u << slot;
+                    }
+                    break;
+                }
+            }
+            if (changed)
+                table->swapped[surface].fetch_add(1, std::memory_order_relaxed);
+            // the way it was bound, kept if it's a new one of the surface's first few
+            signature |= 1;
+            auto* known = &table->signatures[static_cast<std::size_t>(surface) * SURFACE_SIGNATURES];
+            bool isNew = false;
+            for (std::size_t k = 0; k < SURFACE_SIGNATURES && !isNew; ++k)
+            {
+                const auto have = known[k].load(std::memory_order_relaxed);
+                if (have == signature)
+                    break;
+                std::uint64_t empty = 0;
+                if (have == 0 && known[k].compare_exchange_strong(empty, signature))
+                    isNew = true;
+                else if (have == 0 && empty == signature)
+                    break;
+            }
+            if (isNew)
+            {
+                SurfaceBinding binding;
+                binding.tag = surfaceViews.tag;
+                binding.indexCount = indexCount;
+                binding.indexBuffer = surfaceViews.indexBuffer;
+                for (UINT slot = 0; slot < SURFACE_SLOTS; ++slot)
+                    if (guard.held[slot])
+                    {
+                        auto described = DescribeView(slot, guard.held[slot]);
+                        described.swapped = (changed & (1u << slot)) != 0;
+                        binding.views.push_back(described);
+                    }
+                std::lock_guard lock(table->mutex);
+                table->bindings.push_back(std::move(binding));
+            }
+        }
+
         // A draw of a context, hooked: Slot its place in the context's functions, N 0 the device's context's and 1 the
         // deferred ones' (each calls only what it replaced)
         template <std::size_t Slot, std::size_t N, typename... Args> struct RetroDraw
@@ -3117,6 +3376,16 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             static void __stdcall Hook(ID3D11DeviceContext* of, Args... args)
             {
                 RetroSettleDraw(of);
+                if constexpr (Slot == 12 || Slot == 20)  // DrawIndexed, DrawIndexedInstanced
+                {
+                    if (surfacesActive.load(std::memory_order_relaxed) && !retroOwnDrawing)
+                    {
+                        SurfaceDrawGuard guard(of);
+                        SurfaceBefore(of, SurfaceIndexCount(args...), guard);
+                        original(of, args...);
+                        return;
+                    }
+                }
                 original(of, args...);
             }
             static void Install(void** vtable, void** other)
@@ -10079,6 +10348,79 @@ float4 main(PS_INPUT input) : SV_Target
     {
         retroPixelSize = std::clamp(retro.pixelSize, 1, 16);
         retroTextures = retro.blockyTextures ? 1 + std::clamp(retro.textureDetail, 0, 6) : 0;
+    }
+
+    void SetSurfaceViews(std::vector<SurfaceViews> surfaces, std::vector<std::pair<void*, std::uint32_t>> kinds)
+    {
+        std::shared_ptr<SurfaceTable> table;
+        if (!surfaces.empty())
+        {
+            table = std::make_shared<SurfaceTable>();
+            table->surfaces = std::move(surfaces);
+            const auto count = table->surfaces.size();
+            table->draws = std::make_unique<std::atomic<std::uint32_t>[]>(count);
+            table->swapped = std::make_unique<std::atomic<std::uint32_t>[]>(count);
+            table->signatures = std::make_unique<std::atomic<std::uint64_t>[]>(count * SURFACE_SIGNATURES);
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                table->draws[i].store(0);
+                table->swapped[i].store(0);
+                for (std::size_t k = 0; k < SURFACE_SIGNATURES; ++k)
+                    table->signatures[i * SURFACE_SIGNATURES + k].store(0);
+                const auto& surface = table->surfaces[i];
+                if (surface.indexBuffer)
+                    table->byBuffer[surface.indexBuffer] = static_cast<std::uint32_t>(i);
+            }
+            for (const auto& [view, kind] : kinds)
+            {
+                if (!view)
+                    continue;
+                const auto [at, added] = table->kinds.try_emplace(view, kind);
+                if (!added && at->second != kind)
+                    at->second = 0;  // (one view for two samplers: it can't be told what it is)
+            }
+        }
+        std::unique_lock lock(surfaceLock);
+        // (the flags of the index counts: the old ones cleared, the new ones set)
+        if (surfaceTable)
+            for (const auto& before : surfaceTable->surfaces)
+                if (before.indexCount < SURFACE_COUNTS)
+                    surfaceCounts[before.indexCount].store(0, std::memory_order_relaxed);
+        if (table)
+            for (const auto& surface : table->surfaces)
+                if (surface.indexCount < SURFACE_COUNTS)
+                    surfaceCounts[surface.indexCount].store(1, std::memory_order_relaxed);
+        surfaceTable = std::move(table);
+        surfacesActive.store(surfaceTable != nullptr, std::memory_order_relaxed);
+    }
+
+    SurfaceDraws TakeSurfaceDraws()
+    {
+        SurfaceDraws taken;
+        std::shared_ptr<SurfaceTable> table;
+        {
+            std::shared_lock lock(surfaceLock);
+            table = surfaceTable;
+        }
+        if (!table)
+            return taken;
+        for (std::size_t i = 0; i < table->surfaces.size(); ++i)
+        {
+            const auto draws = table->draws[i].exchange(0);
+            const auto swapped = table->swapped[i].exchange(0);
+            if (draws)
+                taken.counts.push_back({table->surfaces[i].tag, draws, swapped});
+        }
+        taken.looked = table->looked.exchange(0);
+        {
+            std::lock_guard lock(table->mutex);
+            taken.bindings = std::move(table->bindings);
+            taken.others = std::move(table->others);
+            table->bindings.clear();
+            table->others.clear();
+        }
+        table->looksLeft.store(SURFACE_LOOKS);
+        return taken;
     }
 
     void SetShine(float strength, float gloss)

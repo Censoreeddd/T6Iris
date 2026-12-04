@@ -2956,7 +2956,11 @@ namespace IWXMVM::T6::Props
                     failedModels.clear();
                     campaignTexturesAsked = true;
                 }
+                else
+                    CampaignModels::LogSurfaceDraws();
             }
+            else if (characterPackDone && characterDemoFrames >= 60 && characterDemoFrames % 120 == 60)
+                CampaignModels::LogSurfaceDraws();
         }
         if (materialTableAsked.exchange(false))
             ProbeMaterialTable();

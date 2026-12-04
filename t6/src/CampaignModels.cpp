@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 
 #include "D3D11.hpp"
 #include "IPakReader.hpp"
@@ -296,6 +297,24 @@ namespace IWXMVM::T6::CampaignModels
         // name: made once from the game's device)
         ID3D11ShaderResourceView* crownNormal = nullptr;
         std::map<std::string, std::uint8_t*> givenMaterials;
+        // The game's material each made one was cloned from (by the made one's name), and what the draw-time check of
+        // the surfaces' pictures (D3D11::SetSurfaceViews) knows: what each surface it was given is (by its tag), the
+        // game's images (to name the views the game binds), and what it was last given (given again where it changed)
+        std::map<std::string, const std::uint8_t*> donorOf;
+        struct SurfaceLabel
+        {
+            std::string model;
+            unsigned surface = 0;
+            std::string material;
+            std::string donor;
+            std::string own;  // the surface's pictures: "f039ec2d=name ..."
+        };
+        std::vector<SurfaceLabel> surfaceLabels;
+        std::vector<std::pair<std::string, const std::uint8_t*>> gameImages;
+        std::vector<D3D11::SurfaceViews> surfaceViewsGiven;
+        std::vector<std::pair<void*, std::uint32_t>> kindsGiven;
+        int surfaceLinesLogged = 0;
+        int surfaceHarvests = 0;
 
         // A buffer of the game's device from bytes, null when it couldn't be made
         ID3D11Buffer* MakeBuffer(ID3D11Device* device, const void* bytes, std::size_t size, UINT bind)
@@ -1197,6 +1216,120 @@ namespace IWXMVM::T6::CampaignModels
                 return found->second;
             return donors.standIn;
         }
+
+        // The pictures a material reads: the sampler's name hash and the view of its image (the image's first field)
+        void MaterialViews(const std::uint8_t* material, std::vector<std::pair<std::uint32_t, void*>>& out)
+        {
+            if (!material || IsBadReadPtr(material, 0x70))
+                return;
+            const auto count = material[0x54];
+            const auto* table = *reinterpret_cast<const std::uint8_t* const*>(material + 0x60);
+            if (!table || !count || IsBadReadPtr(table, 16u * count))
+                return;
+            for (unsigned slot = 0; slot < count; ++slot)
+            {
+                std::uint32_t hash = 0;
+                std::memcpy(&hash, table + 16u * slot, 4);
+                const auto* image = *reinterpret_cast<const std::uint8_t* const*>(table + 16u * slot + 12);
+                if (!image || IsBadReadPtr(image, 0x50))
+                    continue;
+                void* view = *reinterpret_cast<void* const*>(image);
+                if (view)
+                    out.emplace_back(hash, view);
+            }
+        }
+
+        // Where each of a material's pictures keeps its view (the image's first field), by the sampler's name hash
+        void MaterialPlaces(const std::uint8_t* material, std::vector<std::pair<std::uint32_t, void* const*>>& out)
+        {
+            if (!material || IsBadReadPtr(material, 0x70))
+                return;
+            const auto count = material[0x54];
+            const auto* table = *reinterpret_cast<const std::uint8_t* const*>(material + 0x60);
+            if (!table || !count || IsBadReadPtr(table, 16u * count))
+                return;
+            for (unsigned slot = 0; slot < count; ++slot)
+            {
+                std::uint32_t hash = 0;
+                std::memcpy(&hash, table + 16u * slot, 4);
+                const auto* image = *reinterpret_cast<const std::uint8_t* const*>(table + 16u * slot + 12);
+                if (image && !IsBadReadPtr(image, 0x50))
+                    out.emplace_back(hash, reinterpret_cast<void* const*>(image));
+            }
+        }
+
+        // Gives the draw-time check of the surfaces' pictures the built models' surfaces: each one's index buffer (one
+        // for each, as the game's) and the pictures of its own material, and what every picture of those materials
+        // and of the game's they were made from is (a picture of the same kind another material's is, bound for a
+        // surface of ours, is put back for the surface's own: see D3D11::SetSurfaceViews). Given again only where
+        // something changed (a picture the game made again, a new film). Under builtMutex.
+        void RegisterSurfaceViews()
+        {
+            std::vector<D3D11::SurfaceViews> surfaces;
+            std::vector<std::pair<void*, std::uint32_t>> kinds;
+            std::vector<SurfaceLabel> labels;
+            std::set<const std::uint8_t*> known;
+            const auto family = [&](const std::uint8_t* material) {
+                if (!material || !known.insert(material).second)
+                    return;
+                std::vector<std::pair<std::uint32_t, void*>> views;
+                MaterialViews(material, views);
+                for (const auto& [hash, view] : views)
+                    kinds.emplace_back(view, hash);
+            };
+            for (const auto& record : records)
+            {
+                const auto* surfs = *reinterpret_cast<const std::uint8_t* const*>(record.model + 0x20);
+                for (std::size_t s = 0; surfs && s < record.materials.size(); ++s)
+                {
+                    const auto given = givenMaterials.find(record.materials[s]);
+                    if (given == givenMaterials.end() || !given->second)
+                        continue;
+                    const auto* surface = surfs + 0x50 * s;
+                    void* indexBuffer = *reinterpret_cast<void* const*>(surface + 0x2C);
+                    std::uint16_t triangles = 0;
+                    std::memcpy(&triangles, surface + 6, 2);
+                    if (!indexBuffer || !triangles)
+                        continue;
+                    D3D11::SurfaceViews entry;
+                    entry.indexBuffer = indexBuffer;
+                    entry.indexCount = 3u * triangles;
+                    entry.tag = static_cast<std::uint32_t>(labels.size());
+                    MaterialPlaces(given->second, entry.own);
+                    std::ranges::sort(entry.own);
+                    family(given->second);
+                    std::string donorName = "-";
+                    if (const auto donor = donorOf.find(record.materials[s]); donor != donorOf.end() && donor->second)
+                    {
+                        family(donor->second);
+                        if (const auto* text = *reinterpret_cast<const char* const*>(donor->second); text)
+                            donorName = text;
+                    }
+                    std::string ownNames;
+                    for (const auto& [hash, place] : entry.own)
+                        ownNames += std::format(" {:08x}={}", hash, ImageNameOf(reinterpret_cast<const std::uint8_t*>(place)));
+                    surfaces.push_back(std::move(entry));
+                    labels.push_back({record.name, static_cast<unsigned>(s), record.materials[s], donorName, ownNames});
+                }
+            }
+            std::ranges::sort(kinds);
+            kinds.erase(std::unique(kinds.begin(), kinds.end()), kinds.end());
+            const auto same = [](const std::vector<D3D11::SurfaceViews>& a, const std::vector<D3D11::SurfaceViews>& b) {
+                if (a.size() != b.size())
+                    return false;
+                for (std::size_t i = 0; i < a.size(); ++i)
+                    if (a[i].indexBuffer != b[i].indexBuffer || a[i].indexCount != b[i].indexCount ||
+                        a[i].own != b[i].own)
+                        return false;
+                return true;
+            };
+            if (same(surfaces, surfaceViewsGiven) && kinds == kindsGiven)
+                return;
+            surfaceLabels = std::move(labels);
+            surfaceViewsGiven = surfaces;
+            kindsGiven = kinds;
+            D3D11::SetSurfaceViews(std::move(surfaces), std::move(kinds));
+        }
     }  // namespace
 
     bool NeedsRefresh(const Donors& donors)
@@ -1238,6 +1371,12 @@ namespace IWXMVM::T6::CampaignModels
         // place change had are the old film's too, and gone)
         givenMaterials.clear();
         changedImages.clear();
+        donorOf.clear();
+        // (nothing of the old film's looked at while the surfaces have no materials: GiveTextures gives the check again)
+        surfaceLabels.clear();
+        surfaceViewsGiven.clear();
+        kindsGiven.clear();
+        D3D11::SetSurfaceViews({}, {});
     }
 
     std::string GiveTextures(const Donors& donors, const std::filesystem::path& zoneFolder)
@@ -1492,6 +1631,7 @@ namespace IWXMVM::T6::CampaignModels
                     else
                         clone = givenMaterials.emplace(materialName, CloneMaterial(packed->second, base, donors)).first;
                     ++materialsMade;
+                    donorOf[materialName] = base;
                     // (what each slot of the material ended up with: the image's name and size, and the format of its view)
                     {
                         const auto* result = clone->second;
@@ -1520,8 +1660,89 @@ namespace IWXMVM::T6::CampaignModels
                 std::memcpy(record.handles + 4 * s, &clone->second, 4);
             }
         }
+        // the draw-time check of the surfaces' pictures: what the game binds when it draws them is looked at (and put
+        // right where it's another material's), and logged a few seconds at a time (LogSurfaceDraws)
+        gameImages.clear();
+        for (const auto& [imageName, image] : donors.imageByName)
+            gameImages.emplace_back(imageName, image);
+        surfaceLinesLogged = 0;
+        surfaceHarvests = 0;
+        RegisterSurfaceViews();
+        LOG_INFO("T6: campaign: {} surfaces' draws are looked at for the pictures bound ({} pictures known)",
+                 surfaceLabels.size(), kindsGiven.size());
         return std::format("{} textures made ({}) {} of them sRGB, {} in no archive, {} not made, {} materials with them",
                            made, where, srgbMade, missing, failed, materialsMade);
+    }
+
+    void LogSurfaceDraws()
+    {
+        std::lock_guard lock(builtMutex);
+        if (records.empty() || surfaceLabels.empty())
+            return;
+        // (taken before the pictures are given again, which starts the count over)
+        const auto taken = D3D11::TakeSurfaceDraws();
+        ++surfaceHarvests;
+        const bool something = !taken.counts.empty() || taken.looked || !taken.bindings.empty() || !taken.others.empty();
+        // (the first few, then now and then and whenever a surface is bound a new way)
+        if (something && (surfaceHarvests <= 40 || surfaceHarvests % 30 == 0 || !taken.bindings.empty() ||
+                          !taken.others.empty()))
+        {
+            std::uint32_t draws = 0, swapped = 0;
+            for (const auto& count : taken.counts)
+            {
+                draws += count.draws;
+                swapped += count.swapped;
+            }
+            LOG_INFO("T6: campaign draws since the last: {} surfaces drawn, {} draws, {} with a picture put right; {} "
+                     "draws had an index count of a surface's; {} new ways bound, {} other draws with the pictures",
+                     taken.counts.size(), draws, swapped, taken.looked, taken.bindings.size(), taken.others.size());
+        }
+        if (!taken.bindings.empty() || !taken.others.empty())
+        {
+            // names for the views: those of the pictures made here, and the game's images as they are now
+            std::unordered_map<void*, std::string> names;
+            for (const auto& [imageName, view] : textures)
+                if (view)
+                    names.try_emplace(view, "ours:" + imageName);
+            for (const auto& [imageName, image] : gameImages)
+                if (image && !IsBadReadPtr(image, 0x50))
+                    if (void* view = *reinterpret_cast<void* const*>(image); view)
+                        names.try_emplace(view, "game:" + imageName);
+            const auto describe = [&](const D3D11::SurfaceBinding& binding) {
+                std::string line;
+                for (const auto& view : binding.views)
+                {
+                    const auto named = names.find(view.view);
+                    // (what the game's materials and ours read it through, where it is one of their pictures)
+                    std::string kind;
+                    for (auto at = std::lower_bound(kindsGiven.begin(), kindsGiven.end(),
+                                                    std::pair<void*, std::uint32_t>{view.view, 0});
+                         at != kindsGiven.end() && at->first == view.view; ++at)
+                        kind += std::format("{}{:08x}", kind.empty() ? " <" : "/", at->second);
+                    line += std::format(" {}={}{}{} {}x{} f{}{}", view.slot,
+                                        named != names.end() ? named->second : std::format("?{}", view.view), kind,
+                                        kind.empty() ? "" : ">", view.width, view.height, view.format,
+                                        view.swapped ? " [put right]" : "");
+                }
+                return line;
+            };
+            for (const auto& binding : taken.bindings)
+            {
+                if (surfaceLinesLogged >= 600 || binding.tag >= surfaceLabels.size())
+                    continue;
+                ++surfaceLinesLogged;
+                const auto& label = surfaceLabels[binding.tag];
+                LOG_INFO("T6: campaign draw of {} surface {} ({}, made of {}; its pictures{}), {} indices, bound:{}",
+                         label.model, label.surface, label.material, label.donor, label.own, binding.indexCount,
+                         describe(binding));
+            }
+            for (const auto& binding : taken.others)
+                LOG_INFO("T6: campaign draw with the pictures from another index buffer {} (vertex buffer {}), {} "
+                         "indices, bound:{}",
+                         binding.indexBuffer, binding.vertexBuffer, binding.indexCount, describe(binding));
+        }
+        // (a picture the game made again, a surface's own pictures changed: given again then)
+        RegisterSurfaceViews();
     }
 
     const FaceRig* GetFaceRig(const void* xmodel)

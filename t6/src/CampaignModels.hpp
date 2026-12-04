@@ -50,6 +50,12 @@ namespace IWXMVM::T6::CampaignModels
     bool NeedsRefresh(const Donors& donors);
     void Refresh(const Donors& donors);
 
+    // What the game binds when it draws the built models' surfaces, from the draw hook's record since the last call
+    // (D3D11::TakeSurfaceDraws), logged: the pictures put right where the game binds another material's, how often, and
+    // each new way a surface was bound, named. The check's pictures are given again where the game's changed. Every few
+    // seconds, game's thread.
+    void LogSurfaceDraws();
+
     // The bones of a built model's face that T6iris poses itself (the eyes turn and the lids blink: the multiplayer
     // animations don't move them): their indices in its skeleton, -1 where it hasn't one
     struct FaceRig

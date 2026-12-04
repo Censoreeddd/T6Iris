@@ -271,6 +271,60 @@ namespace IWXMVM::D3D11
         int textureDetail = 0;
     };
     void SetRetro(const Retro& retro);
+
+    // Surfaces the game draws that the caller made buffers for (the multiplayer game's extra characters: one index
+    // buffer a surface), found by their index buffer when the game draws them, and the textures they are read with.
+    // The game may bind another material's pictures for such a surface (the one its sort key names, or the one drawn
+    // before it): for a draw of one, each bound view that is a picture of some kind (`kinds`: a view and the name hash
+    // of the sampler it is read through, 0 where it is more than one) other than the surface's own of that kind
+    // (`own`) is put back for the surface's own, and as it was after the draw.
+    // Replaces what was set; nothing set (no surfaces) leaves the game's draws alone. Any thread.
+    struct SurfaceViews
+    {
+        void* indexBuffer = nullptr;
+        std::uint32_t indexCount = 0;  // of a draw of all of it
+        std::uint32_t tag = 0;         // the caller's, given back
+        // a sampler's name hash, and the place the surface's view for it is kept (a picture's first field), read each
+        // time it's put back: the game makes its pictures' views again as it streams them, and lets the old go
+        std::vector<std::pair<std::uint32_t, void* const*>> own;
+    };
+    void SetSurfaceViews(std::vector<SurfaceViews> surfaces, std::vector<std::pair<void*, std::uint32_t>> kinds);
+    // What the game bound for a draw of a surface (a view of a texture 2D: its size and DXGI format)
+    struct BoundView
+    {
+        std::uint32_t slot = 0;
+        void* view = nullptr;
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        std::uint32_t format = 0;
+        bool swapped = false;  // put back for the surface's own
+    };
+    struct SurfaceBinding
+    {
+        std::uint32_t tag = 0;
+        std::uint32_t indexCount = 0;
+        void* indexBuffer = nullptr;
+        void* vertexBuffer = nullptr;  // the first slot's
+        std::vector<BoundView> views;
+    };
+    struct SurfaceDraws
+    {
+        struct Count
+        {
+            std::uint32_t tag = 0;
+            std::uint32_t draws = 0;
+            std::uint32_t swapped = 0;  // of them with a view put back
+        };
+        // the surfaces drawn since the last call, and how often
+        std::vector<Count> counts;
+        // each new way a surface was bound (a few of each), and the draws that bound a view of the surfaces' pictures
+        // from an index buffer that isn't theirs (their tag is unset)
+        std::vector<SurfaceBinding> bindings;
+        std::vector<SurfaceBinding> others;
+        std::uint32_t looked = 0;  // indexed draws with an index count of a surface's
+    };
+    SurfaceDraws TakeSurfaceDraws();
+
     // The Blur section's directional or radial blur (its type NONE, DIRECTIONAL or RADIAL), drawn after the screen
     // blur (the depth of field's Lens) and the flare, so it smears both
     void SetPictureBlur(const ScreenBlur& blur);
