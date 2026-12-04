@@ -14,8 +14,21 @@
 #include "MinHook.h"
 #include <d3dcompiler.h>
 #pragma comment(lib, "d3dcompiler.lib")
+#ifdef _MSC_VER
+// wincodec.h (the Windows SDK's) has a struct with a D2D1_PIXEL_FORMAT in it, a type the Windows SDK's dcommon.h
+// declares. The DirectX SDK (June 2010) has an older dcommon.h, found first, without that type and with the same
+// include guard, so the Windows SDK's isn't read: the build stopped at "wincodec.h(1173): 'PixelFormat': unknown
+// override specifier". The type is declared here, with the members the Windows SDK gives it; nothing else of this
+// file uses it.
+struct D2D1_PIXEL_FORMAT
+{
+    DXGI_FORMAT format;
+    UINT alphaMode;  // (a D2D1_ALPHA_MODE there)
+};
+#endif
 #include <wincodec.h>
 #pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "ole32.lib")
 
 #include "Mod.hpp"
 #include "ReShade.hpp"
