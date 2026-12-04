@@ -53,6 +53,8 @@ namespace IWXMVM::Components
     constexpr std::string_view NODE_CAMERAS = "cameras";
     constexpr std::string_view NODE_EDITED_CAMERA = "editedCamera";
     constexpr std::string_view NODE_FOLLOW_CUTS = "followCuts";
+    // the cameras' names, in order, camera 1's first (an empty one is the default; only when there is one)
+    constexpr std::string_view NODE_CAMERA_NAMES = "cameraNames";
     // the bone camera's settings (older builds skip them)
     constexpr std::string_view NODE_BONE_CAMERA = "boneCamera";
     // what the lens's Track focus and the lens flare follow (Types::ScreenTrack), and the flare's light
@@ -231,6 +233,13 @@ namespace IWXMVM::Components
             }
             if (!manager.AreCutsFollowed())
                 rootNode[NODE_FOLLOW_CUTS] = false;
+            if (manager.HasCustomCameraNames())
+            {
+                json names = json::array();
+                for (int i = 0; i < count; ++i)
+                    names.push_back(manager.GetCustomCameraName(i));
+                rootNode[NODE_CAMERA_NAMES] = names;
+            }
         }
 
         // the timeline's markers (older builds read the file without them)
@@ -488,6 +497,16 @@ namespace IWXMVM::Components
                     }
                 }
                 manager.LoadEditedCamera(rootNode.value(NODE_EDITED_CAMERA, 0));
+            }
+            if (rootNode.contains(NODE_CAMERA_NAMES) && rootNode[NODE_CAMERA_NAMES].is_array())
+            {
+                const auto& names = rootNode[NODE_CAMERA_NAMES];
+                auto& manager = Components::KeyframeManager::Get();
+                for (std::size_t i = 0; i < names.size() && i < static_cast<std::size_t>(KeyframeLogic::MAX_CAMERAS); ++i)
+                {
+                    if (names[i].is_string())
+                        manager.LoadCameraName(static_cast<int>(i), names[i].get<std::string>());
+                }
             }
             if (rootNode.contains(NODE_FOLLOW_CUTS))
                 Components::KeyframeManager::Get().LoadCutsFollowed(rootNode.value(NODE_FOLLOW_CUTS, true));

@@ -588,7 +588,8 @@ namespace IWXMVM::UI
     }
 
     // The numbered cameras, above the campath: a button for each (the edited one lit, and the one the cuts have playing
-    // at the playhead marked), + for another, how the dolly camera picks its camera, and cutting to this one here
+    // at the playhead marked), + for another, the edited one's name, how the dolly camera picks its camera, and
+    // cutting to this one here
     void DrawCameras()
     {
         auto& keyframeManager = Components::KeyframeManager::Get();
@@ -605,7 +606,8 @@ namespace IWXMVM::UI
 
         ImGui::PushID("cameras");
         const auto spacing = ImGui::GetStyle().ItemSpacing.x;
-        const auto perRow = std::min(KeyframeLogic::MAX_CAMERAS, 5);
+        // (names need room: two to a row once a camera has one, else the numbers fit five)
+        const auto perRow = keyframeManager.HasCustomCameraNames() ? 2 : 5;
         const auto width = std::floor((ImGui::GetContentRegionAvail().x - spacing * (perRow - 1)) / perRow);
         for (int i = 0; i < count; ++i)
         {
@@ -615,14 +617,20 @@ namespace IWXMVM::UI
             const bool selected = i == edited;
             if (selected)
                 ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            const auto label = std::format("{}{}", followed && i == playing ? ICON_FA_CARET_RIGHT " " : "", i + 1);
+            const auto& customName = keyframeManager.GetCustomCameraName(i);
+            const auto name = keyframeManager.GetCameraName(i);
+            // (the number, so it matches Alt+number, and the name if it has one, cut short to fit the button)
+            const auto label = ImGuiEx::FitText(
+                std::format("{}{}{}", followed && i == playing ? ICON_FA_CARET_RIGHT " " : "", i + 1,
+                            customName.empty() ? "" : "  " + customName),
+                width - ImGui::GetStyle().FramePadding.x * 2);
             if (ImGui::Button(label.c_str(), ImVec2(width, 0)))
                 Commands::Run(std::format("camera.slot{}", i + 1));
             if (selected)
                 ImGui::PopStyleColor();
             ImGuiEx::Keyframeable::Record(std::format("cameras.{}", i + 1));
             const auto key = Commands::GetShortcut(std::format("camera.slot{}", i + 1));
-            ImGui::SetItemTooltip("Camera %d: %zu nodes%s%s%s", i + 1, keyframeManager.GetCameraNodes(i).size(),
+            ImGui::SetItemTooltip("%s: %zu nodes%s%s%s", name.c_str(), keyframeManager.GetCameraNodes(i).size(),
                                   followed && i == playing ? ", playing here" : "", key.empty() ? "" : " (",
                                   key.empty() ? "" : (key + ")").c_str());
             ImGui::PopID();
@@ -636,12 +644,40 @@ namespace IWXMVM::UI
             ImGui::PopID();
         }
 
+        // the edited camera's name: typed in, kept when it is left (Enter or a click away), and the default when it is
+        // empty. The text is its own while it is typed, else the camera's.
+        {
+            // (room for no more than a name can have, and the end)
+            static std::array<char, KeyframeLogic::MAX_CAMERA_NAME_LENGTH + 1> draft{};
+            static int draftCamera = -1;
+            static bool typing = false;
+            const auto& customName = keyframeManager.GetCustomCameraName(edited);
+            if (!typing && (draftCamera != edited || customName != draft.data()))
+            {
+                std::snprintf(draft.data(), draft.size(), "%s", customName.c_str());
+                draftCamera = edited;
+            }
+            const auto defaultName = std::format("Camera {}", edited + 1);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Name");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputTextWithHint("##cameraName", defaultName.c_str(), draft.data(), draft.size());
+            typing = ImGui::IsItemActive();
+            if (ImGui::IsItemDeactivatedAfterEdit())
+                keyframeManager.RenameCamera(draftCamera, draft.data());
+            ImGuiEx::Keyframeable::Record("cameras.name");
+            ImGui::SetItemTooltip("The edited camera's name, shown on its button and in the messages. Empty is %s",
+                                  defaultName.c_str());
+        }
+
         // which camera the dolly camera plays, and the cuts
         ImGui::AlignTextToFramePadding();
         if (followed)
-            ImGui::TextDisabled("The dolly camera plays camera %d here, as the cuts say", playing + 1);
+            ImGui::TextDisabled("The dolly camera plays %s here, as the cuts say",
+                                keyframeManager.GetCameraName(playing).c_str());
         else
-            ImGui::TextDisabled("The dolly camera plays camera %d%s", edited + 1,
+            ImGui::TextDisabled("The dolly camera plays %s%s", keyframeManager.GetCameraName(edited).c_str(),
                                 cuts.empty() ? "" : " (the cuts are off)");
 
         const auto half = std::floor((ImGui::GetContentRegionAvail().x - spacing) / 2);
@@ -652,7 +688,7 @@ namespace IWXMVM::UI
             keyframeManager.RemoveCamera(edited);
         ImGui::EndDisabled();
         ImGuiEx::Keyframeable::Record("cameras.delete");
-        ImGui::SetItemTooltip("Delete camera %d, its nodes and the cuts to it", edited + 1);
+        ImGui::SetItemTooltip("Delete %s, its nodes and the cuts to it", keyframeManager.GetCameraName(edited).c_str());
 
         bool follow = keyframeManager.AreCutsFollowed();
         if (ImGui::Checkbox("Follow the cuts", &follow))
@@ -660,7 +696,8 @@ namespace IWXMVM::UI
         ImGuiEx::Keyframeable::Record("cameras.follow");
         ImGui::SetItemTooltip("Cuts are on the timeline's Camera Cut lane. Off, the dolly camera plays the edited camera");
         if (cuts.empty())
-            ImGui::TextDisabled("Cut here puts a cut to camera %d on the timeline, and the take switches to it", edited + 1);
+            ImGui::TextDisabled("Cut here puts a cut to %s on the timeline, and the take switches to it",
+                                keyframeManager.GetCameraName(edited).c_str());
         ImGui::PopID();
     }
 

@@ -1195,7 +1195,7 @@ TEST("a step of the cameras taken back puts everything as it was, nodes edited s
             return false;
         for (std::size_t i = 0; i < a.slots.size(); ++i)
         {
-            if (a.slots[i].nodes.size() != c.slots[i].nodes.size() ||
+            if (a.slots[i].name != c.slots[i].name || a.slots[i].nodes.size() != c.slots[i].nodes.size() ||
                 a.slots[i].constantSpeed != c.slots[i].constantSpeed ||
                 WhoseNodes(a.slots[i].nodes) != WhoseNodes(c.slots[i].nodes))
                 return false;
@@ -1262,4 +1262,93 @@ TEST("the dolly camera plays the camera the cuts have playing, or the edited one
     CHECK(b.bank.Remove(2, b.live, b.constantSpeed, b.cuts));
     CHECK(b.bank.GetPlaying(b.cuts, 300) == 0);  // (the first, until the next cut)
     CHECK(b.bank.GetPlaying(b.cuts, 600) == 1);
+}
+
+TEST("a camera's name is cleaned: valid UTF-8, no controls, no spaces around it, the most a name has")
+{
+    CHECK(KeyframeLogic::CleanCameraName("Wide shot") == "Wide shot");
+    CHECK(KeyframeLogic::CleanCameraName("   Wide shot \t") == "Wide shot");
+    CHECK(KeyframeLogic::CleanCameraName("Wide\nshot") == "Wide shot");
+    CHECK(KeyframeLogic::CleanCameraName("Wide\x01shot\x7F") == "Wide shot");
+    CHECK(KeyframeLogic::CleanCameraName("").empty());
+    CHECK(KeyframeLogic::CleanCameraName("   \t\n ").empty());
+    // (characters beyond ASCII stay, those that aren't valid go)
+    CHECK(KeyframeLogic::CleanCameraName("Caf\xC3\xA9 \xE6\x97\xA5\xE6\x9C\xAC") == "Caf\xC3\xA9 \xE6\x97\xA5\xE6\x9C\xAC");
+    CHECK(KeyframeLogic::CleanCameraName("a\xFF" "b\xC3" "c") == "abc");
+    CHECK(KeyframeLogic::CleanCameraName("a\xC0\x80" "b") == "ab");              // (overlong)
+    CHECK(KeyframeLogic::CleanCameraName("a\xED\xA0\x80" "b") == "ab");         // (a surrogate)
+    CHECK(KeyframeLogic::CleanCameraName("a\xF4\x90\x80\x80" "b") == "ab");    // (beyond U+10FFFF)
+
+    // too long: cut at the most, and the characters that fit whole
+    const std::string longName(100, 'x');
+    CHECK(KeyframeLogic::CleanCameraName(longName).size() == KeyframeLogic::MAX_CAMERA_NAME_LENGTH);
+    std::string accents;
+    for (int i = 0; i < 100; ++i)
+        accents += "\xC3\xA9";  // (2 bytes each)
+    const auto cut = KeyframeLogic::CleanCameraName(accents);
+    CHECK(cut.size() <= KeyframeLogic::MAX_CAMERA_NAME_LENGTH && cut.size() % 2 == 0 && !cut.empty());
+    // (3-byte characters: the 40 bytes hold 13 of them, 39 bytes, not 40 with a piece of the next)
+    std::string kanji;
+    for (int i = 0; i < 50; ++i)
+        kanji += "\xE6\x97\xA5";
+    const auto kanjiCut = KeyframeLogic::CleanCameraName(kanji);
+    CHECK(kanjiCut.size() == 39);
+    // (and the spaces a cut leaves at the end go)
+    CHECK(KeyframeLogic::CleanCameraName(std::string(39, 'x') + " yyyy") == std::string(39, 'x'));
+    // (cleaning a clean name changes nothing)
+    CHECK(KeyframeLogic::CleanCameraName(cut) == cut);
+}
+
+TEST("a camera's name stays with the camera: not swapped with the nodes, moved up when one before it is deleted")
+{
+    Bank b(3, 0);
+    CHECK(b.bank.GetName(0) == "Camera 1" && b.bank.GetName(2) == "Camera 3");
+    CHECK(!b.bank.HasCustomNames());
+
+    CHECK(b.bank.SetName(1, "  Close up  "));
+    CHECK(b.bank.GetName(1) == "Close up" && b.bank.GetCustomName(1) == "Close up");
+    CHECK(b.bank.GetName(0) == "Camera 1" && b.bank.HasCustomNames());
+    CHECK(!b.bank.SetName(1, "Close up"));        // (as it is already)
+    CHECK(!b.bank.SetName(1, " Close up "));      // (and as it is once cleaned)
+    CHECK(!b.bank.SetName(5, "Nobody"));          // (no such camera)
+    CHECK(!b.bank.SetName(-1, "Nobody"));
+
+    // switching moves the nodes and leaves the names
+    CHECK(b.bank.Switch(1, b.live, b.constantSpeed));
+    CHECK(b.bank.GetName(1) == "Close up" && WhoseNodes(b.live) == 2.0f);
+    CHECK(b.bank.Switch(2, b.live, b.constantSpeed));
+    CHECK(b.bank.GetName(1) == "Close up" && b.bank.GetName(2) == "Camera 3");
+
+    // empty is the default again
+    CHECK(b.bank.SetName(2, "Drone"));
+    CHECK(b.bank.SetName(2, ""));
+    CHECK(b.bank.GetName(2) == "Camera 3" && b.bank.GetCustomName(2).empty());
+    CHECK(!b.bank.SetName(2, "   "));
+
+    // a camera added has the default name; deleting one before a named camera takes its name along
+    CHECK(b.bank.SetName(2, "Drone"));
+    CHECK(b.bank.Remove(0, b.live, b.constantSpeed, b.cuts));
+    CHECK(b.bank.GetCount() == 2 && b.bank.GetName(0) == "Close up" && b.bank.GetName(1) == "Drone");
+    CHECK(b.bank.Add(b.live, b.constantSpeed));
+    CHECK(b.bank.GetName(2) == "Camera 3" && b.bank.GetName(0) == "Close up");
+
+    // the deleted camera's name goes with it (and the number shown is its place now)
+    CHECK(b.bank.Remove(0, b.live, b.constantSpeed, b.cuts));
+    CHECK(b.bank.GetName(0) == "Drone" && b.bank.GetName(1) == "Camera 2");
+}
+
+TEST("a step of the cameras taken back puts the names back too")
+{
+    Bank b(2, 0);
+    const auto before = b.bank.Capture(b.live, b.constantSpeed, b.cuts);
+    CHECK(b.bank.SetName(0, "Wide"));
+    const auto after = b.bank.Capture(b.live, b.constantSpeed, b.cuts);
+    CHECK(after.slots[0].name == "Wide" && before.slots[0].name.empty());
+
+    b.bank.Restore(before, b.live, b.constantSpeed, b.cuts);
+    CHECK(b.bank.GetName(0) == "Camera 1" && !b.bank.HasCustomNames());
+    b.bank.Restore(after, b.live, b.constantSpeed, b.cuts);
+    CHECK(b.bank.GetName(0) == "Wide" && b.bank.GetName(1) == "Camera 2");
+    // (the edited camera's nodes are still its own)
+    CHECK(WhoseNodes(b.live) == 1.0f && WhoseNodes(b.bank.GetNodes(1, b.live)) == 2.0f);
 }

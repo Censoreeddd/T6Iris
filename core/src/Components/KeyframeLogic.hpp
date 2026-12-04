@@ -156,6 +156,8 @@ namespace IWXMVM::KeyframeLogic
     {
         std::vector<Types::Keyframe> nodes;
         bool constantSpeed = false;
+        // what the user called it, empty for "Camera 2" (a name stays with its slot: it isn't swapped with the nodes)
+        std::string name;
     };
     // all the cameras as they were, for a step of the undo history to put back (the edited one's slot has its nodes in)
     struct CameraSetup
@@ -165,6 +167,12 @@ namespace IWXMVM::KeyframeLogic
         std::vector<Types::Keyframe> cuts;
         bool followCuts = true;
     };
+    // The most a camera's name has (bytes of UTF-8)
+    constexpr std::size_t MAX_CAMERA_NAME_LENGTH = 40;
+    // A name as a camera can have it: valid UTF-8 (what isn't is dropped), the controls of it turned to spaces, the
+    // spaces around it gone and the rest cut at the most there is (never in the middle of a character)
+    std::string CleanCameraName(std::string_view name);
+
     class CameraBank
     {
        public:
@@ -184,6 +192,14 @@ namespace IWXMVM::KeyframeLogic
         {
             followCuts = on;
         }
+
+        // A camera's name as it is shown: the user's, else "Camera 2" (its number, from 1)
+        std::string GetName(int index) const;
+        // what the user called it, empty if they haven't
+        const std::string& GetCustomName(int index) const;
+        bool HasCustomNames() const;
+        // false when it is the name it has already (a name is cleaned first; empty is the default)
+        bool SetName(int index, std::string_view name);
 
         // the nodes of a camera: live for the edited one
         const std::vector<Types::Keyframe>& GetNodes(int index, const std::vector<Types::Keyframe>& live) const;

@@ -31,4 +31,6 @@ namespace ImGuiEx
     // a moment. ApplyReveals, once a frame before ImGui::Render, does the unrolling to what was drawn.
     bool CollapsingHeader(const char* label, ImGuiTreeNodeFlags flags = 0);
     void ApplyReveals();
+    // Text that fits a width: cut short with "..." where it doesn't (never in the middle of a UTF-8 character)
+    std::string FitText(std::string_view text, float maxWidth);
 }  // namespace ImGuiEx

@@ -612,13 +612,19 @@ namespace IWXMVM::UI
                 if (selected)
                     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
                 const auto command = std::format("camera.slot{}", i + 1);
-                if (ImGui::Button(std::format("{}", i + 1).c_str(), ImVec2(ImGui::GetFrameHeight(), 0)))
+                // (the number, and the name if it has one, cut short so the bar keeps its room)
+                const auto& customName = keyframeManager.GetCustomCameraName(i);
+                const auto label =
+                    ImGuiEx::FitText(std::format("{}{}", i + 1, customName.empty() ? "" : "  " + customName), 110.0f);
+                const auto width = std::max(ImGui::GetFrameHeight(),
+                                            ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2);
+                if (ImGui::Button(label.c_str(), ImVec2(width, 0)))
                     Commands::Run(command);
                 if (selected)
                     ImGui::PopStyleColor();
                 const auto key = Commands::GetShortcut(command);
-                ImGui::SetItemTooltip("Camera %d%s%s%s", i + 1, i == playing ? " (plays now)" : "",
-                                      key.empty() ? "" : " - ", key.c_str());
+                ImGui::SetItemTooltip("%s%s%s%s", keyframeManager.GetCameraName(i).c_str(),
+                                      i == playing ? " (plays now)" : "", key.empty() ? "" : " - ", key.c_str());
                 ImGui::PopID();
             }
         }

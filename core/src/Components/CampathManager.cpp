@@ -111,7 +111,7 @@ namespace IWXMVM::Components
         {
             auto& keyframeManager = KeyframeManager::Get();
             if (keyframeManager.SetEditedCamera(index))
-                UI::Toasts::Show(std::format("Camera {}", index + 1), true);
+                UI::Toasts::Show(keyframeManager.GetCameraName(index), true);
         }
 
         std::optional<std::string> WhyCantSwitchCamera(int index)
@@ -136,7 +136,8 @@ namespace IWXMVM::Components
             {
                 if (here->value.floatingPoint == camera)
                 {
-                    UI::Toasts::Show(std::format("There's already a cut to camera {} at {}", keyframeManager.GetEditedCamera() + 1,
+                    UI::Toasts::Show(std::format("There's already a cut to {} at {}",
+                                                 keyframeManager.GetCameraName(keyframeManager.GetEditedCamera()),
                                                  UI::Toasts::FormatTime(tick)));
                     return;
                 }
@@ -149,9 +150,9 @@ namespace IWXMVM::Components
                 keyframeManager.AddKeyframe(property, Types::Keyframe(property, tick, Types::KeyframeValue(camera)));
                 keyframeManager.SortAndSaveKeyframes(cuts);
             }
-            UI::Toasts::Show(
-                std::format("Cut to camera {} at {}", keyframeManager.GetEditedCamera() + 1, UI::Toasts::FormatTime(tick)),
-                true);
+            UI::Toasts::Show(std::format("Cut to {} at {}", keyframeManager.GetCameraName(keyframeManager.GetEditedCamera()),
+                                         UI::Toasts::FormatTime(tick)),
+                             true);
         }
 
         void TogglePov()
@@ -297,7 +298,9 @@ namespace IWXMVM::Components
             .run =
                 [] {
                     if (KeyframeManager::Get().AddCamera())
-                        UI::Toasts::Show(std::format("Camera {} added", KeyframeManager::Get().GetCameraCount()), true);
+                        UI::Toasts::Show(std::format("{} added", KeyframeManager::Get().GetCameraName(
+                                                                         KeyframeManager::Get().GetEditedCamera())),
+                                         true);
                 },
             .keywords = "numbered cameras shot angle new",
         });

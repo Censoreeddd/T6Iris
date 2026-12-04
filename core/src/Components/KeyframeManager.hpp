@@ -60,6 +60,14 @@ namespace IWXMVM::Components
         bool AddCamera();
         // deletes a camera and its nodes, and the cuts to it; the cameras after it move up. false for the only camera.
         bool RemoveCamera(int index);
+        // A camera's name as it is shown: what the user called it, else "Camera 2" (its number). One step to undo.
+        std::string GetCameraName(int index) const;
+        const std::string& GetCustomCameraName(int index) const;
+        bool HasCustomCameraNames() const;
+        // an empty name is the default; false if it is the name already
+        bool RenameCamera(int index, std::string_view name);
+        // as a file has it (no step): the camera's, unless it has one already
+        void LoadCameraName(int index, std::string_view name);
         // whether the dolly camera follows the cuts (when there are some), else it plays the edited camera; saved with
         // the keys
         bool AreCutsFollowed() const;
@@ -282,7 +290,8 @@ namespace IWXMVM::Components
         KeyframeLogic::CameraSetup CaptureCameras() const;
         void RestoreCameras(KeyframeLogic::CameraSetup setup);
         // changes the cameras (switches, adds, deletes) as one step of the undo history named label
-        void ChangeCameras(std::string label, const std::function<void()>& change);
+        // (the timeline's selection is cleared, as the nodes of the cameras may be gone, unless it is kept)
+        void ChangeCameras(std::string label, const std::function<void()>& change, bool keepSelection = false);
         // a path's value at a tick: with the nodes and the speed it has
         Types::KeyframeValue EvaluateNodes(const Types::KeyframeableProperty& property,
                                            const std::vector<Types::Keyframe>& nodes, bool atConstantSpeed,

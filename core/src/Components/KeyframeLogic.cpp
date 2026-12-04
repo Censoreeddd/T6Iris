@@ -559,6 +559,103 @@ namespace IWXMVM::KeyframeLogic
         return kept;
     }
 
+    namespace
+    {
+        // how many bytes the character at the start of text takes, 0 if it isn't valid UTF-8 (no overlong forms,
+        // surrogates or beyond U+10FFFF)
+        std::size_t CharacterLength(std::string_view text)
+        {
+            const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(text[i]); };
+            if (text.empty())
+                return 0;
+            const auto first = byte(0);
+            if (first < 0x80)
+                return 1;
+            const auto length = first >= 0xF0 ? 4u : first >= 0xE0 ? 3u : first >= 0xC2 ? 2u : 0u;
+            if (length == 0 || first > 0xF4 || text.size() < length)
+                return 0;
+            for (std::size_t i = 1; i < length; ++i)
+            {
+                if ((byte(i) & 0xC0) != 0x80)
+                    return 0;
+            }
+            if (length == 3 && ((first == 0xE0 && byte(1) < 0xA0) || (first == 0xED && byte(1) >= 0xA0)))
+                return 0;
+            if (length == 4 && ((first == 0xF0 && byte(1) < 0x90) || (first == 0xF4 && byte(1) >= 0x90)))
+                return 0;
+            return length;
+        }
+    }  // namespace
+
+    std::string CleanCameraName(std::string_view name)
+    {
+        std::string cleaned;
+        while (!name.empty())
+        {
+            const auto length = CharacterLength(name);
+            if (length == 0)
+            {
+                name.remove_prefix(1);
+                continue;
+            }
+            const auto first = static_cast<unsigned char>(name[0]);
+            // (controls, tabs and line breaks among them, and DEL, are spaces)
+            if (length == 1 && (first < 0x20 || first == 0x7F))
+                cleaned += ' ';
+            else
+                cleaned.append(name.substr(0, length));
+            name.remove_prefix(length);
+        }
+        const auto trim = [](std::string& text) {
+            const auto begin = text.find_first_not_of(' ');
+            if (begin == std::string::npos)
+            {
+                text.clear();
+                return;
+            }
+            text.erase(0, begin);
+            text.erase(text.find_last_not_of(' ') + 1);
+        };
+        trim(cleaned);
+        if (cleaned.size() > MAX_CAMERA_NAME_LENGTH)
+        {
+            // (back to where a character starts)
+            auto cut = MAX_CAMERA_NAME_LENGTH;
+            while (cut > 0 && (static_cast<unsigned char>(cleaned[cut]) & 0xC0) == 0x80)
+                --cut;
+            cleaned.resize(cut);
+            trim(cleaned);
+        }
+        return cleaned;
+    }
+
+    std::string CameraBank::GetName(int index) const
+    {
+        index = std::clamp(index, 0, GetCount() - 1);
+        return slots[index].name.empty() ? std::format("Camera {}", index + 1) : slots[index].name;
+    }
+
+    const std::string& CameraBank::GetCustomName(int index) const
+    {
+        return slots[std::clamp(index, 0, GetCount() - 1)].name;
+    }
+
+    bool CameraBank::HasCustomNames() const
+    {
+        return std::ranges::any_of(slots, [](const CameraSlot& slot) { return !slot.name.empty(); });
+    }
+
+    bool CameraBank::SetName(int index, std::string_view name)
+    {
+        if (index < 0 || index >= GetCount())
+            return false;
+        auto cleaned = CleanCameraName(name);
+        if (slots[index].name == cleaned)
+            return false;
+        slots[index].name = std::move(cleaned);
+        return true;
+    }
+
     const std::vector<Types::Keyframe>& CameraBank::GetNodes(int index, const std::vector<Types::Keyframe>& live) const
     {
         index = std::clamp(index, 0, GetCount() - 1);

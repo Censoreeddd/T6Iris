@@ -329,4 +329,23 @@ namespace ImGuiEx
         }
         reveals.clear();
     }
+
+    std::string FitText(std::string_view text, float maxWidth)
+    {
+        const std::string whole(text);
+        if (ImGui::CalcTextSize(whole.c_str()).x <= maxWidth)
+            return whole;
+        // (one character less until it and the dots fit)
+        auto end = whole.size();
+        while (end > 0)
+        {
+            --end;
+            while (end > 0 && (static_cast<unsigned char>(whole[end]) & 0xC0) == 0x80)
+                --end;
+            const auto shortened = whole.substr(0, end) + "...";
+            if (end == 0 || ImGui::CalcTextSize(shortened.c_str()).x <= maxWidth)
+                return shortened;
+        }
+        return "...";
+    }
 }  // namespace ImGuiEx

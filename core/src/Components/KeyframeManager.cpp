@@ -648,14 +648,15 @@ namespace IWXMVM::Components
         Components::KeyframeSerializer::WriteRecentSoon();
     }
 
-    void KeyframeManager::ChangeCameras(std::string label, const std::function<void()>& change)
+    void KeyframeManager::ChangeCameras(std::string label, const std::function<void()>& change, bool keepSelection)
     {
         auto before = CaptureCameras();
         {
             std::lock_guard lock(camerasMutex);
             change();
         }
-        UI::TimelineSelection::Clear();
+        if (!keepSelection)
+            UI::TimelineSelection::Clear();
         Components::KeyframeSerializer::WriteRecentSoon();
         auto after = CaptureCameras();
         UndoHistory::Get().Push(
@@ -694,7 +695,40 @@ namespace IWXMVM::Components
     {
         if (cameras.AreCutsFollowed() == on)
             return;
-        ChangeCameras(on ? "follow the cuts" : "play the edited camera", [this, on] { cameras.SetCutsFollowed(on); });
+        ChangeCameras(
+            on ? "follow the cuts" : "play the edited camera", [this, on] { cameras.SetCutsFollowed(on); }, true);
+    }
+
+    std::string KeyframeManager::GetCameraName(int index) const
+    {
+        return cameras.GetName(index);
+    }
+
+    const std::string& KeyframeManager::GetCustomCameraName(int index) const
+    {
+        return cameras.GetCustomName(index);
+    }
+
+    bool KeyframeManager::HasCustomCameraNames() const
+    {
+        return cameras.HasCustomNames();
+    }
+
+    bool KeyframeManager::RenameCamera(int index, std::string_view name)
+    {
+        if (index < 0 || index >= GetCameraCount() || cameras.GetCustomName(index) == KeyframeLogic::CleanCameraName(name))
+            return false;
+        const auto before = cameras.GetName(index);
+        ChangeCameras(
+            std::format("rename {}", before), [this, index, name] { cameras.SetName(index, name); }, true);
+        return true;
+    }
+
+    void KeyframeManager::LoadCameraName(int index, std::string_view name)
+    {
+        std::lock_guard lock(camerasMutex);
+        if (index >= 0 && index < cameras.GetCount() && cameras.GetCustomName(index).empty())
+            cameras.SetName(index, name);
     }
 
     int KeyframeManager::GetPlayingCamera(std::uint32_t tick) const
