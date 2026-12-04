@@ -19,6 +19,9 @@ namespace IWXMVM::T6::CampaignModels
         std::map<std::string, const std::uint8_t*, std::less<>> byTechset;
         // the game's materials by their own name ("mc/mtl_gen_eye_iris_blue": the eyes are the game's own, as the characters have)
         std::map<std::string, const std::uint8_t*, std::less<>> byName;
+        // the game's images by their own name ("c_gen_arm_rim_mask_norim_c", the GfxImage structure): what the pack's
+        // materials name with a ',' first (common_mp's: the pack hasn't their pictures) is the game's copy of that one
+        std::map<std::string, const std::uint8_t*, std::less<>> imageByName;
         // the material a surface gets where none has its techset
         const std::uint8_t* standIn = nullptr;
         // SL_GetString: a script string's number (the bones' names are those)

@@ -421,6 +421,10 @@ namespace
             int source = 0;
             int part = 0;  // 0 whole, 1 a head without its crown, 2 its crown
             std::vector<std::uint16_t> tris;
+            // a crown is bald skin: all its vertices take the texture coordinates of a point of the forehead (the
+            // picture's own coordinates there are the hair painted or the black of the margin)
+            std::uint32_t foreheadUv = 0;
+            bool hasForehead = false;
         };
         std::vector<Out> outs;
         std::uint16_t lodCounts[4]{}, lodStarts[4]{};
@@ -512,8 +516,47 @@ namespace
                     }
                     if (head && !crown.empty() && !rest.empty())
                     {
+                        // The forehead: of the vertices the face's triangles use, the one in front, between the brows and
+                        // the hairline, nearest the middle across; its texture coordinates are what the crown gets.
+                        std::uint32_t foreheadUv = 0;
+                        bool haveForehead = false;
+                        {
+                            const auto* bytes = reinterpret_cast<const std::uint8_t*>(surface.verts0);
+                            float xFront = -1e9f, xBack = 1e9f, zTop = -1e9f, yMin = 1e9f, yMax = -1e9f;
+                            std::vector<std::array<float, 3>> pos(surface.vertCount);
+                            for (int i = 0; i < surface.vertCount; ++i)
+                            {
+                                std::memcpy(pos[i].data(), bytes + 32u * i, 12);
+                                xFront = std::max(xFront, pos[i][0]);
+                                xBack = std::min(xBack, pos[i][0]);
+                                zTop = std::max(zTop, pos[i][2]);
+                                yMin = std::min(yMin, pos[i][1]);
+                                yMax = std::max(yMax, pos[i][1]);
+                            }
+                            const float up = zTop - eyeZ;
+                            const float yMid = 0.5f * (yMin + yMax), yWidth = std::max(yMax - yMin, 0.001f);
+                            const float zLow = eyeZ + 0.15f * up, zHigh = eyeZ + 0.42f * up, zMid = 0.5f * (zLow + zHigh);
+                            const float xLeast = xFront - 0.30f * (xFront - xBack);
+                            std::vector<bool> used(surface.vertCount, false);
+                            for (const auto vert : rest)
+                                if (vert < surface.vertCount)
+                                    used[vert] = true;
+                            float best = 1e9f;
+                            for (int i = 0; i < surface.vertCount; ++i)
+                            {
+                                if (!used[i] || pos[i][0] < xLeast || pos[i][2] < zLow || pos[i][2] > zHigh)
+                                    continue;
+                                const float score = std::fabs(pos[i][1] - yMid) / yWidth + std::fabs(pos[i][2] - zMid) / up;
+                                if (score < best)
+                                {
+                                    best = score;
+                                    std::memcpy(&foreheadUv, bytes + 32u * i + 20, 4);
+                                    haveForehead = true;
+                                }
+                            }
+                        }
                         outs.push_back({s, 1, std::move(rest)});
-                        outs.push_back({s, 2, std::move(crown)});
+                        outs.push_back({s, 2, std::move(crown), foreheadUv, haveForehead});
                     }
                     else
                         outs.push_back({s, 0, {}});
@@ -624,7 +667,17 @@ namespace
             const bool tension = !asRigid && surface.vertInfo.tensionData != nullptr;
             Put(static_cast<std::uint8_t>(blend));
             Put(static_cast<std::uint8_t>(tension));
-            PutBytes(surface.verts0, 32u * surface.vertCount);
+            if (out.part == 2 && out.hasForehead)
+            {
+                // (the crown's vertices all look at one point of the forehead: its picture is skin all over)
+                std::vector<std::uint8_t> bald(32u * surface.vertCount);
+                std::memcpy(bald.data(), surface.verts0, bald.size());
+                for (int i = 0; i < surface.vertCount; ++i)
+                    std::memcpy(bald.data() + 32u * i + 20, &out.foreheadUv, 4);
+                PutBytes(bald.data(), bald.size());
+            }
+            else
+                PutBytes(surface.verts0, 32u * surface.vertCount);
             PutBytes(triList, 6u * triTotal);
             if (asRigid)
             {

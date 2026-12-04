@@ -40,6 +40,7 @@ namespace IWXMVM::T6::Props
         // col_map_mp at 12, from the names at 0xD4A8F0)
         constexpr std::int32_t ASSET_TYPE_XMODEL = 5;
         constexpr std::int32_t ASSET_TYPE_MATERIAL = 6;
+        constexpr std::int32_t ASSET_TYPE_IMAGE = 8;
         constexpr std::int32_t ASSET_TYPE_CLIPMAP_MP = 12;
         constexpr std::size_t DB_HASH_TABLE_SIZE = 0x9600;
         struct XAssetEntry
@@ -2705,6 +2706,20 @@ namespace IWXMVM::T6::Props
                     fromCharacter[techsetName] = character;
                     donors.byTechset[techsetName] = material;
                 }
+            });
+            // the game's images by name (a GfxImage's name is at +0x48, not first as the others'): the pictures of
+            // common_mp that the pack's materials only name
+            ForEachAsset([&](const XAssetEntry& entry) {
+                if (entry.type != ASSET_TYPE_IMAGE || !entry.header)
+                    return;
+                const auto image = static_cast<const std::uint8_t*>(entry.header);
+                if (IsBadReadPtr(image, 0x50))
+                    return;
+                const auto name = *reinterpret_cast<const char* const*>(image + 0x48);
+                if (!name || IsBadReadPtr(name, 64))
+                    return;
+                if (const auto length = strnlen(name, 64); length < 64)
+                    donors.imageByName.try_emplace(std::string(name, length), image);
             });
             // the stand-in: the first surface of a character with a face
             ForEachAsset([&](const XAssetEntry& entry) {

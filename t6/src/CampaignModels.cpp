@@ -8,6 +8,7 @@
 #include <malloc.h>
 #include <map>
 #include <mutex>
+#include <set>
 
 #include "D3D11.hpp"
 #include "IPakReader.hpp"
@@ -740,11 +741,124 @@ namespace IWXMVM::T6::CampaignModels
             return view;
         }
 
+        // DXGI's sRGB formats (the colour pictures the game samples with the hardware turning them to linear light), and
+        // the sRGB twin of a format that has one
+        bool IsSrgbFormat(std::uint32_t format)
+        {
+            return format == 29 || format == 72 || format == 75 || format == 78 || format == 91 || format == 93 ||
+                   format == 99;
+        }
+        std::uint32_t SrgbTwin(std::uint32_t format)
+        {
+            switch (format)
+            {
+                case 28: return 29;
+                case 71: return 72;
+                case 74: return 75;
+                case 77: return 78;
+                case 87: return 91;
+                case 98: return 99;
+                default: return format;
+            }
+        }
+
+        // Whether an address is code inside a loaded module (a COM object's methods are)
+        bool IsModuleCode(const void* address)
+        {
+            MEMORY_BASIC_INFORMATION info{};
+            if (!address || !VirtualQuery(address, &info, sizeof(info)) || info.State != MEM_COMMIT ||
+                info.Type != MEM_IMAGE)
+                return false;
+            const auto protect = info.Protect & 0xFF;
+            return protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ || protect == PAGE_EXECUTE_READWRITE ||
+                   protect == PAGE_EXECUTE_WRITECOPY;
+        }
+
+        // The format of the view a game image (GfxImage: the view at +0) is sampled through; 0 where there is none, or
+        // where what is there isn't a COM object (its table of methods in a module's data, GetDesc in its code)
+        std::uint32_t ViewFormatOf(const std::uint8_t* image)
+        {
+            if (!image || IsBadReadPtr(image, 4))
+                return 0;
+            auto* view = *reinterpret_cast<ID3D11ShaderResourceView* const*>(image);
+            if (!view || IsBadReadPtr(view, 4))
+                return 0;
+            const auto* table = *reinterpret_cast<void* const* const*>(view);
+            if (!table || IsBadReadPtr(table, 4 * 9))
+                return 0;
+            MEMORY_BASIC_INFORMATION info{};
+            if (!VirtualQuery(table, &info, sizeof(info)) || info.State != MEM_COMMIT || info.Type != MEM_IMAGE ||
+                !IsModuleCode(table[8]))
+                return 0;
+            D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+            view->GetDesc(&desc);
+            return static_cast<std::uint32_t>(desc.Format);
+        }
+
+        // The name of a game image (GfxImage: name +0x48), "?" where it can't be read
+        std::string ImageNameOf(const std::uint8_t* image)
+        {
+            if (!image || IsBadReadPtr(image, 0x50))
+                return "?";
+            const auto* name = *reinterpret_cast<const char* const*>(image + 0x48);
+            return name && !IsBadReadPtr(name, 64) ? std::string(name, strnlen(name, 64)) : "?";
+        }
+
+        // The name of a game material's techset (the material's +92, whose name is first), "" where it can't be read
+        std::string TechsetNameOf(const std::uint8_t* material)
+        {
+            if (!material || IsBadReadPtr(material, 0x70))
+                return "";
+            const auto* techset = *reinterpret_cast<const std::uint8_t* const*>(material + 92);
+            if (!techset || IsBadReadPtr(techset, 4))
+                return "";
+            const auto* name = *reinterpret_cast<const char* const*>(techset);
+            return name && !IsBadReadPtr(name, 64) ? std::string(name, strnlen(name, 64)) : "";
+        }
+
+        // The iwi format byte (DXT1 11, DXT3 12, DXT5 13, DXN 14) as the DXGI format the pack records, 0 where it isn't one
+        std::uint32_t DxgiOfIwiFormat(std::uint8_t format)
+        {
+            switch (format)
+            {
+                case 11: return 71;
+                case 12: return 74;
+                case 13: return 77;
+                case 14: return 83;
+                default: return 0;
+            }
+        }
+
+        // What an .iwi says of itself against what the pack recorded of the image: its width, height and block format
+        // are the file's own where they differ (the data is laid out by those). The note is for the log.
+        std::string CheckHeader(PackedImage& image, const std::vector<std::uint8_t>& file)
+        {
+            std::string note;
+            if (file.size() < 16 || std::memcmp(file.data(), "IWi\x1b", 4) != 0)
+                return note;
+            std::uint16_t width = 0, height = 0;
+            std::memcpy(&width, file.data() + 6, 2);
+            std::memcpy(&height, file.data() + 8, 2);
+            if (width && height && (width != image.width || height != image.height))
+            {
+                note += std::format(" HEADER {}x{} NOT THE PACK'S {}x{}", width, height, image.width, image.height);
+                image.width = width;
+                image.height = height;
+            }
+            if (const auto format = DxgiOfIwiFormat(file[4]); format && format != image.format)
+            {
+                note += std::format(" HEADER FORMAT {} NOT THE PACK'S {}", format, image.format);
+                image.format = format;
+            }
+            return note;
+        }
+
         // An image's .iwi (version 27: "IWi" 27, then a header 64 bytes in all, then its mips from the smallest up) as a
         // Direct3D texture; null with the reason. The formats are DXGI's, as the game's own images have: block
-        // compressed (71 BC1, 74 BC2, 77 BC3, 83 BC5) and the plain ones the characters' images use.
+        // compressed (71 BC1, 74 BC2, 77 BC3, 83 BC5) and the plain ones the characters' images use. srgb: the sRGB
+        // twin of the format, for a picture the game samples as such.
         ID3D11ShaderResourceView* MakeTexture(ID3D11Device* device, const PackedImage& image,
-                                              const std::vector<std::uint8_t>& file, std::string& why)
+                                              const std::vector<std::uint8_t>& file, std::string& why, bool srgb)
         {
             constexpr std::size_t HEADER = 4 + 1 + 1 + 6 + 4 + 16 + 32;
             if (file.size() < HEADER || std::memcmp(file.data(), "IWi\x1b", 4) != 0)
@@ -800,7 +914,7 @@ namespace IWXMVM::T6::CampaignModels
             desc.Height = image.height;
             desc.MipLevels = count;
             desc.ArraySize = 1;
-            desc.Format = static_cast<DXGI_FORMAT>(image.format);
+            desc.Format = static_cast<DXGI_FORMAT>(srgb ? SrgbTwin(image.format) : image.format);
             desc.SampleDesc.Count = 1;
             desc.Usage = D3D11_USAGE_IMMUTABLE;
             desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -825,7 +939,7 @@ namespace IWXMVM::T6::CampaignModels
         // 16 bytes: nameHash +0, the image +0xC); GfxImage (0x50): the view +0, width +0x14, height +0x16,
         // levelCount +0x1A, streaming +0x1B, pixels +0x20, streamedPartCount +0x3C, name +0x48, hash +0x4C.
         // A copy of a game material of the same techset with the pack's textures where it has the same sampler.
-        std::uint8_t* CloneMaterial(const PackedMaterial& packed, const std::uint8_t* donor)
+        std::uint8_t* CloneMaterial(const PackedMaterial& packed, const std::uint8_t* donor, const Donors& donors)
         {
             auto* clone = Allocate(0x70);
             std::memcpy(clone, donor, 0x70);
@@ -871,10 +985,21 @@ namespace IWXMVM::T6::CampaignModels
                              view != textures.end() && view->second ? "yes" : "no",
                              packedImage != packImages.end() ? "yes" : "no", slots);
                 }
-                if (view == textures.end() || !view->second)
+                const bool made = view != textures.end() && view->second && packedImage != packImages.end();
+                // (a picture the pack only names, with a ',' first, is common_mp's own and the game has it loaded: its
+                // copy of that one goes into the slot, the rim masks, eye maps and fabric the pack has no pixels of)
+                const std::uint8_t* ownImage = nullptr;
+                if (!made && texture.image.size() > 1 && texture.image.front() == ',')
+                    if (const auto own = donors.imageByName.find(std::string_view(texture.image).substr(1));
+                        own != donors.imageByName.end())
+                        ownImage = own->second;
+                if (!made && !ownImage)
+                {
+                    if (texture.image.starts_with(','))
+                        LOG_INFO("T6: campaign {}: the game has no image {} for texture {:08x}: the donor's stays",
+                                 packed.name, texture.image.substr(1), texture.nameHash);
                     continue;
-                if (packedImage == packImages.end())
-                    continue;
+                }
                 // (a world material's colour and normal maps (a0ab1041, 59d30d0f) are a character material's
                 // f039ec2d and 942cbff0: the hair has the first)
                 std::uint32_t want = texture.nameHash;
@@ -903,6 +1028,14 @@ namespace IWXMVM::T6::CampaignModels
                     if (hash != want)
                         continue;
                     placed = true;
+                    // (the sampler's wrapping and filtering as the pack's own material had them)
+                    if (texture.sampler)
+                        copy[16u * slot + 6] = texture.sampler;
+                    if (ownImage)
+                    {
+                        Store(copy, 16u * slot + 12, const_cast<std::uint8_t*>(ownImage));
+                        break;
+                    }
                     const auto* donorImage = *reinterpret_cast<const std::uint8_t* const*>(copy + 16u * slot + 12);
                     auto* image = Allocate(0x50);
                     if (donorImage)
@@ -920,8 +1053,11 @@ namespace IWXMVM::T6::CampaignModels
                     break;
                 }
                 // (what a material of the pack gave its donor, for a look when a surface's picture is wrong)
-                if (packed.name.find("shoes") != std::string::npos || packed.name.find("_snw") != std::string::npos ||
-                    packed.name.find("head") != std::string::npos || !placed)
+                if (ownImage)
+                    LOG_INFO("T6: campaign {}: texture {:08x} is the game's own {} ({})", packed.name, texture.nameHash,
+                             texture.image.substr(1), placed ? "in the donor's slot of that name" : "no slot in the donor's table");
+                else if (packed.name.find("shoes") != std::string::npos || packed.name.find("_snw") != std::string::npos ||
+                         packed.name.find("head") != std::string::npos || !placed)
                     LOG_INFO("T6: campaign {}: texture {:08x} ({}, {}x{}) {}", packed.name, texture.nameHash, texture.image,
                              packedImage->second.width, packedImage->second.height,
                              placed ? "is in the donor's slot of that name" : "has no slot in the donor's table");
@@ -1146,9 +1282,56 @@ namespace IWXMVM::T6::CampaignModels
                     names += " " + techset;
             LOG_INFO("T6: campaign: the game's techsets of characters or alpha:{}", names);
         }
-        std::size_t made = 0, missing = 0, failed = 0;
+        // The colour space the game samples each sampler's picture in, as its own materials' views say (a colour map
+        // of an sRGB format is turned to linear light by the hardware; a picture made as plain bytes where the game's
+        // are sRGB comes out pale and flat): by the sampler's name hash, 1 sRGB, 0 not. The log has every donor's slots.
+        std::map<std::uint32_t, int> slotGamma;
+        {
+            const auto probe = [&](const std::uint8_t* material, const std::string& label) {
+                if (!material || IsBadReadPtr(material, 0x70))
+                    return;
+                const auto count = material[0x54];
+                const auto* table = *reinterpret_cast<const std::uint8_t* const*>(material + 0x60);
+                if (!table || !count || IsBadReadPtr(table, 16u * count))
+                    return;
+                std::string line;
+                for (unsigned slot = 0; slot < count; ++slot)
+                {
+                    std::uint32_t hash = 0;
+                    std::memcpy(&hash, table + 16u * slot, 4);
+                    const auto* image = *reinterpret_cast<const std::uint8_t* const*>(table + 16u * slot + 12);
+                    const auto format = ViewFormatOf(image);
+                    line += std::format(" {:08x}={} (view format {}, sampler {:02x})", hash, ImageNameOf(image), format,
+                                        table[16u * slot + 6]);
+                    if (!format)
+                        continue;
+                    const int gamma = IsSrgbFormat(format) ? 1 : 0;
+                    if (const auto [at, added] = slotGamma.try_emplace(hash, gamma); !added && at->second != gamma)
+                        line += " [the other way from the first donor's]";
+                }
+                LOG_INFO("T6: campaign donor {}:{}", label, line);
+            };
+            const auto cloth = ClothKey(donors);
+            probe(cloth, "plain cloth");
+            for (const auto& [techset, material] : donors.byTechset)
+                if (material != cloth && (techset.starts_with("mc_sw4_3d_char") || techset.starts_with("mc_lit_sm_b0c0n0s0")))
+                    probe(material, techset);
+            if (const auto blue = donors.byName.find("mc/mtl_gen_eye_iris_blue"); blue != donors.byName.end())
+                probe(blue->second, "the game's blue iris");
+            std::string known;
+            for (const auto& [hash, gamma] : slotGamma)
+                known += std::format(" {:08x}:{}", hash, gamma ? "sRGB" : "linear");
+            LOG_INFO("T6: campaign: the colour space of the game's samplers:{}", known.empty() ? " (no view could be read)" : known);
+        }
+        // where each picture of the pack is used (the samplers' name hashes)
+        std::map<std::string, std::set<std::uint32_t>> imageSlots;
+        for (const auto& [materialName, material] : packMaterials)
+            for (const auto& texture : material.textures)
+                imageSlots[texture.image].insert(texture.nameHash);
+
+        std::size_t made = 0, missing = 0, failed = 0, srgbMade = 0;
         std::map<std::string, std::size_t> fromArchive;
-        for (const auto& [name, image] : packImages)
+        for (auto& [name, image] : packImages)
         {
             if (textures.contains(name))
                 continue;
@@ -1175,7 +1358,9 @@ namespace IWXMVM::T6::CampaignModels
                 name.find("glass") != std::string::npos || name.find("visor") != std::string::npos ||
                 name.find("goggle") != std::string::npos || name.find("balaclava") != std::string::npos ||
                 name.find("hoodie") != std::string::npos || name.find("helmet") != std::string::npos ||
-                name.find("head_n") != std::string::npos || name.find("head_s") != std::string::npos)
+                name.find("head_n") != std::string::npos || name.find("head_s") != std::string::npos ||
+                ((name.find("isa_") != std::string::npos || name.find("seal6") != std::string::npos) &&
+                 name.ends_with("_c")))
             {
                 const auto folder = zoneFolder.parent_path().parent_path() / "T6iris-campaign-debug";
                 std::error_code made;
@@ -1187,15 +1372,32 @@ namespace IWXMVM::T6::CampaignModels
                 LOG_INFO("T6: campaign debug image {} is {:08x}_{:08x}_{}x{}_f{}.iwi", name, image.hash, image.dataHash,
                          image.width, image.height, image.format);
             }
+            // what the file says of itself (its size, its sizes, and whether it is marked as sRGB: bit 30 of the word at 12)
+            const auto note = CheckHeader(image, file);
+            const bool marked = file.size() >= 16 && (file[15] & 0x40) != 0;
+            int votes = 0, views = 0;
+            for (const auto hash : imageSlots[name])
+                if (const auto gamma = slotGamma.find(hash); gamma != slotGamma.end())
+                {
+                    ++views;
+                    votes += gamma->second;
+                }
+            // (the game's views for the sampler say how; where none could be read, the picture's own mark does)
+            const bool srgb = (views ? votes > 0 : marked) && SrgbTwin(image.format) != image.format;
             std::string why;
-            const auto view = MakeTexture(device, image, file, why);
+            const auto view = MakeTexture(device, image, file, why, srgb);
             if (!view)
             {
                 ++failed;
-                LOG_INFO("T6: campaign image {} ({}x{}, format {}, {} bytes, in {}): {}", name, image.width,
-                         image.height, image.format, file.size(), *where, why);
+                LOG_INFO("T6: campaign image {} ({}x{}, format {}, {} bytes, in {}): {}{}", name, image.width,
+                         image.height, image.format, file.size(), *where, why, note);
                 continue;
             }
+            LOG_INFO("T6: campaign image {} {}x{} f{} {} bytes from {}: {} (the file's mark {}, {} of the game's views){}",
+                     name, image.width, image.height, image.format, file.size(), *where, srgb ? "sRGB" : "linear",
+                     marked ? "sRGB" : "none", views, note);
+            if (srgb)
+                ++srgbMade;
             textures[name] = view;
             ++fromArchive[*where];
             ++made;
@@ -1236,6 +1438,22 @@ namespace IWXMVM::T6::CampaignModels
                         }
                     const char* how = "";
                     const std::uint8_t* base = PickDonor(donors, packed->second.techset, &how);
+                    // an iris of another colour is the game's blue one with that colour: its rim mask, eye normal and
+                    // specular maps and its numbers are the game's own, not an arm's
+                    if (materialName.find("eye_iris") != std::string::npos)
+                        if (const auto blue = donors.byName.find("mc/mtl_gen_eye_iris_blue"); blue != donors.byName.end())
+                        {
+                            const auto wanted = packed->second.techset.starts_with(',') ? packed->second.techset.substr(1)
+                                                                                        : packed->second.techset;
+                            if (TechsetNameOf(blue->second) == wanted)
+                            {
+                                base = blue->second;
+                                how = "the game's blue iris, for a colour of its own";
+                            }
+                            else
+                                LOG_INFO("T6: campaign: the game's blue iris is of techset {}, not {}",
+                                         TechsetNameOf(blue->second), wanted);
+                        }
                     HairSettings hair;
                     if (hairMaterial)
                     {
@@ -1272,16 +1490,38 @@ namespace IWXMVM::T6::CampaignModels
                                     .emplace(materialName, ChangeInPlace(packed->second, const_cast<std::uint8_t*>(base)))
                                     .first;
                     else
-                        clone = givenMaterials.emplace(materialName, CloneMaterial(packed->second, base)).first;
+                        clone = givenMaterials.emplace(materialName, CloneMaterial(packed->second, base, donors)).first;
                     ++materialsMade;
+                    // (what each slot of the material ended up with: the image's name and size, and the format of its view)
+                    {
+                        const auto* result = clone->second;
+                        const auto count = result[0x54];
+                        const auto* table = *reinterpret_cast<const std::uint8_t* const*>(result + 0x60);
+                        std::string line;
+                        for (unsigned slot = 0; table && slot < count; ++slot)
+                        {
+                            std::uint32_t hash = 0;
+                            std::memcpy(&hash, table + 16u * slot, 4);
+                            const auto* image = *reinterpret_cast<const std::uint8_t* const*>(table + 16u * slot + 12);
+                            std::uint16_t width = 0, height = 0;
+                            if (image && !IsBadReadPtr(image, 0x50))
+                            {
+                                std::memcpy(&width, image + 0x14, 2);
+                                std::memcpy(&height, image + 0x16, 2);
+                            }
+                            line += std::format(" {:08x}={} {}x{} v{}", hash, ImageNameOf(image), width, height,
+                                                ViewFormatOf(image));
+                        }
+                        LOG_INFO("T6: campaign slots of {}:{}", materialName, line);
+                    }
                 }
                 if (false && materialName.find("eye_iris") != std::string::npos)
                     TuneEye(clone->second, zoneFolder.parent_path().parent_path() / "T6iris-eye.txt");
                 std::memcpy(record.handles + 4 * s, &clone->second, 4);
             }
         }
-        return std::format("{} textures made ({}), {} in no archive, {} not made, {} materials with them", made,
-                           where, missing, failed, materialsMade);
+        return std::format("{} textures made ({}) {} of them sRGB, {} in no archive, {} not made, {} materials with them",
+                           made, where, srgbMade, missing, failed, materialsMade);
     }
 
     const FaceRig* GetFaceRig(const void* xmodel)
