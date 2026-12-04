@@ -742,10 +742,13 @@ namespace IWXMVM::T6::Theater
         void LogMemory()
         {
             const auto stats = Faults::ReadMemory();
+            // (what the address space is made of, and its largest pieces and whose: where it went is the question)
             if (stats.freeAddressSpace < (384ull << 20) || stats.largestFreeBlock < (96ull << 20))
-                LOG_WARN("T6: the game is nearly out of memory: {}", Faults::DescribeMemory(stats));
+                LOG_WARN("T6: the game is nearly out of memory: {}; {}; its largest pieces: {}",
+                         Faults::DescribeMemory(stats), Faults::DescribeUse(stats), Faults::DescribeBiggestRegions(6));
             else
-                LOG_INFO("T6: memory: {}", Faults::DescribeMemory(stats));
+                LOG_INFO("T6: memory: {}; {}; its largest pieces: {}", Faults::DescribeMemory(stats),
+                         Faults::DescribeUse(stats), Faults::DescribeBiggestRegions(6));
         }
 
         void WatchForFreezes()

@@ -5,6 +5,7 @@
 #include <exception>
 #include <format>
 #include <string>
+#include <vector>
 
 #pragma comment(lib, "psapi.lib")
 
@@ -23,6 +24,12 @@ namespace IWXMVM::Faults
         std::uint64_t privateBytes = 0;      // what the game has committed of its own
         std::uint64_t workingSet = 0;        // of the game's memory, what is in RAM now
         std::uint64_t commitLeft = 0;        // what the system can still commit (RAM and the page file, all programs)
+        // what the rest of the address space is (free and these make 4 GB): a game that has little left of it, with a
+        // few hundred MB of its own, has the rest in one of these
+        std::uint64_t committedBytes = 0;  // private memory in use (heaps, buffers)
+        std::uint64_t reservedBytes = 0;   // set aside and not yet in use: nothing else can have it either
+        std::uint64_t mappedBytes = 0;     // files and shared memory mapped in (the graphics driver's, for one)
+        std::uint64_t imageBytes = 0;      // programs and libraries
     };
 
     // (the address space is walked: a few milliseconds, not for every frame)
@@ -42,6 +49,14 @@ namespace IWXMVM::Faults
                 stats.freeAddressSpace += region.RegionSize;
                 stats.largestFreeBlock = std::max<std::uint64_t>(stats.largestFreeBlock, region.RegionSize);
             }
+            else if (region.State == MEM_RESERVE)
+                stats.reservedBytes += region.RegionSize;
+            else if (region.Type == MEM_IMAGE)
+                stats.imageBytes += region.RegionSize;
+            else if (region.Type == MEM_MAPPED)
+                stats.mappedBytes += region.RegionSize;
+            else
+                stats.committedBytes += region.RegionSize;
             const auto next = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize;
             if (next <= address)
                 break;
@@ -73,6 +88,71 @@ namespace IWXMVM::Faults
     inline std::string DescribeMemory()
     {
         return DescribeMemory(ReadMemory());
+    }
+
+    // What the address space is made of (see MemoryStats)
+    inline std::string DescribeUse(const MemoryStats& stats)
+    {
+        return std::format("the address space is {} MB committed, {} MB reserved, {} MB mapped files, {} MB programs "
+                           "and libraries, {} MB free",
+                           stats.committedBytes >> 20, stats.reservedBytes >> 20, stats.mappedBytes >> 20,
+                           stats.imageBytes >> 20, stats.freeAddressSpace >> 20);
+    }
+
+    // The largest pieces of the address space in use, and whose they are: "112 MB mapped at 0x2a000000 T6iris-x.bin,
+    // 96 MB reserved at 0x1c000000". (Allocates: not for a crash's last words.)
+    inline std::string DescribeBiggestRegions(std::size_t count)
+    {
+        struct Piece
+        {
+            std::uint64_t size;
+            std::uintptr_t base;
+            DWORD state;
+            DWORD type;
+        };
+        constexpr std::uint64_t SMALLEST = 4ull << 20;
+        std::vector<Piece> pieces;
+        SYSTEM_INFO system{};
+        GetSystemInfo(&system);
+        const auto end = reinterpret_cast<std::uintptr_t>(system.lpMaximumApplicationAddress);
+        MEMORY_BASIC_INFORMATION region{};
+        for (auto address = reinterpret_cast<std::uintptr_t>(system.lpMinimumApplicationAddress); address < end;)
+        {
+            if (VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) != sizeof(region))
+                break;
+            if (region.State != MEM_FREE && region.RegionSize >= SMALLEST)
+                pieces.push_back({region.RegionSize, reinterpret_cast<std::uintptr_t>(region.BaseAddress),
+                                  region.State, region.Type});
+            const auto next = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize;
+            if (next <= address)
+                break;
+            address = next;
+        }
+        std::sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.size > b.size; });
+        std::string text;
+        for (std::size_t i = 0; i < pieces.size() && i < count; ++i)
+        {
+            const auto& piece = pieces[i];
+            const char* kind = piece.state == MEM_RESERVE  ? "reserved"
+                               : piece.type == MEM_IMAGE   ? "library"
+                               : piece.type == MEM_MAPPED  ? "mapped"
+                                                           : "committed";
+            std::string owner;
+            if (piece.state != MEM_RESERVE && (piece.type == MEM_IMAGE || piece.type == MEM_MAPPED))
+            {
+                wchar_t wide[MAX_PATH]{};
+                char narrow[MAX_PATH * 3]{};
+                if (GetMappedFileNameW(GetCurrentProcess(), reinterpret_cast<LPVOID>(piece.base), wide, MAX_PATH) &&
+                    WideCharToMultiByte(CP_UTF8, 0, wide, -1, narrow, static_cast<int>(sizeof(narrow)), nullptr,
+                                        nullptr))
+                {
+                    const char* file = std::strrchr(narrow, '\\');
+                    owner = std::string(" ") + (file ? file + 1 : narrow);
+                }
+            }
+            text += std::format("{}{} MB {} at {:#x}{}", i ? ", " : "", piece.size >> 20, kind, piece.base, owner);
+        }
+        return text.empty() ? std::string("none over 4 MB") : text;
     }
 
     // ---- where an address is ----

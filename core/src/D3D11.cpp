@@ -14,6 +14,8 @@
 #include "MinHook.h"
 #include <d3dcompiler.h>
 #pragma comment(lib, "d3dcompiler.lib")
+#include <wincodec.h>
+#pragma comment(lib, "windowscodecs.lib")
 
 #include "Mod.hpp"
 #include "ReShade.hpp"
@@ -121,6 +123,7 @@ namespace IWXMVM::D3D11
         bool planeTried = false;
         bool retroShaderTried = false;
         bool passShadersTried = false;
+        std::uint64_t passRetryAt = 0;
         ID3D11PixelShader* lensPrepareShader = nullptr;
         ID3D11PixelShader* lensGatherShader = nullptr;
         ID3D11PixelShader* lensTileMaxShader = nullptr;
@@ -357,6 +360,8 @@ namespace IWXMVM::D3D11
         ID3D11RasterizerState* blurRasterizer = nullptr;
         ID3D11DepthStencilState* blurDepthState = nullptr;
         bool blurShadersTried = false;
+        // (a shader left for want of memory: when to try it again, 0 for not at all)
+        std::uint64_t blurRetryAt = 0;
         ID3D11Texture2D* blurFrame = nullptr;
         ID3D11ShaderResourceView* blurFrameView = nullptr;
         D3D11_TEXTURE2D_DESC blurFrameDesc{};
@@ -447,12 +452,19 @@ namespace IWXMVM::D3D11
         }
 
         // The shader compiler (D3DCOMPILER_43, the SDK's old one) was seen to fault in its own message code, writing
-        // through a null pointer, with the game at the end of its address space. So it isn't run with too little room,
+        // through a null pointer, with the game at the end of its address space. So it isn't run with next to no room,
         // and a fault in it is a compile that failed (the effect isn't drawn), not the end of the game. Twice, and it
         // isn't run again: what it faulted in may be left in a state it can't be trusted from.
+        // (The room it is left alone for is small: a game with ReShade's every effect loaded lives on a few hundred MB
+        // of address space, and the effects have to be compiled there. The first of these limits was a good deal
+        // higher, and left the multi-pass capture's shaders, ten of them, uncompiled.)
         int compilerFaults = 0;
-        constexpr std::uint64_t COMPILE_MIN_FREE = 192ull << 20;
-        constexpr std::uint64_t COMPILE_MIN_BLOCK = 48ull << 20;
+        constexpr std::uint64_t COMPILE_MIN_FREE = 64ull << 20;
+        constexpr std::uint64_t COMPILE_MIN_BLOCK = 24ull << 20;
+        // How many compiles were left alone for want of memory: what asked for one can tell by it that it may ask again
+        std::uint32_t compileRefusals = 0;
+        // When a shader left for want of memory is tried again
+        constexpr std::uint64_t COMPILE_RETRY_MS = 8000;
 
         // (a function with __try has no C++ objects to unwind)
         HRESULT CompileCatching(LPCVOID source, SIZE_T size, LPCSTR name, const D3D_SHADER_MACRO* defines,
@@ -487,11 +499,22 @@ namespace IWXMVM::D3D11
             const auto before = Faults::ReadMemory();
             if (before.freeAddressSpace < COMPILE_MIN_FREE || before.largestFreeBlock < COMPILE_MIN_BLOCK)
             {
-                LOG_ERROR("Not compiling the {}'s {}: the game is nearly out of memory ({})", shader, entry,
-                          Faults::DescribeMemory(before));
-                ToastMemory(std::format("T6Iris can't prepare the {} effect, the game is out of memory: save your "
-                                        "work, then restart the game",
-                                        shader));
+                ++compileRefusals;
+                // (those that ask again are told once in a while: a row of them is one message)
+                static std::uint64_t lastRefusalLogged = 0;
+                static std::uint32_t refusalsQuiet = 0;
+                const auto now = GetTickCount64();
+                if (!lastRefusalLogged || now - lastRefusalLogged >= 5000)
+                {
+                    LOG_ERROR("Not compiling the {}'s {}: the game is nearly out of memory ({}){}", shader, entry,
+                              Faults::DescribeMemory(before),
+                              refusalsQuiet ? std::format(" ({} more left alone since)", refusalsQuiet) : std::string());
+                    lastRefusalLogged = now;
+                    refusalsQuiet = 0;
+                }
+                else
+                    ++refusalsQuiet;
+                ToastMemory(std::format("T6Iris can't prepare the {} effect: the game is nearly out of memory", shader));
                 return E_OUTOFMEMORY;
             }
             const auto started = GetTickCount64();
@@ -523,6 +546,7 @@ namespace IWXMVM::D3D11
         // ---- Images ----
         constexpr std::uintmax_t MAX_IMAGE_FILE_BYTES = 256ull << 20;
         constexpr UINT MAX_IMAGE_SIDE = 16384;  // the graphics card's own limit
+        constexpr UINT DIRT_IMAGE_MAX_SIDE = 4096;
 
         // How many bytes a pixel of this format takes once D3DX11 has made it a texture (4 where it isn't told)
         std::uint64_t ImageBytesPerPixel(DXGI_FORMAT format)
@@ -573,11 +597,267 @@ namespace IWXMVM::D3D11
             }
         }
 
+        // ---- A picture too big, or the game too short of room for it, read at less ----
+        // (a photograph of 24 megapixels is a hundred MB decoded, and several times that at once while it is made a
+        // texture: a game on a few hundred MB of address space hasn't it, and a lens dirt overlay or a sky has no use
+        // for all of it)
+
+        template <typename T>
+        struct ComRef
+        {
+            T* pointer = nullptr;
+            ComRef() = default;
+            ComRef(const ComRef&) = delete;
+            ComRef& operator=(const ComRef&) = delete;
+            ~ComRef()
+            {
+                if (pointer)
+                    pointer->Release();
+            }
+            T** Put()
+            {
+                return &pointer;
+            }
+            T* Get() const
+            {
+                return pointer;
+            }
+            T* operator->() const
+            {
+                return pointer;
+            }
+        };
+
+        // The first frame of an image file as 8 bit RGBA, width x height pixels (4 bytes each, no padding), in `pixels`.
+        // WIC scales it as it decodes it, a few rows at a time, so the picture is never held at its own size. A format
+        // the scaler won't take (CMYK, say) is converted before it is scaled instead of after.
+        HRESULT DecodeReduced(const void* data, std::size_t size, UINT width, UINT height, std::uint8_t* pixels,
+                              bool convertFirst)
+        {
+            // (a thread that COM was started on another way is used as it is, and not ended here)
+            const bool startedHere = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+            HRESULT result = E_FAIL;
+            {
+                ComRef<IWICImagingFactory> factory;
+                ComRef<IWICStream> stream;
+                ComRef<IWICBitmapDecoder> decoder;
+                ComRef<IWICBitmapFrameDecode> frame;
+                ComRef<IWICBitmapScaler> scaler;
+                ComRef<IWICFormatConverter> converter;
+                result = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                          IID_PPV_ARGS(factory.Put()));
+                if (SUCCEEDED(result))
+                    result = factory->CreateStream(stream.Put());
+                if (SUCCEEDED(result))
+                    result = stream->InitializeFromMemory(const_cast<BYTE*>(static_cast<const BYTE*>(data)),
+                                                          static_cast<DWORD>(size));
+                if (SUCCEEDED(result))
+                    result = factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand,
+                                                              decoder.Put());
+                if (SUCCEEDED(result))
+                    result = decoder->GetFrame(0, frame.Put());
+                if (SUCCEEDED(result))
+                    result = factory->CreateBitmapScaler(scaler.Put());
+                if (SUCCEEDED(result))
+                    result = factory->CreateFormatConverter(converter.Put());
+                const UINT stride = width * 4;
+                const UINT bytes = stride * height;
+                if (SUCCEEDED(result) && convertFirst)
+                {
+                    result = converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone,
+                                                   nullptr, 0.0, WICBitmapPaletteTypeCustom);
+                    if (SUCCEEDED(result))
+                        result = scaler->Initialize(converter.Get(), width, height, WICBitmapInterpolationModeFant);
+                    if (SUCCEEDED(result))
+                        result = scaler->CopyPixels(nullptr, stride, bytes, pixels);
+                }
+                else if (SUCCEEDED(result))
+                {
+                    result = scaler->Initialize(frame.Get(), width, height, WICBitmapInterpolationModeFant);
+                    if (SUCCEEDED(result))
+                        result = converter->Initialize(scaler.Get(), GUID_WICPixelFormat32bppRGBA,
+                                                       WICBitmapDitherTypeNone, nullptr, 0.0,
+                                                       WICBitmapPaletteTypeCustom);
+                    if (SUCCEEDED(result))
+                        result = converter->CopyPixels(nullptr, stride, bytes, pixels);
+                }
+            }
+            if (startedHere)
+                CoUninitialize();
+            return result;
+        }
+
+        // (a function with __try has no C++ objects to unwind)
+        HRESULT DecodeCatching(const void* data, SIZE_T size, UINT width, UINT height, std::uint8_t* pixels,
+                               Fault* fault)
+        {
+            __try
+            {
+                HRESULT result = DecodeReduced(data, size, width, height, pixels, false);
+                if (FAILED(result))
+                    result = DecodeReduced(data, size, width, height, pixels, true);
+                return result;
+            }
+            __except (NoteFault(GetExceptionInformation(), fault))
+            {
+                return E_FAIL;
+            }
+        }
+
+        // The mip levels after the first of 8 bit RGBA pixels, each the average of the 2x2 of the one before it. `chain`
+        // has the first level at its start and room for the rest after it, each level's rows one after the other.
+        void FillMips(std::vector<std::uint8_t>& chain, UINT width, UINT height, UINT levels)
+        {
+            std::size_t sourceAt = 0;
+            UINT sourceWidth = width, sourceHeight = height;
+            for (UINT level = 1; level < levels; ++level)
+            {
+                const UINT destWidth = std::max(sourceWidth / 2, 1u), destHeight = std::max(sourceHeight / 2, 1u);
+                const std::size_t destAt = sourceAt + static_cast<std::size_t>(sourceWidth) * sourceHeight * 4;
+                const std::uint8_t* source = chain.data() + sourceAt;
+                std::uint8_t* dest = chain.data() + destAt;
+                for (UINT y = 0; y < destHeight; ++y)
+                {
+                    const UINT y0 = std::min(y * 2, sourceHeight - 1), y1 = std::min(y * 2 + 1, sourceHeight - 1);
+                    for (UINT x = 0; x < destWidth; ++x)
+                    {
+                        const UINT x0 = std::min(x * 2, sourceWidth - 1), x1 = std::min(x * 2 + 1, sourceWidth - 1);
+                        const std::uint8_t* a = source + (static_cast<std::size_t>(y0) * sourceWidth + x0) * 4;
+                        const std::uint8_t* b = source + (static_cast<std::size_t>(y0) * sourceWidth + x1) * 4;
+                        const std::uint8_t* c = source + (static_cast<std::size_t>(y1) * sourceWidth + x0) * 4;
+                        const std::uint8_t* d = source + (static_cast<std::size_t>(y1) * sourceWidth + x1) * 4;
+                        std::uint8_t* out = dest + (static_cast<std::size_t>(y) * destWidth + x) * 4;
+                        for (int channel = 0; channel < 4; ++channel)
+                            out[channel] = static_cast<std::uint8_t>(
+                                (a[channel] + b[channel] + c[channel] + d[channel] + 2) >> 2);
+                    }
+                }
+                sourceAt = destAt;
+                sourceWidth = destWidth;
+                sourceHeight = destHeight;
+            }
+        }
+
+        enum class Reduced
+        {
+            Made,         // `view` is the texture
+            Failed,       // not made, and `problem` says why
+            Unavailable,  // WIC doesn't read it: the other reader's to say
+        };
+
+        // An image of width x height made a texture of at no more than `maxSide` on its longer side (none: its own) and
+        // at less where the room is short: the pixels and their mips are in one piece, and the card is given them in
+        // another copy, with 64 MB left over for what the game and ReShade ask for in the meantime.
+        Reduced MakeReducedView(const void* data, std::size_t size, UINT width, UINT height, UINT maxSide,
+                                ID3D11ShaderResourceView*& view, std::string& problem)
+        {
+            const auto memory = Faults::ReadMemory();
+            const UINT longest = std::max(width, height);
+            UINT side = std::min<UINT>(longest, maxSide ? maxSide : MAX_IMAGE_SIDE);
+            UINT targetWidth = width, targetHeight = height;
+            for (;;)
+            {
+                const double scale = std::min(1.0, static_cast<double>(side) / longest);
+                targetWidth = std::max<UINT>(1, static_cast<UINT>(std::lround(width * scale)));
+                targetHeight = std::max<UINT>(1, static_cast<UINT>(std::lround(height * scale)));
+                const std::uint64_t bytes = static_cast<std::uint64_t>(targetWidth) * targetHeight * 4;
+                if (memory.largestFreeBlock >= bytes + bytes / 2 + (4ull << 20) &&
+                    memory.freeAddressSpace >= bytes * 3 + (64ull << 20))
+                    break;
+                if (side <= 192)
+                {
+                    problem = std::format("it is {}x{}, and the game has {} MB of memory left (the largest piece {} MB), "
+                                          "too little even for a small copy of it: restart the game",
+                                          width, height, memory.freeAddressSpace >> 20, memory.largestFreeBlock >> 20);
+                    LOG_ERROR("An image of {}x{} isn't read, even much reduced: {}", width, height,
+                              Faults::DescribeMemory(memory));
+                    ToastMemory("T6Iris can't read that image, the game hasn't the memory for it: restart the game");
+                    return Reduced::Failed;
+                }
+                side = side * 3 / 4;
+            }
+
+            UINT levels = 1;
+            std::uint64_t total = static_cast<std::uint64_t>(targetWidth) * targetHeight * 4;
+            for (UINT w = targetWidth, h = targetHeight; w > 1 || h > 1; ++levels)
+            {
+                w = std::max(w / 2, 1u);
+                h = std::max(h / 2, 1u);
+                total += static_cast<std::uint64_t>(w) * h * 4;
+            }
+            std::vector<std::uint8_t> chain;
+            try
+            {
+                chain.resize(static_cast<std::size_t>(total));
+            }
+            catch (const std::bad_alloc&)
+            {
+                problem = "the game is out of memory for it: restart the game";
+                LOG_ERROR("Out of memory for a {}x{} copy of an image; {}", targetWidth, targetHeight,
+                          Faults::DescribeMemory());
+                return Reduced::Failed;
+            }
+            Fault fault;
+            const auto decoded = DecodeCatching(data, size, targetWidth, targetHeight, chain.data(), &fault);
+            if (fault.happened)
+            {
+                problem = "the game's image reader failed on it";
+                LOG_ERROR("WIC faulted reading an image of {}x{} ({} bytes): {}; {}", width, height, size,
+                          DescribeFault(fault), Faults::DescribeMemory());
+                return Reduced::Failed;
+            }
+            if (FAILED(decoded))
+            {
+                LOG_DEBUG("WIC doesn't read an image of {}x{} ({:#x})", width, height,
+                          static_cast<std::uint32_t>(decoded));
+                return Reduced::Unavailable;
+            }
+            FillMips(chain, targetWidth, targetHeight, levels);
+
+            std::vector<D3D11_SUBRESOURCE_DATA> subresources(levels);
+            std::size_t at = 0;
+            UINT levelWidth = targetWidth, levelHeight = targetHeight;
+            for (UINT level = 0; level < levels; ++level)
+            {
+                subresources[level].pSysMem = chain.data() + at;
+                subresources[level].SysMemPitch = levelWidth * 4;
+                at += static_cast<std::size_t>(levelWidth) * levelHeight * 4;
+                levelWidth = std::max(levelWidth / 2, 1u);
+                levelHeight = std::max(levelHeight / 2, 1u);
+            }
+            D3D11_TEXTURE2D_DESC description{};
+            description.Width = targetWidth;
+            description.Height = targetHeight;
+            description.MipLevels = levels;
+            description.ArraySize = 1;
+            description.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            description.SampleDesc.Count = 1;
+            description.Usage = D3D11_USAGE_IMMUTABLE;
+            description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            ID3D11Texture2D* texture = nullptr;
+            HRESULT made = device->CreateTexture2D(&description, subresources.data(), &texture);
+            if (SUCCEEDED(made))
+                made = device->CreateShaderResourceView(texture, nullptr, &view);
+            SafeRelease(texture);
+            if (FAILED(made) || !view)
+            {
+                problem = std::format("it couldn't be made a texture ({:#x})", static_cast<std::uint32_t>(made));
+                SafeRelease(view);
+                return Reduced::Failed;
+            }
+            if (targetWidth != width || targetHeight != height)
+                LOG_INFO("An image of {}x{} was read at {}x{}; {}", width, height, targetWidth, targetHeight,
+                         Faults::DescribeMemory());
+            return Reduced::Made;
+        }
+
         // An image (the bytes of a file) made a texture of by D3DX11, or null and why not (`problem`, for the editor,
-        // to follow "Not drawn: "). Nothing is thrown, and a picture the game hasn't the room for is left alone: it is
-        // read whole, decoded, and made a texture with every mip, several times its size at once and the first of them
-        // in one piece (the lens dirt's was a picture that ended the game, with no line in the log after it).
-        ID3D11ShaderResourceView* MakeImageView(const void* data, std::size_t size, std::string& problem)
+        // to follow "Not drawn: "). Nothing is thrown. A picture is read whole, decoded, and made a texture with every
+        // mip, several times its size at once and the first of them in one piece: one the game hasn't the room for
+        // (the lens dirt's was a photograph that ended the game, with no line in the log after it), or bigger than
+        // `maxSide` across (none: no limit), is read at a smaller size by MakeReducedView instead.
+        ID3D11ShaderResourceView* MakeImageView(const void* data, std::size_t size, std::string& problem,
+                                                UINT maxSide = 0)
         {
             problem.clear();
             if (!device || !data || size == 0)
@@ -615,13 +895,29 @@ namespace IWXMVM::D3D11
                                           std::max<UINT>(info.Depth, 1) * std::max<UINT>(info.ArraySize, 1) *
                                           bytesPerPixel;
             const auto memory = Faults::ReadMemory();
-            // (the picture in one piece, and room for it several times over: its mips, and what the driver keeps)
-            if (memory.largestFreeBlock < picture + picture / 2 ||
-                memory.freeAddressSpace < picture * 4 + (128ull << 20))
+            // (the picture in one piece, and room for it a few times over: its mips, and what the driver keeps)
+            const bool isDds = info.ImageFileFormat == D3DX11_IFF_DDS;
+            const bool tooBig = maxSide && !isDds && std::max(info.Width, info.Height) > maxSide;
+            const bool fits = memory.largestFreeBlock >= picture + picture / 2 &&
+                              memory.freeAddressSpace >= picture * 3 + (48ull << 20);
+            if ((tooBig || !fits) && !isDds)
+            {
+                ID3D11ShaderResourceView* reduced = nullptr;
+                switch (MakeReducedView(data, size, info.Width, info.Height, maxSide, reduced, problem))
+                {
+                    case Reduced::Made:
+                        return reduced;
+                    case Reduced::Failed:
+                        return nullptr;
+                    case Reduced::Unavailable:
+                        break;
+                }
+            }
+            if (!fits)
             {
                 problem = std::format("it is {}x{}, which needs about {} MB of the game's memory, and {} MB is left "
                                       "(the largest piece {} MB): use a smaller image, or restart the game",
-                                      info.Width, info.Height, (picture * 4) >> 20, memory.freeAddressSpace >> 20,
+                                      info.Width, info.Height, (picture * 3) >> 20, memory.freeAddressSpace >> 20,
                                       memory.largestFreeBlock >> 20);
                 LOG_ERROR("An image of {}x{} ({} bytes) isn't read: {}", info.Width, info.Height, size,
                           Faults::DescribeMemory(memory));
@@ -650,7 +946,7 @@ namespace IWXMVM::D3D11
 
         // An image file made a texture of, or null and why not (see MakeImageView); the file's size is known before
         // anything is allocated for it
-        ID3D11ShaderResourceView* ReadImageView(const std::string& path, std::string& problem)
+        ID3D11ShaderResourceView* ReadImageView(const std::string& path, std::string& problem, UINT maxSide = 0)
         {
             problem.clear();
             try
@@ -687,7 +983,7 @@ namespace IWXMVM::D3D11
                     problem = "the file couldn't be read all the way through";
                     return nullptr;
                 }
-                return MakeImageView(bytes.data(), bytes.size(), problem);
+                return MakeImageView(bytes.data(), bytes.size(), problem, maxSide);
             }
             catch (const std::bad_alloc&)
             {
@@ -820,6 +1116,7 @@ namespace IWXMVM::D3D11
             ForgetThumbnails();
             retroShaderTried = false;
             passShadersTried = false;
+            passRetryAt = 0;
             SafeRelease(probeTexture);
             SafeRelease(probeTarget);
             SafeRelease(probeStaging);
@@ -840,6 +1137,7 @@ namespace IWXMVM::D3D11
             depthResolvedWidth = depthResolvedHeight = 0;
             depthResolveTried = false;
             blurShadersTried = false;
+            blurRetryAt = 0;
         }
 
         void ReleaseShutterTarget(ShutterTarget& target)
@@ -1874,9 +2172,11 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
         {
             ID3DBlob* errors = nullptr;
+            const auto refusals = compileRefusals;
             const auto result = GuardedCompile(SCREEN_BLUR_SHADER, sizeof(SCREEN_BLUR_SHADER) - 1, "ScreenBlur", nullptr,
                                                 nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-            if (FAILED(result))
+            // (one left alone for want of memory was said so already)
+            if (FAILED(result) && compileRefusals == refusals)
                 LOG_ERROR("Couldn't compile the screen blur's {} ({})", entry,
                           errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
             SafeRelease(errors);
@@ -1885,8 +2185,15 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
 
         bool MakeScreenBlur()
         {
+            // (one left for want of memory is made again from nothing in a while: what it made then was let go)
+            if (blurShadersTried && !blurPixelShader && blurRetryAt && GetTickCount64() >= blurRetryAt)
+            {
+                blurRetryAt = 0;
+                blurShadersTried = false;
+            }
             if (std::exchange(blurShadersTried, true))
                 return blurPixelShader != nullptr;
+            const auto refusalsBefore = compileRefusals;
             ID3DBlob* vertexCode = nullptr;
             ID3DBlob* pixelCode = nullptr;
             ID3DBlob* lensCode = nullptr;
@@ -2017,9 +2324,13 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
 
             if (!made)
             {
-                LOG_ERROR("Couldn't make the screen blur; it isn't drawn");
+                const bool leftAlone = compileRefusals != refusalsBefore;
+                LOG_ERROR("Couldn't make the screen blur; {}",
+                          leftAlone ? "it is tried again in a moment" : "it isn't drawn");
                 ReleaseScreenBlur();
                 blurShadersTried = true;
+                if (leftAlone)
+                    blurRetryAt = GetTickCount64() + COMPILE_RETRY_MS;
             }
             return made;
         }
@@ -2624,48 +2935,56 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                 return;
             if (!MakeScreenBlur())
                 return;
+            // (passes left for want of memory are made in a while: those that were made are kept)
+            if (passShadersTried && passRetryAt && GetTickCount64() >= passRetryAt)
+            {
+                passRetryAt = 0;
+                passShadersTried = false;
+            }
             if (!std::exchange(passShadersTried, true))
             {
+                const auto refusalsBefore = compileRefusals;
                 ID3DBlob* depthCode = nullptr;
                 ID3DBlob* greenCode = nullptr;
                 ID3DBlob* normalCode = nullptr;
-                if (CompileBlurShader("normalPass", "ps_4_0", normalCode) &&
+                if (!normalPassShader && CompileBlurShader("normalPass", "ps_4_0", normalCode) &&
                     FAILED(device->CreatePixelShader(normalCode->GetBufferPointer(), normalCode->GetBufferSize(),
                                                      nullptr, &normalPassShader)))
                     normalPassShader = nullptr;
                 SafeRelease(normalCode);
                 ID3DBlob* matteCode = nullptr;
-                if (CompileBlurShader("mattePass", "ps_4_0", matteCode) &&
+                if (!mattePassShader && CompileBlurShader("mattePass", "ps_4_0", matteCode) &&
                     FAILED(device->CreatePixelShader(matteCode->GetBufferPointer(), matteCode->GetBufferSize(), nullptr,
                                                      &mattePassShader)))
                     mattePassShader = nullptr;
                 SafeRelease(matteCode);
                 ID3DBlob* effectsCode = nullptr;
-                if (CompileBlurShader("effectsPass", "ps_4_0", effectsCode) &&
+                if (!effectsPassShader && CompileBlurShader("effectsPass", "ps_4_0", effectsCode) &&
                     FAILED(device->CreatePixelShader(effectsCode->GetBufferPointer(), effectsCode->GetBufferSize(),
                                                      nullptr, &effectsPassShader)))
                     effectsPassShader = nullptr;
                 SafeRelease(effectsCode);
                 ID3DBlob* effectsMatteCode = nullptr;
-                if (CompileBlurShader("effectsMattePass", "ps_4_0", effectsMatteCode) &&
+                if (!effectsMattePassShader && CompileBlurShader("effectsMattePass", "ps_4_0", effectsMatteCode) &&
                     FAILED(device->CreatePixelShader(effectsMatteCode->GetBufferPointer(),
                                                      effectsMatteCode->GetBufferSize(), nullptr,
                                                      &effectsMattePassShader)))
                     effectsMattePassShader = nullptr;
                 SafeRelease(effectsMatteCode);
                 ID3DBlob* overCode = nullptr;
-                if (CompileBlurShader("effectsOverPass", "ps_4_0", overCode) &&
+                if (!effectsOverPassShader && CompileBlurShader("effectsOverPass", "ps_4_0", overCode) &&
                     FAILED(device->CreatePixelShader(overCode->GetBufferPointer(), overCode->GetBufferSize(), nullptr,
                                                      &effectsOverPassShader)))
                     effectsOverPassShader = nullptr;
                 SafeRelease(overCode);
                 ID3DBlob* matteOverCode = nullptr;
-                if (CompileBlurShader("effectsMatteOverPass", "ps_4_0", matteOverCode) &&
+                if (!effectsMatteOverPassShader && CompileBlurShader("effectsMatteOverPass", "ps_4_0", matteOverCode) &&
                     FAILED(device->CreatePixelShader(matteOverCode->GetBufferPointer(),
                                                      matteOverCode->GetBufferSize(), nullptr,
                                                      &effectsMatteOverPassShader)))
                     effectsMatteOverPassShader = nullptr;
                 SafeRelease(matteOverCode);
+                if (!effectsOverBlend)
                 {
                     // (premultiplied, over what is there)
                     D3D11_BLEND_DESC blendDesc{};
@@ -2681,37 +3000,47 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                         effectsOverBlend = nullptr;
                 }
                 ID3DBlob* depthDataCode = nullptr;
-                if (CompileBlurShader("depthDataPass", "ps_4_0", depthDataCode) &&
+                if (!depthDataPassShader && CompileBlurShader("depthDataPass", "ps_4_0", depthDataCode) &&
                     FAILED(device->CreatePixelShader(depthDataCode->GetBufferPointer(),
                                                      depthDataCode->GetBufferSize(), nullptr, &depthDataPassShader)))
                     depthDataPassShader = nullptr;
                 SafeRelease(depthDataCode);
                 ID3DBlob* normalDataCode = nullptr;
-                if (CompileBlurShader("normalDataPass", "ps_4_0", normalDataCode) &&
+                if (!normalDataPassShader && CompileBlurShader("normalDataPass", "ps_4_0", normalDataCode) &&
                     FAILED(device->CreatePixelShader(normalDataCode->GetBufferPointer(),
                                                      normalDataCode->GetBufferSize(), nullptr,
                                                      &normalDataPassShader)))
                     normalDataPassShader = nullptr;
                 SafeRelease(normalDataCode);
                 ID3DBlob* wireCode = nullptr;
-                if (CompileBlurShader("wirePass", "ps_4_0", wireCode) &&
+                if (!wirePassShader && CompileBlurShader("wirePass", "ps_4_0", wireCode) &&
                     FAILED(device->CreatePixelShader(wireCode->GetBufferPointer(), wireCode->GetBufferSize(), nullptr,
                                                      &wirePassShader)))
                     wirePassShader = nullptr;
                 SafeRelease(wireCode);
-                if (!CompileBlurShader("depthPass", "ps_4_0", depthCode) ||
-                    !CompileBlurShader("greenPass", "ps_4_0", greenCode) ||
-                    FAILED(device->CreatePixelShader(depthCode->GetBufferPointer(), depthCode->GetBufferSize(), nullptr,
-                                                     &depthPassShader)) ||
-                    FAILED(device->CreatePixelShader(greenCode->GetBufferPointer(), greenCode->GetBufferSize(), nullptr,
-                                                     &greenPassShader)))
+                if (!depthPassShader || !greenPassShader)
                 {
-                    LOG_ERROR("Couldn't make the multi-pass capture's Depth and players' shaders");
+                    // (the two are made together: one of them left is made again with the other)
                     SafeRelease(depthPassShader);
                     SafeRelease(greenPassShader);
+                    if (!CompileBlurShader("depthPass", "ps_4_0", depthCode) ||
+                        !CompileBlurShader("greenPass", "ps_4_0", greenCode) ||
+                        FAILED(device->CreatePixelShader(depthCode->GetBufferPointer(), depthCode->GetBufferSize(),
+                                                         nullptr, &depthPassShader)) ||
+                        FAILED(device->CreatePixelShader(greenCode->GetBufferPointer(), greenCode->GetBufferSize(),
+                                                         nullptr, &greenPassShader)))
+                    {
+                        LOG_ERROR("Couldn't make the multi-pass capture's Depth and players' shaders{}",
+                                  compileRefusals != refusalsBefore ? "; they are tried again in a moment" : "");
+                        SafeRelease(depthPassShader);
+                        SafeRelease(greenPassShader);
+                    }
+                    SafeRelease(depthCode);
+                    SafeRelease(greenCode);
                 }
-                SafeRelease(depthCode);
-                SafeRelease(greenCode);
+                // (a pass that could be made, and was left alone only for want of memory, is asked for again)
+                if (compileRefusals != refusalsBefore)
+                    passRetryAt = GetTickCount64() + COMPILE_RETRY_MS;
             }
             const auto shader = effectsMattePass ? effectsMattePassShader
                                 : effectsPass    ? effectsPassShader
@@ -8515,7 +8844,9 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
             // (a picture the game hasn't the memory for, or a file that isn't one, is said so in the editor and left
             // out: this once ended the game, with nothing in the log after it)
             std::string problem;
-            dirtImageView = ReadImageView(path, problem);
+            // (a photograph of 24 megapixels is much more than a smudge on a lens needs: read at most 4096 across, less if
+            // the game has no room for that)
+            dirtImageView = ReadImageView(path, problem, DIRT_IMAGE_MAX_SIDE);
             if (!dirtImageView)
             {
                 LOG_ERROR("Couldn't read the lens dirt's image {}: {}", path, problem);
