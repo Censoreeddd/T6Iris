@@ -1,10 +1,12 @@
 """Build a T6GR scene from a recorded take and the locally installed BO2 zones."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -99,13 +101,14 @@ def model_image_names(model):
     return names
 
 
-def share_model_images(roots, wanted):
+def share_model_images(roots, wanted, extra_roots=()):
     """Put every image a recorded model names into the images folder of the zone that owns the model.
 
     OAT writes a model's images as ../images/<name> beside the model, in its own zone's dump. A material can name an
     image that a different zone owns, though: the FBI characters use c_gen_arm_rim_mask_c.dds and c_gen_arm_clean_n.dds
     from common_mp. Blender's glTF importer then logs "Missing image file" and leaves that texture off. Each such image
-    is copied in from whichever extracted zone has it. Returns the names that no extracted zone has."""
+    is copied in from whichever extracted zone has it. `extra_roots` are zones that only lend pictures (the models in
+    them are not used). Returns the names that no extracted zone has."""
     index = index_gltf_models(roots)
     absent = set()
     for name in sorted(wanted):
@@ -118,7 +121,10 @@ def share_model_images(roots, wanted):
                 dest = images / image
                 if dest.is_file():
                     continue
-                source = next((root / "images" / image for root in roots
+                # $identitynormalmap.dds and the like are the engine's own pictures. A zone that does not have one
+                # leaves it off, and the importer already copes with that.
+                sources = roots if image.startswith("$") else [*roots, *extra_roots]
+                source = next((root / "images" / image for root in sources
                                if (root / "images" / image).is_file()), None)
                 if source is None:
                     absent.add(image)
@@ -129,6 +135,170 @@ def share_model_images(roots, wanted):
                     shutil.copyfile(source, staged)
                     staged.replace(dest)
     return sorted(absent)
+
+
+# Zones that lend pictures to the models of other zones. OAT writes a material's textures into a model only when the zone
+# it extracts owns the material. common_mp only refers to the frag grenade, Peacekeeper and tritium materials, which
+# patch_mp owns, and code_post_gfx_mp owns the scope pictures the optic materials name.
+PICTURE_ZONES = ("patch_mp", "code_post_gfx_mp")
+
+
+def read_glb(path):
+    """The JSON document of a GLB v2 file, and every byte after its JSON chunk (the binary buffer)."""
+    raw = Path(path).read_bytes()
+    if len(raw) < 20:
+        raise ValueError("Truncated GLB header: " + str(path))
+    magic, version, total = struct.unpack_from("<4sII", raw, 0)
+    size, kind = struct.unpack_from("<I4s", raw, 12)
+    if magic != b"glTF" or version != 2 or total != len(raw) or kind != b"JSON" or 20 + size > len(raw):
+        raise ValueError("Unsupported or invalid GLB v2: " + str(path))
+    return json.loads(raw[20:20 + size].decode("utf-8")), raw[20 + size:]
+
+
+def write_glb(path, document, tail):
+    """Write a GLB v2 with this JSON document ahead of `tail`, replacing the file in one step."""
+    path = Path(path)
+    body = json.dumps(document, separators=(",", ":")).encode("utf-8")
+    body += b" " * (-len(body) % 4)
+    data = b"".join((struct.pack("<4sII", b"glTF", 2, 20 + len(body) + len(tail)),
+                     struct.pack("<I4s", len(body), b"JSON"), body, tail))
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        staged = Path(temp) / path.name
+        staged.write_bytes(data)
+        staged.replace(path)
+
+
+def picture_names(material_name):
+    """The file names of the colour map and the normal map the game gives a material, as (colours, normals).
+
+    A weapon's material mc/mtl_t6_wpn_grenade_frag is drawn with ~-gmtl_t6_wpn_grenade_frag_col.dds and
+    mtl_t6_wpn_grenade_frag_nml.dds; a character's mtl_c_gen_mp_datapad with ~-gc_gen_mp_datapad_c.dds and
+    c_gen_mp_datapad_n.dds."""
+    base = material_name.rsplit("/", 1)[-1]
+    stem = base[4:] if base.lower().startswith("mtl_") else base
+    return (("~-g%s_col.dds" % base, "~-g%s_c.dds" % stem, "~-g%s_c.dds" % base),
+            ("%s_nml.dds" % base, "%s_n.dds" % stem, "%s_n.dds" % base))
+
+
+def texture_gaps(roots, wanted):
+    """The materials of the recorded models that their GLB gives no colour map: {model path: [(index, name), ...]}.
+
+    OAT leaves the textures out of a material that the zone only refers to. The frag grenade is then drawn plain white
+    and the datapad on a soldier's wrist plain grey. Some materials have no picture to find, such as an eye's clear
+    cornea or the player's emblem, so a gap is not always fixable."""
+    gaps = {}
+    index = index_gltf_models(roots)
+    for name in sorted(wanted):
+        for model in index.get(name, []):
+            if model.suffix.casefold() != ".glb":
+                continue
+            try:
+                document = gltf_document(model)
+            except (OSError, ValueError) as error:
+                print("T6GR: could not read %s to look for missing textures: %s" % (model.name, error), flush=True)
+                continue
+            for number, material in enumerate(document.get("materials", [])):
+                colour = (material.get("pbrMetallicRoughness") or {}).get("baseColorTexture")
+                if colour is None and material.get("name"):
+                    gaps.setdefault(model, []).append((number, material["name"]))
+    return gaps
+
+
+def attach_missing_textures(gaps, roots):
+    """Give each material in `gaps` the pictures the game names after it, from whichever of `roots` has them.
+
+    Rewrites the model's GLB (a cached copy), so running it again finds nothing left to do. The pictures themselves are
+    copied beside the model afterwards by share_model_images. Returns "model: material" for each material fixed."""
+    pictures = {}
+    for root in roots:
+        try:
+            entries = list(os.scandir(Path(root) / "images"))
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_file() and not re.search(r"[%#?\s]", entry.name):
+                pictures.setdefault(entry.name.casefold(), entry.name)
+    fixed = []
+    for model, materials in gaps.items():
+        found = []
+        for number, material_name in materials:
+            colours, normals = picture_names(material_name)
+            colour = next((pictures[n.casefold()] for n in colours if n.casefold() in pictures), None)
+            normal = next((pictures[n.casefold()] for n in normals if n.casefold() in pictures), None)
+            if colour is not None:
+                found.append((number, colour, normal))
+        if not found:
+            continue
+        try:
+            document, tail = read_glb(model)
+        except (OSError, ValueError) as error:
+            print("T6GR: could not read %s to add its textures: %s" % (model.name, error), flush=True)
+            continue
+        images = document.setdefault("images", [])
+        textures = document.setdefault("textures", [])
+
+        def texture_for(file_name):
+            uri = "../images/" + file_name
+            image = next((i for i, entry in enumerate(images) if entry.get("uri") == uri), None)
+            if image is None:
+                images.append({"uri": uri})
+                image = len(images) - 1
+            texture = next((i for i, entry in enumerate(textures) if entry.get("source") == image), None)
+            if texture is None:
+                textures.append({"source": image})
+                texture = len(textures) - 1
+            return texture
+
+        for number, colour, normal in found:
+            material = document["materials"][number]
+            pbr = material.setdefault("pbrMetallicRoughness", {})
+            pbr["baseColorTexture"] = {"index": texture_for(colour)}
+            pbr.setdefault("metallicFactor", 0.0)
+            if normal is not None and "normalTexture" not in material:
+                material["normalTexture"] = {"index": texture_for(normal)}
+            fixed.append("%s: %s" % (model.stem.removesuffix("_lod0"), material.get("name", number)))
+        try:
+            write_glb(model, document, tail)
+        except OSError as error:
+            print("T6GR: could not add textures to %s: %s" % (model.name, error), flush=True)
+            fixed = [entry for entry in fixed if not entry.startswith(model.stem.removesuffix("_lod0") + ": ")]
+    return fixed
+
+
+def picture_zones(helper, zone, cache):
+    """The extracted dumps of the zones that lend pictures (PICTURE_ZONES). Never stops the build."""
+    found = []
+    for name in PICTURE_ZONES:
+        lender = zone.parent / (name + ".ff")
+        if lender == zone or not lender.is_file():
+            continue
+        try:
+            found.append(extract(helper, lender, cache))
+        except Exception as error:
+            print("T6GR: could not extract %s for model pictures (they may stay off): %s" % (lender.name, error),
+                  flush=True)
+    return found
+
+
+def complete_model_pictures(helper, zone, cache, roots, wanted, fx_roots=()):
+    """Make the pictures the recorded models' materials need available beside the models.
+
+    First the images a GLB already names are copied in from whichever zone has them. When some are still missing, or a
+    material has no texture at all, the patch zones are extracted as well and lend theirs. Returns the image names that
+    no zone has."""
+    absent = share_model_images(roots, wanted)
+    try:
+        gaps = texture_gaps(roots, wanted)
+        if absent or gaps:
+            lenders = [*fx_roots, *picture_zones(helper, zone, cache)]
+            fixed = attach_missing_textures(gaps, [*roots, *lenders])
+            if fixed:
+                print("T6GR: gave textures to materials their zone only refers to: " + ", ".join(fixed), flush=True)
+            absent = share_model_images(roots, wanted, lenders)
+    except Exception as error:
+        # The pictures are an improvement on a scene that builds without them, so never stop the build for them.
+        print("T6GR: could not lend the models their missing pictures (they may stay plain): %s" % error, flush=True)
+    return absent
 
 
 def has_effect_pictures(root):
@@ -203,12 +373,13 @@ def main():
                     shutil.copyfile(neutral_source, staged)
                     staged.replace(neutral_dest)
                 break
-    absent = share_model_images(roots, wanted)
+    fx_roots = effect_picture_zones(helper, zone, cache, [map_assets] + roots)
+    absent = [name for name in complete_model_pictures(helper, zone, cache, roots, wanted, fx_roots)
+              if not name.startswith("$")]
     if absent:
         print("T6GR: no extracted zone has these model images (they stay off): " + ", ".join(absent), flush=True)
     build(take, worlds[0], roots, take.parent / "scene.blend", renderer=args.renderer,
-          texture_root=map_assets, cache_root=cache / "blender-maps",
-          fx_roots=effect_picture_zones(helper, zone, cache, [map_assets] + roots))
+          texture_root=map_assets, cache_root=cache / "blender-maps", fx_roots=fx_roots)
 
 
 if __name__ == "__main__":
