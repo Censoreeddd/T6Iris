@@ -54,6 +54,40 @@ def _convert_octane_materials():
     return {"materials_converted": converted, "unconverted_materials": skipped}
 
 
+def _add_default_lighting(scene, parent):
+    """Give the scene a sky and a sun.
+
+    The exported scene has no world and no lights of its own (BO2's lighting is not reconstructed), so a rendered view
+    of it is black. The sky is a world named T6GR Sky and the sun a light named T6GR Sun inside a T6GR lighting
+    collection, so they can be edited, hidden or deleted without touching anything else. A scene that already has a
+    world is left alone."""
+    import math
+
+    if scene.world is not None:
+        return None
+    elevation = math.radians(50.0)
+    rotation = math.radians(35.0)
+    world = bpy.data.worlds.new("T6GR Sky")
+    nodes = world.node_tree.nodes
+    sky = nodes.new("ShaderNodeTexSky")
+    sky.sun_disc = False  # the sun light below is the sun; the sky's own disc would light the scene twice
+    sky.sun_elevation = elevation
+    sky.sun_rotation = rotation
+    world.node_tree.links.new(sky.outputs["Color"], nodes["Background"].inputs["Color"])
+    scene.world = world
+    collection = bpy.data.collections.new("T6GR lighting")
+    parent.children.link(collection)
+    light = bpy.data.lights.new("T6GR Sun", "SUN")
+    light.energy = 4.0
+    light.angle = math.radians(0.53)
+    sun = bpy.data.objects.new("T6GR Sun", light)
+    # A sun light shines down its -Z axis. This rotation sends it the way the sky's own sun would.
+    sun.rotation_euler = (math.pi / 2 - elevation, 0.0, math.pi - rotation)
+    collection.objects.link(sun)
+    return {"world": world.name, "sun": sun.name, "sun_strength": light.energy,
+            "sun_elevation_degrees": math.degrees(elevation)}
+
+
 def _place_static_models(dump, target, model_index, world_scale):
     from mathutils import Matrix, Vector
 
@@ -196,6 +230,10 @@ def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.025
     if renderer == "OCTANE":
         _status(output_path.parent, "Converting assembly materials to Octane")
         octane_report = _convert_octane_materials()
+    lighting = None
+    if renderer == "CYCLES":
+        _status(output_path.parent, "Adding the default sky and sun")
+        lighting = _add_default_lighting(scene, scene_collection)
     report = {
         "experimental": True,
         "take": str(take_path),
@@ -205,6 +243,7 @@ def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.025
         "map": map_report,
         "capture": camera_result["report"],
         "octane": octane_report,
+        "lighting": lighting,
         "actors": actor_result["audits"],
         "actor_tracks_imported": len(actor_result["instances"]),
         "limitations": [
@@ -212,7 +251,7 @@ def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.025
             "Map materials use exported DDS albedo when available and report missing images.",
             "BO2 lightmaps and layered shader semantics are not reconstructed.",
             "GLB joint-name coverage is checked, but actual Rush rest-pose, axis, unit, and renderer validation remains required.",
-        ],
+        ] + (["The default sky and sun are placeholders; BO2's own lighting is not reproduced."] if lighting else []),
     }
     report_path = output_path.with_suffix(".native-oat-report.json")
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
