@@ -701,6 +701,53 @@ namespace IWXMVM::UI
         ImGui::PopID();
     }
 
+    void DrawDollyAim(const Types::CameraData& pathPose, std::uint32_t tick)
+    {
+        auto& manager = Components::KeyframeManager::Get();
+        const auto& property = manager.GetProperty(Types::KeyframeablePropertyType::DollyAimTarget);
+        auto& keys = manager.GetKeyframes(property);
+        if (keys.empty())
+        {
+            if (ImGui::Button("Add look-at target"))
+            {
+                // Seed the first target on the viewing ray at the playhead.
+                const auto target = pathPose.position + MathUtils::ForwardVectorFromAngles(pathPose.rotation) * 128.0f;
+                auto& history = Components::UndoHistory::Get();
+                history.BeginGroup("add dolly aim target");
+                manager.SetDollyAimMuted(false);
+                manager.AddKeyframe(property, Types::Keyframe(property, tick, Types::KeyframeValue(target)));
+                history.EndGroup();
+            }
+            ImGui::SetItemTooltip("Add a world-space target ahead of the dolly at this time. Move it with its XYZ controls.");
+            return;
+        }
+
+        bool enabled = !manager.IsDollyAimMuted();
+        if (ImGui::Checkbox("Aim at target", &enabled))
+            manager.SetDollyAimMuted(!enabled);
+        ImGui::SetItemTooltip("Off uses the pitch and yaw in the campath nodes. Roll always follows the nodes.");
+        Types::KeyframeValue value = manager.Interpolate(property, tick);
+        ImGuiEx::Keyframeable::Row("Target XYZ", property.type, value,
+            [](const char* id, Types::KeyframeValue& target) {
+                return ImGui::DragFloat3(id, &target.vector3.x, 1.0f, 0.0f, 0.0f, "%.1f");
+            }, "Dolly Aim Target");
+
+        const auto& camera = Components::CameraManager::Get().GetActiveCamera();
+        if (camera->GetMode() == Components::Camera::Mode::Free && ImGui::Button("Key target at free camera"))
+        {
+            const Types::KeyframeValue atCamera(camera->GetPosition());
+            const auto here = std::ranges::find(keys, tick, &Types::Keyframe::tick);
+            if (here == keys.end())
+                manager.AddKeyframe(property, Types::Keyframe(property, tick, atCamera));
+            else
+            {
+                auto changed = *here;
+                changed.value = atCamera;
+                manager.ChangeKeyframes(property, {changed}, "move dolly target to free camera");
+            }
+        }
+    }
+
     // The campath, under every camera's settings: the node at the playhead with its diamond, its position, angles and
     // field of view (changing them keys them there, as on the Visuals tab), its interpolation and eases, and how fast
     // the camera goes along the path
@@ -794,6 +841,8 @@ namespace IWXMVM::UI
         row("Angles", "##angles", glm::value_ptr(value.cameraData.rotation), 3, 0.25f);
         row("Field of View", "##fov", &value.cameraData.fov, 1, 0.25f);
         ImGuiEx::Keyframeable::EndEditWhenIdle();
+        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+            DrawDollyAim(value.cameraData, tick);
 
         // how the camera goes along the path: every node's, Mixed when they differ (one node's is set from its
         // diamond's menu on the timeline), with how many have which under it

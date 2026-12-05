@@ -1,5 +1,6 @@
 #include "StdInclude.hpp"
 #include "KeyframeManager.hpp"
+#include "DollyAim.hpp"
 
 #include "Resources.hpp"
 #include "Utilities/MathUtils.hpp"
@@ -288,6 +289,8 @@ namespace IWXMVM::Components
         };
         
         InitializeProperty(campathCameraProperty);
+        InitializeProperty(Types::KeyframeableProperty(Types::KeyframeablePropertyType::DollyAimTarget,
+                           ICON_FA_BULLSEYE " Dolly Aim Target", Types::KeyframeValueType::Vector3, -1024, 1024));
         InitializeProperty(sunLightColorProperty);
         InitializeProperty(sunLightBrightnessProperty);
         InitializeProperty(sunLightDirectionProperty);
@@ -376,6 +379,7 @@ namespace IWXMVM::Components
             constantSpeed = false;
             // (one camera, as a demo starts with)
             cameras = {};
+            LoadDollyAimMuted(false);
             justLoadedDemo = true;
         });
 
@@ -477,6 +481,9 @@ namespace IWXMVM::Components
         if (&keyframes == &this->keyframes[GetProperty(Types::KeyframeablePropertyType::CampathCamera)])
             ApplyAutoEase();
 
+        if (&keyframes == &this->keyframes.at(GetProperty(Types::KeyframeablePropertyType::DollyAimTarget)))
+            PublishDollyAim();
+
         Components::KeyframeSerializer::WriteRecentSoon();
     }
 
@@ -573,6 +580,51 @@ namespace IWXMVM::Components
         AddActionToHistory(std::make_shared<ModifyValueAction>(property, drag.before, node->value, node->id),
                            std::move(label));
         SortAndSaveKeyframes(nodes);
+    }
+
+    void KeyframeManager::PublishDollyAim()
+    {
+        const auto& points = keyframes.at(GetProperty(Types::KeyframeablePropertyType::DollyAimTarget));
+        if (dollyAimMuted || points.empty())
+        {
+            dollyAimKeys.store(nullptr);
+            return;
+        }
+        dollyAimKeys.store(std::make_shared<const std::vector<Types::Keyframe>>(points));
+    }
+
+    void KeyframeManager::LoadDollyAimMuted(bool muted)
+    {
+        dollyAimMuted = muted;
+        auto& points = GetKeyframes(GetProperty(Types::KeyframeablePropertyType::DollyAimTarget));
+        std::ranges::stable_sort(points, {}, &Types::Keyframe::tick);
+        PublishDollyAim();
+    }
+
+    void KeyframeManager::SetDollyAimMuted(bool muted)
+    {
+        if (dollyAimMuted == muted)
+            return;
+        const auto set = [](bool value) {
+            auto& manager = KeyframeManager::Get();
+            manager.dollyAimMuted = value;
+            manager.PublishDollyAim();
+            KeyframeSerializer::WriteRecentSoon();
+        };
+        set(muted);
+        UndoHistory::Get().Push(muted ? "use dolly node angles" : "aim the dolly at its target",
+                                [set, muted] { set(!muted); }, [set, muted] { set(muted); });
+    }
+
+    void KeyframeManager::ApplyDollyAim(Types::CameraData& pose, std::uint32_t tick) const
+    {
+        // Playback holds a stable snapshot while the editor adds, drags or removes target keys.
+        const auto points = dollyAimKeys.load();
+        if (!points)
+            return;
+        const auto target = KeyframeLogic::Evaluate(Types::KeyframeValueType::Vector3, *points, tick).vector3;
+        AimDollyAt(double(target.x) - pose.position.x, double(target.y) - pose.position.y,
+                  double(target.z) - pose.position.z, pose.rotation.x, pose.rotation.y);
     }
 
     void KeyframeManager::SetConstantSpeed(bool on)
@@ -848,7 +900,8 @@ namespace IWXMVM::Components
         std::shared_ptr<AddKeyframesAction> addAction = std::make_shared<AddKeyframesAction>(property, added);
         addAction->DoAction();
         AddActionToHistory(addAction, "add " + DescribeKeys(property, keyframesToAdd.size()));
-        if (property.type == Types::KeyframeablePropertyType::CampathCamera)
+        if (property.type == Types::KeyframeablePropertyType::CampathCamera ||
+            property.type == Types::KeyframeablePropertyType::DollyAimTarget)
             SortAndSaveKeyframes(keyframes[property]);
     }
 
@@ -874,7 +927,8 @@ namespace IWXMVM::Components
                 std::make_shared<RemoveKeyframesAction>(property, keyframesToRemove);
             removeAction->DoAction();
             AddActionToHistory(removeAction, std::move(label));
-            if (property.type == Types::KeyframeablePropertyType::CampathCamera)
+            if (property.type == Types::KeyframeablePropertyType::CampathCamera ||
+                property.type == Types::KeyframeablePropertyType::DollyAimTarget)
                 SortAndSaveKeyframes(keyframes[property]);
         }
     }

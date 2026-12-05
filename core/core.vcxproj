@@ -55,6 +55,9 @@
     <IncludePath>$(DXSDK_DIR)Include;$(IncludePath)</IncludePath>
     <LibraryPath>$(DXSDK_DIR)Lib\x86;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(IrisBuildScratch)'!=''">
+    <IntDir>$(IrisBuildScratch)\$(MSBuildProjectName)\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
@@ -118,6 +121,10 @@
     </PreLinkEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="src\Components\TakeRecipe.cpp" />
+    <ClCompile Include="src\Setup\SetupLogic.cpp" />
+    <ClCompile Include="src\Components\ExternalPropRenderer.cpp" />
+    <ClCompile Include="src\Components\ExternalMesh.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="src\Components\BoneCamera.cpp" />
     <ClCompile Include="src\Setup\Folders.cpp" />
     <ClCompile Include="src\Beta\BetaKey.cpp" />
@@ -299,6 +306,29 @@
     <ClCompile Include="src\Utilities\Deflate.cpp" />
     <ClCompile Include="src\Utilities\Inflate.cpp" />
     <ClCompile Include="src\Utilities\MathUtils.cpp" />
+    <ClInclude Include="src\Components\TakeRecipe.hpp" />
+    <ClInclude Include="src\Components\TakeDigest.hpp" />
+    <ClInclude Include="src\Components\SEModelSkin.hpp" />
+    <ClInclude Include="src\Components\SEModel.hpp" />
+    <ClInclude Include="src\Components\RecordingClock.hpp" />
+    <ClInclude Include="src\Components\RecordedSEModel.hpp" />
+    <ClInclude Include="src\Components\PairedClips.hpp" />
+    <ClInclude Include="src\Components\ExternalPropMotion.hpp" />
+    <ClInclude Include="src\Components\ExternalClipPose.hpp" />
+    <ClInclude Include="src\Components\CameraRecording.hpp" />
+    <ClInclude Include="src\Utilities\AtomicJsonFile.hpp" />
+    <ClInclude Include="src\UI\ExternalPropExport.hpp" />
+    <ClInclude Include="src\Components\ExternalPropSnapshot.hpp" />
+    <ClInclude Include="src\Components\ExternalPropShaders.hpp" />
+    <ClInclude Include="src\Components\ExternalPropRenderer.hpp" />
+    <ClInclude Include="src\Components\ExternalPropPath.hpp" />
+    <ClInclude Include="src\Components\ExternalMesh.hpp" />
+    <ClInclude Include="src\Components\CaptureOutputDirectory.hpp" />
+    <ClInclude Include="src\Components\DollyAim.hpp" />
+    <ClInclude Include="src\Components\ShotRanges.hpp" />
+    <ClInclude Include="src\UI\SavedLayouts.hpp" />
+    <ClInclude Include="src\Components\ActorCueSheet.hpp" />
+    <ClInclude Include="src\UI\MarkerSearch.hpp" />
     <ClInclude Include="src\Components\BoneCamera.hpp" />
     <ClInclude Include="src\Components\BoneCameraLogic.hpp" />
     <ClInclude Include="src\Components\CameraShake.hpp" />

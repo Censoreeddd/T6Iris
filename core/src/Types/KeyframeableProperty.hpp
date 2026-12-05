@@ -109,6 +109,8 @@ namespace IWXMVM::Types
         // The cuts between the numbered cameras (Components::KeyframeManager's cameras): each key is a camera's number
         // (1 to MAX_CAMERAS), held until the next key, so the dolly camera plays that camera's campath from there
         CameraCut,
+        // Independent world coordinates for a dolly camera to look at.
+        DollyAimTarget,
 
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among

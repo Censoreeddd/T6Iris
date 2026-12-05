@@ -53,6 +53,29 @@ TEST("a load ends as its demo plays, not as another one does")
           Outcome::Played);
 }
 
+TEST("BO2 Theater still waits for a film that takes 100 seconds to start")
+{
+    auto load = Sent();
+    load.timeout = DemoLoadLogic::THEATER_GIVE_UP_AFTER;
+    CHECK(DemoLoadLogic::Advance(load, AtMenu(61000, std::nullopt)) == Outcome::Waiting);
+    CHECK(DemoLoadLogic::Advance(
+              load, {.now = 101000, .state = GameState::InDemo, .playing = DEMO}) == Outcome::Played);
+    CHECK(DemoLoadLogic::Advance(load, AtMenu(1000 + load.timeout, std::nullopt)) == Outcome::GaveUp);
+}
+
+TEST("a queued BO2 film starts its loading timeout after the native Theater lobby is ready")
+{
+    DemoLoadLogic::Load load{.name = DEMO, .since = 1000, .timeout = DemoLoadLogic::THEATER_GIVE_UP_AFTER};
+    CHECK(DemoLoadLogic::Advance(load, {.now = 2000, .waitingForLobby = true}) == Outcome::Waiting);
+    CHECK(DemoLoadLogic::Advance(load, {.now = 300000, .waitingForLobby = true}) == Outcome::Waiting);
+    CHECK(!load.sent);
+    CHECK(DemoLoadLogic::Advance(load, {.now = 300100}) == Outcome::Waiting);
+    CHECK(load.since == 300100);
+    CHECK(DemoLoadLogic::Advance(load, {.now = 300120}) == Outcome::Send);
+    load.sent = 300120;
+    CHECK(DemoLoadLogic::Advance(load, {.now = 400100}) == Outcome::Waiting);
+}
+
 TEST("a load ends without its demo once the game is back at the menu, never started it, or a minute went by")
 {
     // read, then back at the menu for a second

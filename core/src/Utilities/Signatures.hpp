@@ -169,23 +169,41 @@ namespace IWXMVM::Signatures
 
             if (!::GetModuleInformation(::GetCurrentProcess(), handle, &process, sizeof(process)) ||
                 !process.lpBaseOfDll)
-                return 0;
+                continue;
 
-            const std::uintptr_t endOfDll = reinterpret_cast<std::uintptr_t>(process.lpBaseOfDll) + process.SizeOfImage;
+            const auto begin = reinterpret_cast<std::uintptr_t>(process.lpBaseOfDll);
+            const auto end = begin + process.SizeOfImage;
+            const auto length = signature._bytes.size();
 
-            for (std::uintptr_t i = reinterpret_cast<std::uintptr_t>(process.lpBaseOfDll); i < endOfDll; ++i)
+            for (auto cursor = begin; cursor < end;)
             {
-                std::size_t j = signature._frontMaskCount;
+                MEMORY_BASIC_INFORMATION region{};
+                if (!VirtualQuery(reinterpret_cast<const void*>(cursor), &region, sizeof(region)))
+                    break;
+                const auto regionEnd = (std::min)(end,
+                    reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize);
+                if (regionEnd <= cursor)
+                    break;
+                const auto protection = region.Protect & 0xFF;
+                const bool readable = region.State == MEM_COMMIT && !(region.Protect & PAGE_GUARD) &&
+                    (protection == PAGE_READONLY || protection == PAGE_READWRITE || protection == PAGE_WRITECOPY ||
+                     protection == PAGE_EXECUTE_READ || protection == PAGE_EXECUTE_READWRITE ||
+                     protection == PAGE_EXECUTE_WRITECOPY);
 
-                for (; j < signature._bytes.size(); ++j)
+                if (readable && regionEnd - cursor >= length)
                 {
-                    if (signature._bytes[j] != maskValue &&
-                        signature._bytes[j] != *reinterpret_cast<std::uint8_t*>(i + j))
-                        break;
+                    for (auto i = cursor; i <= regionEnd - length; ++i)
+                    {
+                        std::size_t j = signature._frontMaskCount;
+                        for (; j < length; ++j)
+                            if (signature._bytes[j] != maskValue &&
+                                signature._bytes[j] != *reinterpret_cast<const std::uint8_t*>(i + j))
+                                break;
+                        if (j == length)
+                            return i + signature._offset;
+                    }
                 }
-
-                if (j == signature._bytes.size())
-                    return i + signature._offset;
+                cursor = regionEnd;
             }
         }
 

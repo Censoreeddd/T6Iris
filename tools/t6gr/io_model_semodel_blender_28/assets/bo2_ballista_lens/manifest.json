@@ -1,0 +1,197 @@
+{
+  "name": "Original BO2 Ballista optical lens source assets",
+  "source_material": {
+    "$schema": "http://openassettools.dev/schema/material.v1.json",
+    "_game": "t6",
+    "_type": "material",
+    "_version": 1,
+    "cameraRegion": "litTrans",
+    "constants": [
+      {
+        "literal": [
+          0.20000000298023224,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "name": "Reflection_Amount"
+      },
+      {
+        "literal": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "name": "Specular_Amount"
+      }
+    ],
+    "contents": 16,
+    "gameFlags": [
+      "10"
+    ],
+    "layeredSurfaceTypes": 536870921,
+    "sortKey": 57,
+    "stateBits": [
+      {
+        "alphaTest": "gt0",
+        "blendOpAlpha": "add",
+        "blendOpRgb": "add",
+        "colorWriteAlpha": true,
+        "colorWriteRgb": true,
+        "cullFace": "back",
+        "depthTest": "less_equal",
+        "depthWrite": false,
+        "dstBlendAlpha": "one",
+        "dstBlendRgb": "invsrcalpha",
+        "polygonOffset": "offset0",
+        "polymodeLine": false,
+        "srcBlendAlpha": "invdestalpha",
+        "srcBlendRgb": "srcalpha"
+      },
+      {
+        "alphaTest": "disabled",
+        "blendOpAlpha": "disabled",
+        "blendOpRgb": "disabled",
+        "colorWriteAlpha": false,
+        "colorWriteRgb": true,
+        "cullFace": "back",
+        "depthTest": "less_equal",
+        "depthWrite": false,
+        "dstBlendAlpha": "zero",
+        "dstBlendRgb": "zero",
+        "polygonOffset": "offset2",
+        "polymodeLine": true,
+        "srcBlendAlpha": "one",
+        "srcBlendRgb": "one"
+      },
+      {
+        "alphaTest": "disabled",
+        "blendOpAlpha": "disabled",
+        "blendOpRgb": "add",
+        "colorWriteAlpha": true,
+        "colorWriteRgb": true,
+        "cullFace": "back",
+        "depthTest": "less_equal",
+        "depthWrite": false,
+        "dstBlendAlpha": "zero",
+        "dstBlendRgb": "one",
+        "polygonOffset": "offset0",
+        "polymodeLine": false,
+        "srcBlendAlpha": "one",
+        "srcBlendRgb": "one"
+      }
+    ],
+    "stateBitsEntry": [
+      -1,
+      -1,
+      0,
+      -1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      -1,
+      1,
+      -1,
+      -1,
+      2
+    ],
+    "stateFlags": 21,
+    "surfaceFlags": 9437184,
+    "surfaceTypeBits": 256,
+    "techniqueSet": "mc_sw4_3d_viewmodel_transparent_z9z0z75f",
+    "textureAtlas": {
+      "columns": 1,
+      "rows": 1
+    },
+    "textures": [
+      {
+        "image": "~~-gmtl_t6_wpn_sniper_ballist~4dcd17d2",
+        "isMatureContent": false,
+        "name": "SpecularAndGloss",
+        "samplerState": {
+          "clampU": false,
+          "clampV": false,
+          "clampW": false,
+          "filter": "aniso4x",
+          "mipMap": "linear"
+        },
+        "semantic": "specularMap"
+      },
+      {
+        "image": "mtl_t6_wpn_sniper_ballista_lens_nml",
+        "isMatureContent": false,
+        "name": "Normal_Map",
+        "samplerState": {
+          "clampU": false,
+          "clampV": false,
+          "clampW": false,
+          "filter": "aniso4x",
+          "mipMap": "linear"
+        },
+        "semantic": "normalMap"
+      },
+      {
+        "image": "~-gmtl_t6_wpn_sniper_ballista_lens_col",
+        "isMatureContent": false,
+        "name": "Color_Map",
+        "samplerState": {
+          "clampU": false,
+          "clampV": false,
+          "clampW": false,
+          "filter": "aniso4x",
+          "mipMap": "linear"
+        },
+        "semantic": "colorMap"
+      }
+    ]
+  },
+  "source_provenance": "<BO2>/zone/all/common_mp.ff material mc/mtl_t6_wpn_sniper_ballista_lens; images IPAK CRC verified",
+  "alpha_facts": {
+    "format": "Color_Map RGBA",
+    "min": 0.4666666666666667,
+    "max": 1.0,
+    "interior_median": 0.4745098039215686,
+    "blend_rgb": "source * srcAlpha + dest * (1-srcAlpha)",
+    "alpha_test": "gt0",
+    "depth_write": false,
+    "cull": "back",
+    "shader_output": "sqrt(Color_Map.A * vertexColor.A)",
+    "effective_interior_opacity": 0.6888467201936644
+  },
+  "implementation_status": "Source RGB-square, sqrt alpha, original decoded normal/specular-gloss graph rendered in an isolated native weapon fixture. Native GGX/environment reflection remains an explicit physical approximation; full-scene comparison separate.",
+  "bundled_asset_sha256": {
+    "~~-gmtl_t6_wpn_sniper_ballist~4dcd17d2.png": "9a18a8645d3f9b2066fea90fb4813fb19a58a8c9696c0b4e4603cb650cc05aa0",
+    "mtl_t6_wpn_sniper_ballista_lens_nml.png": "90ab90e9f04a1915777e25ac74cabf6c64e79ad70c8cae2b1fa0e597c31bb2c3",
+    "~-gmtl_t6_wpn_sniper_ballista_lens_col.png": "210bdb7d5f3a00e41f4261705f884a4cd862ad6aefcae70103faea093a4a9a06",
+    "normal-native-ballista-lens.png": "59fa0c610c126069e86db67fcaeae1dca2b62c167bfdff7feffa6c91562d8bd7"
+  },
+  "source_shader": "mp_dockside.ff:ps_pimp_shader_sw4_3d_viewmodel_transparent_d3851d22.hlsl.cso",
+  "normal_cache": "normal-native-ballista-lens.png",
+  "native_fixture_validated": true,
+  "full_scene_validated": false
+}

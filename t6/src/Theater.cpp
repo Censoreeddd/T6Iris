@@ -224,6 +224,12 @@ namespace IWXMVM::T6::Theater
         // the film's file, found once per film (see FindFilmFile)
         std::mutex fileMutex;
         std::filesystem::path filmFile;
+        struct SelectedFilm
+        {
+            std::filesystem::path path;
+            const void* data;
+        };
+        std::optional<SelectedFilm> selectedFilm;
         bool filmFileSearched = false;
         // when the film's file was last looked for without being found, and whether that was said
         std::uint64_t filmFileSearchedAt = 0;
@@ -277,10 +283,13 @@ namespace IWXMVM::T6::Theater
         bool forwardJumpsWork = true;
         bool jumpingForward = false;
         constexpr std::int32_t SEEK_TOLERANCE_MS = 10;
+        // An engine jump can land after its argument when it restores a nearby snapshot.
+        constexpr std::int32_t BACKWARD_PREROLL_MS = 1000;
 
         std::atomic<std::int32_t> pendingSeek = -1;
         SeekState seekState = SeekState::Idle;
         std::int32_t seekTarget = 0;
+        std::int32_t backwardJump = 0;
         std::uint64_t seekStepStarted = 0;  // when the jump was sent, or when the film last moved while forwarding
         std::int32_t seekLastTime = 0;
         // the timescale forwarding set last, and the film's milliseconds a frame moves at a timescale of 1 (measured
@@ -419,6 +428,13 @@ namespace IWXMVM::T6::Theater
 
         std::filesystem::path FindFilmFile()
         {
+            // The editor supplied this exact buffer. Keep its path even when the Theater folder contains
+            // a byte-identical copy with a different name, which may have its own scene and keyframes.
+            if (selectedFilm &&
+                ReadGlobal<std::uintptr_t>(GetGameAddresses().filmBuffer()) ==
+                    reinterpret_cast<std::uintptr_t>(selectedFilm->data))
+                return selectedFilm->path;
+
             if (auto byBuffer = FindFilmFileByBuffer(); !byBuffer.empty())
                 return byBuffer;
 
@@ -937,7 +953,9 @@ namespace IWXMVM::T6::Theater
             if (!lobby || InGame() || IsFilmPlaying())
                 return false;
             const auto session = lobby->session;
-            return ReadGlobal<std::int32_t>(session + SESSION_STATE) == 1 &&
+            const auto modes = ReadGlobal<std::uint32_t>(lobby->modeMask);
+            return (modes & (1u << SESSION_MODE_THEATER)) != 0 &&
+                   ReadGlobal<std::int32_t>(session + SESSION_STATE) == 1 &&
                    ReadGlobal<std::int32_t>(session + SESSION_HOSTING) != 0 &&
                    ReadGlobal<std::int32_t>(session + SESSION_READY) != 0;
         }
@@ -1176,7 +1194,7 @@ namespace IWXMVM::T6::Theater
         if (state != 1 || hosting == 0 || ready == 0 || inGame)
             return "The Theater's lobby isn't ready yet; try again in a moment.";
         if ((modes & (1u << SESSION_MODE_THEATER)) == 0)
-            LOG_WARN("T6: the session mode isn't the theater's ({:#x}); playing {} from this lobby anyway", modes, name);
+            return "Open the game's Theater lobby before playing a film.";
 
         if (name.empty() || name.find_first_of(" \";") != std::string::npos)
             return "The film's file name has a space, quote or semicolon, which the game's demo_play can't take. "
@@ -1186,18 +1204,19 @@ namespace IWXMVM::T6::Theater
         // a film downloaded it read from null and crashed, and after one it played that one. So the file goes in
         // the buffer as the download would leave it: VirtualAlloc'd (the game frees it with VirtualFree), its size,
         // the read position 0.
-        std::vector<char> bytes;
-        {
-            std::ifstream in(file, std::ios::binary);
-            if (in)
-                bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        }
-        if (bytes.empty() || bytes.size() > 0x40000000)
+        std::ifstream input(file, std::ios::binary | std::ios::ate);
+        const std::streamoff length = input.tellg();
+        if (length <= 0 || length > 0x40000000)
             return std::format("Couldn't read {}.", file.filename().string());
-        const auto buffer = VirtualAlloc(nullptr, bytes.size(), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        const auto buffer = VirtualAlloc(nullptr, static_cast<std::size_t>(length), MEM_RESERVE | MEM_COMMIT,
+                                         PAGE_READWRITE);
         if (!buffer)
             return "Couldn't get the memory for the film.";
-        std::memcpy(buffer, bytes.data(), bytes.size());
+        if (!input.seekg(0) || !input.read(static_cast<char*>(buffer), static_cast<std::streamsize>(length)))
+        {
+            VirtualFree(buffer, 0, MEM_RELEASE);
+            return std::format("Couldn't read {}.", file.filename().string());
+        }
 
         const auto film = GetGameAddresses().filmBuffer();
         auto& data = *reinterpret_cast<void* volatile*>(film);
@@ -1205,17 +1224,22 @@ namespace IWXMVM::T6::Theater
         auto& position = *reinterpret_cast<volatile std::uint32_t*>(film + 8);
         void* const previous = data;
         data = buffer;
-        size = static_cast<std::uint32_t>(bytes.size());
+        size = static_cast<std::uint32_t>(length);
         position = 0;
         if (previous)
             VirtualFree(previous, 0, MEM_RELEASE);
+        {
+            std::lock_guard lock(fileMutex);
+            selectedFilm = SelectedFilm{file, buffer};
+            filmFileSearched = false;
+        }
 
-        // (see PlayFilmFromLobby: no search for more players during the film)
+        // Keep the local Theater session from searching or merging during playback.
         KeepPartyFromSearching();
         AllowSnapshots();
         editorFilm = true;
         LOG_INFO("T6: playing {} from the Theater's lobby ({} bytes in the theater's film buffer at {:#x})", name,
-                 bytes.size(), film);
+                 length, film);
         LogLobbyFilm();
         WatchForCrash();
         Functions::Cbuf_AddText(std::format("set ui_demoname {}", name));
@@ -1402,16 +1426,6 @@ namespace IWXMVM::T6::Theater
             return times;
         }
 
-        // the time of the earliest snapshot demo_back goes to (not the film's first: demo_back to it does nothing),
-        // none before the theater has recorded one
-        std::optional<std::int32_t> GetFirstJumpableSnapshotTime()
-        {
-            const auto times = GetSnapshotTimes();
-            if (times.size() < 2)
-                return std::nullopt;
-            return times[1];
-        }
-
         Structures::dvar_t* FindBool(const char* name)
         {
             const auto dvar = Functions::FindDvar(name);
@@ -1492,28 +1506,29 @@ namespace IWXMVM::T6::Theater
                         target = std::clamp(target, times->start, times->end - 100);
                     seekTarget = target;
                     activeTarget = target;
+                    backwardJump = std::max(target - BACKWARD_PREROLL_MS, 0);
 
                     if (back)
                     {
                         // before the second snapshot, the film's start; forwarding goes on from there
                         // (the snapshots unreadable for the moment: a time far into the film is gone to by demo_back, not
                         // by a restart of the film)
-                        const auto second = GetFirstJumpableSnapshotTime();
-                        jumpedToStart = second ? target < *second : target < RESTART_MAX_MS;
+                        const auto snapshots = GetSnapshotTimes();
+                        jumpedToStart = snapshots.size() > 1 ? backwardJump < snapshots[1] : target < RESTART_MAX_MS;
                         {
-                            const auto snapshots = GetSnapshotTimes();
                             std::string list;
                             for (std::size_t i = 0; i < snapshots.size() && i < 24; ++i)
                                 list += std::format(" {}", snapshots[i]);
                             const auto theater = ReadGlobal<std::uintptr_t>(GetGameAddresses().theater());
-                            LOG_DEBUG("T6: going back to {} from {} by {}; the theater's {} snapshots (next {}):{}", target,
-                                      time, jumpedToStart ? "demo_jumptostart" : "demo_back", snapshots.size(),
+                            LOG_DEBUG("T6: seeking back from {} to {} (pre-roll {}), by {}; {} snapshots (next {}):{}",
+                                      time, target, backwardJump, jumpedToStart ? "demo_jumptostart" : "demo_back",
+                                      snapshots.size(),
                                       theater ? ReadGlobal<std::int32_t>(theater + SNAPSHOT_COUNT) : -1, list);
                         }
                         if (jumpedToStart)
                             Functions::Cbuf_AddText("demo_jumptostart");
                         else
-                            Functions::Cbuf_AddText(std::format("demo_back {}", target));
+                            Functions::Cbuf_AddText(std::format("demo_back {}", backwardJump));
                         lastJumpSent = now;
                         retriedJump = false;
                         lowerRetries = 0;
@@ -1652,7 +1667,7 @@ namespace IWXMVM::T6::Theater
                                  toStart ? "demo_jumptostart" : "demo_back");
                         jumpedToStart = toStart;
                         Functions::Cbuf_AddText(toStart ? std::string("demo_jumptostart")
-                                                        : std::format("demo_back {}", seekTarget));
+                                                        : std::format("demo_back {}", backwardJump));
                         lastJumpSent = now;
                         seekState = SeekState::Jumping;
                         seekStepStarted = now;
@@ -1844,6 +1859,8 @@ namespace IWXMVM::T6::Theater
                 else if (GetTickCount64() - goneSince > 5000)
                 {
                     editorFilm = false;
+                    std::lock_guard lock(fileMutex);
+                    selectedFilm.reset();
                     goneSince = 0;
                 }
             }
@@ -1870,6 +1887,8 @@ namespace IWXMVM::T6::Theater
             else
             {
                 startPending = false;
+                std::lock_guard lock(fileMutex);
+                selectedFilm.reset();
                 LOG_INFO("T6: film stopped");
             }
         }

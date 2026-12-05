@@ -4,6 +4,7 @@
 #include "CampaignModels.hpp"
 #include "MapCharacters.hpp"
 
+#include <intrin.h>
 #include <mutex>
 #include <set>
 #include <shared_mutex>
@@ -13,6 +14,9 @@
 #include "Components/DvarControls.hpp"
 #include "Bones.hpp"
 #include "Structures.hpp"
+#include "Theater.hpp"
+#include "Components/ExternalPropPath.hpp"
+#include "Components/ExternalPropRenderer.hpp"
 #include "Components/Actors.hpp"
 #include "Components/ReloadProfiles.hpp"
 #include "Components/Playback.hpp"
@@ -24,6 +28,8 @@
 #include "Components/KillstreakLogic.hpp"
 #include "Components/DropLogic.hpp"
 #include "Components/GrenadeLogic.hpp"
+#include "SceneSampler43.hpp"
+#include "UpperBodyOverlay.hpp"
 #include "Components/VehicleLogic.hpp"
 #include "Components/CharacterLogic.hpp"
 #include "Components/CameraManager.hpp"
@@ -31,6 +37,7 @@
 #include "Mod.hpp"
 #include "Components/Tracking.hpp"
 #include "D3D11.hpp"
+#include "Lights.hpp"
 #include "Utilities/HookManager.hpp"
 
 namespace IWXMVM::T6::Props
@@ -106,7 +113,22 @@ namespace IWXMVM::T6::Props
         constexpr float PLACE_AHEAD = 120.0f;
 
         // the preview's key among the drawn models
-        constexpr std::uint32_t PREVIEW_KEY = 0xFFFFFFFF;
+        constexpr std::uint64_t PREVIEW_KEY = UINT64_MAX;
+        // Actors use the low 32 bits. A held model has the same owner and a nonzero slot above it.
+        std::uint64_t HeldModelKey(std::uint32_t actor, std::size_t slot)
+        {
+            return ((static_cast<std::uint64_t>(slot) + 1) << 32) | actor;
+        }
+        constexpr auto OVERLAY_ENTRY = "$iris_overlay";
+
+        struct MaskedAnimation;
+        struct OverlayPlayback
+        {
+            std::shared_ptr<const MaskedAnimation> mask;
+            float time = 0.0f;
+            float weight = 0.0f;
+            bool loop = false;
+        };
 
         struct Drawn
         {
@@ -120,6 +142,7 @@ namespace IWXMVM::T6::Props
             std::uint8_t* anims = nullptr;
             void* tree = nullptr;
             std::vector<float> lastWeights;
+            std::shared_ptr<const MaskedAnimation> overlay;
             // its guns' camos: a WeaponCamo, its set, and the DObj's models (bits) it's on
             struct Camo
             {
@@ -129,7 +152,7 @@ namespace IWXMVM::T6::Props
             };
             std::vector<Camo> camos;
         };
-        std::map<std::uint32_t, Drawn> drawnModels;  // by actor id
+        std::map<std::uint64_t, Drawn> drawnModels;  // by actor id
         // (ownHandles as drawnModels has them now, after some went)
         void RefreshOwnHandles()
         {
@@ -139,12 +162,22 @@ namespace IWXMVM::T6::Props
                     mask |= std::uint64_t(1) << (TOP_HANDLE - drawn.handle);
             ownHandles.store(mask, std::memory_order_relaxed);
         }
-        std::map<std::uint32_t, std::vector<std::string>> failedModels;  // by actor id: what wasn't found
+        std::map<std::uint64_t, std::vector<std::string>> failedModels;  // by actor id: what wasn't found
 
         // the animations loaded (XAnimParts: numframes at +0xE, loop at +0x10, framerate at +0x30, as T5's), by name
         constexpr std::int32_t ASSET_TYPE_XANIMPARTS = 4;
         constexpr std::size_t PARTS_NUM_FRAMES = 0xE, PARTS_LOOP = 0x10, PARTS_DELTA = 0x11, PARTS_FRAMERATE = 0x30;
         constexpr std::size_t PARTS_SIZE = 0x68;  // the whole XAnimParts
+        struct MaskedAnimation
+        {
+            const std::uint8_t* source = nullptr;
+            const std::uint8_t* model = nullptr;
+            std::string roots;
+            std::vector<std::uint16_t> names;
+            alignas(void*) std::array<std::uint8_t, PARTS_SIZE> parts{};
+            bool valid = false;
+        };
+        std::map<std::uint32_t, std::shared_ptr<MaskedAnimation>> animationMasks;
         // WeaponCamo: the images its materials have where a camo goes, and its sets of a camo's images (20 bytes:
         // solid, pattern, the pattern's offset and scale); GfxImage's name
         constexpr std::size_t CAMO_SOLID_BASE = 4, CAMO_PATTERN_BASE = 8, CAMO_SETS = 12, CAMO_SET_COUNT = 16,
@@ -620,6 +653,7 @@ namespace IWXMVM::T6::Props
         {
             std::uint16_t numFrames = 0;
             float duration = 0.0f;
+            std::vector<std::string> boneNames;
             std::vector<std::optional<Track>> rotations, translations;  // by bone of the body
         };
         std::map<std::pair<std::string, std::string>, std::optional<DecodedPose>> decodedPoses;  // under poseMutex
@@ -1169,8 +1203,9 @@ namespace IWXMVM::T6::Props
         // The animations of a person's tree: a root blending them, each entry given its parts (as XAnimCreate does
         // with the parts it finds by name: the entry's first u16 1, the next 0, the parts at +0xC); with additive ones
         // (after the others), an additive node over them as the root's last child
-        std::uint8_t* CreateAnimations(const std::vector<std::string>& names, std::optional<std::size_t> normalCount =
-                                                                                  std::nullopt)
+        std::uint8_t* CreateAnimations(const std::vector<std::string>& names,
+                                       std::optional<std::size_t> normalCount = std::nullopt,
+                                       const MaskedAnimation* overlay = nullptr)
         {
             typedef std::uint8_t*(__cdecl * XAnimCreateAnims_t)(const char* debugName, std::uint32_t size,
                                                                std::uint32_t, Alloc_t alloc);
@@ -1198,7 +1233,8 @@ namespace IWXMVM::T6::Props
                 const std::uint16_t animation = 1, children = 0;
                 std::memcpy(entry, &animation, sizeof(animation));
                 std::memcpy(entry + 2, &children, sizeof(children));
-                const auto parts = animationParts.at(names[i]);
+                const auto parts = overlay && names[i] == OVERLAY_ENTRY ? overlay->parts.data()
+                                                                       : animationParts.at(names[i]);
                 std::memcpy(entry + XANIM_ENTRY_PARTS, &parts, sizeof(parts));
                 if (const auto debugNames = *reinterpret_cast<const char***>(anims + XANIM_DEBUG_NAMES))
                     debugNames[index] = *reinterpret_cast<const char* const*>(parts);
@@ -1316,7 +1352,7 @@ namespace IWXMVM::T6::Props
 
         // Weighs the tree's entries by what the actor shows now and sets their times (as T5's actors: entries play
         // at rate 0, so only the times set here move them; one shown before and not now is set to 0)
-        void Animate(Drawn& drawn, const ActorLogic::TreeWeights& shown)
+        void Animate(Drawn& drawn, const ActorLogic::TreeWeights& shown, const OverlayPlayback& overlay)
         {
             typedef void(__cdecl * XAnimSetGoalWeight_t)(void* obj, std::uint32_t index, float weight,
                                                          float blendTime, float rate, std::uint32_t notifyName,
@@ -1354,6 +1390,13 @@ namespace IWXMVM::T6::Props
                 times[position] = GetAnimationTime(animationParts.at(entry.animation), entry.time, entry.loop);
                 weights[position] += entry.weight * (position < normal ? WEIGHT_SCALE : 1.0f);
             }
+            if (overlay.mask && overlay.weight > 0.0f)
+                if (const auto at = std::ranges::find(drawn.animations, OVERLAY_ENTRY); at != drawn.animations.end())
+                {
+                    const auto position = static_cast<std::size_t>(at - drawn.animations.begin());
+                    times[position] = GetAnimationTime(overlay.mask->parts.data(), overlay.time, overlay.loop);
+                    weights[position] = overlay.weight * WEIGHT_SCALE;
+                }
             // Each frame, every one that shows given its weight with the plain variant, which sets it without
             // touching the others. Only one the tree has no node for yet goes through the knob variant first, which
             // makes the node (the plain one does nothing without it) but clears its siblings: each of them knobbed
@@ -1666,12 +1709,27 @@ namespace IWXMVM::T6::Props
 
         // Draws models (the first the body, the others sharing its bones) at a place, their DObj made the first time
         // (and again once the game has freed it, as it frees the client's DObjs with a map)
-        void Draw(std::uint32_t key, const std::vector<std::string>& names, glm::vec3 origin, glm::vec3 angles,
+        GR::SceneSampler43 sampler;
+
+        void ExportObject(Components::SceneObject kind, unsigned id, void* object, void* pose,
+                          std::uint8_t category, float scale)
+        {
+            auto& capture = Components::SceneExport::Get();
+            capture.Observe(kind, static_cast<int>(id), [&] {
+                return sampler.Observe(object, pose, static_cast<int>(id), category, scale);
+            });
+        }
+
+        void Draw(std::uint64_t key, const std::vector<std::string>& names, glm::vec3 origin, glm::vec3 angles,
                   float scale, glm::vec3 lightingOffset = glm::vec3(0.0f, 0.0f, 32.0f),
-                  const ActorLogic::TreeWeights* shown = nullptr, const std::vector<std::string>* upcoming = nullptr)
+                  const ActorLogic::TreeWeights* shown = nullptr, const std::vector<std::string>* upcoming = nullptr,
+                  Components::SceneObject kind = Components::SceneObject::Props,
+                  const OverlayPlayback& overlay = {})
         {
             // the animations it shows: those its tree has, else the tree made again with them too
             std::vector<std::string> animations;
+            if (overlay.mask)
+                animations.emplace_back(OVERLAY_ENTRY);
             if (shown)
             {
                 for (const auto& entry : shown->animations)
@@ -1703,7 +1761,8 @@ namespace IWXMVM::T6::Props
                 std::size_t others = 0;
                 for (const auto& name : found->second.animations)
                 {
-                    if (animations.size() >= MAX_ANIMATIONS || std::ranges::find(animations, name) != animations.end())
+                    if (name == OVERLAY_ENTRY || animations.size() >= MAX_ANIMATIONS ||
+                        std::ranges::find(animations, name) != animations.end())
                         continue;
                     const bool clips = upcoming && std::ranges::find(*upcoming, name) != upcoming->end();
                     if (!clips && ++others > MAX_KEPT_OTHERS)
@@ -1713,6 +1772,7 @@ namespace IWXMVM::T6::Props
             }
             if (found != drawnModels.end() &&
                 (found->second.models != names || GetClientDObj(found->second.handle) != found->second.obj ||
+                 found->second.overlay != overlay.mask ||
                  (shown && lacks(found->second)) || (!shown && found->second.tree)))
             {
                 Retire(found->second);
@@ -1837,9 +1897,9 @@ namespace IWXMVM::T6::Props
                     bones += CountBones(model);
                 }
                 const auto handle = FindFreeHandle();
+                failedModels.erase(key);  // a full scene can have a handle free again on a later frame
                 if (!handle)
                     return;
-                failedModels.erase(key);
 
                 // (a person's tree of its animations: XAnimCreateTree, 0x5F3530)
                 typedef void*(__cdecl * XAnimCreateTree_t)(void* anims, Alloc_t alloc);
@@ -1858,7 +1918,7 @@ namespace IWXMVM::T6::Props
                 void* tree = nullptr;
                 if (shown && !animations.empty())
                 {
-                    anims = CreateAnimations(animations, CountNormal(animations));
+                    anims = CreateAnimations(animations, CountNormal(animations), overlay.mask.get());
                     tree = anims ? reinterpret_cast<XAnimCreateTree_t>(GetGameAddresses().XAnimCreateTree())(anims, Alloc)
                                  : nullptr;
                     if (!tree)
@@ -1904,6 +1964,7 @@ namespace IWXMVM::T6::Props
                 }
                 found = drawnModels.emplace(key, Drawn{names, *handle, obj}).first;
                 MarkOwnHandle(*handle);
+                found->second.overlay = overlay.mask;
                 // (the camos, a mask of the DObj's models each)
                 for (const auto& camo : camos)
                 {
@@ -1923,6 +1984,8 @@ namespace IWXMVM::T6::Props
                 // ones' legs)
                 for (const auto& name : animations)
                 {
+                    if (name == OVERLAY_ENTRY)
+                        continue;
                     static std::set<std::string> described;
                     if (!described.insert(name).second)
                         continue;
@@ -1952,6 +2015,8 @@ namespace IWXMVM::T6::Props
                 // (how the moving ones move the root through a play, the first time one is in a tree)
                 for (std::size_t i = 0; anims && i < animations.size(); ++i)
                 {
+                    if (animations[i] == OVERLAY_ENTRY)
+                        continue;
                     const auto parts = animationParts.at(animations[i]);
                     if (*(parts + PARTS_DELTA) && !IsAdditive(animations[i]) &&
                         !Components::Actors::GetAnimationRootMotion(animations[i]))
@@ -1977,7 +2042,7 @@ namespace IWXMVM::T6::Props
             std::memcpy(entity->pose.origin, &origin.x, sizeof(float) * 3);
             std::memcpy(entity->pose.angles, &angles.x, sizeof(float) * 3);
             if (shown && drawn.tree)
-                Animate(drawn, *shown);
+                Animate(drawn, *shown, overlay);
 
             // as the client's general entities are (0x7A1DD0): lit from a little above where it stands
             typedef void(__cdecl * R_AddDObjToScene_t)(void* obj, void* pose, int entnum, std::uint32_t renderFlags,
@@ -2129,6 +2194,14 @@ namespace IWXMVM::T6::Props
             }
             // (what the tree's animations move is only left to the game where there is a tree to move it)
             PoseFace(key, drawn.obj, entity, drawn.tree ? shown : nullptr);
+            if (key != PREVIEW_KEY && Components::SceneExport::Get().Active())
+            {
+                // The file format predates Iris. Placed actors use Player and placed props use Vehicle
+                // (a generic model-bearing track) so the existing Blender reader can import them.
+                const auto category = kind == Components::SceneObject::Actors ? 0 : 2;
+                ExportObject(kind, workbench::capture::IrisEntityId(key), drawn.obj, entity,
+                             static_cast<std::uint8_t>(category), std::max(scale, 0.01f));
+            }
             reinterpret_cast<R_AddDObjToScene_t>(GetGameAddresses().R_AddDObjToScene())(
                 drawn.obj, entity, drawn.handle, 0, &lighting.x, &zeros[0], &zeros[1], -1, overrides, nullptr, 0.0f,
                 std::max(scale, 0.01f), 0);
@@ -2422,7 +2495,40 @@ namespace IWXMVM::T6::Props
                                            const float* lightingOrigin, const float* a, const float* b, int c, int d,
                                            void* e, float f, float scale, int g)
         {
+            // Both native view-gun paths submit with no entity number (1023).
+            constexpr int ENTITYNUM_NONE = 1023;
+            if (drawing == Drawing::Game && entnum == ENTITYNUM_NONE)
+                Lights::OnViewGunSubmitted(obj, pose);
+            if (drawing == Drawing::Game && Components::SceneExport::Get().Active() &&
+                obj && pose && GR::Readable(pose, 3))
+            {
+                using Object = Components::SceneObject;
+                const auto type = static_cast<const std::uint8_t*>(pose)[2];
+                if (g == 1 || type == 0x15)
+                    ExportObject(Object::Viewmodel, 0, obj, pose, 3, scale);
+                else if (entnum >= 0 && entnum < 0x700)
+                {
+                    switch (type)
+                    {
+                    case 0x01:
+                        ExportObject(Object::Players, obj == GetClientDObj(entnum) ? entnum : entnum + 0x800,
+                                     obj, pose, 0, scale);
+                        break;
+                    case 0x02: case 0x03: case 0x12:
+                        ExportObject(Object::Players, entnum, obj, pose, 1, scale);
+                        break;
+                    case 0x0b: case 0x0c: case 0x0d: case 0x0e: case 0x0f:
+                        ExportObject(Object::Killstreaks, entnum, obj, pose, 2, scale);
+                        break;
+                    case 0x04:
+                        ExportObject(Object::Projectiles, entnum, obj, pose, 5, scale);
+                        break;
+                    }
+                }
+            }
             const auto flags = Components::Rendering::GetRenderingFlags();
+            if (flags == Types::RenderingFlags_DrawWorld && drawing == Drawing::Prop)
+                return;
             // (for finding why a pass shows what it shouldn't: what it draws and leaves out, by entity, every 2 s)
             static std::map<int, std::pair<int, int>> seen;  // entnum: drawn, left out
             static ULONGLONG lastReport = 0;
@@ -2460,7 +2566,6 @@ namespace IWXMVM::T6::Props
                     const bool gun = player && obj != GetClientDObj(entnum);
                     // (the first person gun and its hands, drawn with no entity's number (0x69CC4E): a gun, whose
                     // ever it is)
-                    constexpr int ENTITYNUM_NONE = 1023;
                     const bool viewGun = drawing == Drawing::Game && entnum == ENTITYNUM_NONE;
                     if (viewGun ? !(keeps & Components::Rendering::GreenScreen_Guns)
                                 : (!(keeps & kind) || (gun && !(keeps & Components::Rendering::GreenScreen_Guns))))
@@ -2494,6 +2599,126 @@ namespace IWXMVM::T6::Props
                    !(Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_World);
         }
 
+        std::array<float, 3> CopyPoint(const float* point)
+        {
+            return {point[0], point[1], point[2]};
+        }
+
+        // The impact path and the visual tracer can report the same shot on the same thread.
+        struct RenderedBullet
+        {
+            int tick;
+            int shooter;
+            std::array<float, 3> hit;
+        };
+        thread_local std::optional<RenderedBullet> lastRenderedBullet;
+
+        using BulletSegment = bool(__cdecl*)(int, int, const float*, const float*, void*);
+        BulletSegment BulletSegment_Trampoline = nullptr;
+        std::uintptr_t bulletImpactReturn = 0;
+        std::uintptr_t visualTracerReturn = 0;
+        bool traceBulletCapture = false;
+
+        bool __cdecl BulletSegment_Hook(int localClient, int shooter, const float* start,
+                                        const float* hit, void* impactData)
+        {
+            const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+            auto& capture = Components::SceneExport::Get();
+            if (caller == bulletImpactReturn && localClient == 0 && shooter >= 0 && shooter < MAX_CLIENTS &&
+                start && hit && capture.Active() && !Theater::IsSeeking())
+            {
+                if (const auto entity = GetEntity(shooter); entity && entity->nextState.eType == Structures::ET_PLAYER)
+                {
+                    const auto hitPoint = CopyPoint(hit);
+                    const auto tick = Theater::GetFilmTime();
+                    if (lastRenderedBullet && lastRenderedBullet->tick == tick &&
+                        lastRenderedBullet->shooter == shooter && lastRenderedBullet->hit == hitPoint)
+                        lastRenderedBullet.reset();
+                    else
+                    {
+                        const auto origin = CopyPoint(start);
+                        capture.ObservePlayerTracer(shooter, origin, hitPoint, entity->nextState.weapon.weaponData);
+                        static std::atomic<int> reports = 0;
+                        if (traceBulletCapture && reports.fetch_add(1, std::memory_order_relaxed) < 32)
+                            LOG_INFO("T6GR impact segment at tick {}, player {}: ({},{},{}) to ({},{},{})",
+                                     tick, shooter, origin[0], origin[1], origin[2], hitPoint[0], hitPoint[1], hitPoint[2]);
+                    }
+                }
+            }
+            return BulletSegment_Trampoline(localClient, shooter, start, hit, impactData);
+        }
+
+        void InstallBulletSegmentCapture()
+        {
+            using IWXMVM::Signatures::GameAddressType;
+            using IWXMVM::Signatures::SignatureImpl;
+            using IWXMVM::Signatures::Lambdas::FollowCall;
+            const auto modules = Mod::GetGameInterface()->GetModuleHandles(Types::ModuleType::BaseModule);
+            if (!modules)
+                return;
+
+            // This call supplies the collision trace's origin and resolved hit even when the game
+            // skips the optional visual tracer. Other calls to the helper can describe sound paths.
+            constexpr auto impactSignature = SignatureImpl(
+                "?? ?? ?? ?? ?? 0F B6 53 26 8B 43 18 8B 4C 24 30 52 8B 53 14 0F B7 74 24 38 "
+                "50 51 8B 4D 0C 6A 3E C1 FA 14 83 E2 3F",
+                GameAddressType::Code);
+            constexpr auto helperSignature = SignatureImpl(
+                "?? ?? ?? ?? ?? 74 24 28 8D 44 24 04 50 8D 4C 24 0C 51 8B 4C 24 3C 8D 54 24 14 52",
+                GameAddressType::Code);
+            const auto impact = impactSignature.Scan(*modules);
+            const auto helper = helperSignature.Scan(*modules);
+            if (FollowCall(impact) != helper)
+                throw std::runtime_error("Unexpected impact callback");
+            constexpr auto visualTracerOffset = 0xED;
+            if (FollowCall(impact - visualTracerOffset) != GetGameAddresses().CG_SpawnTracer())
+                throw std::runtime_error("Unexpected visual tracer callback");
+
+            traceBulletCapture = GetEnvironmentVariableW(L"IRIS_TRACER_DIAGNOSTICS", nullptr, 0) != 0;
+            bulletImpactReturn = impact + 5;
+            visualTracerReturn = impact - visualTracerOffset + 5;
+            HookManager::CreateHook(helper, reinterpret_cast<std::uintptr_t>(BulletSegment_Hook),
+                                    reinterpret_cast<std::uintptr_t*>(&BulletSegment_Trampoline));
+            LOG_INFO("T6GR enabled bullet impact segment capture");
+        }
+
+        using SpawnTracer = void(__cdecl*)(int, const float*, const float*, void*, std::uint32_t, int);
+        SpawnTracer SpawnTracer_Trampoline = nullptr;
+        void __cdecl SpawnTracer_Hook(int localClient, const float* start, const float* end,
+                                     void* shooter, std::uint32_t weapon, int flags)
+        {
+            auto& capture = Components::SceneExport::Get();
+            if (localClient == 0 && shooter && start && end && capture.Active() && !Theater::IsSeeking())
+            {
+                for (int client = 0; client < MAX_CLIENTS; ++client)
+                {
+                    const auto entity = GetEntity(client);
+                    if (entity != shooter)
+                        continue;
+                    if (entity->nextState.eType == Structures::ET_PLAYER)
+                    {
+                        const auto hit = CopyPoint(end);
+                        capture.ObservePlayerTracer(client, CopyPoint(start), hit, weapon);
+                        if (reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == visualTracerReturn)
+                            lastRenderedBullet = RenderedBullet{Theater::GetFilmTime(), client, hit};
+                    }
+                    break;
+                }
+            }
+            SpawnTracer_Trampoline(localClient, start, end, shooter, weapon, flags);
+        }
+
+        using PlayAlias = std::int32_t(__cdecl*)(int, int, const float*, int, int, float, std::uint32_t);
+        PlayAlias PlayAlias_Trampoline = nullptr;
+        std::int32_t __cdecl PlayAlias_Hook(int localClient, int entity, const float* origin, int channel,
+                                           int flags, float volume, std::uint32_t alias)
+        {
+            auto& capture = Components::SceneExport::Get();
+            if (localClient == 0 && capture.Active() && !Theater::IsSeeking())
+                capture.ObserveSound(entity, origin ? std::optional(CopyPoint(origin)) : std::nullopt, volume, alias);
+            return PlayAlias_Trampoline(localClient, entity, origin, channel, flags, volume, alias);
+        }
+
         // The entities that are pieces of the map's own geometry (its doors, signs and platforms), left out with the
         // world
         typedef void(__cdecl * R_AddBrushModelToScene_t)(void* model, const float* origin, const float* angles,
@@ -2502,6 +2727,9 @@ namespace IWXMVM::T6::Props
         void __cdecl R_AddBrushModelToScene_Hook(void* model, const float* origin, const float* angles, int entnum,
                                                  int flags)
         {
+            auto& capture = Components::SceneExport::Get();
+            if (capture.Active() && model && origin && angles && entnum >= 0 && entnum < Structures::MAX_CLIENT_ENTITIES)
+                capture.ObserveBrush(entnum, CopyPoint(origin), CopyPoint(angles));
             if (PassLeavesWorldOut())
                 return;
             R_AddBrushModelToScene_Trampoline(model, origin, angles, entnum, flags);
@@ -2702,6 +2930,33 @@ namespace IWXMVM::T6::Props
 
     void Install()
     {
+        // These taps only supply optional recording metadata. The renderer and audio player still receive their
+        // original arguments. Leave ordinary playback available if a tap cannot be installed.
+        const auto captureHook = [](const char* label, std::uintptr_t address, std::uintptr_t detour,
+                                    std::uintptr_t* trampoline) {
+            try
+            {
+                HookManager::CreateHook(address, detour, trampoline);
+            }
+            catch (const std::exception& error)
+            {
+                LOG_WARN("T6GR could not enable {} capture: {}", label, error.what());
+            }
+        };
+        captureHook("recorded-player tracer", GetGameAddresses().CG_SpawnTracer(),
+                    reinterpret_cast<std::uintptr_t>(SpawnTracer_Hook),
+                    reinterpret_cast<std::uintptr_t*>(&SpawnTracer_Trampoline));
+        try
+        {
+            InstallBulletSegmentCapture();
+        }
+        catch (const std::exception& error)
+        {
+            LOG_WARN("T6GR could not enable bullet segment capture: {}", error.what());
+        }
+        captureHook("sound alias", GetGameAddresses().CG_PlaySoundAlias(),
+                    reinterpret_cast<std::uintptr_t>(PlayAlias_Hook),
+                    reinterpret_cast<std::uintptr_t*>(&PlayAlias_Trampoline));
         // (the killstreaks are Black Ops 2's: their models, speeds and looks)
         Components::KillstreakLogic::UseBlackOps2();
         HookManager::CreateHook(GetGameAddresses().R_AddDObjToScene(), reinterpret_cast<std::uintptr_t>(R_AddDObjToScene_Hook),
@@ -3302,6 +3557,9 @@ namespace IWXMVM::T6::Props
         // (another map's floors)
         walkedHeights.clear();
         groundCells.clear();
+        sampler.Reset();
+        Components::ExternalPropRenderer::ResetScene();
+        Components::Props::PublishHeldPoses({});
         ForgetSceneEffects();
         // (the effects went with the film before)
         ForgetKillstreakEffects();
@@ -3309,6 +3567,7 @@ namespace IWXMVM::T6::Props
         drawnModels.clear();
         RefreshOwnHandles();
         retired.clear();
+        animationMasks.clear();
         failedModels.clear();
         sceneGeneration.reset();
         actorModels.clear();
@@ -4792,6 +5051,11 @@ namespace IWXMVM::T6::Props
 
     void BuildCatalog()
     {
+        const auto started = std::chrono::steady_clock::now();
+        wchar_t catalogLogging[2]{};
+        const bool dumpAssets =
+            GetEnvironmentVariableW(L"T6IRIS_LOG_ASSET_CATALOG", catalogLogging, std::size(catalogLogging)) == 1 &&
+            catalogLogging[0] == L'1';
         std::unique_lock lock(catalogMutex);
         auto catalog = std::make_shared<Types::ActorCatalog>();
         catalog->listsOnlyLoaded = true;
@@ -4840,6 +5104,7 @@ namespace IWXMVM::T6::Props
         std::map<std::string, std::uint32_t> bonesOf;
         modelPointers.clear();
         decodedPoses.clear();
+        animationMasks.clear();
         ForEachAsset([&](const XAssetEntry& entry) {
             if (entry.type != ASSET_TYPE_XMODEL)
                 return;
@@ -5018,7 +5283,8 @@ namespace IWXMVM::T6::Props
                 character.original = true;
                 ofDogs.push_back(std::move(character));
             }
-            LogKillstreakAssets(names, modelPointers);
+            if (dumpAssets)
+                LogKillstreakAssets(names, modelPointers);
         }
         // (the map's own people and dogs under one heading, the killstreaks, then the other maps': the picker
         // starts a heading wherever the section changes)
@@ -5160,7 +5426,8 @@ namespace IWXMVM::T6::Props
                 {
                     for (const auto& [name, why] : unusable)
                     {
-                        LOG_DEBUG("T6: animation {} left out: {}", name, why);
+                        if (dumpAssets)
+                            LOG_DEBUG("T6: animation {} left out: {}", name, why);
                         animationParts.erase(name);
                     }
                     std::erase_if(catalog->animations,
@@ -5199,17 +5466,23 @@ namespace IWXMVM::T6::Props
             else
                 LOG_INFO("T6: measured how {} animations move", measured);
         }
-        LOG_INFO("T6: {} models loaded for props, {} of them the map's (zone {}); {} character models, {} characters "
-                 "(listed by map: a model is one for each map that has it), {} animations",
+        LOG_INFO("T6: catalog built in {:.0f} ms: {} models loaded for props, {} of them the map's (zone {}); {} character "
+                 "models, {} characters (listed by map: a model is one for each map that has it), {} animations",
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(),
                  catalog->props.size(), catalog->mapProps.size(), mapZone ? std::to_string(*mapZone) : "not found",
                  catalog->models.size(), catalog->characters.size(), catalog->animations.size());
-        for (const auto& animation : catalog->animations)
-            if (animation.family == Types::AnimationFamily::MpPlayer ||
-                animation.family == Types::AnimationFamily::SpHuman)
-                LOG_DEBUG("T6: animation {} ({:.2f} s{}, type {})", animation.name, animation.duration,
-                          animation.loop ? ", loops" : "", *(animationParts.at(animation.name) + 0x23));
-        for (const auto& model : catalog->models)
-            LOG_DEBUG("T6: character model {} ({} bones)", model.name, model.bones);
+        if (dumpAssets)
+        {
+            // Each diagnostic line is flushed to disk. Only dump the full inventory when explicitly requested.
+            for (const auto& animation : catalog->animations)
+                if (animation.family == Types::AnimationFamily::MpPlayer ||
+                    animation.family == Types::AnimationFamily::SpHuman)
+                    LOG_DEBUG("T6: animation {} ({:.2f} s{}, type {})", animation.name, animation.duration,
+                              animation.loop ? ", loops" : "",
+                              *(animationParts.at(animation.name) + PARTS_ASSET_TYPE));
+            for (const auto& model : catalog->models)
+                LOG_DEBUG("T6: character model {} ({} bones)", model.name, model.bones);
+        }
         Components::Actors::SetCatalog(std::move(catalog));
     }
     }  // namespace
@@ -5232,11 +5505,123 @@ namespace IWXMVM::T6::Props
             return reinterpret_cast<SL_GetString_t>(GetGameAddresses().SL_GetString())(text) & 0xFFFF;
         }
 
+        std::shared_ptr<const MaskedAnimation> GetMaskedAnimation(const Types::Actor& actor)
+        {
+            if (!actor.upperBodyOverlay || actor.models.empty())
+                return {};
+            const auto source = animationParts.find(actor.upperBodyOverlay->animation);
+            const auto model = modelPointers.find(actor.models.front());
+            if (source == animationParts.end() || model == modelPointers.end())
+                return {};
+            auto& slot = animationMasks[actor.id];
+            if (slot && slot->source == source->second && slot->model == model->second &&
+                slot->roots == actor.overlayMask)
+                return slot->valid ? slot : nullptr;
+
+            slot = std::make_shared<MaskedAnimation>();
+            auto& mask = *slot;
+            mask.source = source->second;
+            mask.model = model->second;
+            mask.roots = actor.overlayMask;
+            const auto count = mask.model[4];
+            const auto rootCount = mask.model[5];
+            const auto boneNames = Read<const std::uint16_t*>(mask.model, 8);
+            const auto parents = Read<const std::uint8_t*>(mask.model, 0xC);
+            const auto trackNames = Read<const std::uint16_t*>(mask.source, 0x40);
+            const auto trackCount = mask.source[0x18 + PART_TYPE_ALL];
+            if (!count || rootCount > count || !boneNames || !trackNames || !trackCount ||
+                (!parents && count != rootCount))
+                return {};
+
+            using FindString = std::uint32_t(__cdecl *)(const char*);
+            const auto findString = reinterpret_cast<FindString>(GetGameAddresses().SL_FindString());
+            constexpr auto spaces = " \t\r\n";
+            std::vector<std::uint16_t> roots;
+            auto remaining = actor.overlayMask.empty() ? std::string_view("j_spinelower")
+                                                        : std::string_view(actor.overlayMask);
+            while (!remaining.empty())
+            {
+                const auto comma = remaining.find(',');
+                const auto name = remaining.substr(0, comma);
+                const auto begin = name.find_first_not_of(spaces);
+                if (begin != std::string_view::npos)
+                {
+                    const std::string bone(name.substr(begin, name.find_last_not_of(spaces) - begin + 1));
+                    if (const auto id = static_cast<std::uint16_t>(findString(bone.c_str())))
+                        roots.push_back(id);
+                }
+                if (comma == std::string_view::npos)
+                    break;
+                remaining.remove_prefix(comma + 1);
+            }
+            const auto selectedNames = GetBoneBranchMask({boneNames, count},
+                                                          {parents, static_cast<std::size_t>(count - rootCount)}, roots);
+            if (selectedNames.empty())
+                return {};
+            // Keep the stock track streams intact. Unselected tracks map to a name absent from the DObj.
+            const auto ignored = static_cast<std::uint16_t>(ScriptString("iris_overlay_unmapped_joint"));
+            if (!ignored)
+                return {};
+            mask.names.assign(trackNames, trackNames + trackCount);
+            std::size_t kept = 0;
+            for (auto& name : mask.names)
+            {
+                if (std::ranges::find(selectedNames, name) != selectedNames.end())
+                    ++kept;
+                else
+                    name = ignored;
+            }
+            mask.valid = kept != 0;
+            if (!mask.valid)
+            {
+                LOG_DEBUG("T6: {} has no tracks in {}'s overlay mask", actor.upperBodyOverlay->animation, actor.name);
+                return {};
+            }
+            std::memcpy(mask.parts.data(), mask.source, mask.parts.size());
+            Store(mask.parts.data(), 0x40, mask.names.data());
+            mask.parts[PARTS_DELTA] = 0;
+            Store(mask.parts.data(), 0x64, static_cast<const void*>(nullptr));
+            LOG_DEBUG("T6: {}'s {} overlay keeps {} of {} tracks",
+                      actor.name, actor.upperBodyOverlay->animation, kept, trackCount);
+            return slot;
+        }
+
         // a bone of a drawn actor in the world: its place and axes; none for a bone it hasn't
         bool GetTag(const Drawn& drawn, const char* tag, float (&axis)[3][3], float (&origin)[3])
         {
             const auto entity = GetEntity(drawn.handle);
             return entity && drawn.obj && Bones::GetWorldBone(entity, drawn.obj, ScriptString(tag), axis, origin);
+        }
+
+        void DrawHeldProps(const Types::Actor& actor, const Drawn& owner, std::uint32_t tick, std::uint32_t timelineTick,
+                           bool keepPose, std::vector<Components::Props::HeldPose>& poses)
+        {
+            for (std::size_t slot = 0; slot < actor.props.size(); ++slot)
+            {
+                const auto& prop = actor.props[slot];
+                // Draw accepts control entries for guns and camos. A prop uses a plain model name from the catalog.
+                if (!prop.IsHeldAt(tick) || prop.model.empty() || prop.tag.empty() || prop.model.front() == '!' ||
+                    prop.model.front() == '~' || prop.model.find_first_of("@^") != std::string::npos)
+                    continue;
+                float axes[3][3], origin[3];
+                if (!GetTag(owner, prop.tag.c_str(), axes, origin))
+                    continue;
+                const auto bone = glm::make_mat3x3(&axes[0][0]);
+                const glm::vec3 position = glm::make_vec3(origin) + bone * prop.offset;
+                const auto angles = MathUtils::NearestAngles(bone * MathUtils::AnglesToAxis(prop.angles), prop.angles);
+                bool finite = true;
+                for (int i = 0; i < 3; ++i)
+                    finite = finite && std::isfinite(position[i]) && std::isfinite(angles[i]);
+                if (!finite)
+                    continue;
+                const auto key = HeldModelKey(actor.id, slot);
+                drawing = Drawing::Prop;
+                Draw(key, {prop.model}, position, angles, 1.0f);
+                drawing = Drawing::Game;
+                if (keepPose)
+                    if (const auto found = drawnModels.find(key); found != drawnModels.end() && found->second.drawn)
+                        poses.push_back({actor.id, *sceneGeneration, tick, timelineTick, slot, position, angles});
+            }
         }
 
         void PlayEffect(const void* def, const float (&origin)[3], const float (&axis)[3][3], float scale = 1.0f)
@@ -5340,12 +5725,6 @@ namespace IWXMVM::T6::Props
                 drawn != drawnModels.end() && drawn->second.drawn &&
                 (GetTag(drawn->second, "j_spine4", axis, origin) || GetTag(drawn->second, "tag_body", axis, origin)))
                 point = glm::vec3(origin[0], origin[1], origin[2]);
-            const glm::vec3 from(muzzle[0], muzzle[1], muzzle[2]);
-            const float at[3] = {point->x, point->y, point->z};
-            float facing[3][3]{};
-            AimAxis(facing, from - *point);
-            if (const auto def = effectDefs.find(DEFAULT_HIT_EFFECT); def != effectDefs.end())
-                PlayEffect(def->second, at, facing);
             return point;
         }
 
@@ -5416,18 +5795,22 @@ namespace IWXMVM::T6::Props
 
         // A bullet from a muzzle: its tracer flying to what it hits (the actor it shoots at, else the map along the
         // gun), and its impact where it hits the map, by the surface, out of it
-        void FireBullet(const Drawn& drawn, glm::vec3 muzzle, glm::vec3 forward, std::optional<glm::vec3> target)
+        void FireBullet(const Types::Actor& actor, const Drawn& drawn, const Types::ActorEvent& event,
+                        std::uint32_t shot, glm::vec3 muzzle, glm::vec3 forward,
+                        std::optional<glm::vec3> target, const char* sound)
         {
             constexpr float RANGE = 8192.0f;
             if (glm::length(forward) < 0.001f)
                 return;
             forward = glm::normalize(forward);
             glm::vec3 end = target.value_or(muzzle + forward * RANGE);
+            std::optional<std::uint32_t> surface;
             if (!target)
             {
                 if (const auto hit = Functions::TraceMapSurface(muzzle + forward * 2.0f, muzzle + forward * RANGE))
                 {
                     end = hit->point;
+                    surface = hit->surface;
                     if (const auto effect = FindImpactEffect(hit->surface))
                     {
                         float axis[3][3]{};
@@ -5444,6 +5827,9 @@ namespace IWXMVM::T6::Props
                                                      void* cent, std::uint32_t weapon, int);
             // (weapon 0's tracer: the default one, cg's)
             reinterpret_cast<CG_SpawnTracer_t>(GetGameAddresses().CG_SpawnTracer())(0, &muzzle.x, &end.x, entity, 0, 0);
+            Components::SceneExport::Get().ObserveActorShot(
+                actor.id, event.id, shot, event.tick + shot * event.interval, {muzzle.x, muzzle.y, muzzle.z},
+                {end.x, end.y, end.z}, surface, target.has_value(), sound ? sound : "");
         }
 
         // A Laser Sight's beam: from the gun's tag_laser (its laser unit's) along it to the map, drawn for the frame as
@@ -7137,7 +7523,7 @@ namespace IWXMVM::T6::Props
 
         // a shot of the actor's gun: its flash and sound at its muzzle, its casing from its ejection port, and its
         // bullet: a tracer to what it hits, and an impact there
-        void Fire(const Types::Actor& actor, const Drawn& drawn)
+        void Fire(const Types::Actor& actor, const Drawn& drawn, const Types::ActorEvent& event, std::uint32_t shot)
         {
             const auto info = weaponInfo.find(actor.weapon);
             if (info == weaponInfo.end() || !info->second.def)
@@ -7165,8 +7551,8 @@ namespace IWXMVM::T6::Props
                     AimAxis(axis, *hit - glm::vec3(origin[0], origin[1], origin[2]));
                 PlayEffect(flash, origin, axis);
                 PlaySound(sound, origin);
-                FireBullet(drawn, glm::vec3(origin[0], origin[1], origin[2]),
-                           glm::vec3(axis[0][0], axis[0][1], axis[0][2]), hit);
+                FireBullet(actor, drawn, event, shot, glm::vec3(origin[0], origin[1], origin[2]),
+                           glm::vec3(axis[0][0], axis[0][1], axis[0][2]), hit, sound);
             }
             if (GetTag(drawn, "tag_brass", axis, origin))
                 PlayEffect(*reinterpret_cast<const void* const*>(def + WEAPDEF_WORLD_SHELL), origin, axis);
@@ -7215,7 +7601,7 @@ namespace IWXMVM::T6::Props
             }
         }
 
-        void PlayEvent(const Types::Actor& actor, const Drawn& drawn, const Types::ActorEvent& event)
+        void PlayEvent(const Types::Actor& actor, const Drawn& drawn, const Types::ActorEvent& event, std::uint32_t shot)
         {
             switch (event.type)
             {
@@ -7223,7 +7609,7 @@ namespace IWXMVM::T6::Props
                     if (const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models))
                         FireKillstreak(Components::KillstreakLogic::Get(*killstreak), drawn);
                     else
-                        Fire(actor, drawn);
+                        Fire(actor, drawn, event, shot);
                     break;
                 case Types::ActorEventType::Hit:
                 case Types::ActorEventType::Effect:
@@ -7274,6 +7660,8 @@ namespace IWXMVM::T6::Props
                     const auto scale = std::clamp(event.scale, 0.1f, 6.0f);
                     for (std::uint32_t play = 0; play < plays; ++play)
                         PlayEffect(def->second, origin, axis, scale);
+                    Components::SceneExport::Get().ObserveIrisEffect(name, CopyPoint(origin), CopyPoint(axis[0]),
+                                                                      CopyPoint(axis[2]), scale);
                     break;
                 }
                 default:
@@ -7406,6 +7794,9 @@ namespace IWXMVM::T6::Props
                     const auto msecBegin =
                         time - static_cast<std::int32_t>(std::min(tick - play.begin, ActorLogic::MAX_EFFECT_CATCH_UP));
                     const auto handle = SpawnWorldEffect(def->second, origin, axis, msecBegin, play.kept);
+                    if (!play.kept || handle)
+                        Components::SceneExport::Get().ObserveIrisEffect(actor.effect->name, CopyPoint(origin),
+                                                                          CopyPoint(axis[0]), CopyPoint(axis[2]), 1.0f);
                     if (play.kept && handle)
                         state.kept[play.begin] = {handle, play};
                 }
@@ -8571,7 +8962,11 @@ namespace IWXMVM::T6::Props
         ApplyPassElements();
         // (none while a pack loads: the models and animations of the one before go)
         if (!loadingPack.empty())
+        {
+            Components::ExternalPropRenderer::Publish({});
+            Components::Props::PublishHeldPoses({});
             return;
+        }
         // (those retired long enough, before this frame's are drawn)
         FreeRetired(false);
         if (const auto generation = Components::Actors::GetGeneration(); sceneGeneration != generation)
@@ -8587,9 +8982,14 @@ namespace IWXMVM::T6::Props
         const auto eventsFrom = eventTick.value_or(tick);
         eventTick = tick;
         std::vector<D3D11::ImagePlane> imagePlanes;
+        std::vector<Components::ExternalPropRenderer::Instance> external;
+        std::optional<std::filesystem::path> film;
         for (const auto& actor : scene)
         {
             if (!actor.placedProp || actor.hidden || tick < actor.placedProp->start || tick >= actor.placedProp->end)
+                continue;
+            // The Record tab's World only stream omits editor-placed props of either source.
+            if (Components::Rendering::GetRenderingFlags() == Types::RenderingFlags_DrawWorld)
                 continue;
             const auto keyed = Components::Props::WithKeyedPlacement(actor, keysTick);
             const auto& prop = *keyed.placedProp;
@@ -8632,6 +9032,33 @@ namespace IWXMVM::T6::Props
                 imagePlanes.push_back(std::move(plane));
                 continue;
             }
+            if (!prop.externalObj.empty())
+            {
+                if (!film) film = Theater::GetFilmPath();
+                const auto path = Components::ExternalPropPath::Resolve(*film, prop.externalObj);
+                if (!path.empty())
+                {
+                    Components::ExternalPropRenderer::Instance placement{path, keyed.position,
+                        MathUtils::AnglesToAxis({prop.pitch, keyed.yaw, prop.roll}), prop.scale, prop.materialTints};
+                    for (const auto& [material, image] : prop.materialTextures)
+                        placement.materialTextures[material] = Components::ExternalPropPath::Resolve(*film, image);
+                    const auto clips = Components::Actors::GetCatalog();
+                    const auto sample = [&](const std::string& name) -> std::shared_ptr<const Types::AnimationPose> {
+                        if (!clips || name.empty() || prop.clipRig.empty()) return {};
+                        const auto& entries = clips->animations;
+                        auto it = std::ranges::lower_bound(entries, name, {}, &Types::ActorCatalog::Animation::name);
+                        if (it == entries.end() || it->name != name || !(it->duration > 0)) return {};
+                        const double cycles = (tick - prop.start) / (1000.0 * it->duration);
+                        const float time = static_cast<float>(it->loop ? cycles - std::floor(cycles) : std::min(1.0, cycles));
+                        auto pose = GetAnimationPose(name, prop.clipRig, time);
+                        return pose ? std::make_shared<Types::AnimationPose>(std::move(*pose)) : nullptr;
+                    };
+                    placement.basePose = sample(prop.baseClip);
+                    placement.upperPose = sample(prop.upperClip);
+                    external.push_back(std::move(placement));
+                }
+                continue;
+            }
             drawing = Drawing::Prop;
             Draw(actor.id, {prop.model}, keyed.position, glm::vec3(prop.pitch, keyed.yaw, prop.roll), prop.scale);
             drawing = Drawing::Game;
@@ -8654,19 +9081,36 @@ namespace IWXMVM::T6::Props
             }
         }
 
+        Components::ExternalPropRenderer::Publish(std::move(external));
+
         // the people (and the others with models): at their place, playing what their clips and legs show now
         const auto previewing = Components::Props::GetAnimationPreview();
         const auto catalogNow = Components::Actors::GetCatalog();
         std::erase_if(actorModels, [&](const auto& entry) {
             return std::ranges::find(scene, entry.first, &Types::Actor::id) == scene.end();
         });
+        std::erase_if(animationMasks, [&](const auto& entry) {
+            const auto actor = std::ranges::find(scene, entry.first, &Types::Actor::id);
+            return actor == scene.end() || !actor->upperBodyOverlay;
+        });
         if (previewing != previewedAnimation)
         {
             previewedAnimation = previewing;
             previewStart = GetTickCount64();
         }
+        const auto selectedForRelease = Components::Playback::IsPaused() && !previewing
+                                            ? Components::Actors::GetSelected()
+                                            : std::nullopt;
+        std::vector<Components::Props::HeldPose> heldPoses;
         std::set<std::uint32_t> lit;  // the killstreaks drawn, whose effects run on
         std::vector<const Types::Actor*> droppedLasers;  // those whose gun with a laser lies let go
+        struct SceneEvent
+        {
+            const Types::Actor* actor;
+            const Types::ActorEvent* event;
+            std::uint32_t shot;
+        };
+        std::vector<SceneEvent> passedEvents;
         for (const auto& actor : scene)
         {
             if (actor.placedProp || actor.light || actor.effect || actor.mortar || actor.models.empty() ||
@@ -8684,8 +9128,9 @@ namespace IWXMVM::T6::Props
             // first hovered, over and over)
             // (once hovered a moment: going down the list doesn't make the actor's tree again for each one passed)
             constexpr std::uint64_t PREVIEW_DELAY = 250;
-            if (previewing && Components::Actors::GetSelected() == actor.id && animationParts.contains(*previewing) &&
-                GetTickCount64() - previewStart >= PREVIEW_DELAY)
+            const bool preview = previewing && Components::Actors::GetSelected() == actor.id &&
+                                 animationParts.contains(*previewing) && GetTickCount64() - previewStart >= PREVIEW_DELAY;
+            if (preview)
             {
                 const auto elapsed = static_cast<float>(GetTickCount64() - previewStart - PREVIEW_DELAY) / 1000.0f;
                 shown.animations = {{.animation = *previewing, .time = elapsed, .weight = 1.0f}};
@@ -8704,12 +9149,29 @@ namespace IWXMVM::T6::Props
                         shown.animations.push_back({.animation = std::string(idle), .time = 0.0f, .weight = 1.0f});
                         break;
                     }
+            OverlayPlayback overlayPlayback{.mask = GetMaskedAnimation(actor)};
+            if (const auto& overlay = actor.upperBodyOverlay; overlayPlayback.mask && !preview)
+            {
+                overlayPlayback.weight = OverlayBlend(tick, overlay->start, overlay->length, overlay->blendIn);
+                overlayPlayback.loop = overlay->loop;
+                if (overlayPlayback.weight > 0.0f)
+                {
+                    overlayPlayback.time = overlay->offset + (tick - overlay->start) / 1000.0f * overlay->speed;
+                    // Keep the base pose on every channel the masked animation leaves out.
+                    const float baseWeight = std::lerp(1.0f, ActorLogic::LEGS_WEIGHT, overlayPlayback.weight);
+                    for (auto& entry : shown.animations)
+                        entry.weight *= baseWeight;
+                }
+            }
             // (what it shows, as that changes: for the log)
             {
                 std::string names;
                 for (const auto& entry : shown.animations)
                     names += std::format("{}{} {:.2f}", names.empty() ? "" : ", ",
                                          entry.clip ? entry.clip->animation : entry.animation, entry.weight);
+                if (overlayPlayback.weight > 0.0f)
+                    names += std::format(" | overlay {} {:.2f}", actor.upperBodyOverlay->animation,
+                                         overlayPlayback.weight);
                 // (and its path's points)
                 if (actor.movement == Types::ActorMovement::Path)
                 {
@@ -8790,6 +9252,15 @@ namespace IWXMVM::T6::Props
             // helicopter tilted and drifting where it hovers; the care package falling from its drone)
             auto position = placement.position;
             glm::vec3 angles(0.0f, placement.yaw, 0.0f);
+            const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models);
+            if (!killstreak && actor.movement == Types::ActorMovement::Path && actor.followGround)
+            {
+                // Match the path ground range used in Black Ops. Keep authored height where there is no surface.
+                const auto hit = Functions::TraceMap(position + glm::vec3(0.0f, 0.0f, 32.0f),
+                                                     position - glm::vec3(0.0f, 0.0f, 96.0f));
+                if (hit)
+                    position.z = hit->z;
+            }
             // (one that shoots at another actor faces it)
             if (const auto target = GetShootTarget(actor, tick))
             {
@@ -8797,7 +9268,7 @@ namespace IWXMVM::T6::Props
                 if (glm::length(glm::vec2(toward)) > 1.0f)
                     angles.y = glm::degrees(std::atan2(toward.y, toward.x));
             }
-            if (const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models))
+            if (killstreak)
             {
                 const auto& info = Components::KillstreakLogic::Get(*killstreak);
                 const auto body = Components::Actors::GetVehicleBody(actor, tick);
@@ -8816,8 +9287,12 @@ namespace IWXMVM::T6::Props
                 PoseKillstreak(actor, info, tick, position, angles.y, body, shown);
             }
             drawing = Drawing::Person;
-            Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming);
+            Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming,
+                 killstreak ? Components::SceneObject::Killstreaks : Components::SceneObject::Actors, overlayPlayback);
             drawing = Drawing::Game;
+            if (!actor.props.empty())
+                if (const auto owner = drawnModels.find(actor.id); owner != drawnModels.end() && owner->second.drawn)
+                    DrawHeldProps(actor, owner->second, tick, keysTick, selectedForRelease == actor.id, heldPoses);
             // (its gun held in its dead hand, where the hand is now)
             if (!own.heldModels.empty())
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
@@ -8893,7 +9368,7 @@ namespace IWXMVM::T6::Props
                     }
                 }
             // (its lights, and the RC-XD's treads as it drives)
-            if (const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models))
+            if (killstreak)
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end() && drawn->second.drawn)
                 {
                     const auto& info = Components::KillstreakLogic::Get(*killstreak);
@@ -8917,12 +9392,17 @@ namespace IWXMVM::T6::Props
                 if (const auto drawn = drawnModels.find(actor.id); drawn != drawnModels.end())
                 {
                     for (const auto& fired : Components::Actors::GetFiredEvents(actor, eventsFrom, tick))
-                        PlayEvent(actor, drawn->second, *fired.event);
+                        passedEvents.push_back({&actor, fired.event, fired.shot});
                     // (a person's or dog's footsteps as it moves)
                     if (!Components::KillstreakLogic::FindByModels(actor.models))
                         PlayFootsteps(actor, drawn->second, position, tick);
                 }
         }
+
+        // Wait for every pose so a shot can resolve its target's bones regardless of actor order.
+        for (const auto& [actor, event, shot] : passedEvents)
+            if (const auto drawn = drawnModels.find(actor->id); drawn != drawnModels.end() && drawn->second.drawn)
+                PlayEvent(*actor, drawn->second, *event, shot);
 
         // what fell from the actors' guns (only for those drawn this frame)
         {
@@ -8937,6 +9417,8 @@ namespace IWXMVM::T6::Props
         }
 
         // the scene's effects, on their own, and the effect browser's preview
+        Components::Props::PublishHeldPoses(std::move(heldPoses));
+        // the scene's effects, on their own
         PlaySceneEffects(tick);
         PlayFiredDrops(tick);
         PlayGrenades(tick);
@@ -8966,8 +9448,27 @@ namespace IWXMVM::T6::Props
         LookUpRequestedActorBones();
     }
 
+    std::optional<Types::TargetBone> GetLightAttachment(std::uint32_t actorId, const std::string& bone)
+    {
+        const auto drawn = drawnModels.find(actorId);
+        float axis[3][3]{}, origin[3]{};
+        if (drawn == drawnModels.end() || !GetTag(drawn->second, bone.c_str(), axis, origin))
+            return std::nullopt;
+        const glm::vec3 position(origin[0], origin[1], origin[2]);
+        const glm::mat3 axes(glm::vec3(axis[0][0], axis[0][1], axis[0][2]),
+                             glm::vec3(axis[1][0], axis[1][1], axis[1][2]),
+                             glm::vec3(axis[2][0], axis[2][1], axis[2][2]));
+        const auto entity = GetEntity(drawn->second.handle);
+        if (!entity)
+            return std::nullopt;
+        const glm::vec3 root(entity->pose.origin[0], entity->pose.origin[1], entity->pose.origin[2]);
+        return Types::TargetBone{position, axes, root, entity->pose.angles[1]};
+    }
+
     void ReleaseAll()
     {
+        Components::ExternalPropRenderer::ResetScene();
+        Components::Props::PublishHeldPoses({});
         StopSceneEffects();
         for (const auto& [key, drawn] : drawnModels)
             Release(drawn);
@@ -9007,7 +9508,7 @@ namespace IWXMVM::T6::Props
         }
         if (!it->second)
             return std::nullopt;
-        const auto& decoded = *it->second;
+        auto& decoded = *it->second;
         const DecodedPose* under = nullptr;
         if (underParts != animationParts.end())
         {
@@ -9027,6 +9528,17 @@ namespace IWXMVM::T6::Props
                 for (std::uint32_t b = 0; b < body->numBones; ++b)
                     if (body->boneNames[b] == id - 1)
                         pose.names[b] = POSE_BONES[k];
+        const auto strings = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().scrStrings());
+        if (decoded.boneNames.empty() && strings)
+        {
+            decoded.boneNames.resize(body->numBones);
+            for (std::uint32_t i = 0; i < body->numBones; ++i)
+            {
+                const auto text = reinterpret_cast<const char*>(strings + 24u * body->boneNames[i] + 4);
+                if (!IsBadReadPtr(text, 64)) decoded.boneNames[i].assign(text, strnlen(text, 64));
+            }
+        }
+        if (!decoded.boneNames.empty()) pose.names = decoded.boneNames;
         // (tags far off a bone with nothing below them would draw as long lines out of the body: left out)
         constexpr float HELPER_TAG_DISTANCE = 25.0f;
         std::vector<bool> hasChildren(body->numBones);

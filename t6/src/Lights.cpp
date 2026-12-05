@@ -2,13 +2,18 @@
 #include "Lights.hpp"
 
 #include "Addresses.hpp"
+#include "Bones.hpp"
 #include "Functions.hpp"
+#include "Props.hpp"
 #include "Components/Actors.hpp"
+#include "Components/BoneCameraLogic.hpp"
+#include "Components/CaptureManager.hpp"
 #include "Components/LightLogic.hpp"
 #include "Components/Lights.hpp"
 #include "Components/Playback.hpp"
 #include "D3D11.hpp"
 #include "Mod.hpp"
+#include "SceneSampler43.hpp"
 
 namespace IWXMVM::T6::Lights
 {
@@ -27,6 +32,8 @@ namespace IWXMVM::T6::Lights
             std::uint32_t tick;
         };
         std::map<std::uint32_t, Followed> followed;
+        std::optional<std::uint32_t> lastTick;
+        bool wasCapturing = false;
         bool loggedFirst = false;
 
         // the linear colour back to the sRGB the game's call takes (it makes it linear again, as LightLogic::ToLinear)
@@ -79,11 +86,135 @@ namespace IWXMVM::T6::Lights
                                   ToGamma(color.r), ToGamma(color.g), ToGamma(color.b), brightest, nullptr);
         }
 
+        struct ViewGunFrame
+        {
+            std::int32_t player;
+            std::uint32_t tick;
+            std::map<std::uint32_t, Types::TargetBone> bones;
+        };
+        std::optional<ViewGunFrame> viewGunFrame;
+
+        std::optional<Types::TargetBone> FindViewBone(const std::optional<ViewGunFrame>& viewGun, std::uint32_t id)
+        {
+            if (viewGun)
+                if (const auto bone = viewGun->bones.find(id); bone != viewGun->bones.end())
+                    return bone->second;
+            return std::nullopt;
+        }
+
+        LightLogic::Placed PlaceFollowed(const Types::Actor& actor, std::uint32_t tick,
+                                         std::optional<Types::TargetBone> viewGun = std::nullopt)
+        {
+            auto placed = LightLogic::Place(actor);
+            if (const auto& follow = actor.light->follow)
+            {
+                if (const auto bone = viewGun ? viewGun : Mod::GetGameInterface()->GetTargetBone(follow->target, follow->bone))
+                {
+                    const auto target = LightLogic::Place(actor, bone->position, bone->axes, bone->yaw);
+                    const auto [entry, fresh] = followed.try_emplace(actor.light->id, Followed{target, tick});
+                    auto& last = entry->second;
+                    // (eased over its Steady as the film plays on; without one, or after a jump back or far ahead,
+                    // straight there; paused, as it was)
+                    if (!fresh && follow->steady <= 0.0f)
+                        last.placed = target;
+                    else if (!fresh && tick != last.tick)
+                    {
+                        if (tick > last.tick && tick - last.tick < 500)
+                        {
+                            const auto weight = 1.0f - std::exp(-static_cast<float>(tick - last.tick) / 1000.0f /
+                                                                follow->steady);
+                            last.placed.position = glm::mix(last.placed.position, target.position, weight);
+                            const auto direction = glm::mix(last.placed.direction, target.direction, weight);
+                            last.placed.direction =
+                                glm::length(direction) > 0.001f ? glm::normalize(direction) : target.direction;
+                        }
+                        else
+                            last.placed = target;
+                    }
+                    last.tick = tick;
+                    placed = last.placed;
+                }
+                else if (const auto last = followed.find(actor.light->id); last != followed.end())
+                    placed = last->second.placed;
+            }
+            return placed;
+        }
+
+        void SubmitLight(const Types::Actor& actor, const LightLogic::State& placedState,
+                         const LightLogic::Placed& placed, std::vector<D3D11::VolumeLight>& volume, bool& spotUsed)
+        {
+            const auto* state = &placedState;
+            {
+                const bool spot = state->kind == Types::LightKind::Spot && glm::length(placed.direction) > 0.001f;
+                volume.push_back({.position = placed.position,
+                                  .radius = state->radius,
+                                  .color = glm::vec3(state->color) / std::max({state->color.r, state->color.g,
+                                                                               state->color.b, 0.0001f}),
+                                  .intensity = std::max({state->color.r, state->color.g, state->color.b}),
+                                  .direction = spot ? glm::normalize(placed.direction) : glm::vec3(0.0f, 0.0f, 1.0f),
+                                  .cone = spot ? state->cone : 0.0f,
+                                  .softness = state->softness});
+            }
+            if (state->kind == Types::LightKind::Spot && !spotUsed)
+            {
+                spotUsed = true;
+                AddSpot(*state, placed);
+            }
+            else if (state->kind == Types::LightKind::Spot && glm::length(placed.direction) > 0.001f)
+            {
+                // (a point light a third of the way along the beam, as wide as the cone is there and a little more)
+                auto point = *state;
+                const auto& follow = actor.light->follow;
+                if (follow && follow->distance > 0.0f)
+                {
+                    // (one set back from a bone: at the bone, reaching as far past it as its Radius says)
+                    point.radius = std::max(state->radius - follow->distance, 8.0f);
+                    AddOmni(point, placed.position + glm::normalize(placed.direction) * follow->distance);
+                    return;
+                }
+                const auto along = state->radius * 0.35f;
+                const auto halfAngle = glm::radians(std::clamp(state->cone, 2.0f, 170.0f) * 0.5f);
+                // (no smaller than 32 units, unless the light is: a small one keeps its own)
+                point.radius = std::clamp(along * std::tan(halfAngle) * 2.0f + state->radius * 0.25f,
+                                          std::min(32.0f, state->radius), state->radius);
+                AddOmni(point, placed.position + glm::normalize(placed.direction) * along);
+            }
+            else
+                AddOmni(*state, placed.position);
+        }
+
+        std::optional<Types::TargetBone> ViewGunBone(const Types::LightFollow& follow, void* object,
+                                                    void* pose, unsigned models)
+        {
+            const auto name = follow.bone == "tag_weapon_right" ? "j_gun" : follow.bone.c_str();
+            using FindString = std::uint32_t(__cdecl*)(const char*);
+            const auto tag = reinterpret_cast<FindString>(GetGameAddresses().SL_FindString())(name);
+            // The first model contains the arms. Auto only selects a bone present on a weapon model.
+            for (unsigned i = 1; i <= models; ++i)
+            {
+                const auto model = i % models;
+                if (model == 0 && follow.firstPerson != Types::LightFirstPerson::ViewGun)
+                    break;
+                float axes[3][3]{}, origin[3]{};
+                if (Bones::GetWorldBone(pose, object, tag, axes, origin, model))
+                {
+                    const auto rotation = glm::make_mat3(&axes[0][0]);
+                    const auto position = glm::make_vec3(origin);
+                    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))
+                        return std::nullopt;
+                    return Types::TargetBone{position, rotation, position,
+                                            glm::degrees(std::atan2(rotation[0].y, rotation[0].x))};
+                }
+            }
+            return std::nullopt;
+        }
+
         // An emitter of particles: what it is at this moment by its keys, and where it was over the stretch of time its
         // particles live (one that moves puts them out from where it was), as the renderer draws them. It has no light
         // for the game: it puts nothing in its scene.
         void AddParticles(std::vector<D3D11::ParticleSystem>& out, const Types::Actor& sceneActor,
-                          const LightLogic::Keys& keys, std::uint32_t tick, std::uint32_t timelineTick)
+                          const LightLogic::Keys& keys, std::uint32_t tick, std::uint32_t timelineTick,
+                          const std::optional<Types::TargetBone>& viewBone)
         {
             using Channel = LightLogic::Channel;
             const auto& base = *sceneActor.light;
@@ -129,7 +260,7 @@ namespace IWXMVM::T6::Lights
             std::optional<LightLogic::Placed> fixed;
             if (const auto& follow = base.follow)
             {
-                if (const auto bone = Mod::GetGameInterface()->GetTargetBone(follow->target, follow->bone))
+                if (const auto bone = viewBone ? viewBone : Mod::GetGameInterface()->GetTargetBone(follow->target, follow->bone))
                 {
                     fixed = LightLogic::Place(Components::Lights::WithKeyedPlacement(sceneActor, timelineTick),
                                               bone->position, bone->axes, bone->yaw);
@@ -205,14 +336,20 @@ namespace IWXMVM::T6::Lights
     {
         // (the catalog is the props', Props::OnFilmStarted)
         followed.clear();
+        viewGunFrame.reset();
         // (the lights of the film before, and the generation they were read at: this film's scene is read again)
         sceneGeneration.reset();
         scene.clear();
         loggedFirst = false;
+        lastTick.reset();
     }
 
-    void AddToScene()
+    void AddToScene(std::optional<std::int32_t> firstPersonClient)
     {
+        auto viewGun = std::exchange(viewGunFrame, std::nullopt);
+        if (viewGun && (!firstPersonClient || viewGun->player != *firstPersonClient ||
+                        viewGun->tick != Mod::GetGameInterface()->GetDemoInfo().gameTick))
+            viewGun.reset();
         // what's put in the scene goes where the line from the camera (or down from it, to drop it to the ground)
         // first hits the map; a light in front of the camera, in the air (core moves it there: see
         // Components::Actors::Place)
@@ -261,6 +398,8 @@ namespace IWXMVM::T6::Lights
         {
             sceneGeneration = generation;
             scene = Components::Actors::GetActors();
+            followed.clear();
+            viewGun.reset();
         }
         // the people of the scene, for the weather to leave out of the snow and wetness it lays over the ground (their
         // depth is a low poly mesh, whose flat faces took it as patches): each one's pelvis
@@ -294,22 +433,29 @@ namespace IWXMVM::T6::Lights
         // the game draws one spot light a frame (more are added to its list, but only one lights anything), so the
         // first spot is a spot and the others are drawn as point lights where their beams land, as near as it goes
         bool spotUsed = false;
-        // (each light as the volumetric light has it: all of them, their cones as set, not as the game draws them)
         std::vector<D3D11::VolumeLight> volume;
         std::vector<D3D11::ParticleSystem> particleSystems;
         const auto tick = Components::Playback::GetActorTick();
         const auto timelineTick = Components::Playback::GetTimelineTick();
+        const bool capturing = Components::CaptureManager::Get().IsCapturing();
+        if ((capturing && !wasCapturing) ||
+            (lastTick && (timelineTick < *lastTick ||
+                          timelineTick - *lastTick > Components::BoneCameraLogic::MAX_STEADY_STEP)))
+            followed.clear();
+        wasCapturing = capturing;
+        lastTick = timelineTick;
         const auto keys = Components::Lights::GetKeys();
         for (const auto& sceneActor : scene)
         {
             if (!sceneActor.light || sceneActor.hidden)
                 continue;
+            const auto viewBone = FindViewBone(viewGun, sceneActor.light->id);
             // (an emitter of particles: the renderer's, no light of the game's)
             if (sceneActor.light->particles)
             {
                 const auto own = keys ? keys->find(sceneActor.light->id) : decltype(keys->end()){};
                 AddParticles(particleSystems, sceneActor, keys && own != keys->end() ? own->second : LightLogic::Keys{},
-                             tick, timelineTick);
+                             tick, timelineTick, viewBone);
                 continue;
             }
             const auto found = keys ? keys->find(sceneActor.light->id) : decltype(keys->end()){};
@@ -323,44 +469,13 @@ namespace IWXMVM::T6::Lights
             }
 
             const auto actor = Components::Lights::WithKeyedPlacement(sceneActor, timelineTick);
-            auto placed = LightLogic::Place(actor);
-            if (const auto& follow = actor.light->follow)
-            {
-                if (const auto bone = Mod::GetGameInterface()->GetTargetBone(follow->target, follow->bone))
-                {
-                    const auto target = LightLogic::Place(actor, bone->position, bone->axes, bone->yaw);
-                    const auto [entry, fresh] = followed.try_emplace(actor.light->id, Followed{target, tick});
-                    auto& last = entry->second;
-                    // (eased over its Steady as the film plays on; without one, or after a jump back or far ahead,
-                    // straight there; paused, as it was)
-                    if (!fresh && follow->steady <= 0.0f)
-                        last.placed = target;
-                    else if (!fresh && tick != last.tick)
-                    {
-                        if (tick > last.tick && tick - last.tick < 500)
-                        {
-                            const auto weight = 1.0f - std::exp(-static_cast<float>(tick - last.tick) / 1000.0f /
-                                                                follow->steady);
-                            last.placed.position = glm::mix(last.placed.position, target.position, weight);
-                            const auto direction = glm::mix(last.placed.direction, target.direction, weight);
-                            last.placed.direction =
-                                glm::length(direction) > 0.001f ? glm::normalize(direction) : target.direction;
-                        }
-                        else
-                            last.placed = target;
-                    }
-                    last.tick = tick;
-                    placed = last.placed;
-                }
-                else if (const auto last = followed.find(actor.light->id); last != followed.end())
-                    placed = last->second.placed;
-            }
             // (set back from a bone: its Radius is how far past the bone it reaches, so it lights the body and not
             // what's behind it)
             auto reach = *state;
             if (const auto& follow = actor.light->follow; follow && follow->distance > 0.0f)
                 reach.radius = follow->distance + state->radius;
             state = reach;
+            const auto placed = PlaceFollowed(actor, tick, viewBone);
             if (!loggedFirst)
             {
                 loggedFirst = true;
@@ -372,43 +487,7 @@ namespace IWXMVM::T6::Lights
                                       actor.name, state->kind == Types::LightKind::Spot ? "spot" : "omni",
                                       placed.position.x, placed.position.y, placed.position.z, state->radius,
                                       state->color.r, state->color.g, state->color.b);
-            {
-                const bool spot = state->kind == Types::LightKind::Spot && glm::length(placed.direction) > 0.001f;
-                volume.push_back({.position = placed.position,
-                                  .radius = state->radius,
-                                  .color = glm::vec3(state->color) / std::max({state->color.r, state->color.g,
-                                                                               state->color.b, 0.0001f}),
-                                  .intensity = std::max({state->color.r, state->color.g, state->color.b}),
-                                  .direction = spot ? glm::normalize(placed.direction) : glm::vec3(0.0f, 0.0f, 1.0f),
-                                  .cone = spot ? state->cone : 0.0f,
-                                  .softness = state->softness});
-            }
-            if (state->kind == Types::LightKind::Spot && !spotUsed)
-            {
-                spotUsed = true;
-                AddSpot(*state, placed);
-            }
-            else if (state->kind == Types::LightKind::Spot && glm::length(placed.direction) > 0.001f)
-            {
-                // (a point light a third of the way along the beam, as wide as the cone is there and a little more)
-                auto point = *state;
-                const auto& follow = actor.light->follow;
-                if (follow && follow->distance > 0.0f)
-                {
-                    // (one set back from a bone: at the bone, reaching as far past it as its Radius says)
-                    point.radius = std::max(state->radius - follow->distance, 8.0f);
-                    AddOmni(point, placed.position + glm::normalize(placed.direction) * follow->distance);
-                    continue;
-                }
-                const auto along = state->radius * 0.35f;
-                const auto halfAngle = glm::radians(std::clamp(state->cone, 2.0f, 170.0f) * 0.5f);
-                // (no smaller than 32 units, unless the light is: a small one keeps its own)
-                point.radius = std::clamp(along * std::tan(halfAngle) * 2.0f + state->radius * 0.25f,
-                                          std::min(32.0f, state->radius), state->radius);
-                AddOmni(point, placed.position + glm::normalize(placed.direction) * along);
-            }
-            else
-                AddOmni(*state, placed.position);
+            SubmitLight(actor, *state, placed, volume, spotUsed);
         }
         D3D11::SetVolumeLights(std::move(volume));
         D3D11::SetParticleSystems(std::move(particleSystems));
@@ -416,5 +495,28 @@ namespace IWXMVM::T6::Lights
             LOG_DEBUG("T6: lights added this frame:{}; the scene's lights now {}, r_dlightLimit {}", report,
                       *reinterpret_cast<const int*>(0x3553BFC),
                       Functions::GetDvarNumber("r_dlightLimit").value_or(-1.0f));
+    }
+    void OnViewGunSubmitted(void* object, void* pose)
+    {
+        const auto followsViewGun = [](const Types::Actor& actor) {
+            return !actor.hidden && actor.light && actor.light->follow &&
+                   actor.light->follow->target.kind == Types::BoneCameraTargetKind::Player &&
+                   actor.light->follow->firstPerson != Types::LightFirstPerson::Body;
+        };
+        if (std::ranges::none_of(scene, followsViewGun) || !GR::Readable(pose, 3) || !GR::Readable(object, 11))
+            return;
+        const auto models = static_cast<const std::uint8_t*>(object)[9];
+        const auto player = Mod::GetGameInterface()->GetFollowedPlayer();
+        if (!player || models == 0 || models > 64)
+            return;
+        // Redacted submits the view gun before CG_CalcViewValues on the main view path.
+        // Save the resolved transforms. The engine owns the DObj and pose pointers.
+        ViewGunFrame frame{*player, Mod::GetGameInterface()->GetDemoInfo().gameTick, {}};
+        for (const auto& actor : scene)
+            if (followsViewGun(actor) && actor.light->follow->target.id == *player)
+                if (const auto bone = ViewGunBone(*actor.light->follow, object, pose, models))
+                    frame.bones.emplace(actor.light->id, *bone);
+        if (!frame.bones.empty())
+            viewGunFrame = std::move(frame);
     }
 }  // namespace IWXMVM::T6::Lights

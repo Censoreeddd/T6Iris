@@ -70,7 +70,10 @@ namespace IWXMVM::ActorLogic
             Components::LightLogic::Normalize(*actor.light);
         if (actor.placedProp)
         {
-            actor.placedProp->end = std::max(actor.placedProp->end, actor.placedProp->start + 100);
+            // An authored release may leave only a frame or two before the end of a prop's bar.
+            if (actor.placedProp->end <= actor.placedProp->start)
+                actor.placedProp->end = actor.placedProp->start + std::min(100u, UINT32_MAX - actor.placedProp->start);
+            actor.placedProp->scale = std::clamp(actor.placedProp->scale, MIN_PROP_SCALE, MAX_PROP_SCALE);
             // (a picture from a sticker to a billboard)
             if (actor.placedProp->IsImage())
                 actor.placedProp->scale = std::clamp(actor.placedProp->scale, MIN_IMAGE_SCALE, MAX_IMAGE_SCALE);
@@ -153,7 +156,11 @@ namespace IWXMVM::ActorLogic
         {
             const auto weight = static_cast<float>(sinceStart) / clip.blendIn;
             out[0].weight = weight;
-            out[1] = {&*previous, timeOf(*previous, previous->length + clip.blendIn), 1.0f - weight};
+            // A gap already held the outgoing pose at its end. Keep it there as it fades.
+            // At a touching or overlapping join the outgoing animation is still moving.
+            const bool held = clip.start - previous->start > previous->length;
+            const auto outgoingLimit = held ? previous->length : tick - previous->start;
+            out[1] = {&*previous, timeOf(*previous, outgoingLimit), 1.0f - weight};
             return 2;
         }
         return 1;
@@ -2122,6 +2129,8 @@ namespace IWXMVM::ActorLogic
                     add(look);
             return library;
         }
+        if (!actor.lowerBodyAnimation.empty() && has(actor.lowerBodyAnimation))
+            add(actor.lowerBodyAnimation);
         if (actor.locomotion != Types::ActorLocomotion::Auto)
         {
             if (std::ranges::any_of(facts,
@@ -2188,6 +2197,19 @@ namespace IWXMVM::ActorLogic
             // (a dog has no legs under upper body clips, only its locomotion)
             if (facts[index].legs && (!IsDog(body) || facts[index].locomotion))
                 legged = index;
+        }
+        if (legged && body.kind == Types::ActorKind::Human && !actor.lowerBodyAnimation.empty())
+        {
+            const auto manual = animations(actor.lowerBodyAnimation);
+            if (manual && manual->kind == Types::AnimationKind::FullBody)
+            {
+                auto first = *legged;
+                while (first && facts[first - 1].legs && clips[first - 1].End() >= clips[first].start)
+                    --first;
+                const auto elapsed = tick - std::min(tick, clips[first].start);
+                layers.legs.push_back({nullptr, actor.lowerBodyAnimation, elapsed / 1000.0f, 1.0f, 1.0f});
+                return layers;
+            }
         }
         // (a game without the players' animations, or the dogs', has no legs for them)
         if (!legged ||
@@ -6381,10 +6403,16 @@ namespace IWXMVM::ActorLogic
         {
             auto list = nlohmann::json::array();
             for (const auto& prop : props)
+            {
                 list.push_back({{"model", prop.model},
                                 {"tag", prop.tag},
                                 {"offset", {prop.offset.x, prop.offset.y, prop.offset.z}},
                                 {"angles", {prop.angles.x, prop.angles.y, prop.angles.z}}});
+                if (prop.showAt)
+                    list.back()["showAt"] = prop.showAt;
+                if (prop.hideAt)
+                    list.back()["hideAt"] = *prop.hideAt;
+            }
             return list;
         }
 
@@ -6392,8 +6420,21 @@ namespace IWXMVM::ActorLogic
         {
             std::vector<Types::ActorProp> props;
             for (const auto& node : list)
-                props.push_back({node.value("model", ""), node.value("tag", "tag_weapon_left"),
-                                 VectorFromJson(node, "offset"), VectorFromJson(node, "angles")});
+            {
+                auto& prop = props.emplace_back(Types::ActorProp{
+                    node.value("model", ""), node.value("tag", "tag_weapon_left"),
+                    VectorFromJson(node, "offset"), VectorFromJson(node, "angles")});
+                const auto readTick = [&](const char* name) -> std::optional<std::uint32_t> {
+                    const auto value = node.find(name);
+                    if (value == node.end() || !value->is_number_integer())
+                        return std::nullopt;
+                    const auto tick = value->get<double>();
+                    return tick >= 0 && tick <= UINT32_MAX ? std::optional(static_cast<std::uint32_t>(tick))
+                                                           : std::nullopt;
+                };
+                prop.showAt = readTick("showAt").value_or(0);
+                prop.hideAt = readTick("hideAt");
+            }
             return props;
         }
     }  // namespace
@@ -6507,6 +6548,14 @@ namespace IWXMVM::ActorLogic
             }
 
             const auto delay = i * formation.stagger;
+            for (auto& prop : copy.props)
+            {
+                const auto shift = [delay](std::uint32_t tick) { return tick + std::min(delay, UINT32_MAX - tick); };
+                if (prop.showAt)
+                    prop.showAt = shift(prop.showAt);
+                if (prop.hideAt)
+                    prop.hideAt = shift(*prop.hideAt);
+            }
             for (auto& clip : copy.clips)
                 clip.start += delay;
             for (auto& clip : copy.faceClips)
@@ -6601,11 +6650,15 @@ namespace IWXMVM::ActorLogic
                 {"models", actor.models},
                 {"character", actor.character},
                 {"clips", clips},
+                {"upperBodyOverlay", actor.upperBodyOverlay ? ClipToJson(*actor.upperBodyOverlay)
+                                                             : nlohmann::json(nullptr)},
+                {"overlayMask", actor.overlayMask},
                 {"stance", static_cast<int>(actor.stance)},
                 {"locomotion", static_cast<int>(actor.locomotion)},
                 {"pathSpeed", actor.pathSpeed},
                 {"movementSet", static_cast<int>(actor.movementSet)},
                 {"autoTransitions", actor.autoTransitions},
+                {"lowerBodyAnimation", actor.lowerBodyAnimation},
                 {"face", static_cast<int>(actor.face)},
                 {"faceClips", faceClips},
                 {"position", {actor.position.x, actor.position.y, actor.position.z}},
@@ -6675,6 +6728,7 @@ namespace IWXMVM::ActorLogic
                                         {"start", light->start},
                                         {"end", light->end}};
                 if (const auto& follow = light->follow)
+                {
                     list.back()["light"]["follow"] = {
                         {"kind", static_cast<int>(follow->target.kind)},
                         {"id", follow->target.id},
@@ -6683,6 +6737,15 @@ namespace IWXMVM::ActorLogic
                         {"firstPerson", static_cast<int>(follow->firstPerson)},
                         {"steady", follow->steady},
                         {"distance", follow->distance}};
+                    if (follow->target.kind == Types::BoneCameraTargetKind::Actor)
+                    {
+                        const auto target = std::ranges::find(scene.actors,
+                                                              static_cast<std::uint32_t>(follow->target.id),
+                                                              &Types::Actor::id);
+                        list.back()["light"]["follow"]["actorIndex"] =
+                            target == scene.actors.end() ? -1 : static_cast<int>(target - scene.actors.begin());
+                    }
+                }
                 if (const auto& emitter = light->particles)
                 {
                     const auto color = [](glm::vec3 value) { return json::array({value.r, value.g, value.b}); };
@@ -6752,6 +6815,20 @@ namespace IWXMVM::ActorLogic
                 list.back()["mortar"] = {{"points", points}};
             }
             if (const auto& prop = actor.placedProp)
+            {
+                list.back()["placedProp"] = {{"id", prop->id},     {"model", prop->model}, {"pitch", prop->pitch},
+                                             {"roll", prop->roll}, {"scale", prop->scale}, {"start", prop->start},
+                                             {"end", prop->end}};
+                if (!prop->externalObj.empty())
+                    list.back()["placedProp"]["externalObj"] = prop->externalObj;
+                auto& placement = list.back()["placedProp"];
+                if (!prop->clipRig.empty()) placement["clipRig"] = prop->clipRig;
+                if (!prop->baseClip.empty()) placement["baseClip"] = prop->baseClip;
+                if (!prop->upperClip.empty()) placement["upperClip"] = prop->upperClip;
+                if (!prop->materialTextures.empty()) placement["materialTextures"] = prop->materialTextures;
+                if (!prop->materialTints.empty())
+                    list.back()["placedProp"]["materialTints"] = prop->materialTints;
+            }
 
             if (const auto& prop = actor.placedProp; prop && prop->IsImage())
             {
@@ -6806,6 +6883,10 @@ namespace IWXMVM::ActorLogic
             Components::CharacterLogic::GiveOwnHead(actor.models, actor.character);
             for (const auto& clipNode : node.value("clips", json::array()))
                 actor.clips.push_back(ClipFromJson(clipNode));
+            if (const auto overlay = node.find("upperBodyOverlay"); overlay != node.end() && overlay->is_object())
+                actor.upperBodyOverlay = ClipFromJson(*overlay);
+            if (const auto mask = node.find("overlayMask"); mask != node.end() && mask->is_string())
+                actor.overlayMask = mask->get_ref<const std::string&>().substr(0, 255);
             if (const auto animation = node.value("animation", ""); !animation.empty() && actor.clips.empty())
             {
                 Types::ActorClip clip{.animation = animation, .start = node.value("animationStart", 0u)};
@@ -6823,6 +6904,7 @@ namespace IWXMVM::ActorLogic
             actor.movementSet = static_cast<Types::ActorMovementSet>(
                 std::clamp(node.value("movementSet", static_cast<int>(Types::ActorMovementSet::Players)), 0,
                            static_cast<int>(Types::ActorMovementSet::RunAndGun)));
+            actor.lowerBodyAnimation = node.value("lowerBodyAnimation", std::string{});
             actor.autoTransitions = node.value("autoTransitions", false);
             // (scenes from before faces keep them still, as they were)
             actor.face = static_cast<Types::ActorFace>(
@@ -6900,6 +6982,7 @@ namespace IWXMVM::ActorLogic
                     .start = light->value("start", 0u),
                     .end = light->value("end", 0u)};
                 if (const auto follow = light->find("follow"); follow != light->end() && follow->is_object())
+                {
                     actor.light->follow = Types::LightFollow{
                         .target = {.kind = static_cast<Types::BoneCameraTargetKind>(
                                        std::clamp(follow->value("kind", 0), 0,
@@ -6911,6 +6994,14 @@ namespace IWXMVM::ActorLogic
                             follow->value("firstPerson", 0), 0, static_cast<int>(Types::LightFirstPerson::ViewGun))),
                         .steady = std::clamp(follow->value("steady", 0.0f), 0.0f, 0.5f),
                         .distance = std::clamp(follow->value("distance", 0.0f), 0.0f, 1000.0f)};
+                    auto& target = actor.light->follow->target;
+                    if (target.kind == Types::BoneCameraTargetKind::Actor && follow->contains("actorIndex"))
+                    {
+                        const auto index = follow->value("actorIndex", -1);
+                        target.id = index >= 0 && static_cast<std::size_t>(index) < root.at("actors").size()
+                                        ? index + 1 : 0;
+                    }
+                }
                 if (const auto emitter = light->find("particles"); emitter != light->end() && emitter->is_object())
                 {
                     const Types::ParticleEmitter d;
@@ -6989,7 +7080,13 @@ namespace IWXMVM::ActorLogic
                                                           .roll = prop->value("roll", 0.0f),
                                                           .scale = prop->value("scale", 1.0f),
                                                           .start = prop->value("start", 0u),
-                                                          .end = prop->value("end", 0u)};
+                                                          .end = prop->value("end", 0u),
+                                                          .externalObj = prop->value("externalObj", ""),
+                                                          .materialTints = prop->value("materialTints", decltype(Types::ActorPlacedProp::materialTints){}),
+                                                          .clipRig = prop->value("clipRig", ""),
+                                                          .baseClip = prop->value("baseClip", ""),
+                                                          .upperClip = prop->value("upperClip", ""),
+                                                          .materialTextures = prop->value("materialTextures", decltype(Types::ActorPlacedProp::materialTextures){})};
             if (const auto prop = node.find("placedProp");
                 prop != node.end() && prop->is_object() && actor.placedProp && prop->contains("image"))
             {

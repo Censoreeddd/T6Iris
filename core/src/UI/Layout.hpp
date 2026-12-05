@@ -34,6 +34,7 @@ namespace IWXMVM::UI::Layout
         Watching,  // the view as big as it gets
     };
     void Apply(Preset preset);
+    void Apply(const LayoutMath::Sizes& sizes);
 
     LayoutMath::Sizes GetSizes();
     // the UI scale (1 for the font sized from the window's width), saved at once

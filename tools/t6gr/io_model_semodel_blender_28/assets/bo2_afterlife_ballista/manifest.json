@@ -1,0 +1,402 @@
+{
+  "name": "BO2 Afterlife Ballista",
+  "provenance": [
+    "<BO2>/zone/all/common_patch_mp.ff:camo/camo_ballista",
+    "<BO2>/zone/all/patch_mp.ff:material/mc/mtl_weapon_camo_mystic*",
+    "<BO2>/zone/all/patch_mp.ipak:CRC-validated IWI textures"
+  ],
+  "profiles": [
+    {
+      "base_material": "mtl_t6_wpn_sniper_ballista_camo3",
+      "camo_material": "mtl_weapon_camo_mystic",
+      "textures": {
+        "Ember": "camo_mystic_ember",
+        "Camo_Detail_Map": "camo_mystic_nml",
+        "Weapon_Specular_Map": "~-gcamo_code_spc",
+        "RevealMap": "camo_mystic_reveal",
+        "Weapon_Normal_Map": "camo_code_nml",
+        "SpecularAndGloss": "~~-gcamo_mystic_spc-rgb&~-rca~ea5bd130",
+        "colorMap": "~-gcamo_mystic_col",
+        "Heat_Map": "camo_mystic_heat"
+      },
+      "constants": {
+        "Heat_Intensity": [
+          10.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Ember_Intensity": [
+          20.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Flicker_Min": [
+          0.44999998807907104,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Flicker_Max": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Ember_Scale": [
+          10.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ReflectionAmount": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Heat_Direction": [
+          -0.029999999329447746,
+          0.009999999776482582,
+          0.0,
+          1.0
+        ],
+        "Seed_Value": [
+          3.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "SpecularAmount": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Ember_Direction": [
+          0.019999999552965164,
+          0.03999999910593033,
+          0.0,
+          1.0
+        ],
+        "Heat_Scale": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "weapon_shader_constants": [
+        2.4700000286102295,
+        2.059999942779541,
+        0.0,
+        0.699999988079071,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "animated": true,
+      "weapon_uv_set": 1,
+      "camo_tiling": [
+        2.4700000286102295,
+        2.059999942779541
+      ],
+      "weapon_specular_alpha_blend": 0.0,
+      "normal_strength": 0.699999988079071,
+      "source_normal_included": false,
+      "validated_render": false,
+      "normal_cache": "normal-native-camo_mystic_nml-ddb3b9b691a9.png",
+      "normal_native_uv": true,
+      "normal_cache_resolution": [
+        512,
+        512
+      ]
+    },
+    {
+      "base_material": "mtl_t6_wpn_sniper_ballista_scope_camo1",
+      "camo_material": "mtl_weapon_camo_mystic_1",
+      "textures": {
+        "Ember": "camo_mystic_ember",
+        "Camo_Detail_Map": "camo_mystic_nml",
+        "Weapon_Specular_Map": "~-gcamo_code_spc",
+        "RevealMap": "camo_mystic_reveal",
+        "Weapon_Normal_Map": "camo_code_nml",
+        "SpecularAndGloss": "~~-gcamo_mystic_spc-rgb&~-rca~ea5bd130",
+        "colorMap": "~-gcamo_mystic_col",
+        "Heat_Map": "camo_mystic_heat"
+      },
+      "constants": {
+        "Heat_Intensity": [
+          10.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Ember_Intensity": [
+          20.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Flicker_Min": [
+          0.44999998807907104,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Flicker_Max": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Ember_Scale": [
+          10.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "ReflectionAmount": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Heat_Direction": [
+          -0.029999999329447746,
+          0.009999999776482582,
+          0.0,
+          1.0
+        ],
+        "Seed_Value": [
+          3.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "SpecularAmount": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "Ember_Direction": [
+          0.019999999552965164,
+          0.03999999910593033,
+          0.0,
+          1.0
+        ],
+        "Heat_Scale": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "weapon_shader_constants": [
+        2.4700000286102295,
+        2.059999942779541,
+        0.0,
+        0.699999988079071,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "animated": true,
+      "weapon_uv_set": 1,
+      "camo_tiling": [
+        2.4700000286102295,
+        2.059999942779541
+      ],
+      "weapon_specular_alpha_blend": 0.0,
+      "normal_strength": 0.699999988079071,
+      "source_normal_included": false,
+      "validated_render": false,
+      "normal_cache": "normal-native-camo_mystic_nml-ddb3b9b691a9.png",
+      "normal_native_uv": true,
+      "normal_cache_resolution": [
+        512,
+        512
+      ]
+    },
+    {
+      "base_material": "mtl_t6_wpn_sniper_ballista_camo1",
+      "camo_material": "mtl_weapon_camo_mystic_alt",
+      "textures": {
+        "Camo_Detail_Map": "camo_mystic_alt_nml",
+        "Weapon_Specular_Map": "~-gcamo_code_spc",
+        "Weapon_Normal_Map": "camo_code_nml",
+        "SpecularAndGloss": "~~-gcamo_mystic_alt_spc-rgb&~~3b63e876",
+        "colorMap": "~-gcamo_mystic_alt_col"
+      },
+      "constants": {
+        "ReflectionAmount": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "SpecularAmount": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "weapon_shader_constants": [
+        10.0,
+        10.0,
+        0.6000000238418579,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "animated": false,
+      "weapon_uv_set": 1,
+      "camo_tiling": [
+        10.0,
+        10.0
+      ],
+      "weapon_specular_alpha_blend": 0.6000000238418579,
+      "normal_strength": 1.0,
+      "source_normal_included": false,
+      "validated_render": false,
+      "normal_cache": "normal-native-camo_mystic_alt_nml-061e0de38681.png",
+      "normal_native_uv": true,
+      "normal_cache_resolution": [
+        256,
+        256
+      ]
+    },
+    {
+      "base_material": "mtl_t6_wpn_sniper_ballista_camo2",
+      "camo_material": "mtl_weapon_camo_mystic_alt_1",
+      "textures": {
+        "Camo_Detail_Map": "camo_mystic_alt_nml",
+        "Weapon_Specular_Map": "~-gcamo_code_spc",
+        "Weapon_Normal_Map": "camo_code_nml",
+        "SpecularAndGloss": "~~-gcamo_mystic_alt_spc-rgb&~~3b63e876",
+        "colorMap": "~-gcamo_mystic_alt_col"
+      },
+      "constants": {
+        "ReflectionAmount": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "SpecularAmount": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "weapon_shader_constants": [
+        10.0,
+        10.0,
+        0.6000000238418579,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "animated": false,
+      "weapon_uv_set": 1,
+      "camo_tiling": [
+        10.0,
+        10.0
+      ],
+      "weapon_specular_alpha_blend": 0.6000000238418579,
+      "normal_strength": 1.0,
+      "source_normal_included": false,
+      "validated_render": false,
+      "normal_cache": "normal-native-camo_mystic_alt_nml-061e0de38681.png",
+      "normal_native_uv": true,
+      "normal_cache_resolution": [
+        256,
+        256
+      ]
+    },
+    {
+      "base_material": "mtl_t6_wpn_sniper_ballista_scope_camo2",
+      "camo_material": "mtl_weapon_camo_mystic_alt_2",
+      "textures": {
+        "Camo_Detail_Map": "camo_mystic_alt_nml",
+        "Weapon_Specular_Map": "~-gcamo_code_spc",
+        "Weapon_Normal_Map": "camo_code_nml",
+        "SpecularAndGloss": "~~-gcamo_mystic_alt_spc-rgb&~~3b63e876",
+        "colorMap": "~-gcamo_mystic_alt_col"
+      },
+      "constants": {
+        "ReflectionAmount": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "SpecularAmount": [
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "weapon_shader_constants": [
+        10.0,
+        10.0,
+        0.6000000238418579,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "animated": false,
+      "weapon_uv_set": 1,
+      "camo_tiling": [
+        10.0,
+        10.0
+      ],
+      "weapon_specular_alpha_blend": 0.6000000238418579,
+      "normal_strength": 1.0,
+      "source_normal_included": false,
+      "validated_render": false,
+      "normal_cache": "normal-native-camo_mystic_alt_nml-061e0de38681.png",
+      "normal_native_uv": true,
+      "normal_cache_resolution": [
+        256,
+        256
+      ]
+    }
+  ],
+  "important": "Exact source mappings/constants/texture arithmetic; Octane physical BSDF and emission units differ from BO2 forward shading. Requires target render/reference comparison before visual parity claims.",
+  "bundled_asset_sha256": {
+    "camo_mystic_alt_nml.png": "6c01236b63a31de14bc3ad48376a7e0ca882a498bd43f8488f442ae797b6af2c",
+    "camo_mystic_ember.png": "c545a434c8fb712f97e92864318a3855ecc3115ebf826708b130793b20be0d4c",
+    "camo_mystic_heat.png": "bd1ddb9abfdf8f4e729c51e0bd3a6ee1e918c02b165eefc8f6b9b649b40fb564",
+    "camo_mystic_nml.png": "d03b8ab9ce9a7af0022efbd0452931a080fa32e47ab0a242ebee056c1f6a603f",
+    "camo_mystic_reveal.png": "552d9bd4c0d5ebd348665b5cb698a940e408631c6cc9045eb70f7bf9e67209eb",
+    "normal-native-camo_mystic_alt_nml-061e0de38681.png": "d19338719ec392aeaa0034bdc1df1da09c3df50ee94a5a3f68d4d66a94893032",
+    "normal-native-camo_mystic_nml-ddb3b9b691a9.png": "c68a8aa26ecaea91a67142656939894817573c8562e8498a6000aab2188137d5",
+    "~-gcamo_mystic_alt_col.png": "56937f5519e3b0d3eb673801776103db6f4027ef33d9a78ac0c204d0fbcc1ec7",
+    "~-gcamo_mystic_col.png": "e5988b837101a98fdf59a1f0148d2f84452228035df6666bbbc73a83120c1083",
+    "~~-gcamo_mystic_alt_spc-rgb&~~3b63e876.png": "fb1b57541a1cef3a92b86839f2818116f172c134ca5821e911e6d0423d2440d9",
+    "~~-gcamo_mystic_spc-rgb&~-rca~ea5bd130.png": "9001be325b214388575bb0744b4b8f37f1c781b8b7b14c379482c1d26498de67"
+  },
+  "native_calibration": {
+    "uv_transform": "Native (UV-offset)/tiling verified; source reciprocal tiling and importer V-flip correction applied",
+    "lit_bsdf": "GGX (energy preserving)",
+    "emission_unit_scale": 0.25,
+    "emission_power": 50,
+    "gray_ALT_surface": "Source maxRGB F0 to IOR with normalized source specular tint; only3 known ALT profiles",
+    "native_weapon_fixture_validated": true,
+    "full_scene_validated": false
+  }
+}

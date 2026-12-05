@@ -317,6 +317,13 @@ namespace IWXMVM::UI::ViewMenu
             if (ImGui::MenuItem(ICON_FA_CLONE " Duplicate", Commands::GetShortcut("edit.duplicate").c_str()))
                 ActorActions::Duplicate(actor.id);
             Record("duplicate");
+            if (actor.placedProp)
+            {
+                if (ImGui::MenuItem(ICON_FA_CLONE " Duplicate current pose in place"))
+                    ActorActions::DuplicatePropPose(actor.id);
+                Record("prop.duplicatepose");
+                Tooltip("Creates a selected prop at this frame's position and rotation, with empty transform tracks");
+            }
             // beside it, and along another's path with it
             if (ImGui::BeginMenu(ICON_FA_PEOPLE_ARROWS " Duplicate beside"))
             {
@@ -471,6 +478,12 @@ namespace IWXMVM::UI::ViewMenu
                 }
                 Record("add.prop.browse");
                 Tooltip("The map's models; the one you pick stands here, facing you");
+                if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+                {
+                    if (ImGui::MenuItem("Import model..."))
+                        ActorActions::ImportExternalProp(rayOrigin, rayDirection);
+                    Record("add.prop.importObj");
+                }
                 ImGui::EndMenu();
             }
             else

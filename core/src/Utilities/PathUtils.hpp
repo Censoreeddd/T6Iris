@@ -14,5 +14,9 @@ namespace IWXMVM::PathUtils
     std::optional<std::filesystem::path> OpenFileDialog(bool saveDialog, DWORD flags, const char* filterString,
                                                         const char* extension, 
                                                         std::optional<std::filesystem::path> initialDir = std::nullopt);
+    // Native Unicode paths. Cancellation returns an empty optional, a dialog failure throws.
+    std::optional<std::filesystem::path> OpenFileDialogWide(bool saveDialog, DWORD flags, const wchar_t* filter,
+                                                            const wchar_t* extension,
+                                                            std::optional<std::filesystem::path> initialDir = std::nullopt);
     std::optional<std::filesystem::path> OpenFolderBrowseDialog();
 }  // namespace IWXMVM::PathUtils

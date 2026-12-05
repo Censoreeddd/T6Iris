@@ -9,6 +9,8 @@
 
 #include <set>
 
+namespace IWXMVM::Components::Props { struct HeldPose; }
+
 namespace IWXMVM::Components::Actors
 {
     // The actors of the demo that is playing (see Types::Actor) and the content pack they come from. The game draws
@@ -28,9 +30,15 @@ namespace IWXMVM::Components::Actors
 
     // Adds an actor (its id and, if empty, its name are given here) and returns its id
     std::uint32_t Add(Types::Actor actor);
+    // Ends a held prop and begins an independent world prop in one history entry.
+    bool HandOffProp(const Types::Actor& giver, const Types::Actor& receiver, std::size_t slot,
+                     std::uint32_t tick, bool rightHand);
+    std::optional<std::uint32_t> ReleaseHeldProp(const Types::Actor& edited, const Props::HeldPose& pose,
+                                                 std::uint32_t lastTick);
     // a name no actor has: the base and the first number free ("Dog 2")
     std::string MakeName(std::string base);
     std::uint32_t Duplicate(std::uint32_t id);
+    std::uint32_t DuplicateAtOffset(std::uint32_t id, glm::vec3 offset);
     // with sameStep, the change is part of the last undo step (the game placing what the UI asked for); the step is
     // named by the label ("delete clip"), else "change" and the actor's name
     void Update(const Types::Actor& actor, bool sameStep = false, std::string_view label = {});

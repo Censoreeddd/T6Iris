@@ -8,6 +8,9 @@ namespace IWXMVM::UI
     // replays the demo)
     void Seek(std::int64_t tick, bool scrubbing);
 
+    // Recall the Record panel's saved B/N bounds together in the same history as the timeline handles.
+    void ApplySavedCaptureRange(std::uint32_t first, std::uint32_t last, std::string_view name);
+
     // The timeline under the view, in place of the old control bar and keyframe
     // editor: the transport (Freeze time, a frame back and forward, play, the time to type, the speed, loop the
     // capture range, Snap, Fit, Range), a ruler to scrub, a row of markers (kills, bomb plants, the capture range as a

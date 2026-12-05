@@ -44,6 +44,8 @@ namespace IWXMVM::UI::ActorActions
     void AddProp(const std::string& model, glm::vec3 origin, glm::vec3 direction);
     // a picture of the user's own (a file's path) flat on what the line hits, as a prop with no model
     void AddImage(const std::string& file, glm::vec3 origin, glm::vec3 direction);
+    void ImportExternalProp(glm::vec3 origin, glm::vec3 direction);
+    bool ChooseExternalProp(Types::ActorPlacedProp& prop);
     // A prop's place keyed at the playhead, as a change of its row keys it: its position, its turn (each
     // angle the one nearest the key before it), the edit one step named step
     void KeyPropPlace(std::uint32_t id, std::optional<glm::vec3> position, std::optional<glm::vec3> turn,
@@ -142,6 +144,7 @@ namespace IWXMVM::UI::ActorActions
     // puts it standing where the ray hits the ground (its path's first point, for one that walks one)
     void MoveHere(std::uint32_t id, glm::vec3 origin, glm::vec3 direction);
     void Duplicate(std::uint32_t id);
+    void DuplicatePropPose(std::uint32_t id);
     // Duplicate beside, Run with: a copy BESIDE units to its left or right (its
     // path that far to the side, planned along it to arrive when it does), selected; or the actor going along another's
     // path beside it (on the side of it it stands on), at the gait and pace that get it to the end with it

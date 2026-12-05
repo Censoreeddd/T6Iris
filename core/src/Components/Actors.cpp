@@ -634,7 +634,61 @@ namespace IWXMVM::Components::Actors
         return actors.back().id;
     }
 
+    std::optional<std::uint32_t> ReleaseHeldProp(const Types::Actor& edited, const Props::HeldPose& pose,
+                                                 std::uint32_t lastTick)
+    {
+        std::lock_guard lock(mutex);
+        const auto owner = std::ranges::find(actors, pose.actor, &Types::Actor::id);
+        if (owner == actors.end() || *owner != edited || generation != pose.generation ||
+            pose.slot >= owner->props.size() || pose.actorTick == UINT32_MAX || pose.actorTick > lastTick)
+            return std::nullopt;
+        const auto& held = owner->props[pose.slot];
+        if (held.model.empty() || !held.IsHeldAt(pose.actorTick))
+            return std::nullopt;
+
+        auto released = ActorLogic::MakeProp(held.model, pose.position, pose.angles.y, pose.actorTick, lastTick);
+        released.name = UniqueName(ActorLogic::GetPropBaseName(held.model));
+        released.placedProp->end = held.hideAt.value_or(lastTick < UINT32_MAX ? lastTick + 1 : lastTick);
+        released.placedProp->pitch = pose.angles.x;
+        released.placedProp->roll = pose.angles.z;
+        released.placedProp->id = PropLogic::MakeId(actors, *Props::GetKeyed());
+        released.id = nextId++;
+        const auto ownerIndex = static_cast<std::size_t>(owner - actors.begin());
+        Record("release " + released.name);
+        actors.push_back(std::move(released));
+        actors[ownerIndex].props[pose.slot].hideAt = pose.actorTick;
+        Changed();
+        return actors.back().id;
+    }
+
+    bool HandOffProp(const Types::Actor& giver, const Types::Actor& receiver, std::size_t slot,
+                     std::uint32_t tick, bool rightHand)
+    {
+        std::lock_guard lock(mutex);
+        auto from = std::ranges::find(actors, giver.id, &Types::Actor::id);
+        auto to = std::ranges::find(actors, receiver.id, &Types::Actor::id);
+        if (from == actors.end() || to == actors.end() || from == to || *from != giver || *to != receiver ||
+            slot >= from->props.size())
+            return false;
+        auto& held = from->props[slot];
+        if (held.model.empty() || tick <= held.showAt || !held.IsHeldAt(tick))
+            return false;
+        auto received = held;
+        received.showAt = tick;
+        received.tag = rightHand ? "tag_weapon_right" : "tag_weapon_left";
+        Record("hand " + held.model + " to " + to->name);
+        to->props.push_back(std::move(received));
+        held.hideAt = tick;
+        Changed();
+        return true;
+    }
+
     std::uint32_t Duplicate(std::uint32_t id)
+    {
+        return DuplicateAtOffset(id, glm::vec3(0, 40, 0));
+    }
+
+    std::uint32_t DuplicateAtOffset(std::uint32_t id, glm::vec3 offset)
     {
         auto copy = [&]() -> std::optional<Types::Actor> {
             std::lock_guard lock(mutex);
@@ -645,10 +699,10 @@ namespace IWXMVM::Components::Actors
             copy.id = nextId++;
             copy.name = UniqueName(copy.name);
             // next to it, so both can be seen (a Mortar Team's points with it)
-            copy.position += glm::vec3(0, 40, 0);
+            copy.position += offset;
             if (copy.mortar)
                 for (auto& point : copy.mortar->points)
-                    point += glm::vec3(0, 40, 0);
+                    point += offset;
             if (copy.light)
             {
                 copy.light->id = LightLogic::MakeId(actors, *Lights::GetKeyed());
@@ -677,7 +731,7 @@ namespace IWXMVM::Components::Actors
         if (copy->placedProp)
         {
             if (const auto original = GetActor(id); original && original->placedProp)
-                Props::CopyKeys(original->placedProp->id, copy->placedProp->id);
+                Props::CopyKeys(original->placedProp->id, copy->placedProp->id, offset);
             UndoHistory::Get().EndGroup();
         }
         return copy->id;

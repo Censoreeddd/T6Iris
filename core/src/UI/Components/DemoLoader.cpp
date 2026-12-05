@@ -406,7 +406,11 @@ namespace IWXMVM::UI
                      loading ? loading->load.name : modSwitch->fsGame);
             return false;
         }
-        loading = Loading{path, {.name = path.filename().string(), .since = NowMs()}};
+        const auto game = Mod::GetGameInterface();
+        const auto timeout = game->GetGame() == Types::Game::T6
+                                 ? DemoLoadLogic::THEATER_GIVE_UP_AFTER : DemoLoadLogic::GIVE_UP_AFTER;
+        loading = Loading{path, {.name = path.filename().string(), .since = NowMs(), .timeout = timeout},
+                          game->GetDemoLobbyHint()};
         failed.reset();
         failedNeeds.reset();
         switchFailed.reset();
@@ -496,10 +500,30 @@ namespace IWXMVM::UI
     void DemoLoader::Update()
     {
         UpdateModSwitch();
-        if (!loading)
-            return;
         const auto game = Mod::GetGameInterface();
+        if (!loading)
+        {
+            // The engine can still finish after the editor's loading timeout.
+            if (failed && game->GetGameState() == Types::GameState::InDemo)
+            {
+                const auto name = game->GetDemoInfo().name;
+                if (name == failed->first.filename().string() || name == failed->first.stem().string())
+                {
+                    failed.reset();
+                    failedNeeds.reset();
+                }
+            }
+            return;
+        }
         DemoLoadLogic::Seen seen{.now = NowMs(), .state = game->GetGameState(), .reading = game->IsReadingDemo()};
+        if (!loading->load.sent)
+        {
+            loading->lobbyHint = game->GetDemoLobbyHint();
+            seen.waitingForLobby = !loading->lobbyHint.empty();
+            // The user hid Iris to open Theater. Bring back the loading view before sending the film.
+            if (loading->load.waitingForLobby && !seen.waitingForLobby && UIManager::Get().IsOverlayHidden())
+                UIManager::Get().ToggleOverlay();
+        }
         if (seen.state == Types::GameState::InDemo)
         {
             seen.playing = game->GetDemoInfo().name;
@@ -597,9 +621,17 @@ namespace IWXMVM::UI
         }
         else if (loading)
         {
+            const auto name = loading->path.stem().string();
+            const auto hint = loading->lobbyHint;
             ImGui::TextUnformatted(
-                std::format(ICON_FA_HOURGLASS_HALF " Loading {}", loading->path.stem().string()).c_str());
+                std::format(ICON_FA_HOURGLASS_HALF " {} {}", hint.empty() ? "Loading" : "Queued", name).c_str());
             ImGuiEx::Keyframeable::Record("demo.notice");
+            if (!hint.empty())
+            {
+                ImGui::TextWrapped("%.*s", static_cast<int>(hint.size()), hint.data());
+                if (ImGui::Button("Cancel##queuedFilm"))
+                    loading.reset();
+            }
         }
         else if (switchFailed)
         {

@@ -1,11 +1,23 @@
 #include "StdInclude.hpp"
 #include "CaptureManager.hpp"
 #include "ExrSequence.hpp"
+#include "CaptureOutputDirectory.hpp"
+#include "TakeRecipe.hpp"
+#include "Components/Actors.hpp"
+#include "Components/CameraManager.hpp"
+#include "Components/Tracking.hpp"
+#include "Components/RecordedSEModel.hpp"
+#include "Components/Props.hpp"
+#include "Components/ExternalPropPath.hpp"
+#include "Utilities/MathUtils.hpp"
+#include "ShotRanges.hpp"
 
 #include "Mod.hpp"
 #include "Components/Tracking.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Components/QualityLogic.hpp"
+#include "Components/Actors.hpp"
+#include "Components/IrisActorCues.hpp"
 #include "Components/Rewinding.hpp"
 #include "Components/Playback.hpp"
 #include "Components/SurfaceDepth.hpp"
@@ -24,6 +36,60 @@ namespace IWXMVM::Components
 {
     namespace
     {
+        std::map<std::filesystem::path, RecordedSEModel> recordingAssets;
+        std::map<std::uint32_t, std::string> skippedPlacements;
+        std::size_t recordedBoneBytes = 0;
+
+        void RecordImportedCharacters(RecordedCameraFrame& frame)
+        {
+            const auto film = Mod::GetGameInterface()->GetDemoInfo().path;
+            const auto catalog = Actors::GetCatalog();
+            for (const auto& actor : Actors::GetActors())
+            {
+                if (actor.hidden || !actor.placedProp) continue;
+                const auto& original = *actor.placedProp;
+                if (frame.actorTick < original.start || frame.actorTick >= original.end || original.externalObj.empty()) continue;
+                const auto path = ExternalPropPath::Resolve(film, original.externalObj);
+                if (_wcsicmp(path.extension().c_str(), L".semodel") != 0) continue;
+                if (skippedPlacements.contains(original.id)) continue;
+                auto asset = recordingAssets.find(path);
+                if (asset == recordingAssets.end())
+                {
+                    try { asset = recordingAssets.try_emplace(path, path).first; }
+                    catch (const std::runtime_error& e)
+                    {
+                        skippedPlacements.emplace(original.id, path.filename().string() + " - " + e.what());
+                        continue;
+                    }
+                }
+                auto& model = asset->second;
+                if (!model.names)
+                {
+                    skippedPlacements.emplace(original.id, path.filename().string() + " - no skeleton");
+                    continue;
+                }
+                const auto placed = Props::WithKeyedPlacement(actor, *frame.timelineTick);
+                const auto& prop = *placed.placedProp;
+                auto sample = [&](const std::string& clip) -> std::optional<Types::AnimationPose> {
+                    if (clip.empty()) return {};
+                    const auto info = catalog ? catalog->FindAnimation(clip) : nullptr;
+                    if (!info || !(info->duration > 0)) throw std::runtime_error("Placement " + std::to_string(original.id) + ", unavailable clip " + clip);
+                    const double cycles = (frame.actorTick-prop.start)/(1000.0 * info->duration);
+                    const auto t = static_cast<float>(info->loop ? cycles-std::floor(cycles) : std::min(1.0, cycles));
+                    auto pose = Mod::GetGameInterface()->GetAnimationPoseByName(clip, prop.clipRig, t);
+                    if (!pose) throw std::runtime_error("Placement " + std::to_string(original.id) + ", cannot sample clip " + clip);
+                    return pose;
+                };
+                const auto base = sample(prop.baseClip), upper = sample(prop.upperClip);
+                glm::mat4 world(MathUtils::AnglesToAxis({prop.pitch,placed.yaw,prop.roll}) * prop.scale);
+                world[3] = glm::vec4(placed.position, 1);
+                recordedBoneBytes += model.names->bones.size()*sizeof(std::array<float,12>) + sizeof(RecordedCharacter);
+                if (recordedBoneBytes > (128u << 20))
+                    throw std::runtime_error("Character tracks exceed the 128 MiB capture budget. Select a shorter range.");
+                frame.characters.push_back(model.Sample(prop.id, world, base ? &*base : nullptr, upper ? &*upper : nullptr));
+            }
+        }
+
         // A D3D11 game's frame is read back by D3D11::ReadFrame, in Present, instead of the D3D9 surfaces below
         bool IsD3D11()
         {
@@ -39,7 +105,7 @@ namespace IWXMVM::Components
 
     // (a pass's files' name, below)
     std::string PassFileStem(const Components::CaptureSettings& captureSettings, std::size_t passIndex,
-                             const char* separator);
+                             const char* separator, std::size_t streamOrdinal);
 
 
     namespace
@@ -59,7 +125,7 @@ namespace IWXMVM::Components
 
         // An EXR stream's folder in a take: its number and name (1fullframeEXR, 6depthEXR), the number being its place in
         // the list of streams, as hlae-ae-tool's "6depthEXR" is the sixth of its author's
-        std::string TakeStreamName(const Components::CaptureSettings& settings, std::size_t passIndex)
+        std::string TakeStreamName(const Components::CaptureSettings& settings, std::size_t passIndex, std::size_t streamOrdinal)
         {
             std::string plain = "fullframe";
             if (!settings.passes.empty() && passIndex < settings.passes.size())
@@ -69,7 +135,7 @@ namespace IWXMVM::Components
                     if (std::isalnum(static_cast<unsigned char>(c)))
                         plain += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             }
-            return std::format("{}{}EXR", passIndex + 1, plain);
+            return std::format("{}{}EXR", streamOrdinal + 1, plain);
         }
 
         // A view as a row of the camera file, in HLAE's: the game's own units and axes (BO2's are Source's: x forward,
@@ -121,10 +187,14 @@ namespace IWXMVM::Components
         {
             case OutputFormat::Video:
                 return "Video";
+            case OutputFormat::T6Recording:
+                return "T6GR camera + character data";
             case OutputFormat::CameraData:
-                return "Camera Data";
+                return "Camera data (.cam)";
             case OutputFormat::ImageSequence:
-                return "Image Sequence";
+                return "Image Sequence (TGA)";
+            case OutputFormat::PngSequence:
+                return "Image Sequence (PNG)";
             case OutputFormat::ExrSequence:
                 return "EXR Sequence";
             default:
@@ -213,7 +283,8 @@ namespace IWXMVM::Components
             if (!switchingRenderSize && !switchingBack && !renderSizeChanged && !previewSize &&
                 backBufferResolution != gameResolution)
             {
-                if (!captureSettings.renderResolution && captureSettings.resolution == gameResolution)
+                if (!captureSettings.renderResolution && !captureSettings.customOutputSize &&
+                    captureSettings.resolution == gameResolution)
                     captureSettings.resolution = backBufferResolution;
                 gameResolution = backBufferResolution;
             }
@@ -237,10 +308,22 @@ namespace IWXMVM::Components
             outputDirectory = PathUtils::GetModPath() / "recordings";
         }
 
+        static std::string rangeFilmPath;
+        Events::RegisterListener(EventType::PostDemoLoad, [this]() {
+            const auto game = Mod::GetGameInterface();
+            if (game->GetGame() == Types::Game::T6)
+                ShotRanges::OpenFilm(rangeFilmPath, game->GetDemoInfo().path, captureSettings.startTick,
+                                     captureSettings.endTick);
+        });
         Events::RegisterListener(EventType::OnDemoBoundsDetermined, [&]() {
-            if (captureSettings.startTick == 0 || captureSettings.endTick == 0)
+            const auto game = Mod::GetGameInterface();
+            const auto info = game->GetDemoInfo();
+            const bool t6 = game->GetGame() == Types::Game::T6;
+            if (t6 && !info.path.empty())
+                rangeFilmPath = info.path;  // the film can be identified after PostDemoLoad
+            if (captureSettings.endTick == 0 || (!t6 && captureSettings.startTick == 0))
             {
-                auto endTick = Mod::GetGameInterface()->GetDemoInfo().endTick;
+                auto endTick = info.endTick;
                 captureSettings.startTick = static_cast<int32_t>(endTick * 0.1);
                 captureSettings.endTick = static_cast<int32_t>(endTick * 0.9);
             }
@@ -270,6 +353,25 @@ namespace IWXMVM::Components
         // with the shutter, only the last of a recorded frame's frames (the others are blended into it, see D3D11)
         if (const auto role = GetShutterRole(); role && !role->last)
             return;
+        if (capturedFrameCount == 0 && Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+        {
+            const auto tick = Playback::GetTimelineTick();
+            const auto requested = captureSettings.startTick;
+            // Redacted can hand over the first frame one additional frame late after a seek.
+            // Keep rerenders strict and log the first tick for a fresh take.
+            const bool onTime = CaptureWatch::IsWithinStartFrame(tick, requested, captureSettings.framerate);
+            const auto frameDuration = static_cast<std::uint32_t>(std::max(1000 / std::max(captureSettings.framerate, 1), 1));
+            const bool smallHandoverDelay = !IsRerendering() && tick > requested && tick - requested <= 2 * frameDuration;
+            if (!onTime && !smallHandoverDelay)
+            {
+                LOG_WARN("T6 capture: Theater reached tick {} for start tick {}", tick, captureSettings.startTick);
+                UI::Toasts::Show("Theater missed the capture start. Capture stopped before writing any frames.");
+                StopCapture();
+                return;
+            }
+            if (!onTime)
+                LOG_INFO("T6 capture: first frame at tick {} (requested {})", tick, requested);
+        }
 
         const auto passIndex = GetCurrentPassIndex();
         // (a pass's settle frames are drawn, not recorded: the next frame's pass follows from the count)
@@ -279,18 +381,42 @@ namespace IWXMVM::Components
             ++passSlot;
             return;
         }
+        const auto sceneOnly = captureSettings.sceneExport.enabled && captureSettings.sceneExport.only;
+        if (SceneExport::Get().Active() && passIndex == 0)
+        {
+            try
+            {
+                if (!SceneExport::Get().Append())
+                {
+                    if (Playback::GetTimelineTick() > captureSettings.endTick)
+                        throw std::runtime_error("No rendered Iris camera sample for the last capture frame.");
+                    return;
+                }
+            }
+            catch (const std::exception& ex)
+            {
+                LOG_ERROR("T6GR export: {}", ex.what());
+                UI::Toasts::Show("T6GR export stopped. See IWXMVM.log.");
+                StopCapture();
+                return;
+            }
+        }
+        if (!sceneOnly)
+        {
         // (whether ReShade drew its effects in the frame captured now: not while it loads them, see RestartLogic)
         const auto drewEffects = ReShade::TakeDrewEffects();
         if (expectsReShade && !drewEffects && (!MultiPassEnabled() || captureSettings.passes[passIndex].useReshade))
             ++framesWithoutReShade;
 
-        FILE* outputPipe = pipe;
-        if (MultiPassEnabled())
+        if (captureSettings.outputFormat != OutputFormat::T6Recording)
         {
-            GFX::GraphicsManager::Get().DrawShaderForPassIndex(passIndex);
+            FILE* outputPipe = pipe;
+            if (MultiPassEnabled())
+            {
+                GFX::GraphicsManager::Get().DrawShaderForPassIndex(passIndex);
 
-            outputPipe = captureSettings.passes[passIndex].pipe;
-        }
+                outputPipe = captureSettings.passes[passIndex].pipe;
+            }
 
         if (exrActive)
         {
@@ -304,10 +430,10 @@ namespace IWXMVM::Components
                 if (exrFrames.size() <= passIndex)
                     exrFrames.resize(passIndex + 1, 0);
                 const auto number = exrFrames[passIndex]++;
-                return takeActive ? captureDirectory / TakeStreamName(captureSettings, passIndex) /
+                return takeActive ? captureDirectory / TakeStreamName(captureSettings, passIndex, IsRerendering() ? replayStreamIndex : passIndex) /
                                         std::format("{:05}.exr", number)
                                   : captureDirectory / std::format("{}_{:06}.exr",
-                                                                   PassFileStem(captureSettings, passIndex, "_"),
+                                                                   PassFileStem(captureSettings, passIndex, "_", IsRerendering() ? replayStreamIndex : passIndex),
                                                                    number + 1);
             };
             // (Depth and Normals as the GPU worked them out, floats: when D3D11 has them, else from the picture)
@@ -358,57 +484,95 @@ namespace IWXMVM::Components
             }
         }
         else if (IsD3D11())
-        {
-            const auto written = D3D11::ReadFrame([&](const std::uint8_t* pixels, std::uint32_t rowPitch,
-                                                       std::uint32_t width, std::uint32_t height) {
-                const auto rowBytes = static_cast<std::size_t>(width) * 4;
-                if (rowPitch == rowBytes)
+            {
+                const auto written = D3D11::ReadFrame([&](const std::uint8_t* pixels, std::uint32_t rowPitch,
+                                                           std::uint32_t width, std::uint32_t height) {
+                    const auto rowBytes = static_cast<std::size_t>(width) * 4;
+                    if (rowPitch == rowBytes)
+                    {
+                        std::fwrite(pixels, rowBytes * height, 1, outputPipe);
+                        return;
+                    }
+                    for (std::uint32_t row = 0; row < height; ++row)
+                        std::fwrite(pixels + static_cast<std::size_t>(row) * rowPitch, rowBytes, 1, outputPipe);
+                });
+                if (!written || std::ferror(outputPipe))
                 {
-                    std::fwrite(pixels, rowBytes * height, 1, outputPipe);
+                    LOG_ERROR("Could not read or write the capture frame");
+                    StopCapture();
                     return;
                 }
-                for (std::uint32_t row = 0; row < height; ++row)
-                    std::fwrite(pixels + static_cast<std::size_t>(row) * rowPitch, rowBytes, 1, outputPipe);
-            });
-            if (!written)
+            }
+            else
             {
-                LOG_ERROR("Failed to read the frame back");
+            IDirect3DDevice9* device = D3D9::GetDevice();
+
+            if (FAILED(device->StretchRect(backBuffer, NULL, downsampledRenderTarget, NULL, D3DTEXF_NONE)))
+            {
+                LOG_ERROR("Failed to copy data from backbuffer to render target");
                 StopCapture();
                 return;
             }
+
+            if (FAILED(device->GetRenderTargetData(downsampledRenderTarget, tempSurface)))
+            {
+                LOG_ERROR("Failed copy render target data to surface");
+                StopCapture();
+                return;
+            }
+
+            D3DLOCKED_RECT lockedRect = {};
+            if (FAILED(tempSurface->LockRect(&lockedRect, nullptr, 0)))
+            {
+                LOG_ERROR("Failed to lock surface");
+                StopCapture();
+                return;
+            }
+
+            const auto surfaceByteSize = screenDimensions.width * screenDimensions.height * 4;
+            std::fwrite(lockedRect.pBits, surfaceByteSize, 1, outputPipe);
+
+            if (FAILED(tempSurface->UnlockRect()) || std::ferror(outputPipe))
+            {
+                LOG_ERROR("Could not unlock the captured surface or write it to the encoder");
+                StopCapture();
+                return;
+            }
+            }
         }
-        else
-        {
-        IDirect3DDevice9* device = D3D9::GetDevice();
 
-        if (FAILED(device->StretchRect(backBuffer, NULL, downsampledRenderTarget, NULL, D3DTEXF_NONE)))
+        if (passIndex == 0 && !cameraRecordingFile.empty())
         {
-            LOG_ERROR("Failed to copy data from backbuffer to render target");
-            StopCapture();
-            return;
+            auto view = Tracking::GetView();
+            if (view && cameraFrames.size() < 1000000)
+            {
+                const auto a = MathUtils::AxisToAngles(view->axis);
+                const float fov = glm::degrees(2.f * std::atan(view->tanHalfFovY * (4.f / 3.f)));
+                const auto p = view->position;
+                try
+                {
+                    RecordedCameraFrame frame{{fov,p.x,p.y,p.z,a.x,a.y,a.z}, Playback::GetActorTick(), {}, Playback::GetTimelineTick()};
+                    if (captureSettings.recordImportedCharacters) RecordImportedCharacters(frame);
+                    cameraFrames.push_back(std::move(frame));
+                }
+                catch (const std::exception& e)
+                {
+                    cameraRecordingFile.clear();
+                    cameraFrames.clear();
+                    recordingAssets.clear();
+                    PublishRecordingResult(std::string("T6GR was not saved: ") + e.what());
+                }
+            }
+            else
+            {
+                cameraRecordingFile.clear();
+                cameraFrames.clear();
+                PublishRecordingResult(view ? "T6GR was not saved: frame limit reached." : "T6GR was not saved: missing camera view.");
+            }
         }
 
-        if (FAILED(device->GetRenderTargetData(downsampledRenderTarget, tempSurface)))
+        if (captureSettings.outputFormat == OutputFormat::T6Recording && cameraRecordingFile.empty())
         {
-            LOG_ERROR("Failed copy render target data to surface");
-            StopCapture();
-            return;
-        }
-
-        D3DLOCKED_RECT lockedRect = {};
-        if (FAILED(tempSurface->LockRect(&lockedRect, nullptr, 0)))
-        {
-            LOG_ERROR("Failed to lock surface");
-            StopCapture();
-            return;
-        }
-
-        const auto surfaceByteSize = screenDimensions.width * screenDimensions.height * 4;
-        std::fwrite(lockedRect.pBits, surfaceByteSize, 1, outputPipe);
-
-        if (FAILED(tempSurface->UnlockRect()))
-        {
-            LOG_ERROR("Failed to unlock surface");
             StopCapture();
             return;
         }
@@ -453,6 +617,7 @@ namespace IWXMVM::Components
         const auto currentTick = Playback::GetTimelineTick();
         if (!Rewinding::IsRewinding() && currentTick > captureSettings.endTick && wroteAllPasses)
         {
+            reachedCaptureEnd = true;
             StopCapture();
             return;
         }
@@ -549,7 +714,7 @@ namespace IWXMVM::Components
 
     bool CaptureManager::IsShutterCapturing() const
     {
-        return isCapturing && captureSettings.shutter.enabled && !MultiPassEnabled() && reportsFrameHandOver &&
+        return isCapturing && captureSettings.outputFormat != OutputFormat::T6Recording && captureSettings.shutter.enabled && !MultiPassEnabled() && reportsFrameHandOver &&
                (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_Shutter);
     }
 
@@ -622,6 +787,12 @@ namespace IWXMVM::Components
 
     void CaptureManager::OnRenderFrame()
     {
+        if (IsRerendering() && TakeFilmChanged())
+        {
+            StopCapture();
+            UI::Toasts::Show("Stopped the stream rerender because the film or camera changed.");
+            return;
+        }
         if (restart)
             AdvanceRestart();
         else
@@ -704,6 +875,12 @@ namespace IWXMVM::Components
         switchingBack = false;
         switchingShadows = false;
         renderSizeChanged = false;
+        holdingStart = false;
+        if (IsRerendering())
+        {
+            RestoreTakeSettings();
+            UI::Toasts::Show("The requested render size is unavailable. Restored your recording settings.");
+        }
     }
 
     void CaptureManager::AdvanceRestart()
@@ -745,7 +922,7 @@ namespace IWXMVM::Components
         {
             // what the first frame draws is what Pack and Surface depth have to have, so the capture goes to its start
             // tick now; still switching until they do. (A file that won't open ends it here and switches back.)
-            expectsReShade = ReShade::IsDrawingEffects();
+            expectsReShade = captureSettings.outputFormat != OutputFormat::T6Recording && ReShade::IsDrawingEffects();
             holdingStart = true;
             BeginCapture();
             return;
@@ -877,6 +1054,8 @@ namespace IWXMVM::Components
 
     int32_t CaptureManager::OnGameFrame()
     {
+        if (SceneExport::Get().Active())
+            SceneExport::Get().BeginFrame();
         const auto frameTime = 1000 / GetCaptureSettings().framerate;
 
         // no frames are captured meanwhile, see CaptureFrame
@@ -951,7 +1130,7 @@ namespace IWXMVM::Components
     // a pass's files by its number (from 1) and stream: "Pass 2 - Green screen", or "pass2_green_screen" with "_"; a
     // single pass's "Pass 0" ("output_0") as before
     std::string PassFileStem(const Components::CaptureSettings& captureSettings, std::size_t passIndex,
-                             const char* separator)
+                             const char* separator, std::size_t streamOrdinal)
     {
         const bool underscores = std::string_view(separator) == "_";
         if (captureSettings.passes.empty() || passIndex >= captureSettings.passes.size())
@@ -967,37 +1146,40 @@ namespace IWXMVM::Components
                     plain += '_';
             while (!plain.empty() && plain.back() == '_')
                 plain.pop_back();
-            return std::format("pass{}_{}", passIndex + 1, plain);
+            return std::format("pass{}_{}", streamOrdinal + 1, plain);
         }
         for (auto& c : name)
             if (c == '(' || c == ')')
                 c = ' ';
         while (!name.empty() && name.back() == ' ')
             name.pop_back();
-        return std::format("Pass {} - {}", passIndex + 1, name);
+        return std::format("Pass {} - {}", streamOrdinal + 1, name);
     }
 
-    std::string GetFFmpegCommand(const Components::CaptureSettings& captureSettings, const std::filesystem::path& outputDirectory, const Resolution screenDimensions, std::size_t passIndex)
+    std::string GetFFmpegCommand(const Components::CaptureSettings& captureSettings, const std::filesystem::path& outputDirectory, const Resolution screenDimensions, std::size_t passIndex,
+                                 std::size_t streamOrdinal, std::filesystem::path& videoFile)
     {
-        auto path = GetFFmpegPath();
-        char shortPathBuf[MAX_PATH];
-        std::string shortPath = path.string();
-        if (GetShortPathName(path.string().c_str(), shortPathBuf, MAX_PATH) > 0)
-            shortPath = shortPathBuf;
-        // (a drive without short names keeps spaces in it, as "bo2_game_files - Copy": quoted, or cmd runs
-        // "F:\Games\bo2_game_files" and nothing is recorded)
-        if (shortPath.find(' ') != std::string::npos)
-            shortPath = "\"" + shortPath + "\"";
+        const auto executable = GetFFmpegPath().string();
+        const auto [width, height] = captureSettings.resolution;
+        auto filter = std::format("scale={}:{}", width, height);
+        if (captureSettings.customOutputSize)
+            filter += std::format(":force_original_aspect_ratio=decrease:force_divisible_by=2,"
+                                  "pad={}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1", width, height);
+        // _popen invokes cmd.exe /c. The outer quotes keep cmd from stripping the executable's quotes.
         switch (captureSettings.outputFormat)
         {
             case OutputFormat::ImageSequence:
+            case OutputFormat::PngSequence:
+            {
+                const bool png = captureSettings.outputFormat == OutputFormat::PngSequence;
                 return std::format(
-                    "{} -f rawvideo -pix_fmt {} -s {}x{} -r {} -i - -q:v 0 "
-                    "-vf scale={}:{} -fps_mode passthrough -y \"{}\\{}_%06d.tga\" 2>&1",
-                    shortPath, GetInputPixelFormat(),
+                    "\"\"{}\" -f rawvideo -pix_fmt {} -s {}x{} -r {} -i - -q:v 0 "
+                    "-vf \"{}\" -fps_mode passthrough -n \"{}\\{}_%06d.{}\" 2>&1\"",
+                    executable, GetInputPixelFormat(),
                     screenDimensions.width, screenDimensions.height, captureSettings.framerate,
-                    captureSettings.resolution.width, captureSettings.resolution.height, outputDirectory.string(),
-                    PassFileStem(captureSettings, passIndex, "_"));
+                    filter, outputDirectory.string(),
+                    PassFileStem(captureSettings, passIndex, "_", streamOrdinal), png ? "png" : "tga");
+            }
             case OutputFormat::Video:
             {
                 std::int32_t profile = 0;
@@ -1032,24 +1214,101 @@ namespace IWXMVM::Components
                         break;
                 }
 
-                const auto stem = PassFileStem(captureSettings, passIndex, " ");
+                const auto stem = PassFileStem(captureSettings, passIndex, " ", streamOrdinal);
                 std::string filename = stem + ".mov";
                 auto i = 0;
-                while (std::filesystem::exists(outputDirectory / filename))
+                while (std::filesystem::exists(outputDirectory / filename) ||
+                       std::filesystem::exists((outputDirectory / filename).replace_extension(".iris-take.json")))
                 {
                     filename = std::format("{}({}).mov", stem, ++i);
                 }
 
+                videoFile = outputDirectory / filename;
                 return std::format(
-                    "{} -f rawvideo -pix_fmt {} -s {}x{} -r {} -i - -c:v prores -profile:v {} -q:v 1 "
-                    "-pix_fmt {} -vf scale={}:{} -y \"{}\\{}\" 2>&1",
-                    shortPath, GetInputPixelFormat(), screenDimensions.width, screenDimensions.height, captureSettings.framerate, profile,
-                    pixelFormat, captureSettings.resolution.width, captureSettings.resolution.height, outputDirectory.string(), filename);
+                    "\"\"{}\" -f rawvideo -pix_fmt {} -s {}x{} -r {} -i - -c:v prores -profile:v {} -q:v 1 "
+                    "-pix_fmt {} -vf \"{}\" -n \"{}\\{}\" 2>&1\"",
+                    executable, GetInputPixelFormat(), screenDimensions.width, screenDimensions.height, captureSettings.framerate, profile,
+                    pixelFormat, filter, outputDirectory.string(), filename);
             }
             default:
                 LOG_ERROR("Output format not supported");
                 return "";
         }
+    }
+
+    std::optional<std::string> CaptureManager::GetTakeStreamBlockReason(const TakeRecipe& recipe, std::size_t index) const
+    {
+        if (IsCapturing() || IsRestarting() || IsRerendering())
+            return "Finish the current capture or renderer restart first.";
+        const auto game = Mod::GetGameInterface();
+        if (game->GetGame() != Types::Game::T6 || game->GetGameState() != Types::GameState::InDemo ||
+            Actors::IsSceneLoadPending())
+            return "Open the source film and let the scene finish loading.";
+        const auto info = game->GetDemoInfo();
+        if (info.path.empty() || info.endTick != recipe.filmEndTick)
+            return "Open the original film to rerecord this stream.";
+        if (index >= recipe.StreamCount())
+            return "Choose a stream from the saved take.";
+        if (recipe.settings.endTick > Playback::GetTimelineEnd())
+            return "The saved range extends beyond the current timeline.";
+        if (CameraManager::Get().GetActiveCamera()->GetMode() != recipe.camera)
+            return "Select the camera mode used by the original take.";
+        if (recipe.actualRender != gameResolution &&
+            !(game->GetSupportedFeatures() & Types::Features_RenderSize))
+            return "The saved render dimensions are unavailable in this client.";
+        return std::nullopt;
+    }
+
+    void CaptureManager::StartTakeStream(const TakeRecipe& recipe, std::size_t index)
+    {
+        if (const auto why = GetTakeStreamBlockReason(recipe, index))
+            throw std::runtime_error(*why);
+        const auto info = Mod::GetGameInterface()->GetDemoInfo();
+        if (!recipe.MatchesFilm(info.path, info.endTick))
+            throw std::runtime_error("The current film does not match the saved take.");
+        auto selected = recipe.Select(index);
+        if (recipe.actualRender == gameResolution)
+            selected.renderResolution.reset();
+        else
+            selected.renderResolution = recipe.actualRender;
+        replayFilmPath = info.path;
+        replayCamera = recipe.camera;
+        replayStreamIndex = index;
+        priorSettings.emplace(std::move(captureSettings));
+        captureSettings = std::move(selected);
+        try
+        {
+            StartCapture();
+            if (!IsCapturing() && !switchingRenderSize)
+                throw std::runtime_error("The stream could not start. Check the recording folder, FFmpeg and Iris log.");
+        }
+        catch (...)
+        {
+            if (IsRerendering())
+                StopCapture();
+            throw;
+        }
+    }
+
+    bool CaptureManager::TakeFilmChanged() const
+    {
+        const auto game = Mod::GetGameInterface();
+        // A rewind to the In point reloads the same film. Allow the file identity to settle while seeking.
+        if (Rewinding::IsRewinding() || game->IsDemoSeeking())
+            return false;
+        return game->GetGameState() != Types::GameState::InDemo ||
+               game->GetDemoInfo().path != replayFilmPath ||
+               CameraManager::Get().GetActiveCamera()->GetMode() != replayCamera;
+    }
+
+    void CaptureManager::RestoreTakeSettings()
+    {
+        if (!priorSettings)
+            return;
+        captureSettings = std::move(*priorSettings);
+        priorSettings.reset();
+        replayFilmPath.clear();
+        replayCamera = Camera::Mode::Count;
     }
 
     void CaptureManager::StartCapture()
@@ -1060,10 +1319,11 @@ namespace IWXMVM::Components
             return;
         }
 
-        if (IsRestarting())
+        if (IsCapturing() || IsRestarting())
             return;
 
-        const bool resizing =
+        const auto sceneOnly = captureSettings.sceneExport.enabled && captureSettings.sceneExport.only;
+        const bool resizing = !sceneOnly && captureSettings.outputFormat != OutputFormat::T6Recording &&
             captureSettings.renderResolution.has_value() && GetBackBufferSize() != captureSettings.renderResolution;
 
         // the capture starts once the game renders at the size asked for, see OnRenderFrame
@@ -1077,12 +1337,39 @@ namespace IWXMVM::Components
             renderSizeChanged = true;
             return;
         }
-        expectsReShade = ReShade::IsDrawingEffects();
+        expectsReShade = captureSettings.outputFormat != OutputFormat::T6Recording && ReShade::IsDrawingEffects();
         BeginCapture();
+    }
+
+    void CaptureManager::PublishRecordingResult(std::string message)
+    {
+        LOG_INFO("{}", message);
+        UI::Toasts::Show(message);
+        std::lock_guard lock(recordingResultMutex);
+        recordingResult = std::move(message);
     }
 
     void CaptureManager::BeginCapture()
     {
+        try
+        {
+            OpenCapture();
+        }
+        catch (const std::exception& e)
+        {
+            if (!IsRerendering() && (captureSettings.outputFormat == OutputFormat::T6Recording || captureSettings.saveCameraRecording))
+                PublishRecordingResult(std::string("T6GR could not start: ") + e.what());
+            LOG_ERROR("Could not start capture: {}", e.what());
+            StopCapture();
+            UI::Toasts::Show(std::string("Could not start capture: ") + e.what());
+        }
+    }
+
+    void CaptureManager::OpenCapture()
+    {
+        reachedCaptureEnd = false;
+        recordingRecipe.reset();
+        recordingRecipeFile.clear();
         // ensure output directory exists
         const auto& outputDirectory = PreferencesConfiguration::Get().captureOutputDirectory;
         if (!std::filesystem::exists(outputDirectory))
@@ -1092,24 +1379,38 @@ namespace IWXMVM::Components
 
         // a take: a folder of its own for the files, and the camera of each frame kept for its .cam file
         captureDirectory = outputDirectory;
-        takeActive = captureSettings.hlaeTake;
+        const bool sceneOnly = captureSettings.sceneExport.enabled && captureSettings.sceneExport.only;
+        takeActive = !sceneOnly && captureSettings.hlaeTake;
+        const bool combinedTake = !IsRerendering() && !sceneOnly && captureSettings.outputFormat != OutputFormat::T6Recording &&
+            ((captureSettings.sceneExport.enabled && !captureSettings.sceneExport.only) ||
+             captureSettings.saveCameraRecording);
         camSamples.clear();
         if (takeActive)
         {
             captureDirectory = NextTakeDirectory(outputDirectory);
             std::error_code error;
-            std::filesystem::create_directories(captureDirectory, error);
-            if (error)
+            const bool created = std::filesystem::create_directory(captureDirectory, error);
+            if (error || (combinedTake && !created))
             {
-                LOG_ERROR("Couldn't make the take's folder {}: {}", captureDirectory.string(), error.message());
                 takeActive = false;
+                if (combinedTake)
+                    throw std::filesystem::filesystem_error("Cannot reserve the combined take folder", captureDirectory,
+                        error ? error : std::make_error_code(std::errc::file_exists));
+                LOG_ERROR("Couldn't make the take's folder {}: {}", captureDirectory.string(), error.message());
                 captureDirectory = outputDirectory;
             }
         }
+        else if (combinedTake)
+        {
+            std::error_code error;
+            const auto folder = PrepareCaptureOutputDirectory(outputDirectory, true, error);
+            if (error)
+                throw std::filesystem::filesystem_error("Cannot reserve the combined take folder", outputDirectory, error);
+            captureDirectory = folder;
+        }
 
         // skip to start tick
-        auto currentTick = Playback::GetTimelineTick();
-        Playback::SetTickDelta(captureSettings.startTick - currentTick, true);
+        Playback::SeekTimeline(captureSettings.startTick, true);
 
         capturedFrameCount = 0;
         firstFrameTick = lastFrameTick = -1;
@@ -1127,6 +1428,51 @@ namespace IWXMVM::Components
         captureGeneration++;
 
         LOG_INFO("Starting capture at {0} ({1} fps)", captureSettings.resolution.ToString(), captureSettings.framerate);
+
+        cameraFrames.clear();
+        cameraRecordingFile.clear();
+        recordingAssets.clear();
+        skippedPlacements.clear();
+        recordedBoneBytes = 0;
+        if (!sceneOnly && captureSettings.outputFormat == OutputFormat::T6Recording)
+        {
+            if (Mod::GetGameInterface()->GetGame() != Types::Game::T6)
+                throw std::runtime_error("T6GR recording requires Black Ops II.");
+            std::error_code ec;
+            const auto folder = PrepareCaptureOutputDirectory(outputDirectory, true, ec);
+            if (ec) throw std::filesystem::filesystem_error("Cannot create the take folder", outputDirectory, ec);
+            cameraRecordingFile = folder / "animation.t6gr";
+            isCapturing.store(true);
+            UI::Toasts::Show("Recording T6GR in " + folder.filename().string());
+            return;
+        }
+        const auto startSceneExport = [&] {
+            if (!captureSettings.sceneExport.enabled)
+                return true;
+            try
+            {
+                const auto& settings = captureSettings.sceneExport;
+                const bool insideTake = combinedTake || takeActive;
+                SceneExport::Get().Begin(insideTake ? captureDirectory : outputDirectory,
+                                         captureSettings.framerate, settings,
+                                         CaptureActorCues(Actors::GetActors(), settings), insideTake);
+                return true;
+            }
+            catch (const std::exception& ex)
+            {
+                LOG_ERROR("T6GR export: {}", ex.what());
+                UI::Toasts::Show("Could not start T6GR export. See IWXMVM.log.");
+                StopCapture();
+                return false;
+            }
+        };
+        if (captureSettings.sceneExport.enabled && captureSettings.sceneExport.only)
+        {
+            ffmpegNotFound = false;
+            if (startSceneExport())
+                isCapturing.store(true);
+            return;
+        }
 
         D3DSURFACE_DESC bbDesc = {};
         if (IsD3D11())
@@ -1206,15 +1552,31 @@ namespace IWXMVM::Components
         }
         ffmpegNotFound = false;
 
+        const bool imageSequence = exr || captureSettings.outputFormat == OutputFormat::ImageSequence ||
+                                   captureSettings.outputFormat == OutputFormat::PngSequence;
+        std::error_code directoryError;
+        const auto pixelDirectory = PrepareCaptureOutputDirectory(captureDirectory,
+            !takeActive && !combinedTake && (imageSequence || IsRerendering()), directoryError);
+        if (directoryError)
+        {
+            LOG_ERROR("Could not create capture folder in {}: {}", outputDirectory.string(), directoryError.message());
+            UI::Toasts::Show("Couldn't create the recording folder. Check the output location in Record.");
+            StopCapture();
+            return;
+        }
+
+        // Remember the first actual video name (including a collision suffix), so its recipe stays beside it.
+        std::filesystem::path firstVideo;
         if (exr)
         {
+            captureDirectory = pixelDirectory;
             // (no ffmpeg: the frames are written as EXR images, see CaptureFrame)
             exrFrames.assign(std::max<std::size_t>(captureSettings.passes.size(), 1), 0);
             if (takeActive)
                 for (std::size_t i = 0; i < std::max<std::size_t>(captureSettings.passes.size(), 1); ++i)
                 {
                     std::error_code error;
-                    std::filesystem::create_directories(captureDirectory / TakeStreamName(captureSettings, i), error);
+                    std::filesystem::create_directories(captureDirectory / TakeStreamName(captureSettings, i, IsRerendering() ? replayStreamIndex : i), error);
                 }
             ExrSequence::Begin();
             exrActive = true;
@@ -1223,10 +1585,10 @@ namespace IWXMVM::Components
         }
         else if (captureSettings.passes.empty())
         {
-            std::string ffmpegCommand = GetFFmpegCommand(captureSettings, captureDirectory, screenDimensions, 0);
+            std::string ffmpegCommand = GetFFmpegCommand(captureSettings, pixelDirectory, screenDimensions, 0, 0, firstVideo);
             LOG_DEBUG("ffmpeg command: {}", ffmpegCommand);
             // (in quotes as a whole: cmd /c takes off the first and last, keeping the program's and the file's own)
-            pipe = _popen(("\"" + ffmpegCommand + "\"").c_str(), "wb");
+            pipe = _popen(ffmpegCommand.c_str(), "wb");
             if (!pipe)
             {
                 LOG_ERROR("ffmpeg pipe open error");
@@ -1240,9 +1602,13 @@ namespace IWXMVM::Components
             {
                 auto& pass = captureSettings.passes[i];
 
-                std::string ffmpegCommand = GetFFmpegCommand(captureSettings, captureDirectory, screenDimensions, i);
+                std::filesystem::path video;
+                std::string ffmpegCommand = GetFFmpegCommand(captureSettings, pixelDirectory, screenDimensions, i,
+                                                            IsRerendering() ? replayStreamIndex : i, video);
+                if (i == 0)
+                    firstVideo = std::move(video);
                 LOG_DEBUG("ffmpeg command: {}", ffmpegCommand);
-                pass.pipe = _popen(("\"" + ffmpegCommand + "\"").c_str(), "wb");
+                pass.pipe = _popen(ffmpegCommand.c_str(), "wb");
                 if (!pass.pipe)
                 {
                     LOG_ERROR("ffmpeg pipe open error");
@@ -1252,7 +1618,43 @@ namespace IWXMVM::Components
             }
         }
 
-        isCapturing.store(true);
+        if (!IsRerendering() && Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+            (imageSequence || !firstVideo.empty()))
+        {
+            try
+            {
+                if (captureSettings.saveCameraRecording)
+                {
+                    cameraRecordingFile = imageSequence ? pixelDirectory / "camera.t6gr" :
+                        std::filesystem::path(firstVideo).replace_extension(".camera.t6gr");
+                    if (std::filesystem::exists(cameraRecordingFile))
+                    {
+                        cameraRecordingFile.clear();
+                        PublishRecordingResult("T6GR was not saved: a recording already exists at the destination.");
+                    }
+                }
+                const auto film = Mod::GetGameInterface()->GetDemoInfo();
+                auto recipe = TakeRecipe::Make(captureSettings, screenDimensions, film.path, film.endTick,
+                    CameraManager::Get().GetActiveCamera()->GetMode(), TakeRecipe::CurrentSceneRevision());
+                recordingRecipe = std::make_shared<TakeRecipe>(std::move(recipe));
+                recordingRecipeFile = imageSequence ? pixelDirectory / "take.iris-take.json"
+                                                    : firstVideo.replace_extension(".iris-take.json");
+            }
+            catch (const std::exception& e)
+            {
+                // Capturing existing footage still works when the client cannot identify its source film.
+                LOG_WARN("Cannot save a rerender recipe for this capture: {}", e.what());
+            }
+        }
+        if (IsRerendering())
+            UI::Toasts::Show("Rerecording one stream in " + pixelDirectory.filename().string());
+        else if (imageSequence)
+        {
+            LOG_INFO("Writing image sequence to {}", pixelDirectory.string());
+            UI::Toasts::Show(std::format("Recording image sequence in {}", pixelDirectory.filename().string()));
+        }
+        if (startSceneExport())
+            isCapturing.store(true);
     }
 
     void CaptureManager::StopCapture()
@@ -1288,26 +1690,88 @@ namespace IWXMVM::Components
             switchingRenderSize = false;
         }
         isCapturing.store(false);
+        try
+        {
+            if (const auto result = SceneExport::Get().Finish())
+            {
+                LOG_INFO("T6GR export: {}", result->path.string());
+                for (std::size_t i = 0; i < SceneObjectLabels.size(); ++i)
+                    if (captureSettings.sceneExport.objects[i])
+                        LOG_INFO("T6GR export samples: {} = {}", SceneObjectLabels[i], result->samples[i]);
+                UI::Toasts::Show("Saved animation.t6gr");
+                if (const auto mapId = Mod::GetGameInterface()->GetDvarText("mapname"); mapId && !mapId->empty())
+                    std::ofstream(result->path.parent_path() / "map-id.txt") << *mapId << '\n';
+                if (captureSettings.blenderBuild.requested)
+                {
+                    try
+                    {
+                        captureSettings.blenderBuild.Launch(result->path);
+                    }
+                    catch (const std::exception& error)
+                    {
+                        LOG_ERROR("Blender build: {}", error.what());
+                        UI::Toasts::Show("T6GR saved. Could not start the Blender build.");
+                    }
+                }
+            }
+        }
+        catch (const std::exception& ex)
+        {
+            LOG_ERROR("T6GR export: {}", ex.what());
+            UI::Toasts::Show("Could not finalize T6GR export. See IWXMVM.log.");
+        }
 
         Rendering::ResetVisibleElements();
         framePrepared = false;
 
-        if (pipe)
-        {
-            fflush(pipe);
-            fclose(pipe);
-            pipe = nullptr;
-        }
-
-        for (auto& pass : captureSettings.passes)
-        {
-            if (pass.pipe)
+        // _popen pairs with _pclose. Wait for each encoder to finalize its movie and report failures.
+        bool encoded = true;
+        const auto closePipe = [&](FILE*& encoder) {
+            if (!encoder)
+                return;
+            const bool flushed = std::fflush(encoder) == 0 && !std::ferror(encoder);
+            const auto status = _pclose(encoder);
+            encoder = nullptr;
+            if (!flushed || status != 0)
             {
-                fflush(pass.pipe);
-                fclose(pass.pipe);
-                pass.pipe = nullptr;
+                encoded = false;
+                LOG_ERROR("FFmpeg could not finish the recording (exit {})", status);
+            }
+        };
+        closePipe(pipe);
+        for (auto& pass : captureSettings.passes)
+            closePipe(pass.pipe);
+        if (!cameraRecordingFile.empty())
+        {
+            if (!encoded)
+                PublishRecordingResult("T6GR was not saved: the footage encoder failed.");
+            else if (cameraFrames.empty())
+                PublishRecordingResult("T6GR was not saved: no camera frames were captured.");
+            else
+            {
+                try
+                {
+                    const auto tracks = WriteCameraRecording(cameraRecordingFile, captureSettings.framerate, cameraFrames);
+                    std::string message = "Saved " + cameraRecordingFile.string() + "\nCamera frames: " +
+                        std::to_string(cameraFrames.size()) + ". Imported character tracks: " + std::to_string(tracks) + ".";
+                    if (!captureSettings.recordImportedCharacters)
+                        message += " Character recording was off.";
+                    else if (!tracks && skippedPlacements.empty())
+                        message += " No visible rigged placements were sampled in this range.";
+                    if (!reachedCaptureEnd)
+                        message += " Capture ended before the marked end.";
+                    for (const auto& [id, reason] : skippedPlacements)
+                        message += "\nSkipped placement " + std::to_string(id) + ": " + reason;
+                    PublishRecordingResult(std::move(message));
+                }
+                catch (const std::exception& e) { PublishRecordingResult(std::string("T6GR was not saved: ") + e.what()); }
             }
         }
+        cameraRecordingFile.clear();
+        std::vector<RecordedCameraFrame>().swap(cameraFrames);
+        recordingAssets.clear();
+        if (!encoded)
+            UI::Toasts::Show("FFmpeg could not finish the recording. Check the output folder and Iris log.");
 
         if (exrActive)
         {
@@ -1379,5 +1843,32 @@ namespace IWXMVM::Components
 
         // (asked of the game from AdvanceRestart: ReShade may be loading still, and a reset now would hang)
         renderSizeChanged = false;
+
+        RestoreTakeSettings();
+        if (recordingRecipe && reachedCaptureEnd && capturedFrameCount > 0 && encoded)
+        {
+            try
+            {
+                if (firstFrameTick >= 0 &&
+                    !CaptureWatch::IsWithinStartFrame(static_cast<std::uint32_t>(firstFrameTick),
+                        recordingRecipe->settings.startTick, recordingRecipe->settings.framerate))
+                    recordingRecipe->settings.startTick = static_cast<std::uint32_t>(firstFrameTick);
+                recordingRecipe->Write(recordingRecipeFile);
+                lastTakeFile = recordingRecipeFile;
+            }
+            catch (const std::exception& e)
+            {
+                LOG_WARN("The recording finished, but its take recipe could not be saved: {}", e.what());
+                UI::Toasts::Show("Recorded the footage. Could not save its take recipe.");
+            }
+        }
+        recordingRecipe.reset();
+        recordingRecipeFile.clear();
+        reachedCaptureEnd = false;
+        if (std::exchange(captureSettings.blenderBuild.requested, false))
+        {
+            captureSettings.sceneExport.enabled = false;
+            captureSettings.sceneExport.only = false;
+        }
     }
 }

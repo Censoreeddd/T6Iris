@@ -5,6 +5,9 @@
 #include "Components/Actors.hpp"
 #include "Components/CameraManager.hpp"
 #include "Components/DropLogic.hpp"
+#include "Components/ExternalMesh.hpp"
+#include "Components/ExternalPropPath.hpp"
+#include "Components/ExternalPropRenderer.hpp"
 #include "Components/KillstreakLogic.hpp"
 #include "Components/KeyframeManager.hpp"
 #include "Components/LightLogic.hpp"
@@ -17,6 +20,7 @@
 #include "UI/ImGuiEx/KeyframeableControls.hpp"
 #include "UI/Toasts.hpp"
 #include "UI/UIManager.hpp"
+#include "Utilities/PathUtils.hpp"
 
 namespace IWXMVM::UI::ActorActions
 {
@@ -327,19 +331,19 @@ namespace IWXMVM::UI::ActorActions
         UIManager::Get().ShowPicked(PanelLogic::Kind::Actor);
     }
 
-    void AddProp(const std::string& model, glm::vec3 origin, glm::vec3 direction)
+    static void PlaceProp(const std::string& model, const std::string& externalObj, glm::vec3 origin,
+                          glm::vec3 direction)
     {
-        const auto catalog = Components::Actors::GetCatalog();
-        if (!catalog || !std::ranges::binary_search(catalog->props, model))
-            return;
         const auto yaw = GetYawFacingCamera();
         // at the camera until the game finds the surface (see Components::Actors::Place)
         auto actor =
             ActorLogic::MakeProp(model, origin, yaw, GetTick(), Mod::GetGameInterface()->GetDemoInfo().endTick);
-        actor.name = Components::Actors::MakeName(ActorLogic::GetPropBaseName(model));
+        actor.placedProp->externalObj = externalObj;
+        actor.name = Components::Actors::MakeName(externalObj.empty() ? ActorLogic::GetPropBaseName(model) : model);
         actor.id = Components::Actors::Add(actor);
         Components::Actors::RequestPlacement(actor.id, origin, direction, std::nullopt, yaw);
-        Components::Actors::AddRecentProp(model);
+        if (externalObj.empty())
+            Components::Actors::AddRecentProp(model);
         Components::Actors::Select(actor.id);
         UIManager::Get().ShowPicked(PanelLogic::Kind::Actor);
     }
@@ -358,6 +362,51 @@ namespace IWXMVM::UI::ActorActions
         Components::Actors::RequestPlacement(actor.id, origin, direction, std::nullopt, yaw);
         Components::Actors::Select(actor.id);
         UIManager::Get().ShowPicked(PanelLogic::Kind::Actor);
+    }
+
+    void AddProp(const std::string& model, glm::vec3 origin, glm::vec3 direction)
+    {
+        const auto catalog = Components::Actors::GetCatalog();
+        if (catalog && std::ranges::binary_search(catalog->props, model))
+            PlaceProp(model, {}, origin, direction);
+    }
+
+    bool ChooseExternalProp(Types::ActorPlacedProp& prop)
+    {
+        if (Mod::GetGameInterface()->GetGame() != Types::Game::T6)
+            return false;
+        try
+        {
+            const auto film = Mod::GetGameInterface()->GetDemoInfo().path;
+            const auto previous = Components::ExternalPropPath::Resolve(film, prop.externalObj);
+            const auto directory = previous.empty() ? std::filesystem::path(film).parent_path() : previous.parent_path();
+            const auto chosen = PathUtils::OpenFileDialogWide(false, OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
+                                                             L"Models (*.obj;*.semodel)\0*.obj;*.semodel\0", L"obj", directory);
+            if (!chosen)
+                return false;
+            const auto& asset = *chosen;
+            auto name = Components::ExternalPropPath::Utf8(asset.stem());
+            auto reference = Components::ExternalPropPath::Store(film, asset);
+            const auto mesh = std::make_shared<Components::ExternalMesh::Mesh>(Components::ExternalMesh::Load(asset));
+            Components::ExternalPropRenderer::SetAsset(asset, mesh);
+            if (!mesh->warnings.empty())
+                Toasts::Show(mesh->warnings.front());
+            prop.model = std::move(name);
+            prop.externalObj = std::move(reference);
+            return true;
+        }
+        catch (const std::exception& error)
+        {
+            Toasts::Show(std::format("Could not import model: {}", error.what()));
+            return false;
+        }
+    }
+
+    void ImportExternalProp(glm::vec3 origin, glm::vec3 direction)
+    {
+        Types::ActorPlacedProp source;
+        if (ChooseExternalProp(source))
+            PlaceProp(source.model, source.externalObj, origin, direction);
     }
 
     float GetYawFacingCamera()
@@ -1016,11 +1065,31 @@ namespace IWXMVM::UI::ActorActions
             Components::Actors::Select(copy);
     }
 
+    void DuplicatePropPose(std::uint32_t id)
+    {
+        const auto actor = Components::Actors::GetActor(id);
+        if (!actor || !actor->placedProp)
+            return;
+        auto copy = Components::Props::WithKeyedPlacementNow(*actor, Components::Playback::GetTimelineTick());
+        copy.name = Components::Actors::MakeName(actor->name);
+        copy.placedProp->id = 0;  // Add assigns the new prop its own track identity.
+        Components::Actors::Select(Components::Actors::Add(std::move(copy)));
+    }
+
     void DuplicateBeside(std::uint32_t id, bool left)
     {
         const auto actor = Components::Actors::GetActor(id);
         if (!actor)
             return;
+        if (actor->placedProp)
+        {
+            const auto pose = Components::Props::WithKeyedPlacementNow(*actor, Components::Playback::GetTimelineTick());
+            const auto yaw = glm::radians(pose.yaw);
+            const auto offset = glm::vec3(-std::sin(yaw), std::cos(yaw), 0.0f) * (left ? BESIDE : -BESIDE);
+            if (const auto copy = Components::Actors::DuplicateAtOffset(id, offset))
+                Components::Actors::Select(copy);
+            return;
+        }
         const auto timing = Components::Actors::GetPathTiming(*actor);
         auto copy = Components::Actors::MakeBeside(*actor, left ? BESIDE : -BESIDE);
         copy.name = Components::Actors::MakeName(actor->name);

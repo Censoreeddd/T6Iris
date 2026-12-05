@@ -1,4 +1,6 @@
 #pragma once
+#include <map>
+#include <array>
 #include "Types/BoneCamera.hpp"
 #include "Types/ScreenTrack.hpp"
 #include "Types/Character.hpp"
@@ -384,6 +386,11 @@ namespace IWXMVM::Types
         glm::vec3 offset{};  // from the bone, along its axes
         glm::vec3 angles{};  // pitch, yaw and roll from the bone's axes, degrees
 
+        std::uint32_t showAt = 0;              // actor time, inclusive
+        std::optional<std::uint32_t> hideAt;   // exclusive; older scenes keep the prop throughout
+
+        bool IsHeldAt(std::uint32_t tick) const { return tick >= showAt && (!hideAt || tick < *hideAt); }
+
         bool operator==(const ActorProp&) const = default;
     };
 
@@ -679,7 +686,7 @@ namespace IWXMVM::Types
     struct ActorPlacedProp
     {
         std::uint32_t id = 0;  // its keys are filed under this, which stays across saves as an actor's id doesn't
-        std::string model;     // the game's model, e.g. p_rus_chair_metal
+        std::string model;     // game model name or display name for an external OBJ
         float pitch = 0.0f;  // degrees, the game's way: positive is nose down
         float roll = 0.0f;
         float scale = 1.0f;
@@ -712,6 +719,12 @@ namespace IWXMVM::Types
             return !image.empty();
         }
 
+        std::string externalObj;  // UTF-8 asset reference relative to the film when possible
+        std::map<std::string, std::array<float, 3>> materialTints;
+
+        std::string clipRig, baseClip, upperClip;
+        std::map<std::string, std::string> materialTextures;
+
         bool operator==(const ActorPlacedProp&) const = default;
     };
 
@@ -732,6 +745,8 @@ namespace IWXMVM::Types
         std::vector<std::string> models;  // the body first; the others (head, gear) share its bones
         std::string character;            // the id of the character it is (see Types::Character), if known
         std::vector<ActorClip> clips;     // sorted by start; none for its rest pose
+        std::optional<ActorClip> upperBodyOverlay;
+        std::string overlayMask;         // comma-separated roots of the overlay's bone branches
         ActorStance stance = ActorStance::Auto;  // of its legs under clips of upper body animations, and walking
         ActorLocomotion locomotion = ActorLocomotion::Off;
         float pathSpeed = 94.0f;  // with Locomotion Auto, units a second its walking clips walk its path at
@@ -796,6 +811,8 @@ namespace IWXMVM::Types
         std::optional<ActorLight> light;    // a light in the scene's (see ActorKind::Light); none for others
         std::optional<ActorPlacedProp> placedProp;  // a prop in the scene's (see ActorKind::Prop); none for others
         std::optional<ActorMortar> mortar;          // the Mortar Team's; none for others
+
+        std::string lowerBodyAnimation;  // optional loop for legs during locomotion and torso clips
 
         bool operator==(const Actor&) const = default;
     };

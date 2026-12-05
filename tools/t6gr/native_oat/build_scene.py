@@ -1,0 +1,267 @@
+"""Blender CLI entry point for the experimental native-OAT T6GR scene path."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import traceback
+import uuid
+from pathlib import Path
+
+import addon_utils
+import bpy
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from native_oat.gfxworld import GfxWorldDump
+from native_oat.glb_adapter import import_t6gr_glb_tracks, index_gltf_models, _import_gltf_model
+
+def _status(folder, message):
+    temporary = folder / "native-oat-build.partial"
+    temporary.write_text(message + "\n", encoding="utf-8")
+    os.replace(temporary, folder / "native-oat-build.txt")
+    print(message, flush=True)
+
+
+def _enable_gltf_importer():
+    if not hasattr(bpy.ops.import_scene, "gltf"):
+        for module in ("io_scene_gltf2",):
+            try:
+                addon_utils.enable(module, default_set=True)
+            except Exception:
+                pass
+    if not hasattr(bpy.ops.import_scene, "gltf"):
+        raise RuntimeError("Blender's glTF 2.0 importer is unavailable")
+
+
+def _convert_octane_materials():
+    from octane.utils.converters.common import convert_beside_cycles_nodes
+
+    materials = {slot.material for obj in bpy.data.objects if obj.type == "MESH"
+                 for slot in obj.material_slots if slot.material and slot.material.node_tree}
+    converted, skipped = 0, []
+    for material in sorted(materials, key=lambda item: item.name):
+        if convert_beside_cycles_nodes(material):
+            converted += 1
+        else:
+            skipped.append(material.name)
+    if not converted:
+        raise RuntimeError("Octane did not convert any T6GR materials")
+    return {"materials_converted": converted, "unconverted_materials": skipped}
+
+
+def _place_static_models(dump, target, model_index, world_scale):
+    from mathutils import Matrix, Vector
+
+    sources = {}
+    missing = set()
+    count = 0
+    for placement in dump.data.get("staticModels", []):
+        name = placement["model"]
+        candidates = model_index.get(name.casefold(), [])
+        if len(candidates) != 1:
+            missing.add(name)
+            continue
+        if name not in sources:
+            sources[name] = bpy.data.collections.new("T6GR prop | " + name)
+            _import_gltf_model(candidates[0], sources[name])
+        instance = bpy.data.objects.new(name, None)
+        instance.instance_type = "COLLECTION"
+        instance.instance_collection = sources[name]
+        target.objects.link(instance)
+        axes = Matrix(tuple(placement[f"axis{i}"] for i in range(3))).transposed()
+        instance.matrix_world = (
+            Matrix.Translation(Vector(placement["origin"]) * world_scale)
+            @ axes.to_4x4() @ Matrix.Scale(placement["scale"] * world_scale, 4)
+        )
+        count += 1
+    return {"static_models_placed": count, "missing_static_models": sorted(missing)}
+
+
+def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_offset, texture_root,
+                 static_model_root=None):
+    name = "T6GR Map"
+    model_index = index_gltf_models([static_model_root]) if static_model_root else {}
+    cache = None
+    if cache_root:
+        digest = hashlib.sha256()
+        digest.update(repr((bpy.app.version, world_scale, vertex_stride, uv_offset)).encode())
+        for path in (Path(__file__), Path(__file__).with_name("glb_adapter.py"),
+                     Path(sys.modules[GfxWorldDump.__module__].__file__),
+                     dump.json_path, dump.vd0_path, dump.vd1_path, dump.index_path):
+            with path.open("rb") as stream:
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
+        if texture_root:
+            for path in sorted(Path(texture_root).rglob("*.dds")):
+                digest.update(path.stem.casefold().encode())
+                with path.open("rb") as stream:
+                    digest.update(hashlib.file_digest(stream, "sha256").digest())
+        for asset in sorted({row["model"].casefold() for row in dump.data.get("staticModels", [])}):
+            for path in sorted(model_index.get(asset, [])):
+                digest.update(asset.encode())
+                with path.open("rb") as stream:
+                    digest.update(hashlib.file_digest(stream, "sha256").digest())
+        cache = Path(cache_root).resolve() / (digest.hexdigest() + ".blend")
+        if cache.is_file():
+            with bpy.data.libraries.load(str(cache)) as (source, target):
+                if name not in source.collections:
+                    raise ValueError("Invalid T6GR map cache: " + str(cache))
+                target.collections = [name]
+            collection = target.collections[0]
+            parent.children.link(collection)
+            return json.loads(collection["t6gr_map_report"])
+
+    collection = bpy.data.collections.new(name)
+    parent.children.link(collection)
+    _, report = dump.compose_world_mesh(
+        bpy, collection=collection, unit_scale=world_scale,
+        vertex_stride=vertex_stride, uv_offset=uv_offset, texture_root=texture_root
+    )
+    if static_model_root:
+        props = bpy.data.collections.new("Static models")
+        collection.children.link(props)
+        report.update(_place_static_models(dump, props, model_index, world_scale))
+        report["static_model_placements_not_composed"] -= report["static_models_placed"]
+    if cache:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        collection["t6gr_map_report"] = json.dumps(report)
+        staged = cache.with_name(uuid.uuid4().hex + ".blend")
+        try:
+            bpy.data.libraries.write(str(staged), {collection}, fake_user=True, compress=True)
+            os.replace(staged, cache)
+        finally:
+            staged.unlink(missing_ok=True)
+    return report
+
+
+def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.0254,
+          vertex_stride=36, uv_offset=20, renderer="CYCLES", texture_root=None, cache_root=None):
+    t6gr_root = Path(__file__).resolve().parent.parent
+    if str(t6gr_root) not in sys.path:
+        sys.path.insert(0, str(t6gr_root))
+    from io_anim_t6gr.importer import import_recording
+    from io_anim_t6gr.reader import Recording
+
+    take_path = Path(take_path).resolve()
+    gfxworld_path = Path(gfxworld_path).resolve()
+    output_path = Path(output_path).resolve()
+    recording = Recording(str(take_path))
+    dump = GfxWorldDump(gfxworld_path)
+    glb_roots = [Path(path).resolve() for path in glb_roots]
+    if renderer not in ("CYCLES", "OCTANE"):
+        raise ValueError("Unsupported renderer: " + renderer)
+
+    bpy.ops.wm.read_homefile(use_empty=True)
+    if renderer == "CYCLES":
+        bpy.context.scene.render.engine = "CYCLES"
+    else:
+        try:
+            addon_utils.enable("octane", default_set=True)
+            bpy.context.scene.render.engine = "octane"
+        except Exception as error:
+            raise RuntimeError("Octane was requested but its Blender integration is unavailable") from error
+    _enable_gltf_importer()
+
+    scene = bpy.context.scene
+    scene_collection = bpy.data.collections.new("T6GR Native OAT | " + dump.name)
+    scene.collection.children.link(scene_collection)
+    take_collection = bpy.data.collections.new("T6GR GLB actors and camera")
+    scene_collection.children.link(take_collection)
+
+    _status(output_path.parent, "Composing patched OAT GfxWorld static surfaces")
+    map_report = _compose_map(
+        dump, scene_collection, cache_root=cache_root, world_scale=world_scale,
+        vertex_stride=vertex_stride, uv_offset=uv_offset, texture_root=texture_root,
+        static_model_root=texture_root,
+    )
+    _status(output_path.parent, "Importing T6GR camera track")
+    camera_result = import_recording(
+        bpy.context, str(take_path), [], categories=[], scene_effects=True, preset="CUSTOM",
+        timing="SOURCE", motion_storage="SAMPLED", world_scale=world_scale,
+        model_units="INCH", material_type="OCTANE" if renderer == "OCTANE" else "BLENDER"
+    )
+    master = camera_result["master"]
+    camera_result["camera"].name = "T6GR POV"
+
+    _status(output_path.parent, "Importing and bone-matching OAT GLB actor models")
+    actor_result = import_t6gr_glb_tracks(
+        bpy.context, recording, glb_roots, take_collection, master,
+        world_scale=world_scale, model_units="INCH", frame_step=1.0
+    )
+    octane_report = None
+    if renderer == "OCTANE":
+        _status(output_path.parent, "Converting assembly materials to Octane")
+        octane_report = _convert_octane_materials()
+    report = {
+        "experimental": True,
+        "take": str(take_path),
+        "gfxworld": str(gfxworld_path),
+        "renderer_requested": renderer,
+        "world_scale": world_scale,
+        "map": map_report,
+        "capture": camera_result["report"],
+        "octane": octane_report,
+        "actors": actor_result["audits"],
+        "actor_tracks_imported": len(actor_result["instances"]),
+        "limitations": [
+            "Inline brush-model surfaces are not composed.",
+            "Map materials use exported DDS albedo when available and report missing images.",
+            "BO2 lightmaps and layered shader semantics are not reconstructed.",
+            "GLB joint-name coverage is checked, but actual Rush rest-pose, axis, unit, and renderer validation remains required.",
+        ],
+    }
+    report_path = output_path.with_suffix(".native-oat-report.json")
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    scene.name = "T6GR Native OAT | " + dump.name
+    recipe = take_path.parent.parent / "Pass 0.iris-take.json"
+    if not camera_result["report"].get("resolution") and recipe.is_file():
+        size = json.loads(recipe.read_text(encoding="utf-8-sig")).get("capture", {}).get("output_size")
+        if (isinstance(size, list) and len(size) == 2
+                and all(type(value) is int and 4 <= value <= 65536 for value in size)):
+            scene.render.resolution_x, scene.render.resolution_y = size
+    scene.render.resolution_percentage = 100
+    scene.frame_start = 0
+    scene.frame_end = recording.frame_count - 1
+    scene.camera = camera_result["camera"]
+    temporary = output_path.with_name(output_path.stem + ".partial.blend")
+    temporary.unlink(missing_ok=True)
+    if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=str(temporary), compress=True):
+        raise RuntimeError("Blender failed to save the experimental scene")
+    os.replace(temporary, output_path)
+    _status(output_path.parent, "Saved experimental scene; see " + report_path.name)
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("take", type=Path)
+    parser.add_argument("gfxworld_json", type=Path)
+    parser.add_argument("output_blend", type=Path)
+    parser.add_argument("--glb-root", action="append", required=True,
+                        help="OAT model export folder; repeat for additional roots")
+    parser.add_argument("--renderer", choices=("CYCLES", "OCTANE"), default="CYCLES")
+    parser.add_argument("--texture-root", type=Path, help="Directory containing exported map DDS images")
+    parser.add_argument("--map-cache", type=Path, help="Reusable directory for built Blender maps")
+    parser.add_argument("--world-scale", type=float, default=0.0254)
+    parser.add_argument("--vertex-stride", type=int, default=36)
+    parser.add_argument("--uv-offset", type=int, default=20)
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    output = args.output_blend.resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        build(args.take, args.gfxworld_json, args.glb_root, output,
+              world_scale=args.world_scale, vertex_stride=args.vertex_stride,
+              uv_offset=args.uv_offset, renderer=args.renderer, texture_root=args.texture_root,
+              cache_root=args.map_cache)
+    except Exception as error:
+        _status(output.parent, "Native OAT scene build failed: " + str(error))
+        traceback.print_exc()
+        raise
+
+
+if __name__ == "__main__":
+    main()

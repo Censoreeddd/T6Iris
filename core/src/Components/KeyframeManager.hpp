@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <memory>
 #include <mutex>
 #include <set>
 #include "Types/Keyframe.hpp"
@@ -86,6 +88,11 @@ namespace IWXMVM::Components
         void LoadEditedCamera(int index);
         void LoadCameraConstantSpeed(int index, bool on);
         void LoadCutsFollowed(bool on);
+        // Apply the target only to the evaluated camera. Editing a node keeps its authored angles.
+        void ApplyDollyAim(Types::CameraData& pose, std::uint32_t tick) const;
+        bool IsDollyAimMuted() const { return dollyAimMuted; }
+        void SetDollyAimMuted(bool muted);
+        void LoadDollyAimMuted(bool muted);
 
         // The campath at constant speed (KeyframeLogic::Retiming): one step to undo, saved with the keys
         bool IsConstantSpeed() const
@@ -311,6 +318,9 @@ namespace IWXMVM::Components
         std::unordered_map<uint32_t, uint32_t> beginningTickMap;
         std::unordered_map<uint32_t, Types::KeyframeValue> beginningValueMap;
 
+        void PublishDollyAim();
+        bool dollyAimMuted = false;
+        std::atomic<std::shared_ptr<const std::vector<Types::Keyframe>>> dollyAimKeys{};
         bool constantSpeed = false;
         KeyframeLogic::CameraBank cameras;
         // (the game's thread evaluates the campath while the UI switches cameras)

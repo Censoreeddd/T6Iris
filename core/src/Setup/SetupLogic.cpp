@@ -635,8 +635,9 @@ namespace IWXMVM::Setup
         const auto json = nlohmann::json::parse(configJson, nullptr, false);
         if (!json.is_object() || !json.contains("preferences") || !json["preferences"].is_object())
             return {};
-        const auto& palette = json["preferences"]["palette"];
-        return palette.is_string() ? palette.get<std::string>() : std::string();
+        const auto& preferences = json["preferences"];
+        const auto palette = preferences.find("palette");
+        return palette != preferences.end() && palette->is_string() ? palette->get<std::string>() : std::string();
     }
 
     std::optional<std::string> WithModPalette(std::string_view configJson, std::string_view palette)

@@ -5,6 +5,7 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Components/CaptureManager.hpp"
 #include "UI/UIManager.hpp"
+#include "UI/Toasts.hpp"
 #include "Renderer.hpp"
 #include "UI/Components/TimelineGraph.hpp"
 
@@ -247,19 +248,30 @@ namespace IWXMVM::UI::Layout
 
     void Apply(Preset preset)
     {
+        LayoutMath::Sizes sizes;
         switch (preset)
         {
             case Preset::Default:
-                SetSizes({});
                 break;
             case Preset::Editing:
-                SetSizes({32.0f, 22.0f, 30.0f});
+                sizes = {32.0f, 22.0f, 30.0f};
                 break;
             case Preset::Watching:
-                SetSizes({LayoutMath::MIN_PANEL, LayoutMath::MIN_TIMELINE, LayoutMath::DEFAULT_TIMELINE_WITH_GRAPH});
+                sizes = {LayoutMath::MIN_PANEL, LayoutMath::MIN_TIMELINE, LayoutMath::DEFAULT_TIMELINE_WITH_GRAPH};
                 break;
         }
-        Configuration::Get().Write(true);
+        Apply(sizes);
+    }
+
+    void Apply(const LayoutMath::Sizes& sizes)
+    {
+        const auto previous = GetSizes();
+        SetSizes(sizes);
+        if (!Configuration::Get().TryWrite(true))
+        {
+            SetSizes(previous);
+            Toasts::Show("Could not apply the layout. Check write access to iris/config.json.");
+        }
     }
 
     void SetScale(float scale)

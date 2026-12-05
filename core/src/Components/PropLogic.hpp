@@ -33,6 +33,10 @@ namespace IWXMVM::Components::PropLogic
     Types::KeyframeValue GetValue(const Types::Actor& actor, Channel channel);
     void SetValue(Types::Actor& actor, Channel channel, const Types::KeyframeValue& value);
 
+    // Rebinds a key to a duplicate prop, preserving its authored curve.
+    Types::Keyframe CopyKey(const Types::Keyframe& key, const Types::KeyframeableProperty& destination,
+                            Channel channel, std::int64_t ticks, glm::vec3 offset);
+
     // An id for a new prop: none of the scene's props has it, nor the keys of one not in the scene
     std::uint32_t MakeId(const std::vector<Types::Actor>& scene, const std::set<std::uint32_t>& keyed = {});
 

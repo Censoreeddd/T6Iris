@@ -16,14 +16,14 @@ namespace IWXMVM::Components::LightLogic
             "p_twinkle",  "p_streak",     "p_softedge",   "p_spin",       "p_endcolor", "p_rate",
             "p_life",     "p_lifevar",    "p_speed",      "p_speedvar",   "p_gravity",  "p_drag",
             "p_wind",     "p_turbulence", "p_turbscale",  "p_traillength", "p_trailfade", "p_trailwidth",
-            "p_bounciness", "p_friction", "p_floordrop"};
+            "p_bounciness", "p_friction", "p_floordrop", "softness", "flickerAmount", "flickerRate"};
         constexpr std::array<std::string_view, ALL_CHANNELS.size()> CHANNEL_NAMES = {
             "Colour",       "Intensity",       "Radius",          "Cone",          "Position",     "Aim",
             "Opacity",      "Size",            "Size variation",  "Size at end",   "Fade in",      "Fade out",
             "Twinkle",      "Streak",          "Soft edge",       "Spin",          "End color",    "Rate",
             "Life",         "Life variation",  "Speed",           "Speed variation", "Gravity",    "Drag",
             "Wind",         "Turbulence",      "Turbulence scale", "Trail length", "Trail fade",   "Trail width",
-            "Bounciness",   "Friction",        "Floor drop"};
+            "Bounciness",   "Friction",        "Floor drop", "Softness", "Flicker amount", "Flicker rate"};
 
         // an emitter's numbers with keys: which of its fields, and the range of the row (as its page's sliders)
         struct ParticleNumber
@@ -468,6 +468,13 @@ namespace IWXMVM::Components::LightLogic
             case Channel::Cone:
                 description.max = MAX_CONE;
                 break;
+            case Channel::Softness:
+            case Channel::FlickerAmount:
+                description.max = 1.0f;
+                break;
+            case Channel::FlickerRate:
+                description.max = MAX_FLICKER_RATE;
+                break;
             case Channel::Position:
                 description.valueType = Types::KeyframeValueType::Vector3;
                 description.min = -MAX_POSITION;
@@ -518,6 +525,12 @@ namespace IWXMVM::Components::LightLogic
                 return light.particles ? light.particles->endColor : glm::vec3(0.0f);
             case Channel::Wind:
                 return light.particles ? light.particles->wind : glm::vec3(0.0f);
+            case Channel::Softness:
+                return light.softness;
+            case Channel::FlickerAmount:
+                return light.flickerAmount;
+            case Channel::FlickerRate:
+                return light.flickerRate;
             default:
                 if (const auto* number = FindParticleNumber(channel); number && light.particles)
                     return (*light.particles).*(number->member);
@@ -549,6 +562,15 @@ namespace IWXMVM::Components::LightLogic
             case Channel::Wind:
                 if (light.particles)
                     light.particles->wind = value.vector3;
+                break;
+            case Channel::Softness:
+                light.softness = value.floatingPoint;
+                break;
+            case Channel::FlickerAmount:
+                light.flickerAmount = value.floatingPoint;
+                break;
+            case Channel::FlickerRate:
+                light.flickerRate = value.floatingPoint;
                 break;
             default:
                 if (const auto* number = FindParticleNumber(channel); number && light.particles)

@@ -323,7 +323,29 @@ TEST("an edit's step undoes and redoes only what it changed, and joins a key's e
 TEST("every setting of the tab is in presets, as before: names, values and the colors' fourth value")
 {
     const auto& settings = VisualsLogic::GetSettings();
-    CHECK(settings.size() == 43);
+    // Existing saved presets refer to these names. Adding a new control keeps older presets valid.
+    static constexpr std::string_view presetNames[] = {
+        "r_dof_enable", "r_dof_farblur", "r_dof_farstart", "r_dof_farend", "r_dof_nearblur",
+        "r_dof_nearstart", "r_dof_nearend", "r_dof_bias", "r_dof_iris_blurtype", "r_blur_iris_type",
+        "r_dof_iris_blurstrength", "r_dof_iris_blurangle", "r_dof_iris_blurcenterx", "r_dof_iris_blurcentery",
+        "r_dof_iris_blurclearradius", "r_dof_iris_focusdistance", "r_dof_iris_focallength",
+        "r_dof_iris_aperture", "r_dof_iris_bokehblades", "r_dof_iris_bokehhighlights",
+        "r_dof_iris_bluramount", "r_dof_iris_bokehsize", "r_dof_iris_focusmode", "r_dof_iris_focuspointx",
+        "r_dof_iris_focuspointy", "r_dof_iris_focussmoothing", "r_lighttweaksuncolor",
+        "r_lighttweaksundirection", "r_lighttweaksunlight", "r_skyrotation", "r_filmtweakenable",
+        "r_filmtweakbrightness", "r_filmtweakcontrast", "r_filmtweakdesaturation", "r_filmtweaklighttint",
+        "r_filmtweakdarktint", "r_filmtweakinvert", "r_filmtweakcontrastranges", "r_filmtweaksaturation",
+        "r_filmtweakhue", "r_filmtweakcolortemp", "r_filmtweakbleach", "r_filmtweakmidtint",
+        "r_filmtweakmidstart", "r_filmtweakmidend", "r_filmtweakdarkfeather", "r_filmtweaklightfeather",
+        "iris_shadowdistance", "iris_surface", "iris_surfacedepth", "iris_bumpstrength", "cg_draw2d",
+        "ui_hud_hardcore", "cg_drawshellshock", "ui_drawcrosshair", "iwxmvm_ui_showscore",
+        "iwxmvm_ui_showothertext", "iwxmvm_ui_showbloodoverlay", "ui_hud_obituaries", "g_teamcolor_allies",
+        "g_teamcolor_axis",
+    };
+    for (const auto name : presetNames)
+        CHECK(VisualsLogic::FindSetting(name) != nullptr);
+    for (const auto& setting : settings)
+        CHECK(VisualsLogic::FindSetting(setting.dvar) == &setting);
     // (the sky's rotation, Features_SkyRotation, keyed with the sun)
     CHECK(VisualsLogic::FindSetting("r_skyrotation")->valueCount == 1);
     CHECK(VisualsLogic::FindSetting(Types::KeyframeablePropertyType::SunSkyRotation) ==

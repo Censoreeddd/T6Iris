@@ -32,6 +32,10 @@ namespace IWXMVM::GFX
         float lastAngle = std::numeric_limits<float>::quiet_NaN();
         float turned = 0.0f;
         glm::vec3 startTurn{};
+        glm::vec3 rotationStart{};
+        std::optional<glm::vec3> rotationAxis;
+        std::optional<glm::vec3> previousRadial;
+        float rotationTravel = 0.0f;
     };
 
     class GraphicsManager
@@ -102,11 +106,13 @@ namespace IWXMVM::GFX
             return placingPreview;
         }
 
-        // makes the gizmo move the selected actor (it does once one is selected, until a campath node is clicked)
-        void FocusActor()
+        // An explicit scene list selection or gizmo control can bring up the viewport handles.
+        void FocusActor(std::optional<std::uint32_t> showGizmoFor = std::nullopt)
         {
             gizmoTarget = GizmoTarget::Actor;
             heldAxis = std::nullopt;
+            if (showGizmoFor)
+                viewPickedActor = showGizmoFor;
         }
 
         // a campath node selected elsewhere (the timeline): the gizmo moves it
@@ -127,12 +133,21 @@ namespace IWXMVM::GFX
             gizmoTarget = GizmoTarget::None;
         }
 
-        // (D3D11's overlay) the actor or prop last clicked in the view: its gizmo shows then alone, not for one only
-        // selected in the list or just added
+        // (D3D11's overlay) the actor or prop with viewport handles requested.
         std::optional<std::uint32_t> viewPickedActor;
 
         GizmoMode GetGizmoMode() const { return gizmoMode; }
-        void SetGizmoMode(GizmoMode mode) { gizmoMode = mode; }
+        void SetGizmoMode(GizmoMode mode)
+        {
+            if (!heldAxis)
+                gizmoMode = mode;
+        }
+        bool UsesWorldRotation() const { return worldRotation; }
+        void SetWorldRotation(bool world)
+        {
+            if (!heldAxis)
+                worldRotation = world;
+        }
 
         // While on, a click on the world adds a point to the selected actor's path where it hits the ground. Goes off
         // with Escape, or when the actor doesn't walk a path or the actors tab closes.
@@ -231,6 +246,7 @@ namespace IWXMVM::GFX
         // the mouse is over the view's image (not a panel, the strip or a message) this frame
         bool mouseOverView = false;
         GizmoMode gizmoMode = GizmoMode::TranslateLocal;
+        bool worldRotation = false;
         GizmoTarget gizmoTarget = GizmoTarget::None;
         bool gizmoShown = false;
         float lineDim = 1.0f;

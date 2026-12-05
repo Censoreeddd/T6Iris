@@ -1,5 +1,6 @@
 #pragma once
 #include "nlohmann/json.hpp"
+#include "UI/SavedLayouts.hpp"
 
 namespace IWXMVM
 {
@@ -17,6 +18,10 @@ namespace IWXMVM
 
         void Initialize();
         void Write(bool quiet = false);
+        bool TryWrite(bool quiet = false);
+        bool ReloadSavedLayouts();
+        // An empty result means the edit was saved. On a conflicting edit the cache is refreshed.
+        const char* CommitSavedLayouts(const UI::SavedLayouts::Collection& desired);
 
         template <typename T>
         static void ReadValueInto(nlohmann::json json, std::string_view node, T& out)

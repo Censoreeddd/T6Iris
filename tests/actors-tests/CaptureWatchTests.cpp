@@ -17,6 +17,15 @@ TEST("capture watch: five seconds of video at the capture's framerate, each pass
     CHECK(CaptureWatch::GetStallFrames(50, 0) == 250);
 }
 
+TEST("a BO2 capture accepts the first frame within one output frame of its requested start")
+{
+    CHECK(CaptureWatch::IsWithinStartFrame(50212, 50212, 50));
+    CHECK(CaptureWatch::IsWithinStartFrame(50232, 50212, 50));
+    CHECK(CaptureWatch::IsWithinStartFrame(50192, 50212, 50));
+    CHECK(!CaptureWatch::IsWithinStartFrame(50635, 50212, 50));
+    CHECK(!CaptureWatch::IsWithinStartFrame(50233, 50212, 50));
+}
+
 TEST("capture watch: a moving timeline goes on, one that stands still stops after the stall frames")
 {
     CaptureWatch::Watch watch;

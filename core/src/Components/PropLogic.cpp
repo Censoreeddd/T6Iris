@@ -105,6 +105,23 @@ namespace IWXMVM::Components::PropLogic
         actor.placedProp->roll = value.vector3.z;
     }
 
+    Types::Keyframe CopyKey(const Types::Keyframe& key, const Types::KeyframeableProperty& destination,
+                            Channel channel, std::int64_t ticks, glm::vec3 offset)
+    {
+        const auto tick = static_cast<std::int64_t>(key.tick);
+        const auto shift = std::clamp(ticks, -tick, std::int64_t{UINT32_MAX} - tick);
+        auto value = key.value;
+        if (channel == Channel::Position)
+            value.vector3 += offset;
+        Types::Keyframe copy(destination, static_cast<std::uint32_t>(tick + shift), value);
+        copy.interpolation = key.interpolation;
+        copy.easeIn = key.easeIn;
+        copy.easeOut = key.easeOut;
+        copy.handleIn = key.handleIn;
+        copy.handleOut = key.handleOut;
+        return copy;
+    }
+
     std::uint32_t MakeId(const std::vector<Types::Actor>& scene, const std::set<std::uint32_t>& keyed)
     {
         std::uint32_t id = keyed.empty() ? 0 : *keyed.rbegin();

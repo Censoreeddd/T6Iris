@@ -16,13 +16,18 @@ namespace IWXMVM::Components
         if (Rewinding::IsRewinding() )
             return;
 
+        const auto tick = Playback::GetTimelineTick();
         // (the camera the cuts have playing at this tick, else the edited camera's path)
-        const auto value = KeyframeManager::Get().EvaluateCampath(Playback::GetTimelineTick());
+        const auto value = KeyframeManager::Get().EvaluateCampath(tick);
         if (!value)
             return;
 
-        this->GetPosition() = value->position;
-        this->GetRotation() = value->rotation;
-        this->GetFov() = value->fov;
+        // (looking at its target when the dolly has one: the angles of the nodes otherwise)
+        auto pose = *value;
+        KeyframeManager::Get().ApplyDollyAim(pose, tick);
+
+        this->GetPosition() = pose.position;
+        this->GetRotation() = pose.rotation;
+        this->GetFov() = pose.fov;
     }
 }  // namespace IWXMVM::Components

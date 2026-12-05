@@ -1,0 +1,5 @@
+OpenAssetTools Unlinker, GPL-3.0
+https://github.com/Laupetin/OpenAssetTools
+Base commit: 9dca965366541504b71fa8cfb7ac049cb9b717e1
+Includes the Hood-of-duty T6 GfxWorld dumper and an Unlinker CLI error-reporting change.
+The matching source is in the companion source archive under OpenAssetTools.

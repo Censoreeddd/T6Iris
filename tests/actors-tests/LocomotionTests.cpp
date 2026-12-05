@@ -652,3 +652,29 @@ TEST("locomotion: the starting points walk with it, and scenes save it; scenes f
         CHECK_NEAR(LegsOf(Layers(actor, clip->start + 1000), "pb_combatrun_forward_loop"), 1.0, 1e-6);
     }
 }
+
+TEST("locomotion: manual prone legs keep phase through upper-body edits and scrubbing")
+{
+    auto actor = Mover({Clip("pb_stand_shoot_walk_forward", 500, 2000),
+                        Clip("pt_reload_stand_auto", 2500, 2000)});
+    actor.lowerBodyAnimation = "pb_prone_crawl";
+    const auto check = [&](unsigned tick, float seconds) {
+        const auto layers = Layers(actor, tick);
+        const auto* legs = Legs(layers, "pb_prone_crawl");
+        CHECK(legs != nullptr);
+        if (legs) CHECK_NEAR(legs->time, seconds, 1e-5);
+        const auto weights = ActorLogic::WeighLayers(layers, Spine);
+        CHECK(WeightOf(weights, "pb_prone_crawl") > 0);
+        if (tick >= 2500) CHECK(WeightOf(weights, actor.clips[1].animation) > 0);
+    };
+    check(3000, 2.5f);
+    actor.clips[1].animation = "pt_stand_shoot";
+    check(1500, 1.f);
+    check(3000, 2.5f);
+    auto saved = ActorLogic::SceneToJson({.actors = {actor}}, "demo");
+    CHECK(ActorLogic::SceneFromJson(saved, 10000).actors.at(0).lowerBodyAnimation == "pb_prone_crawl");
+    saved["actors"][0].erase("lowerBodyAnimation");
+    CHECK(ActorLogic::SceneFromJson(saved, 10000).actors.at(0).lowerBodyAnimation.empty());
+    actor.lowerBodyAnimation = "missing";
+    CHECK(!LegsOf(Layers(actor, 3000), "pb_prone_crawl"));
+}

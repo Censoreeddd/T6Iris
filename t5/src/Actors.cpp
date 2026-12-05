@@ -4386,7 +4386,8 @@ namespace IWXMVM::T5::Actors
         const auto keysTick = Components::Playback::GetTimelineTick();
         for (const auto& actor : scene)
         {
-            if (!actor.placedProp || actor.hidden || tick < actor.placedProp->start || tick >= actor.placedProp->end)
+            if (!actor.placedProp || !actor.placedProp->externalObj.empty() || actor.hidden ||
+                tick < actor.placedProp->start || tick >= actor.placedProp->end)
                 continue;
             const auto keyed = Components::Props::WithKeyedPlacement(actor, keysTick);
             const auto& prop = *keyed.placedProp;

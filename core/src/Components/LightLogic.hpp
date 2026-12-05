@@ -12,8 +12,7 @@
 #include "Types/Keyframe.hpp"
 
 // What a light in the scene does that doesn't need the game: an actor of kind Light (see
-// Types::ActorLight), on over its bar, with keys for its colour, intensity, radius and cone, a flicker worked out from
-// the tick alone so that a rewind and a capture see what a playthrough did, and what it follows.
+// Types::ActorLight), on over its bar, with keyed appearance and placement and a deterministic flicker.
 namespace IWXMVM::Components::LightLogic
 {
     inline constexpr float MIN_RADIUS = 1.0f;
@@ -105,9 +104,12 @@ namespace IWXMVM::Components::LightLogic
         Bounciness,
         Friction,
         FloorDrop,
+        Softness,
+        FlickerAmount,
+        FlickerRate,
     };
     // those with rows of their own on its track and page; its place has rows of its own apart from these
-    inline constexpr std::array<Channel, 31> CHANNELS = {
+    inline constexpr std::array<Channel, 34> CHANNELS = {
         Channel::Color,         Channel::Intensity,   Channel::Radius,        Channel::Cone,
         Channel::Opacity,       Channel::Size,        Channel::SizeVariation, Channel::SizeEnd,
         Channel::FadeIn,        Channel::FadeOut,     Channel::Twinkle,       Channel::Streak,
@@ -115,8 +117,8 @@ namespace IWXMVM::Components::LightLogic
         Channel::Life,          Channel::LifeVariation, Channel::Speed,       Channel::SpeedVariation,
         Channel::Gravity,       Channel::Drag,        Channel::Wind,          Channel::Turbulence,
         Channel::TurbulenceScale, Channel::TrailLength, Channel::TrailFade,   Channel::TrailWidth,
-        Channel::Bounciness,    Channel::Friction,    Channel::FloorDrop};
-    inline constexpr std::array<Channel, 33> ALL_CHANNELS = {
+        Channel::Bounciness,    Channel::Friction,    Channel::FloorDrop, Channel::Softness, Channel::FlickerAmount, Channel::FlickerRate};
+    inline constexpr std::array<Channel, 36> ALL_CHANNELS = {
         Channel::Color,         Channel::Intensity,   Channel::Radius,        Channel::Cone,
         Channel::Position,      Channel::Aim,
         Channel::Opacity,       Channel::Size,        Channel::SizeVariation, Channel::SizeEnd,
@@ -125,11 +127,11 @@ namespace IWXMVM::Components::LightLogic
         Channel::Life,          Channel::LifeVariation, Channel::Speed,       Channel::SpeedVariation,
         Channel::Gravity,       Channel::Drag,        Channel::Wind,          Channel::Turbulence,
         Channel::TurbulenceScale, Channel::TrailLength, Channel::TrailFade,   Channel::TrailWidth,
-        Channel::Bounciness,    Channel::Friction,    Channel::FloorDrop};
+        Channel::Bounciness,    Channel::Friction,    Channel::FloorDrop, Channel::Softness, Channel::FlickerAmount, Channel::FlickerRate};
     // whether it is one of an emitter's own, which a light has none of
     constexpr bool IsParticleChannel(Channel channel)
     {
-        return static_cast<int>(channel) >= static_cast<int>(Channel::Opacity);
+        return static_cast<int>(channel) >= static_cast<int>(Channel::Opacity) && channel <= Channel::FloorDrop;
     }
     // A property's id stays with the light's: "light/<id>/intensity"
     std::string GetPropertyId(std::uint32_t light, Channel channel);
