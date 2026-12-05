@@ -326,7 +326,8 @@ def lend_map_assets(map_assets, world, lenders):
     pictures belong to common_mp, and so does the V-78 VTOL that Nightclub places. The Unlinker leaves such assets out of
     the map's dump, so the props came out with missing pictures and one prop came out missing altogether. The map's dump
     gets a hard link to each one that a lending zone has. Assets the map owns are never replaced.
-    Returns {"models": [...], "images": [...], "absent": [...]}: what was linked, and the pictures nobody has."""
+    Returns {"models": [...], "images": [...], "absent": [...], "textured": [...]}: what was linked, the pictures nobody
+    has, and the prop materials that were given pictures ("model: material")."""
     data = json.loads(Path(world).read_bytes().decode("utf-8-sig"))
     placed = {row["model"].casefold() for row in data.get("staticModels", []) if row.get("model")}
     own = index_gltf_models([map_assets])
@@ -341,6 +342,14 @@ def lend_map_assets(map_assets, world, lenders):
             link_file(found[0], map_assets / "model_export" / found[0].relative_to(export))
             models.append(name)
     index = index_gltf_models([map_assets]) if models else own
+    # A prop the map owns can still use a material that another zone owns, and the Unlinker then leaves that material's
+    # pictures out of the prop (the Pegasus drone's body, the riot shield). Such a material gets the pictures the game
+    # names after it; their files are linked in below, with the props' other pictures.
+    textured = []
+    if lenders:
+        gaps = texture_gaps([map_assets], placed)
+        if gaps:
+            textured = attach_missing_textures(gaps, [map_assets, *lenders])
     # The pictures: those the world's materials draw with (a leading comma marks one the zone only refers to) and
     # those the placed props name.
     wanted = set()
@@ -362,12 +371,12 @@ def lend_map_assets(map_assets, world, lenders):
             continue
         link_file(source, map_assets / "images" / image)
         images.append(image)
-    return {"models": models, "images": images, "absent": absent}
+    return {"models": models, "images": images, "absent": absent, "textured": textured}
 
 
 def complete_map_assets(helper, zone, cache, map_assets, world, lenders):
     """lend_map_assets, asking the patch zones as well when something is still missing. Never stops the build."""
-    result = {"models": [], "images": [], "absent": []}
+    result = {"models": [], "images": [], "absent": [], "textured": []}
     try:
         result = lend_map_assets(map_assets, world, lenders)
         if result["absent"]:
@@ -375,7 +384,7 @@ def complete_map_assets(helper, zone, cache, map_assets, world, lenders):
             if more:
                 again = lend_map_assets(map_assets, world, [*lenders, *more])
                 result = {"models": result["models"] + again["models"], "images": result["images"] + again["images"],
-                          "absent": again["absent"]}
+                          "absent": again["absent"], "textured": result["textured"] + again["textured"]}
     except Exception as error:
         print("T6GR: could not borrow the map's missing pictures and props (they may stay missing): %s" % error,
               flush=True)
@@ -383,6 +392,9 @@ def complete_map_assets(helper, zone, cache, map_assets, world, lenders):
     if result["models"] or result["images"]:
         print("T6GR: the map borrowed %d prop model(s) (%s) and %d picture(s) from the shared zones"
               % (len(result["models"]), ", ".join(result["models"][:6]), len(result["images"])), flush=True)
+    if result["textured"]:
+        print("T6GR: gave textures to %d map prop material(s) their zone only refers to (%s)"
+              % (len(result["textured"]), ", ".join(result["textured"][:6])), flush=True)
     if result["absent"]:
         shown = result["absent"][:12]
         print("T6GR: no extracted zone has these map pictures (they stay off): " + ", ".join(shown)
