@@ -135,6 +135,12 @@ def _clone_objects(objects, collection):
     return clones
 
 
+def _bone_shapes(objects):
+    """The objects the importer made only to draw the skeletons' bones with."""
+    return {bone.custom_shape for obj in objects if obj.type == "ARMATURE" and obj.pose is not None
+            for bone in obj.pose.bones if bone.custom_shape is not None}
+
+
 def _import_gltf_model(path, collection):
     import bpy
     import tempfile
@@ -173,6 +179,12 @@ def _import_gltf_model(path, collection):
         raise RuntimeError("Blender imported no objects from OAT GLB: " + str(path))
     for obj in objects:
         _link_object(obj, collection)
+    # Blender's glTF importer makes a small icosphere to draw a skeleton's bones with and leaves it among the imported
+    # objects. Kept visible it renders as a white ball at the origin of every rigged model: a gun's grip, a
+    # character's feet, each instance of a rigged prop.
+    for shape in _bone_shapes(objects):
+        shape.hide_render = True
+        shape.hide_viewport = True
     materials = {}
     for obj in objects:
         for slot in obj.material_slots:
@@ -345,7 +357,8 @@ def import_t6gr_glb_tracks(context, recording, glb_roots, collection, master, *,
         audit = audit_glb_for_model(recording, model_id, path)
         reports.append(audit)
         objects = _import_gltf_model(path, collection)
-        meshes = [obj for obj in objects if obj.type == "MESH"]
+        shapes = _bone_shapes(objects)
+        meshes = [obj for obj in objects if obj.type == "MESH" and obj not in shapes]
         rig = None
         if audit["rigid_or_unskinned"]:
             rig = _rig_omitted_root(context, collection, path, name, expected, meshes)
