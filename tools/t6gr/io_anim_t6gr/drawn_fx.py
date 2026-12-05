@@ -48,6 +48,55 @@ def decode(row, scale, legacy):
     return points, uvs, colors, indices
 
 
+# Sprites whose picture was not exported are drawn as plain soft puffs, so the effect has to read from its
+# colour alone. The game's soft-sprite materials (..._ds64, ..._ds128) are recorded with a constant dark-blue
+# placeholder instead of their real colour; tint those by what the effect is called.
+SPRITE_TINTS = (
+    (("blood", "gore"), (0.50, 0.02, 0.02)),
+    (("water", "splash", "mist", "foam", "rain", "drip"), (0.78, 0.86, 0.92)),
+    (("dirt", "debris", "clump", "dust", "sand", "mud", "rock"), (0.38, 0.30, 0.22)),
+    (("fire", "flame", "ember", "spark", "muzzle", "explo"), (1.0, 0.58, 0.20)),
+    (("smk", "smoke", "steam", "gas"), (0.42, 0.42, 0.42)),
+)
+NEUTRAL_TINT = (0.5, 0.5, 0.5)
+
+
+def is_placeholder_color(color):
+    red, green, blue, _ = color
+    return red == 0 and green == 0 and blue <= 64 / 255
+
+
+def sprite_tint(material_name):
+    name = material_name.lower()
+    for words, tint in SPRITE_TINTS:
+        if any(word in name for word in words):
+            return tint
+    return NEUTRAL_TINT
+
+
+def tint_colors(material_name, colors):
+    """Swap the placeholder colour for the effect's own tint; the recorded fade (alpha) is kept."""
+    if not colors or not all(is_placeholder_color(color) for color in colors):
+        return colors
+    red, green, blue = sprite_tint(material_name)
+    return [(red, green, blue, color[3]) for color in colors]
+
+
+# Cycles stops a ray after 8 see-through hits by default. Smoke and fire stack hundreds of sprites, so a ray
+# that crosses more than that is cut off inside the cloud and the cloud renders solid black (about a tenth of
+# the frame in smoke-heavy shots). 64 matches a 512 limit to within 0.2% of pixels at no measurable cost.
+TRANSPARENT_DEPTH = 64
+
+
+def deepen_transparency(scene, depth=TRANSPARENT_DEPTH):
+    cycles = getattr(scene, "cycles", None)
+    if cycles is None or scene.render.engine != "CYCLES":
+        return None
+    if cycles.transparent_max_bounces < depth:
+        cycles.transparent_max_bounces = depth
+    return cycles.transparent_max_bounces
+
+
 def quad_corners(indices):
     """Unit-square coordinates for a quad's four vertices, walked round its edge."""
     corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
@@ -204,7 +253,8 @@ def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, pare
             key = (row.get("material", ""), None)
             if legacy and row.get("material_selection_valid"):
                 key = source_materials.get(row.get("selected_material_address"), key)
-            groups[key].append(quad)
+            points, quad_uv, quad_color, indices = quad
+            groups[key].append((points, quad_uv, tint_colors(key[0] or "", quad_color), indices))
         if not groups:
             continue
         name = f"BO2 FX | Sample {frame}"
@@ -246,4 +296,6 @@ def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, pare
                 setattr(obj, setting, hidden)
                 obj.keyframe_insert(data_path=setting, frame=sample)
         report["frames"] += 1
+    if report["quads"]:
+        report["transparent_max_bounces"] = deepen_transparency(bpy.context.scene)
     return report
