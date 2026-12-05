@@ -245,7 +245,7 @@ def import_steps(context, filepath, roots, *, preset='BO2_C2M', world_scale=0.02
                      model_units='CM', material_type='AUTO', texture_folder='',
                      frame_offset=0, timing='AUTO', camera_active=True, bo2_camo='NONE',
                      motion_storage='EDITABLE', categories=None, cue_sheet_path='', obj_snapshot_path='',
-                     pov_reference_path='', scene_effects=None,
+                     pov_reference_path='', scene_effects=None, fx_texture_root='',
                      ):
     started = time.perf_counter()
     if bo2_camo not in ('NONE', 'AFTERLIFE'):
@@ -576,7 +576,8 @@ def import_steps(context, filepath, roots, *, preset='BO2_C2M', world_scale=0.02
                 before_fx = snapshot()
                 try:
                     drawn = import_drawn_fx(take, {'recording': recording, 'master': master}, renderer,
-                                            frame_offset=frame_offset, step=step, parent_collection=collection)
+                                            frame_offset=frame_offset, step=step, parent_collection=collection,
+                                            texture_root=fx_texture_root or None)
                     if drawn is not None:
                         report['drawn_fx'] = drawn
                         if drawn['skipped'] or drawn['untextured_quads']:

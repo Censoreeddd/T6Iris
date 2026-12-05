@@ -5,6 +5,7 @@ from itertools import groupby
 import json
 import math
 from pathlib import Path
+import re
 import struct
 
 
@@ -52,7 +53,7 @@ def decode(row, scale, legacy):
 # colour alone. The game's soft-sprite materials (..._ds64, ..._ds128) are recorded with a constant dark-blue
 # placeholder instead of their real colour; tint those by what the effect is called.
 SPRITE_TINTS = (
-    (("blood", "gore"), (0.50, 0.02, 0.02)),
+    (("blood", "gore"), (0.62, 0.03, 0.03)),
     (("water", "splash", "mist", "foam", "rain", "drip"), (0.78, 0.86, 0.92)),
     (("dirt", "debris", "clump", "dust", "sand", "mud", "rock"), (0.38, 0.30, 0.22)),
     (("fire", "flame", "ember", "spark", "muzzle", "explo"), (1.0, 0.58, 0.20)),
@@ -80,6 +81,53 @@ def tint_colors(material_name, colors):
         return colors
     red, green, blue = sprite_tint(material_name)
     return [(red, green, blue, color[3]) for color in colors]
+
+
+# A recorded sprite names its material (gfx_fxt_bio_bloodburst_b_ds64) but not its picture. The picture is the
+# extracted zone image of the same name without the gfx_ prefix and the shader suffixes: fxt_bio_bloodburst_b.dds.
+# The suffixes only pick a blend or fade mode (ds64/ds128 soft depth, z40/z120 depth fade, gr, eo, add), and
+# "mov" marks a scrolling copy of the still effect (fxt_mov_smk_scattered draws fxt_smk_scattered).
+MATERIAL_PREFIXES = ("gfx_", "mtl_")
+PICTURE_ONLY_WORDS = ("mov",)
+MAX_SUFFIX_WORDS = 3
+MIN_PICTURE_WORDS = 3
+ADDITIVE = re.compile(r"(?:^|_)add(?:_|$)", re.IGNORECASE)
+
+
+def picture_index(texture_root):
+    """Lower-case name -> path of the effect pictures (fxt_*.dds) in an extracted zone."""
+    index = {}
+    if not texture_root:
+        return index
+    root = Path(texture_root)
+    for folder in (root / "images", root):
+        if folder.is_dir():
+            for path in sorted(folder.glob("fxt_*.dds")):
+                index.setdefault(path.stem.casefold(), path)
+    return index
+
+
+def sprite_picture(index, material_name):
+    """The picture file a recorded sprite material draws, or None when the zone has no such picture."""
+    if not index or not material_name:
+        return None
+    name = material_name.casefold().replace("\\", "/").rsplit("/", 1)[-1]
+    for prefix in MATERIAL_PREFIXES:
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+    words = name.split("_")
+    for dropped in range(MAX_SUFFIX_WORDS + 1):
+        kept = words[:len(words) - dropped]
+        if len(kept) < MIN_PICTURE_WORDS and dropped:
+            break
+        for candidate in ("_".join(kept), "_".join(word for word in kept if word not in PICTURE_ONLY_WORDS)):
+            if candidate in index:
+                return index[candidate]
+    return None
+
+
+def is_additive(material_name):
+    return bool(ADDITIVE.search(material_name or ""))
 
 
 # Cycles stops a ray after 8 see-through hits by default. Smoke and fire stack hundreds of sprites, so a ray
@@ -148,6 +196,8 @@ def material(name, image_path, renderer):
     nodes.clear()
     output = nodes.new("ShaderNodeOutputMaterial")
     image = bpy.data.images.load(str(image_path), check_existing=True) if image_path else None
+    if image is not None and image.packed_file is None:
+        image.pack()
     if renderer == "OCTANE":
         shader = nodes.new("OctaneDiffuseMaterial")
         links.new(shader.outputs[0], output.inputs["Surface"])
@@ -205,6 +255,21 @@ def material(name, image_path, renderer):
         alpha = alpha_mix.outputs[0]
     emission = nodes.new("ShaderNodeEmission")
     transparent = nodes.new("ShaderNodeBsdfTransparent")
+    if is_additive(name):
+        # Additive effects (fire, glows) only add light to what is behind them. The game draws them with the
+        # vertex colour doubled, so the neutral grey it records (127) leaves the picture at full strength.
+        boost = nodes.new("ShaderNodeMixRGB")
+        boost.blend_type = "MULTIPLY"
+        boost.inputs[0].default_value = 1.0
+        boost.inputs[2].default_value = (2.0, 2.0, 2.0, 1.0)
+        links.new(diffuse, boost.inputs[1])
+        links.new(boost.outputs[0], emission.inputs["Color"])
+        links.new(alpha, emission.inputs["Strength"])
+        glow = nodes.new("ShaderNodeAddShader")
+        links.new(transparent.outputs[0], glow.inputs[0])
+        links.new(emission.outputs[0], glow.inputs[1])
+        links.new(glow.outputs[0], output.inputs["Surface"])
+        return mat
     mix = nodes.new("ShaderNodeMixShader")
     links.new(diffuse, emission.inputs["Color"])
     links.new(alpha, mix.inputs[0])
@@ -222,19 +287,23 @@ def sprite_file(take):
     return (path, True) if path.is_file() else (None, False)
 
 
-def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, parent_collection=None):
+def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, parent_collection=None,
+                    texture_root=None):
     import bpy
 
     path, legacy = sprite_file(take)
     if path is None:
         return None
     source_materials = legacy_materials(path.parent) if legacy else {}
+    # Recorded pictures come from the extracted zone; Octane keeps its own untextured look.
+    pictures = {} if legacy or renderer == "OCTANE" else picture_index(texture_root)
+    resolved = {}
     mats = {}
     collection = bpy.data.collections.new("T6GR Drawn FX")
     (parent_collection or bpy.context.scene.collection).children.link(collection)
     if frame_offset is None:
         frame_offset = bpy.context.scene.frame_start
-    report = {"quads": 0, "frames": 0, "skipped": 0, "untextured_quads": 0}
+    report = {"quads": 0, "frames": 0, "skipped": 0, "untextured_quads": 0, "textured_quads": 0}
     current = -1
     for frame, records in groupby(rows(path), key=lambda row: row["frame"]):
         if type(frame) is not int or frame < current:
@@ -250,10 +319,16 @@ def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, pare
             except (KeyError, TypeError, ValueError, struct.error, OverflowError):
                 report["skipped"] += 1
                 continue
-            key = (row.get("material", ""), None)
+            name = row.get("material", "")
+            if name not in resolved:
+                resolved[name] = sprite_picture(pictures, name)
+            key = (name, resolved[name])
             if legacy and row.get("material_selection_valid"):
                 key = source_materials.get(row.get("selected_material_address"), key)
             points, quad_uv, quad_color, indices = quad
+            if resolved[name] is not None and key[1] is resolved[name]:
+                # The recorded V counts down from the top of the picture; Blender counts up from the bottom.
+                quad_uv = [(u, 1.0 - v) for u, v in quad_uv]
             groups[key].append((points, quad_uv, tint_colors(key[0] or "", quad_color), indices))
         if not groups:
             continue
@@ -264,7 +339,7 @@ def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, pare
             if key not in mats:
                 mats[key] = material(*key, renderer)
             mesh.materials.append(mats[key])
-            report["untextured_quads"] += len(quads) if key[1] is None else 0
+            report["untextured_quads" if key[1] is None else "textured_quads"] += len(quads)
             for points, quad_uv, quad_color, indices in quads:
                 offset = len(vertices)
                 faces.extend(tuple(offset + i for i in side) for side in (indices[:3], indices[3:]))

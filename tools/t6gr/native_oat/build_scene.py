@@ -221,7 +221,8 @@ def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.025
     camera_result = import_recording(
         bpy.context, str(take_path), [], categories=[], scene_effects=True, preset="CUSTOM",
         timing="SOURCE", motion_storage="SAMPLED", world_scale=world_scale,
-        model_units="INCH", material_type="OCTANE" if renderer == "OCTANE" else "BLENDER"
+        model_units="INCH", material_type="OCTANE" if renderer == "OCTANE" else "BLENDER",
+        fx_texture_root=str(texture_root) if texture_root else ""
     )
     master = camera_result["master"]
     camera_result["camera"].name = "T6GR POV"

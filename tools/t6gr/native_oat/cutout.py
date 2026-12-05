@@ -13,6 +13,13 @@ BO2 packs two kinds of data into a colour map's alpha channel:
 * a single-source image (``~-g<name>.dds``) keeps its own alpha, which is a
   cutout or blend when it holds clear or partly clear texels.
 
+A weapon's colour map (``~-gmtl_t6_wpn_*_col.dds``) is the exception to that
+second rule: its alpha is the camo mask, white where a camo paints the gun and
+black where worn metal shows through.  With the camo off the game blends in a
+neutral grey (``weapon_camo_neutral``, 50% for every channel), which leaves the
+colour map unchanged, so the right look is the colour map's RGB with no
+transparency at all.
+
 ``tree_shadowcaster`` style materials exist only to cast shadows in the game.
 They are kept as shadow-ray-only geometry: invisible to the camera and to
 bounce light, but still shadowing the scene.
@@ -27,12 +34,23 @@ BLENDED_SHARE = 0.05    # share of translucent texels that makes it a blend
 
 SHADOW_ONLY = re.compile(r"shadow[ _]?caster", re.IGNORECASE)
 NO_ALPHA = re.compile(r"no[ _]?alpha|opaque", re.IGNORECASE)
+# Weapon and attachment surfaces, whose alpha is a camo mask; sight lenses and
+# reticles are the parts of those models that really are see-through.
+CAMO_MASK = re.compile(r"_(?:wpn|attach)_", re.IGNORECASE)
+SEE_THROUGH_PART = re.compile(r"reticle|_ret[_.]|lens|glass|hologram", re.IGNORECASE)
 
 _measured = {}
 
 
 def packs_gloss(image_name):
     return image_name.startswith("~~")
+
+
+def holds_camo_mask(*names):
+    """True when any of the names is a weapon surface that keeps a camo mask in alpha."""
+    return any(
+        name and CAMO_MASK.search(name) and not SEE_THROUGH_PART.search(name) for name in names
+    )
 
 
 def has_transparency(image):
@@ -104,6 +122,9 @@ def fix_material(material):
         return []
     changes = []
     texture = None if NO_ALPHA.search(material.name) else _colour_texture(shader)
+    if texture is not None and texture.image is not None and holds_camo_mask(material.name, texture.image.name):
+        material["t6gr_camo_mask"] = True
+        texture = None
     if texture is not None and texture.image is not None and has_transparency(texture.image):
         tree.links.new(texture.outputs["Alpha"], shader.inputs["Alpha"])
         material["t6gr_cutout_alpha"] = True
