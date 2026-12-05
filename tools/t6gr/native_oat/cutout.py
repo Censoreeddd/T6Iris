@@ -173,6 +173,29 @@ def _glow(material, shader, texture):
     material["t6gr_glow"] = True
 
 
+def _missing_normal(material):
+    """Cut a normal map that has no pixels; True when it did.
+
+    An image the dump does not have draws magenta, and a normal map fed magenta tilts every normal: the part it
+    belongs to renders dark or black. Left unconnected the Normal Map node reads its own flat default, so the part
+    keeps the surface's normal."""
+    tree = material.node_tree
+    cut = False
+    for node in tree.nodes:
+        if node.type != "NORMAL_MAP" or not node.inputs["Color"].is_linked:
+            continue
+        texture = texture_behind(node.inputs["Color"])
+        image = texture.image if texture is not None else None
+        if image is None or image.source != "FILE" or image.packed_file or (image.size[0] and image.size[1]):
+            continue
+        for link in list(node.inputs["Color"].links):
+            tree.links.remove(link)
+        cut = True
+    if cut:
+        material["t6gr_missing_normal"] = True
+    return cut
+
+
 def _shadow_only(material):
     """Show the surface to shadow rays only; everything else sees through it."""
     tree = material.node_tree
@@ -199,9 +222,13 @@ def fix_material(material):
     if tree is None:
         return []
     shader = next((node for node in tree.nodes if node.type == "BSDF_PRINCIPLED"), None)
-    if shader is None or shader.inputs["Alpha"].is_linked:
+    if shader is None:
         return []
     changes = []
+    if _missing_normal(material):
+        changes.append("missing_normal")
+    if shader.inputs["Alpha"].is_linked:
+        return changes
     if _missing_colour(material, shader):
         changes.append("missing_colour")
     texture = None if NO_ALPHA.search(material.name) else _colour_texture(shader)
