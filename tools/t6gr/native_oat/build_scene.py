@@ -178,7 +178,7 @@ def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_off
 
 
 def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.0254,
-          vertex_stride=36, uv_offset=20, renderer="CYCLES", texture_root=None, cache_root=None):
+          vertex_stride=36, uv_offset=20, renderer="CYCLES", texture_root=None, cache_root=None, fx_roots=None):
     t6gr_root = Path(__file__).resolve().parent.parent
     if str(t6gr_root) not in sys.path:
         sys.path.insert(0, str(t6gr_root))
@@ -222,7 +222,8 @@ def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.025
         bpy.context, str(take_path), [], categories=[], scene_effects=True, preset="CUSTOM",
         timing="SOURCE", motion_storage="SAMPLED", world_scale=world_scale,
         model_units="INCH", material_type="OCTANE" if renderer == "OCTANE" else "BLENDER",
-        fx_texture_root=str(texture_root) if texture_root else ""
+        fx_texture_root=os.pathsep.join(dict.fromkeys(
+            str(Path(path).resolve()) for path in [texture_root, *(fx_roots or []), *glb_roots] if path))
     )
     master = camera_result["master"]
     camera_result["camera"].name = "T6GR POV"

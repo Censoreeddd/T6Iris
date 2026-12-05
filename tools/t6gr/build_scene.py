@@ -80,6 +80,30 @@ def share_model_images(roots, wanted):
     return sorted(absent)
 
 
+def has_effect_pictures(root):
+    images = root / "images"
+    return images.is_dir() and next(images.glob("fxt_*.dds"), None) is not None
+
+
+def effect_picture_zones(helper, zone, cache, roots):
+    """Extra zones to read effect pictures from. Blood, smoke and water sprites are drawn with fxt_*.dds images that
+    common_mp owns, not the map. A take that records a weapon has common_mp among the roots already; one that does
+    not gets it here (it is cached after the first extraction). Never stops the build: without the pictures the
+    sprites are drawn as plain soft puffs."""
+    if any(has_effect_pictures(root) for root in roots):
+        return []
+    common = zone.parent / "common_mp.ff"
+    if zone == common or not common.is_file():
+        return []
+    try:
+        root = extract(helper, common, cache)
+    except Exception as error:
+        print("T6GR: could not extract common_mp for the effect pictures (effects stay untextured): %s" % error,
+              flush=True)
+        return []
+    return [root] if has_effect_pictures(root) else []
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("take", "zone", "helper", "cache"):
@@ -132,7 +156,8 @@ def main():
     if absent:
         print("T6GR: no extracted zone has these model images (they stay off): " + ", ".join(absent), flush=True)
     build(take, worlds[0], roots, take.parent / "scene.blend", renderer=args.renderer,
-          texture_root=map_assets, cache_root=cache / "blender-maps")
+          texture_root=map_assets, cache_root=cache / "blender-maps",
+          fx_roots=effect_picture_zones(helper, zone, cache, [map_assets] + roots))
 
 
 if __name__ == "__main__":

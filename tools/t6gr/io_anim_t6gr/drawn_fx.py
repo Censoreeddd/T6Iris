@@ -5,6 +5,7 @@ from itertools import groupby
 import json
 import math
 from pathlib import Path
+import os
 import re
 import struct
 
@@ -92,18 +93,31 @@ PICTURE_ONLY_WORDS = ("mov",)
 MAX_SUFFIX_WORDS = 3
 MIN_PICTURE_WORDS = 3
 ADDITIVE = re.compile(r"(?:^|_)add(?:_|$)", re.IGNORECASE)
+# Light flares and shafts are added to the scene in the game whatever their name says.
+LIGHT_SPRITE = re.compile(r"light_(?:ray|flare|glow|burst|beam)|flare", re.IGNORECASE)
+# A picture with no transparent texel and a dark body (fire licks, flares, light rays) is meant to be added: its
+# black adds nothing. Drawn as a normal sprite it becomes a grey disc or square.
+GLOW_MIN_ALPHA = 0.98
+GLOW_MAX_BODY = 0.35
+MAX_MEASURED_PIXELS = 2048 * 2048
 
 
 def picture_index(texture_root):
-    """Lower-case name -> path of the effect pictures (fxt_*.dds) in an extracted zone."""
+    """Lower-case name -> path of the effect pictures (fxt_*.dds) in extracted zones.
+
+    texture_root is one extracted zone folder, or several joined with os.pathsep; the first zone with a picture
+    wins. The effects' pictures live in common_mp, not in the map's own zone."""
     index = {}
     if not texture_root:
         return index
-    root = Path(texture_root)
-    for folder in (root / "images", root):
-        if folder.is_dir():
-            for path in sorted(folder.glob("fxt_*.dds")):
-                index.setdefault(path.stem.casefold(), path)
+    for entry in str(texture_root).split(os.pathsep):
+        if not entry:
+            continue
+        root = Path(entry)
+        for folder in (root / "images", root):
+            if folder.is_dir():
+                for path in sorted(folder.glob("fxt_*.dds")):
+                    index.setdefault(path.stem.casefold(), path)
     return index
 
 
@@ -127,7 +141,29 @@ def sprite_picture(index, material_name):
 
 
 def is_additive(material_name):
-    return bool(ADDITIVE.search(material_name or ""))
+    return bool(ADDITIVE.search(material_name or "") or LIGHT_SPRITE.search(material_name or ""))
+
+
+_glow_pictures = {}
+
+
+def glow_picture(image):
+    """True when the picture is drawn by adding it to the scene (see GLOW_MIN_ALPHA)."""
+    if image.name not in _glow_pictures:
+        _glow_pictures[image.name] = _measure_glow(image)
+    return _glow_pictures[image.name]
+
+
+def _measure_glow(image):
+    width, height = image.size
+    if not width or not height or width * height > MAX_MEASURED_PIXELS:
+        return False
+    import numpy
+
+    pixels = numpy.empty(width * height * 4, dtype=numpy.float32)
+    image.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(-1, 4)
+    return bool(pixels[:, 3].min() >= GLOW_MIN_ALPHA and pixels[:, :3].mean() <= GLOW_MAX_BODY)
 
 
 # Cycles stops a ray after 8 see-through hits by default. Smoke and fire stack hundreds of sprites, so a ray
@@ -255,7 +291,7 @@ def material(name, image_path, renderer):
         alpha = alpha_mix.outputs[0]
     emission = nodes.new("ShaderNodeEmission")
     transparent = nodes.new("ShaderNodeBsdfTransparent")
-    if is_additive(name):
+    if is_additive(name) or (image is not None and glow_picture(image)):
         # Additive effects (fire, glows) only add light to what is behind them. The game draws them with the
         # vertex colour doubled, so the neutral grey it records (127) leaves the picture at full strength.
         boost = nodes.new("ShaderNodeMixRGB")

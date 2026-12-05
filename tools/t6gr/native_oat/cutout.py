@@ -23,6 +23,11 @@ transparency at all.
 ``tree_shadowcaster`` style materials exist only to cast shadows in the game.
 They are kept as shadow-ray-only geometry: invisible to the camera and to
 bounce light, but still shadowing the scene.
+
+The export has no emission either, so a light fixture's lit face renders as a
+flat diffuse disc under the sky (the grey ovals on mp_express's ceiling).  A
+lamp's colour map paints that face pure white, so for materials named like a
+light the near-white texels are made to glow and everything else is left alone.
 """
 
 import re
@@ -39,7 +44,25 @@ NO_ALPHA = re.compile(r"no[ _]?alpha|opaque", re.IGNORECASE)
 CAMO_MASK = re.compile(r"_(?:wpn|attach)_", re.IGNORECASE)
 SEE_THROUGH_PART = re.compile(r"reticle|_ret[_.]|lens|glass|hologram", re.IGNORECASE)
 
+# Light fixtures.  The name picks the material, the picture picks the lit part: a lamp whose map has no near-white
+# area gets no glow, and an "unlit" or switched-off variant gets none either.
+LIGHT_FIXTURE = re.compile(
+    r"(?:^|[_/ ])(?:lights?|lamps?|bulbs?|neon|lantern|lanterns|sconce|chandelier)(?:[_. ]|$)|ceiling_dish",
+    re.IGNORECASE,
+)
+UNLIT_FIXTURE = re.compile(r"unlit|(?:^|[_/ ])(?:off|broken|dead|dark)(?:[_. ]|$)", re.IGNORECASE)
+GLOW_FROM = 0.85        # brightness where a texel starts to glow ...
+GLOW_TO = 0.98          # ... and where it glows fully
+GLOW_SHARE = 0.01       # share of near-white texels that makes a picture a lit face
+GLOW_STRENGTH = 6.0     # emission of a fully lit texel; the sky behind the scene is 3.6
+
+# A colour map the dump left out (a few kiosk screens, a "$black" panel) arrives as a Blender image with no pixels,
+# which draws magenta.  The game's own flat pictures keep their colour; any other gap becomes a plain dark grey.
+BUILT_IN_COLOUR = {"$black": 0.0, "$white": 1.0, "$gray": 0.5, "$grey": 0.5}
+MISSING_COLOUR = 0.18
+
 _measured = {}
+_glowing = {}
 
 
 def packs_gloss(image_name):
@@ -75,9 +98,9 @@ def _measure(image):
     return clear >= CLEAR_SHARE or blended >= BLENDED_SHARE
 
 
-def _colour_texture(shader):
-    """The image texture that feeds Base Color, through any mix or math nodes."""
-    pending = [shader.inputs["Base Color"]]
+def texture_behind(socket):
+    """The image texture that feeds a socket, through any mix, math or normal-map nodes."""
+    pending = [socket]
     seen = set()
     while pending:
         socket = pending.pop(0)
@@ -90,6 +113,64 @@ def _colour_texture(shader):
                 return node
             pending.extend(node.inputs)
     return None
+
+
+def _colour_texture(shader):
+    """The image texture that feeds Base Color."""
+    return texture_behind(shader.inputs["Base Color"])
+
+
+def _missing_colour(material, shader):
+    """Replace a colour map that has no pixels with a plain colour; True when it did."""
+    texture = _colour_texture(shader)
+    image = texture.image if texture is not None else None
+    if image is None or image.source != "FILE" or image.packed_file or (image.size[0] and image.size[1]):
+        return False
+    level = BUILT_IN_COLOUR.get(image.name.split(".")[0].casefold(), MISSING_COLOUR)
+    socket = shader.inputs["Base Color"]
+    for link in list(socket.links):
+        material.node_tree.links.remove(link)
+    socket.default_value = (level, level, level, 1.0)
+    material["t6gr_missing_colour"] = True
+    return True
+
+
+def has_glow(image):
+    """True when the picture has a near-white area, the lit face of a lamp."""
+    key = image.name
+    if key not in _glowing:
+        _glowing[key] = _measure_glow(image)
+    return _glowing[key]
+
+
+def _measure_glow(image):
+    width, height = image.size
+    if width == 0 or height == 0:
+        return False
+    import numpy
+
+    pixels = numpy.empty(width * height * 4, dtype=numpy.float32)
+    image.pixels.foreach_get(pixels)
+    # The alpha of a combined image is its gloss map, so only the colour channels count.
+    return float((pixels.reshape(-1, 4)[:, :3].min(axis=1) >= GLOW_TO).mean()) >= GLOW_SHARE
+
+
+def _glow(material, shader, texture):
+    """Emit the colour map's near-white texels, in their own colour."""
+    tree = material.node_tree
+    nodes, links = tree.nodes, tree.links
+    grey = nodes.new("ShaderNodeRGBToBW")
+    ramp = nodes.new("ShaderNodeMapRange")
+    ramp.clamp = True
+    ramp.inputs["From Min"].default_value = GLOW_FROM
+    ramp.inputs["From Max"].default_value = GLOW_TO
+    ramp.inputs["To Min"].default_value = 0.0
+    ramp.inputs["To Max"].default_value = GLOW_STRENGTH
+    links.new(texture.outputs["Color"], grey.inputs["Color"])
+    links.new(grey.outputs["Val"], ramp.inputs["Value"])
+    links.new(texture.outputs["Color"], shader.inputs["Emission Color"])
+    links.new(ramp.outputs["Result"], shader.inputs["Emission Strength"])
+    material["t6gr_glow"] = True
 
 
 def _shadow_only(material):
@@ -121,6 +202,8 @@ def fix_material(material):
     if shader is None or shader.inputs["Alpha"].is_linked:
         return []
     changes = []
+    if _missing_colour(material, shader):
+        changes.append("missing_colour")
     texture = None if NO_ALPHA.search(material.name) else _colour_texture(shader)
     if texture is not None and texture.image is not None and holds_camo_mask(material.name, texture.image.name):
         material["t6gr_camo_mask"] = True
@@ -131,4 +214,10 @@ def fix_material(material):
         changes.append("alpha")
     if SHADOW_ONLY.search(material.name) and _shadow_only(material):
         changes.append("shadow_only")
+    if (LIGHT_FIXTURE.search(material.name) and not UNLIT_FIXTURE.search(material.name)
+            and not CAMO_MASK.search(material.name) and not shader.inputs["Emission Strength"].is_linked):
+        colour = _colour_texture(shader)
+        if colour is not None and colour.image is not None and has_glow(colour.image):
+            _glow(material, shader, colour)
+            changes.append("glow")
     return changes

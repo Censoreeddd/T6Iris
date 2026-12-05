@@ -11,6 +11,7 @@ import os
 import struct
 from pathlib import Path
 
+from native_oat import skin
 from native_oat.cutout import fix_material
 
 
@@ -172,14 +173,29 @@ def _import_gltf_model(path, collection):
         raise RuntimeError("Blender imported no objects from OAT GLB: " + str(path))
     for obj in objects:
         _link_object(obj, collection)
-    # The export carries no alpha mode, so cutout textures arrive opaque.
-    fixed = set()
+    materials = {}
     for obj in objects:
         for slot in obj.material_slots:
-            if slot.material is not None and slot.material.name not in fixed:
-                fixed.add(slot.material.name)
-                fix_material(slot.material)
+            if slot.material is not None:
+                materials.setdefault(slot.material.name, slot.material)
+    # Skin materials arrive with mask images as their colour (see skin.py). Only the game's character models are
+    # touched; a prop with "arm" or "head" in a material name is not a person.
+    if skin.is_character(path.stem):
+        skin.fix_materials(materials.values(), _image_folders(path, export_folder))
+    # The export carries no alpha mode, so cutout textures arrive opaque.
+    for material in materials.values():
+        fix_material(material)
     return objects
+
+
+# Zones' images folders other than the model's own; shared character maps (eyes, arms, mouths) are looked up in them
+# when the model's zone lacks them. import_t6gr_glb_tracks fills it in from the models it indexes.
+shared_image_folders = []
+
+
+def _image_folders(path, export_folder):
+    own = (export_folder.parent if export_folder is not None else path.parent.parent) / "images"
+    return [own] + [folder for folder in shared_image_folders if folder != own]
 
 
 # A game skeleton can carry helper joints that never skin the mesh, and OAT leaves them out of the GLB: the
@@ -307,6 +323,12 @@ def import_t6gr_glb_tracks(context, recording, glb_roots, collection, master, *,
     import bpy
 
     index = index_gltf_models(glb_roots)
+    shared_image_folders[:] = sorted({
+        export_folder.parent / "images"
+        for paths in index.values() for model in paths
+        for export_folder in [next((f for f in model.parents if f.name.casefold() == "model_export"), None)]
+        if export_folder is not None
+    })
     model_ids = sorted({key[2] for key in recording.tracks})
     templates = {}
     reports = []
