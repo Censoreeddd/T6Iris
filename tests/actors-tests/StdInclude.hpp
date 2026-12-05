@@ -2,6 +2,8 @@
 
 // What the core sources under test expect from core's StdInclude.hpp, without the game, Direct3D or ImGui
 
+#define LOG_DEBUG(...) ((void)0)
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -28,3 +30,8 @@
 #include "glm/glm.hpp"
 #include "glm/ext.hpp"
 #include "glm/gtx/spline.hpp"
+
+// Keep diagnostic logging out of the standalone actor tests. The game supplies the real logger.
+#ifndef LOG_DEBUG
+#define LOG_DEBUG(...) ((void)0)
+#endif

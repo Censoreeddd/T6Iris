@@ -12,6 +12,8 @@ namespace IWXMVM::Components::Props
     {
         std::atomic<std::shared_ptr<const AllKeys>> keysNow;
         std::atomic<std::shared_ptr<const std::set<std::uint32_t>>> keyedNow;
+        std::mutex heldMutex;
+        std::vector<HeldPose> heldPoses;
         std::mutex movesMutex;
         std::vector<KeyedMove> keyedMoves;
 
@@ -25,6 +27,23 @@ namespace IWXMVM::Components::Props
             return RuntimeProperties::FindById(PropLogic::GetPropertyId(prop, channel));
         }
     }  // namespace
+
+    void PublishHeldPoses(std::vector<HeldPose> poses)
+    {
+        std::lock_guard lock(heldMutex);
+        heldPoses.swap(poses);
+    }
+
+    std::optional<HeldPose> GetHeldPose(std::uint32_t actor, std::size_t slot, std::uint32_t generation,
+                                       std::uint32_t actorTick, std::uint32_t timelineTick)
+    {
+        std::lock_guard lock(heldMutex);
+        for (const auto& pose : heldPoses)
+            if (pose.actor == actor && pose.slot == slot && pose.generation == generation &&
+                pose.actorTick == actorTick && pose.timelineTick == timelineTick)
+                return pose;
+        return std::nullopt;
+    }
 
     void Initialize()
     {
@@ -99,9 +118,9 @@ namespace IWXMVM::Components::Props
         return keyedNow.load();
     }
 
-    void CopyKeys(std::uint32_t from, std::uint32_t to)
+    void CopyKeys(std::uint32_t from, std::uint32_t to, glm::vec3 offset)
     {
-        PutKeys(to, TakeKeys(from), 0);
+        PutKeys(to, TakeKeys(from), 0, offset);
     }
 
     KeyCopy TakeKeys(std::uint32_t prop)
@@ -120,21 +139,19 @@ namespace IWXMVM::Components::Props
         return copy;
     }
 
-    void PutKeys(std::uint32_t prop, const KeyCopy& keys, std::int64_t ticks)
+    void PutKeys(std::uint32_t prop, const KeyCopy& keys, std::int64_t ticks, glm::vec3 offset)
     {
         auto& keyframeManager = KeyframeManager::Get();
         for (const auto& [channel, channelKeys] : keys)
         {
+            if (channelKeys.empty())
+                continue;
             const auto& property = GetProperty(prop, channel);
+            std::vector<Types::Keyframe> copies;
+            copies.reserve(channelKeys.size());
             for (const auto& key : channelKeys)
-            {
-                auto copy = Types::Keyframe(
-                    property, static_cast<std::uint32_t>(std::max<std::int64_t>(key.tick + ticks, 0)), key.value);
-                copy.interpolation = key.interpolation;
-                copy.easeIn = key.easeIn;
-                copy.easeOut = key.easeOut;
-                keyframeManager.AddKeyframe(property, copy);
-            }
+                copies.push_back(PropLogic::CopyKey(key, property, channel, ticks, offset));
+            keyframeManager.AddKeyframes(property, std::move(copies));
             keyframeManager.SortAndSaveKeyframes(keyframeManager.GetKeyframes(property));
         }
     }

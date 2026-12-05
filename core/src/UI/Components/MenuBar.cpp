@@ -156,6 +156,120 @@ namespace IWXMVM::UI
         ImGui::EndMenu();
     }
 
+    namespace
+    {
+        bool showLayoutManager = false;
+
+        void DrawLayoutManager()
+        {
+            if (!showLayoutManager)
+                return;
+            ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 28.0f, 0.0f), ImGuiCond_Appearing);
+            if (!ImGui::Begin("Saved layouts", &showLayoutManager, ImGuiWindowFlags_AlwaysAutoResize))
+            {
+                ImGui::End();
+                return;
+            }
+            auto& layouts = PreferencesConfiguration::Get().savedLayouts;
+            const auto commit = [](const SavedLayouts::Collection& next) {
+                const char* error = Configuration::Get().CommitSavedLayouts(next);
+                if (error)
+                    Toasts::Show(error);
+                return !error;
+            };
+            static std::string selected;
+            static char name[SavedLayouts::MAX_NAME_BYTES + 1]{};
+            const auto select = [](const std::string& key) {
+                selected = key;
+                std::copy(key.begin(), key.end(), name);
+                name[key.size()] = '\0';
+            };
+            if (ImGui::IsWindowAppearing())
+            {
+                if (!Configuration::Get().ReloadSavedLayouts())
+                    Toasts::Show("Could not read saved layouts. See IWXMVM.log.");
+                select({});
+            }
+            if (!selected.empty() && !layouts.contains(selected))
+                select({});
+
+            if (ImGui::BeginCombo("Layout", selected.empty() ? "New layout" : selected.c_str()))
+            {
+                if (ImGui::Selectable("New layout##create", selected.empty()))
+                    select({});
+                for (const auto& [key, sizes] : layouts)
+                {
+                    if (ImGui::Selectable(key.c_str(), selected == key))
+                        select(key);
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::InputText("Name", name, sizeof(name));
+            const auto sizes = Layout::GetSizes();
+            const bool creating = selected.empty();
+            const char* error = SavedLayouts::NameError(name);
+            if (!error && selected != name && layouts.contains(name))
+                error = "A layout with that name already exists.";
+            if (creating && layouts.size() == SavedLayouts::MAX_LAYOUTS)
+                error = "Remove a saved layout before adding another.";
+            if (creating && !SavedLayouts::ValidSizes(sizes))
+                error = "Resize the panels before saving this layout.";
+            if (error)
+                ImGui::TextWrapped("%s", error);
+            ImGui::BeginDisabled(error != nullptr || (!creating && selected == name));
+            if (ImGui::Button(creating ? "Save current layout" : "Rename"))
+            {
+                auto next = layouts;
+                if (creating)
+                    next.emplace(name, sizes);
+                else
+                {
+                    next.emplace(name, layouts.at(selected));
+                    next.erase(selected);
+                }
+                if (commit(next))
+                    select(name);
+            }
+            ImGui::EndDisabled();
+
+            if (!selected.empty() && layouts.contains(selected))
+            {
+                ImGui::Separator();
+                if (ImGui::Button("Apply"))
+                    Layout::Apply(layouts.at(selected));
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!SavedLayouts::ValidSizes(sizes) || sizes == layouts.at(selected));
+                if (ImGui::Button("Update from current"))
+                {
+                    auto next = layouts;
+                    next.at(selected) = sizes;
+                    commit(next);
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (ImGui::Button("Delete..."))
+                    ImGui::OpenPopup("Delete saved layout?");
+                if (ImGui::BeginPopupModal("Delete saved layout?", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+                {
+                    ImGui::Text("Delete \"%s\"?", selected.c_str());
+                    if (ImGui::Button("Delete"))
+                    {
+                        auto next = layouts;
+                        next.erase(selected);
+                        if (commit(next))
+                            select({});
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Cancel"))
+                        ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
+            }
+            ImGui::End();
+        }
+    }  // namespace
+
     void DrawViewMenu()
     {
         const bool open = ImGui::BeginMenu("View");
@@ -183,9 +297,23 @@ namespace IWXMVM::UI
         }
         if (ImGui::BeginMenu("Layout"))
         {
+            if (ImGui::IsWindowAppearing() && !Configuration::Get().ReloadSavedLayouts())
+                Toasts::Show("Could not read saved layouts. See IWXMVM.log.");
             CommandMenuItem("view.layoutDefault", "Default");
             CommandMenuItem("view.layoutEditing", "For editing: a tall timeline");
             CommandMenuItem("view.layoutWatching", "For watching: a big view");
+            ImGui::Separator();
+            if (ImGui::BeginMenu("Saved layouts", !preferences.savedLayouts.empty()))
+            {
+                for (const auto& [name, sizes] : preferences.savedLayouts)
+                {
+                    if (ImGui::MenuItem(name.c_str()))
+                        Layout::Apply(sizes);
+                }
+                ImGui::EndMenu();
+            }
+            if (ImGui::MenuItem("Save or manage layouts..."))
+                showLayoutManager = true;
             ImGui::Separator();
             ImGui::TextDisabled("Drag the edges between the view, the panel and the timeline to size them");
             ImGui::EndMenu();
@@ -304,6 +432,7 @@ namespace IWXMVM::UI
 
             ImGui::EndMainMenuBar();
         }
+        DrawLayoutManager();
     }
 
     void MenuBar::Release()

@@ -13,6 +13,8 @@
 #include "Components/LensFlare.hpp"
 #include "Components/Lens.hpp"
 #include "Components/Tracking.hpp"
+#include "SceneSampler43.hpp"
+#include "FxSpriteSampler43.hpp"
 #include "Functions.hpp"
 #include "Components/KeyframeManager.hpp"
 #include "Components/Playback.hpp"
@@ -47,6 +49,18 @@ namespace IWXMVM::T6::Camera
         // the theater's camera mode from before the editor flew the camera, to go back to afterwards
         std::optional<std::int32_t> savedTheaterMode;
 
+        std::optional<std::int32_t> FirstPersonClient()
+        {
+            if (frameState.isModControlled || frameState.mode != Components::Camera::Mode::FirstPerson)
+                return std::nullopt;
+            const auto theater = *reinterpret_cast<const std::uintptr_t*>(GetGameAddresses().theater());
+            if (!theater || *reinterpret_cast<const std::int32_t*>(theater + Structures::THEATER_CAMERA_MODE) !=
+                                Structures::THEATER_CAMERA_FIRST_PERSON)
+                return std::nullopt;
+            const auto client = Mod::GetGameInterface()->GetFollowedPlayer();
+            return client && *client >= 0 && *client < Bones::MAX_CLIENTS ? client : std::nullopt;
+        }
+
         // The dolly camera: the campath at the timeline's tick. The keyframes are copied first, as the UI may be
         // editing them on the render thread. TODO(T6): copy them at the render thread's sync, as T5iris does.
         void ApplyDollyCamera(CameraState& state)
@@ -57,8 +71,9 @@ namespace IWXMVM::T6::Camera
             if (keyframes.empty())
                 return;
 
-            const auto value =
-                keyframeManager.Interpolate(property, keyframes, Components::Playback::GetTimelineTick());
+            const auto tick = Components::Playback::GetTimelineTick();
+            auto value = keyframeManager.Interpolate(property, keyframes, tick);
+            keyframeManager.ApplyDollyAim(value.cameraData, tick);
             state.position = value.cameraData.position;
             state.rotation = value.cameraData.rotation;
             state.fov = value.cameraData.fov;
@@ -259,6 +274,27 @@ namespace IWXMVM::T6::Camera
                 view.tanHalfFovX = refdef.tanHalfFovX;
                 view.tanHalfFovY = refdef.tanHalfFovY;
                 Components::Tracking::SetView(view);
+                auto& exportScene = Components::SceneExport::Get();
+                if (exportScene.Active() && std::isfinite(view.tanHalfFovX) && std::isfinite(view.tanHalfFovY) &&
+                    view.tanHalfFovX > 0.0f && view.tanHalfFovY > 0.0f)
+                {
+                    const auto aspect = view.tanHalfFovX / view.tanHalfFovY;
+                    if (aspect > 0.1f && aspect < 10.0f)
+                    {
+                        Components::SceneExport::Frame frame;
+                        constexpr auto height = 10000;
+                        frame.projection = {view.tanHalfFovX, view.tanHalfFovY,
+                                            static_cast<int>(std::lround(height * aspect)), height};
+                        const auto rotation = MathUtils::AxisToAngles(view.axis);
+                        frame.camera = {static_cast<float>(frame.projection.LegacyDegrees()), view.position.x,
+                                        view.position.y, view.position.z, rotation.x, rotation.y, rotation.z};
+                        frame.demoTick = Mod::GetGameInterface()->GetDemoInfo().gameTick;
+                        frame.povClient = FirstPersonClient().value_or(-1);
+                        frame.actorTick = Components::Playback::GetActorTick();
+                        std::memcpy(frame.cameraAxes.data(), refdef.viewaxis, sizeof(refdef.viewaxis));
+                        exportScene.SetCamera(std::move(frame));
+                    }
+                }
                 ReportSun(refdef);
             }
         }
@@ -285,7 +321,7 @@ namespace IWXMVM::T6::Camera
             // as the effects add theirs this frame
             Props::AddToScene();
             if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
-                Lights::AddToScene();
+                Lights::AddToScene(FirstPersonClient());
         }
 
         // The theater's camera writes the view again after CG_CalcViewValues (in its third person, free and dolly
@@ -314,6 +350,11 @@ namespace IWXMVM::T6::Camera
 
     void Install()
     {
+        Components::SceneExport::Get().SetSupported(
+            GetGameAddresses().R_AddDObjToScene() == GR::SceneSampler43::GameBase() + 0x3269c0 &&
+            GR::SceneSampler43::SupportsCurrentGame());
+        if (Components::SceneExport::Get().Supported())
+            GR::FxSprites::Install();
         HookManager::CreateHook(GetGameAddresses().CG_CalcViewValues(),
                                 reinterpret_cast<std::uintptr_t>(CG_CalcViewValues_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&CG_CalcViewValues_Trampoline));

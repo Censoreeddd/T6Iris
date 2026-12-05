@@ -14,6 +14,15 @@
 #include "Utilities/PathUtils.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "UI/TaskbarProgress.hpp"
+#include "UI/Components/Timeline.hpp"
+#include "UI/Toasts.hpp"
+#include "Components/Playback.hpp"
+#include "Components/ShotRanges.hpp"
+#include "Components/TakeRecipe.hpp"
+#include "Components/ActorCueSheet.hpp"
+#include "Components/Actors.hpp"
+
+#include <cstdio>
 
 namespace IWXMVM::UI
 {
@@ -54,7 +63,7 @@ namespace IWXMVM::UI
             const bool plain = preset.type == PassType::Default && preset.elements == VisibleElements::WorldAndPlayers;
             return !(d3d11 && (preset.elements == VisibleElements::OnlyGun || plain)) &&
                    (wireframe || preset.type != PassType::Wireframe) &&
-                   (d3d11 || (preset.type != PassType::Matte && preset.type != PassType::Effects &&
+                   (d3d11 || (preset.type != PassType::Matte && preset.type != PassType::LumaMatte && preset.type != PassType::Effects &&
                               preset.type != PassType::EffectsMatte));
         };
 
@@ -100,6 +109,7 @@ namespace IWXMVM::UI
                     {
                         it->type = preset.type;
                         it->elements = preset.elements;
+                        it->useReshade = preset.type == PassType::Default;
                     }
                     ImGui::SetItemTooltip("%s", preset.description);
                     if (isSelected)
@@ -143,7 +153,7 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip("Remove this stream");
 
             // (a Green screen's: what stays over the green, each on or off)
-            if ((it->type == PassType::Default || it->type == PassType::Matte) &&
+            if ((it->type == PassType::Default || it->type == PassType::Matte || it->type == PassType::LumaMatte) &&
                 it->elements == VisibleElements::OnlyPlayers && greenKeeps)
             {
                 ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
@@ -277,7 +287,7 @@ namespace IWXMVM::UI
                                    });
                 ImGui::BeginDisabled(there);
                 if (ImGui::Selectable(preset.name))
-                    captureSettings.passes.push_back({preset.type, preset.elements});
+                    captureSettings.passes.push_back({preset.type, preset.elements, nullptr, preset.type == PassType::Default});
                 ImGui::EndDisabled();
                 ImGui::SameLine(ImGui::GetFontSize() * 7.5f);
                 ImGui::TextDisabled("%s", there ? "already added" : preset.description);
@@ -355,6 +365,350 @@ namespace IWXMVM::UI
             ImGui::TextDisabled("(not with multi-pass streams)");
     }
 
+    namespace
+    {
+        void DrawActorCueExport(const Components::CaptureSettings& capture)
+        {
+            const bool ready = !Components::Actors::IsSceneLoadPending() && capture.startTick < capture.endTick;
+            ImGui::BeginDisabled(!ready);
+            if (ImGui::Button("Export actor cues..."))
+            {
+                const auto path = PathUtils::OpenFileDialog(true, OFN_EXPLORER | OFN_PATHMUSTEXIST |
+                    OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR, "Actor cues (*.json)\0*.json\0", "json",
+                    PreferencesConfiguration::Get().captureOutputDirectory);
+                if (path)
+                {
+                    try
+                    {
+                        const auto spans = Components::Playback::GetFrozenSpans();
+                        const auto sheet = Components::ActorCueSheet::Build(Mod::GetGameInterface()->GetDemoInfo().name,
+                            Components::Actors::GetActors(), *spans, capture.startTick, capture.endTick);
+                        Components::ActorCueSheet::Write(*path, sheet);
+                        Toasts::Show(std::format("Exported {} actor cues", sheet.at("cues").size()));
+                    }
+                    catch (const std::exception& error)
+                    {
+                        LOG_ERROR("Actor cue sheet export failed: {}", error.what());
+                        Toasts::Show(std::string("Cue sheet export failed: ") + error.what());
+                    }
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("Save authored actor events in this B/N range for sound and FX editing. "
+                                  "Includes individual shots and their Iris timeline times.");
+        }
+
+        struct SavedTakePanel
+        {
+            std::filesystem::path file;
+            std::optional<Components::TakeRecipe> take;
+            std::size_t stream = 0;
+            std::string error;
+            std::string checkedFilm;
+            std::optional<bool> sameFilm;
+            std::optional<bool> sceneChanged;
+
+            void CheckScene(const Types::DemoInfo& demo)
+            {
+                checkedFilm = demo.path;
+                sameFilm.reset();
+                sceneChanged.reset();
+                if (!take || demo.path.empty())
+                    return;
+                sameFilm = take->MatchesFilm(demo.path, demo.endTick);
+                if (*sameFilm && !take->sceneRevision.empty())
+                    sceneChanged = take->sceneRevision != Components::TakeRecipe::CurrentSceneRevision();
+            }
+
+            void Open(const std::filesystem::path& path, const Types::DemoInfo& demo)
+            {
+                file = path;
+                take.reset();
+                stream = 0;
+                error.clear();
+                take = Components::TakeRecipe::Read(file);
+                CheckScene(demo);
+            }
+        };
+
+        void DrawSavedTake(CaptureMenu& menu, Components::CaptureManager& manager, const Types::DemoInfo& demo)
+        {
+            using namespace Components;
+            static SavedTakePanel panel;
+            try
+            {
+                if (ImGui::Button("Open take..."))
+                {
+                    const auto directory = panel.file.empty() ? PreferencesConfiguration::Get().captureOutputDirectory
+                                                               : panel.file.parent_path();
+                    const auto path = PathUtils::OpenFileDialogWide(false, OFN_EXPLORER | OFN_FILEMUSTEXIST |
+                        OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR, L"Iris take (*.iris-take.json)\0*.iris-take.json\0"
+                        L"JSON (*.json)\0*.json\0", L"json", directory);
+                    if (path)
+                        panel.Open(*path, demo);
+                }
+                const auto latest = manager.GetLastTakeRecipe();
+                if (!latest.empty())
+                {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Last take"))
+                        panel.Open(latest, demo);
+                }
+                if (panel.take)
+                {
+                    const auto& take = *panel.take;
+                    const auto& saved = take.settings;
+                    const auto u8 = panel.file.filename().u8string();
+                    ImGui::TextWrapped("%s", std::string(u8.begin(), u8.end()).c_str());
+                    ImGui::TextWrapped("%s  |  %s camera", take.filmName.c_str(),
+                                       CameraManager::Get().GetCameraModeLabel(take.camera).data());
+                    ImGui::TextWrapped("%s to %s  |  %s  |  %d fps", Toasts::FormatTime(saved.startTick).c_str(),
+                                       Toasts::FormatTime(saved.endTick).c_str(), saved.resolution.ToString().c_str(),
+                                       saved.framerate);
+
+                    const auto streamLabel = [&](std::size_t index)
+                    {
+                        return std::format("{}  {}", index + 1, take.StreamName(index));
+                    };
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::BeginCombo("##savedTakeStream", streamLabel(panel.stream).c_str()))
+                    {
+                        for (std::size_t i = 0; i < take.StreamCount(); ++i)
+                        {
+                            const bool selected = i == panel.stream;
+                            if (ImGui::Selectable(streamLabel(i).c_str(), selected))
+                                panel.stream = i;
+                            if (selected)
+                                ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::EndCombo();
+                    }
+
+                    if (ImGui::TreeNode("Compare Record settings"))
+                    {
+                        const auto& current = manager.GetCaptureSettings();
+                        if (ImGui::BeginTable("##takeSettings", 3, ImGuiTableFlags_SizingStretchProp))
+                        {
+                            ImGui::TableSetupColumn("Setting");
+                            ImGui::TableSetupColumn("Take");
+                            ImGui::TableSetupColumn("Record tab");
+                            ImGui::TableHeadersRow();
+                            const auto row = [](const char* setting, const std::string& previous, const std::string& now) {
+                                ImGui::TableNextRow();
+                                ImGui::TableNextColumn();
+                                ImGui::TextUnformatted(setting);
+                                ImGui::TableNextColumn();
+                                ImGui::TextWrapped("%s", previous.c_str());
+                                ImGui::TableNextColumn();
+                                ImGui::TextWrapped("%s", now.c_str());
+                            };
+                            const auto range = [](const CaptureSettings& s) {
+                                return std::format("{}–{} ms", s.startTick, s.endTick);
+                            };
+                            const auto format = [&](const CaptureSettings& s) {
+                                return std::string(s.outputFormat == OutputFormat::Video && s.videoCodec
+                                    ? manager.GetVideoCodecLabel(*s.videoCodec) : manager.GetOutputFormatLabel(s.outputFormat));
+                            };
+                            row("In / Out", range(saved), range(current));
+                            row("Render at", take.actualRender.ToString(),
+                                current.renderResolution.value_or(manager.GetGameResolution()).ToString());
+                            row("Output size", saved.resolution.ToString(), current.resolution.ToString());
+                            row("FPS", std::to_string(saved.framerate), std::to_string(current.framerate));
+                            row("Format", format(saved), format(current));
+                            if (!saved.passes.empty() && saved.passes[panel.stream].type == PassType::Depth)
+                                row("Depth fade", std::format("{:.0f}", saved.depthDistance),
+                                    std::format("{:.0f}", current.depthDistance));
+                            ImGui::EndTable();
+                        }
+                        ImGui::TreePop();
+                    }
+
+                    if (ImGui::SmallButton("Check scene edits"))
+                    {
+                        panel.error.clear();
+                        panel.CheckScene(demo);
+                    }
+                    const bool checked = panel.checkedFilm == demo.path;
+                    if (checked && panel.sceneChanged)
+                        ImGui::TextWrapped("%s", *panel.sceneChanged
+                            ? "Authored actors or placed objects differed at the last check."
+                            : "Authored actors and placed objects matched at the last check.");
+
+                    auto reason = manager.GetTakeStreamBlockReason(take, panel.stream);
+                    if (!reason && checked && panel.sameFilm == false)
+                        reason = "Open the film used for this take, then check the scene again.";
+                    if (reason)
+                        ImGui::TextWrapped("%s", reason->c_str());
+                    ImGui::BeginDisabled(reason.has_value());
+                    const bool record = ImGui::Button("Re-record selected stream", ImVec2(-FLT_MIN, 0));
+                    ImGui::EndDisabled();
+                    ImGui::SetItemTooltip("Apply the saved capture settings to the current scene and record this stream in a new take folder.");
+                    if (record)
+                    {
+                        panel.error.clear();
+                        if (menu.GetDisplayPassIndex())
+                            menu.ResetPassPreview();
+                        manager.StartTakeStream(take, panel.stream);
+                    }
+                }
+                else if (panel.error.empty())
+                    ImGui::TextWrapped("Open the .iris-take.json saved with a recording to re-record one stream.");
+            }
+            catch (const std::exception& e)
+            {
+                panel.error = e.what();
+                LOG_ERROR("Re-record stream: {}", panel.error);
+            }
+            if (!panel.error.empty())
+                ImGui::TextWrapped("%s", panel.error.c_str());
+        }
+
+        struct ShotRangePanel
+        {
+            std::filesystem::path file;
+            std::vector<Components::ShotRanges::Range> ranges;
+            std::optional<Components::ShotRanges::Range> selected;
+            char name[Components::ShotRanges::MaxNameBytes + 1]{};
+            std::string error;
+
+            void Select(const Components::ShotRanges::Range* range)
+            {
+                selected = range ? std::optional(*range) : std::nullopt;
+                std::snprintf(name, sizeof(name), "%s", range ? range->name.c_str() : "");
+            }
+
+            void Load(std::filesystem::path path)
+            {
+                file = std::move(path);
+                Select(nullptr);
+                ranges.clear();
+                error.clear();
+                if (file.empty())
+                    return;
+                try
+                {
+                    ranges = Components::ShotRanges::Read(file);
+                }
+                catch (const std::exception& e)
+                {
+                    error = e.what();
+                }
+            }
+
+            void Save(const Components::ShotRanges::Range* original, const Components::ShotRanges::Range* replacement)
+            {
+                try
+                {
+                    ranges = Components::ShotRanges::Change(file, original, replacement);
+                    Select(replacement);
+                    error.clear();
+                }
+                catch (const std::exception& e)
+                {
+                    error = e.what();
+                }
+            }
+        };
+
+        void DrawShotRanges(Components::CaptureSettings& capture, const Types::DemoInfo& demo)
+        {
+            using namespace Components::ShotRanges;
+            static ShotRangePanel panel;
+            const auto file = PathFor(demo.path);
+            if (file != panel.file)
+                panel.Load(file);
+            if (file.empty())
+            {
+                ImGui::TextWrapped("Saved ranges become available when Iris locates this film on disk.");
+                return;
+            }
+
+            if (ImGui::BeginCombo("##savedShot", panel.selected ? panel.selected->name.c_str() : "Select a saved range"))
+            {
+                if (panel.ranges.empty())
+                    ImGui::TextDisabled("No saved ranges");
+                for (std::size_t i = 0; i < panel.ranges.size(); ++i)
+                {
+                    const auto& range = panel.ranges[i];
+                    ImGui::PushID(static_cast<int>(i));
+                    const auto pos = ImGui::GetCursorScreenPos();
+                    if (ImGui::Selectable("##shot", panel.selected && panel.selected->name == range.name))
+                        panel.Select(&range);
+                    ImGui::GetWindowDrawList()->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), range.name.c_str());
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Reload##shots"))
+                panel.Load(file);
+            ImGui::SetItemTooltip("Reload the shot ranges stored beside this film.");
+
+            const auto timelineEnd = Components::Playback::GetTimelineEnd();
+            if (panel.selected)
+            {
+                const auto& shot = *panel.selected;
+                ImGui::Text("%s - %s", Toasts::FormatTime(shot.first).c_str(), Toasts::FormatTime(shot.last).c_str());
+                ImGui::BeginDisabled(shot.last > timelineEnd);
+                if (ImGui::Button("Use range"))
+                    ApplySavedCaptureRange(shot.first, shot.last, shot.name);
+                ImGui::EndDisabled();
+                if (shot.last > timelineEnd)
+                    ImGui::TextWrapped("This range extends past the current timeline.");
+            }
+
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputTextWithHint("##shotName", "Shot name", panel.name, sizeof(panel.name));
+            const Range current{panel.name, capture.startTick, capture.endTick};
+            const bool validBounds = current.first < current.last && current.last <= timelineEnd;
+            const bool validName = ValidName(current.name);
+            ImGui::BeginDisabled(!validName || !validBounds);
+            if (ImGui::Button("Save new range"))
+                panel.Save(nullptr, &current);
+            ImGui::SetItemTooltip("Save the current In and Out (B and N) for this film.");
+            ImGui::EndDisabled();
+
+            if (panel.selected)
+            {
+                auto selected = *panel.selected;
+                ImGui::BeginDisabled(!validBounds ||
+                                     (selected.first == current.first && selected.last == current.last));
+                if (ImGui::Button("Update In/Out"))
+                {
+                    const Range updated{selected.name, current.first, current.last};
+                    panel.Save(&selected, &updated);
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!validName || selected.name == current.name);
+                if (ImGui::Button("Rename##shot"))
+                {
+                    const Range renamed{current.name, selected.first, selected.last};
+                    panel.Save(&selected, &renamed);
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (ImGui::Button("Delete##shot"))
+                    ImGui::OpenPopup("Delete saved range");
+                if (ImGui::BeginPopup("Delete saved range"))
+                {
+                    ImGui::TextWrapped("Delete %s?", selected.name.c_str());
+                    if (ImGui::Button("Delete range"))
+                    {
+                        panel.Save(&selected, nullptr);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Cancel"))
+                        ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
+            }
+            if (!panel.error.empty())
+                ImGui::TextWrapped("%s", panel.error.c_str());
+        }
+    }  // namespace
+
     void CaptureMenu::DrawSettings(Components::CaptureSettings& captureSettings)
     {
         using namespace Components;
@@ -364,9 +718,24 @@ namespace IWXMVM::UI
         auto halfWidth = ImGui::GetWindowWidth() * (1 - fieldLayoutPercentage) - ImGui::GetStyle().WindowPadding.x;
         halfWidth /= 2;
         halfWidth -= ImGui::GetStyle().ItemSpacing.x / 2;
-        auto endTick = Mod::GetGameInterface()->GetDemoInfo().endTick;
+        auto endTick = Components::Playback::GetTimelineEnd();
 
         ImGui::AlignTextToFramePadding();
+        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+        {
+            if (captureSettings.outputFormat != OutputFormat::T6Recording)
+            {
+                ImGui::Checkbox("Also save T6GR camera data with footage", &captureSettings.saveCameraRecording);
+                ImGui::SetItemTooltip(
+                    "Adds a camera/optional character T6GR sidecar to video or image capture. This is separate from the full "
+                    "animated-scene and map export in T6GR to Blender below.");
+            }
+            if (captureSettings.saveCameraRecording || captureSettings.outputFormat == OutputFormat::T6Recording)
+                ImGui::Checkbox("Include imported skinned characters", &captureSettings.recordImportedCharacters);
+            const auto result = captureManager.GetT6RecordingResult();
+            if (!result.empty())
+                ImGui::TextWrapped("Last T6GR result: %s", result.c_str());
+        }
         ImGui::Text("Timeframe");
         ImGui::SameLine();
         ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
@@ -391,6 +760,8 @@ namespace IWXMVM::UI
                 if ((OutputFormat)outputFormat == OutputFormat::ExrSequence &&
                     Renderer::GetApi() != Types::GraphicsApi::D3D11)
                     continue;
+                if (static_cast<OutputFormat>(outputFormat) == OutputFormat::T6Recording &&
+                    Mod::GetGameInterface()->GetGame() != Types::Game::T6) continue;
                 bool isSelected = captureSettings.outputFormat == (OutputFormat)outputFormat;
                 if (ImGui::Selectable(captureManager.GetOutputFormatLabel((OutputFormat)outputFormat).data(),
                         captureSettings.outputFormat == (OutputFormat)outputFormat))
@@ -405,6 +776,9 @@ namespace IWXMVM::UI
             }
             ImGui::EndCombo();
         }
+        if (captureSettings.outputFormat == OutputFormat::T6Recording)
+            ImGui::SetItemTooltip("Camera and optional imported character tracks only. Use T6GR to Blender below for the "
+                                  "full scene, map, actors, props and effects.");
 
         if (captureSettings.outputFormat == OutputFormat::ExrSequence)
         {
@@ -510,14 +884,16 @@ namespace IWXMVM::UI
                 if (ImGui::Selectable(windowLabel.c_str(), !captureSettings.renderResolution.has_value()))
                 {
                     captureSettings.renderResolution.reset();
-                    captureSettings.resolution = captureManager.GetGameResolution();
+                    if (!captureSettings.customOutputSize)
+                        captureSettings.resolution = captureManager.GetGameResolution();
                 }
                 for (const auto& resolution : renderResolutions)
                 {
                     if (ImGui::Selectable(describe(resolution).c_str(), captureSettings.renderResolution == resolution))
                     {
                         captureSettings.renderResolution = resolution;
-                        captureSettings.resolution = resolution;
+                        if (!captureSettings.customOutputSize)
+                            captureSettings.resolution = resolution;
                     }
                 }
                 // any other size, typed in
@@ -549,14 +925,18 @@ namespace IWXMVM::UI
         ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
         ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * (1 - fieldLayoutPercentage) -
                                 ImGui::GetStyle().WindowPadding.x);
-        if (ImGui::BeginCombo("##captureMenuResolutionCombo", captureSettings.resolution.ToString().c_str()))
+        const auto customDimension = [](int size) { return std::clamp(size, 16, 8192) & ~1; };
+        const auto outputSizeLabel = captureSettings.customOutputSize
+                                         ? std::format("Custom ({})", captureSettings.resolution.ToString())
+                                         : captureSettings.resolution.ToString();
+        if (ImGui::BeginCombo("##captureMenuResolutionCombo", outputSizeLabel.c_str()))
         {
             for (auto resolution : captureManager.GetSupportedResolutions())
             {
-                bool isSelected = captureSettings.resolution == resolution;
-                if (ImGui::Selectable(resolution.ToString().c_str(),
-                                      captureSettings.resolution == resolution))
+                const bool isSelected = !captureSettings.customOutputSize && captureSettings.resolution == resolution;
+                if (ImGui::Selectable(resolution.ToString().c_str(), isSelected))
                 {
+                    captureSettings.customOutputSize = false;
                     captureSettings.resolution = resolution;
                 }
 
@@ -565,7 +945,22 @@ namespace IWXMVM::UI
                     ImGui::SetItemDefaultFocus();
                 }
             }
+            if (ImGui::Selectable("Custom...", captureSettings.customOutputSize))
+            {
+                captureSettings.customOutputSize = true;
+                auto& [width, height] = captureSettings.resolution;
+                width = customDimension(width);
+                height = customDimension(height);
+            }
             ImGui::EndCombo();
+        }
+        if (captureSettings.customOutputSize)
+        {
+            int size[] = {captureSettings.resolution.width, captureSettings.resolution.height};
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::DragInt2("##customOutputSize", size, 2.0f, 16, 8192, "%d px", ImGuiSliderFlags_AlwaysClamp))
+                captureSettings.resolution = {customDimension(size[0]), customDimension(size[1])};
+            ImGui::SetItemTooltip("Sets output width and height. Fits the game image without stretching.");
         }
 
         ImGui::AlignTextToFramePadding();
@@ -653,10 +1048,158 @@ namespace IWXMVM::UI
             auto& captureManager = CaptureManager::Get();
             auto& captureSettings = captureManager.GetCaptureSettings();
 
-            ImGui::BeginDisabled(captureManager.IsCapturing());
+            ImGui::BeginDisabled(captureManager.IsCapturing() || captureManager.IsRestarting());
 
-            if (ImGuiEx::Keyframeable::PanelSection(ICON_FA_VIDEO "  Capture", "capture"))
+            if (!captureManager.IsRerendering() && ImGuiEx::Keyframeable::PanelSection(ICON_FA_VIDEO "  Footage / image capture", "capture"))
                 DrawSettings(captureSettings);
+
+            if (!captureManager.IsRerendering() && SceneExport::Get().Supported() &&
+                ImGuiEx::Keyframeable::PanelSection(ICON_FA_CUBE "  T6GR export", "t6grExport"))
+            {
+                auto& settings = captureSettings.sceneExport;
+                auto& build = captureSettings.blenderBuild;
+                build.Load();
+                const auto mapId = Mod::GetGameInterface()->GetDvarText("mapname").value_or("");
+                const bool ready = build.Ready(mapId);
+                const bool validRange = captureSettings.startTick < captureSettings.endTick;
+                const auto field = [](const char* label) {
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(label);
+                    ImGui::SameLine();
+                    ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                };
+                static int source = 0;
+                field("Source");
+                ImGui::Combo("##t6grSource", &source, "Current capture range\0Existing T6GR file\0");
+                const bool existingTake = source == 1;
+
+                if (!existingTake)
+                {
+                    const auto count = std::ranges::count(settings.objects, true);
+                    const auto selected = count == static_cast<decltype(count)>(settings.objects.size())
+                                              ? std::string("All objects")
+                                              : std::format("{} of {} selected", count, settings.objects.size());
+                    field("Objects");
+                    if (ImGui::BeginCombo("##t6grObjects", selected.c_str()))
+                    {
+                        for (std::size_t i = 0; i < settings.objects.size(); ++i)
+                            ImGui::Checkbox(SceneObjectLabels[i], &settings.objects[i]);
+                        ImGui::EndCombo();
+                    }
+                    ImGui::SetItemTooltip("The active camera and BO2 map are included automatically.");
+                }
+
+                int renderer = build.octane ? 1 : 0;
+                field("Renderer");
+                if (ImGui::Combo("##t6grRenderer", &renderer, "Cycles\0Octane\0"))
+                {
+                    build.octane = renderer == 1;
+                    build.Save();
+                }
+
+                ImGui::BeginDisabled(!ready || (!existingTake && !validRange));
+                if (ImGui::Button(existingTake ? "Build Blender scene..." : "Export Blender scene", ImVec2(-FLT_MIN, 0)))
+                {
+                    if (!existingTake)
+                    {
+                        settings.enabled = true;
+                        settings.only = true;
+                        build.requested = true;
+                        captureManager.StartCapture();
+                    }
+                    else if (const auto take = PathUtils::OpenFileDialogWide(
+                                 false, OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+                                 L"T6GR recording\0*.t6gr\0", L"t6gr"))
+                    {
+                        try
+                        {
+                            build.Launch(*take, mapId);
+                        }
+                        catch (const std::exception& error)
+                        {
+                            LOG_ERROR("Blender build: {}", error.what());
+                            Toasts::Show("Could not start the Blender build.");
+                        }
+                    }
+                }
+                ImGui::SetItemTooltip("Builds an editable Blender scene with the active BO2 map and recorded animation.");
+                ImGui::EndDisabled();
+
+                if (!std::filesystem::is_regular_file(build.blender))
+                    ImGui::TextDisabled("Choose Blender in Blender setup.");
+                else if (!BlenderBuildSettings::ResolveMapZone(mapId))
+                    ImGui::TextDisabled("The active map's BO2 zone was not found in this game install.");
+                else if (!existingTake && !validRange)
+                    ImGui::TextDisabled("Set a capture range first.");
+                if (!std::filesystem::is_regular_file(BlenderBuildSettings::Script()) ||
+                    !std::filesystem::is_regular_file(BlenderBuildSettings::RunnerScript()) ||
+                    !std::filesystem::is_regular_file(BlenderBuildSettings::AssetExporter()))
+                    ImGui::TextWrapped("The T6GR map-to-Blender build files are missing from the Iris installation.");
+
+                if (!ready)
+                    ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+                if (ImGui::TreeNode("Blender setup"))
+                {
+                    const auto file = [&build](const char* label, auto& path, const wchar_t* filter, const wchar_t* extension) {
+                        if (ImGui::Button(label))
+                            if (const auto picked = PathUtils::OpenFileDialogWide(
+                                    false, OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR, filter, extension))
+                            {
+                                path = *picked;
+                                build.Save();
+                            }
+                        if (!path.empty())
+                        {
+                            ImGui::SameLine();
+                            ImGui::TextWrapped("%s", PathUtils::ToUtf8(path.filename()).c_str());
+                            ImGui::SetItemTooltip("%s", PathUtils::ToUtf8(path).c_str());
+                        }
+                    };
+                    file("Blender executable", build.blender, L"Blender\0blender.exe\0", L"exe");
+                    ImGui::TreePop();
+                }
+                if (ImGui::TreeNode("Capture options"))
+                {
+                    ImGui::Checkbox("Players in camera frame only", &settings.playersInCameraOnly);
+                    ImGui::Checkbox("Drawn FX sprites", &settings.drawnEffects);
+                    ImGui::Separator();
+                    ImGui::Checkbox("Include T6GR in Capture", &settings.enabled);
+                    ImGui::SetItemTooltip("Adds T6GR scene data when you use the main Capture button below.");
+                    ImGui::BeginDisabled(!settings.enabled);
+                    ImGui::Checkbox("Scene data only (skip footage)", &settings.only);
+                    ImGui::SetItemTooltip("Makes the main Capture button record T6GR scene data only.");
+                    ImGui::EndDisabled();
+                    ImGui::TreePop();
+                }
+                if (!build.statusFile.empty())
+                {
+                    std::ifstream status(build.statusFile);
+                    if (std::string line; std::getline(status, line))
+                        ImGui::TextWrapped("%s", line.c_str());
+                    ImGui::SetItemTooltip("%s", PathUtils::ToUtf8(build.statusFile.parent_path()).c_str());
+                }
+            }
+
+            if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+                ImGuiEx::Keyframeable::PanelSection(ICON_FA_BOOKMARK "  Saved ranges", "savedShotRanges"))
+            {
+                ImGui::BeginDisabled(captureManager.IsRestarting());
+                DrawShotRanges(captureSettings, Mod::GetGameInterface()->GetDemoInfo());
+                ImGui::EndDisabled();
+            }
+
+            if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+                ImGuiEx::Keyframeable::PanelSection(ICON_FA_LIST "  Actor cues", "actorCues"))
+            {
+                ImGui::BeginDisabled(captureManager.IsRestarting());
+                DrawActorCueExport(captureSettings);
+                ImGui::EndDisabled();
+            }
+
+            if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+                ImGuiEx::Keyframeable::PanelSection(ICON_FA_VIDEO "  Re-record a stream", "savedTakeStream"))
+                DrawSavedTake(*this, captureManager, Mod::GetGameInterface()->GetDemoInfo());
 
             ImGui::EndDisabled();
 
@@ -673,7 +1216,7 @@ namespace IWXMVM::UI
                 ImGui::TextWrapped("%s", outputDirectory.string().c_str());
                 ImGui::PopTextWrapPos();
                 ImGui::SameLine(right - browseWidth);
-                ImGui::BeginDisabled(captureManager.IsCapturing());
+                ImGui::BeginDisabled(captureManager.IsCapturing() || captureManager.IsRestarting());
                 if (ImGui::Button(browseLabel, ImVec2(browseWidth, 0)))
                 {
                     auto folder = PathUtils::OpenFolderBrowseDialog();
@@ -742,7 +1285,7 @@ namespace IWXMVM::UI
                     captureManager.StartCapture();
             }
 
-            if (!captureManager.IsFFmpegPresent())
+            if (captureSettings.outputFormat != Components::OutputFormat::T6Recording && !captureManager.IsFFmpegPresent())
             {
                 ImGui::Dummy(ImVec2(0, ImGui::GetStyle().ItemSpacing.y * 4));
                 ImGui::PushStyleColor(ImGuiCol_Text, {249.0f / 255.0f, 22.0f / 255.0f, 22.0f / 255.0f, 1.0f});

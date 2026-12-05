@@ -38,6 +38,7 @@
 #include "UI/Commands.hpp"
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "UI/ImGuiEx/KeyframeableControls.hpp"
+#include "UI/MarkerSearch.hpp"
 #include "UI/TimelineGroups.hpp"
 #include "UI/TimelineSelection.hpp"
 #include "UI/Toasts.hpp"
@@ -319,6 +320,8 @@ namespace IWXMVM::UI
         constexpr auto RULER_MENU = "##timelineRulerMenu";
         constexpr auto RENAME_POPUP = "Rename marker##timelineRename";
         constexpr auto TIME_POPUP = "##timelineTime";
+        constexpr auto FIND_MARKERS_POPUP = "Find markers##timelineFindMarkers";
+        bool openMarkerSearch = false;
         constexpr auto KEYS_MENU = "##timelineKeys";
         constexpr auto GUIDES_MENU = "##timelineGuides";
         constexpr auto CLEAR_POPUP = "Clear all keys?##timelineClear";
@@ -1049,6 +1052,20 @@ namespace IWXMVM::UI
         }
     }  // namespace
 
+    void ApplySavedCaptureRange(std::uint32_t first, std::uint32_t last, std::string_view name)
+    {
+        const auto before = GetCaptureRange();
+        const std::pair after{first, last};
+        if (before == after)
+            return;
+
+        auto& capture = Components::CaptureManager::Get().GetCaptureSettings();
+        capture.startTick = first;
+        capture.endTick = last;
+        PushCaptureRange(before, after, "use saved range");
+        Toasts::Show(std::format("Using range {}", name), true);
+    }
+
     // What one frame of the timeline draws and does
     struct TimelineFrame
     {
@@ -1072,6 +1089,7 @@ namespace IWXMVM::UI
         void Run();
         void DrawTransport();
         void DrawTransportPopups();
+        void DrawMarkerSearch();
         void DrawRuler();
         void DrawMarkersRow();
         void DrawTracks(ImVec2 size);
@@ -1509,7 +1527,7 @@ namespace IWXMVM::UI
         if (ImGui::Button(ICON_FA_ELLIPSIS "##keysMenu"))
             ImGui::OpenPopup(KEYS_MENU);
         row("keys");
-        ImGui::SetItemTooltip("Import, export or clear the keys");
+        ImGui::SetItemTooltip("Find markers, or import, export and clear keys");
     }
 
     void TimelineFrame::DrawTransportPopups()
@@ -1539,6 +1557,9 @@ namespace IWXMVM::UI
         {
             const auto& all = KeyframeManager::Get().GetKeyframes();
             const bool hasKeys = std::ranges::any_of(all, [](const auto& pair) { return !pair.second.empty(); });
+            if (ImGui::MenuItem(ICON_FA_FLAG " Find markers..."))
+                openMarkerSearch = true;
+            ImGui::Separator();
             if (ImGui::MenuItem(ICON_FA_FILE_IMPORT " Import keys..."))
                 Commands::Run("file.importKeys");
             if (ImGui::MenuItem(ICON_FA_FILE_ARROW_DOWN " Export keys...", nullptr, false, hasKeys))
@@ -1551,6 +1572,8 @@ namespace IWXMVM::UI
             if (clear)
                 ImGui::OpenPopup(CLEAR_POPUP);
         }
+
+        DrawMarkerSearch();
 
         if (ImGui::BeginPopupModal(CLEAR_POPUP, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         {
@@ -1567,6 +1590,88 @@ namespace IWXMVM::UI
             if (ImGui::Button("Keep"))
                 ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
+        }
+    }
+
+    void TimelineFrame::DrawMarkerSearch()
+    {
+        if (openMarkerSearch)
+        {
+            openMarkerSearch = false;
+            ImGui::OpenPopup(FIND_MARKERS_POPUP);
+        }
+        if (!ImGui::BeginPopup(FIND_MARKERS_POPUP))
+            return;
+
+        static char search[128]{};
+        if (ImGui::IsWindowAppearing())
+        {
+            search[0] = '\0';
+            ImGui::SetKeyboardFocusHere();
+        }
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputTextWithHint("##markerSearch", "Find marker by name", search, sizeof(search));
+        const auto& markers = Components::Markers::GetAll();
+        const auto results = MarkerSearch::Find(markers, search, currentTick, endTick);
+        const auto& capture = Components::CaptureManager::Get();
+        const bool canSeek = !capture.IsCapturing() && !capture.IsRestarting() && !Components::Rewinding::IsRewinding();
+        std::optional<Components::Markers::Marker> jump;
+        const auto jumpButton = [&](const char* label, const Components::Markers::Marker* marker) {
+            ImGui::BeginDisabled(!marker || !canSeek);
+            if (ImGui::Button(label) && marker)
+                jump = *marker;
+            ImGui::EndDisabled();
+        };
+        jumpButton("Previous", results.previous);
+        ImGui::SameLine();
+        jumpButton("Next", results.next);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(results.rows.empty());
+        if (ImGui::Button("Copy CSV"))
+            ImGui::SetClipboardText(MarkerSearch::ToCsv(results).c_str());
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Copy the matching marker names and their exact timeline times in milliseconds");
+
+        if (ImGui::BeginChild("##markerResults", ImVec2(ImGui::GetFontSize() * 26,
+                                                      ImGui::GetTextLineHeightWithSpacing() * 9)))
+        {
+            if (results.rows.empty())
+                ImGui::TextDisabled("%s", markers.empty() ? "This film has no markers." : "No matching markers.");
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(results.rows.size()));
+            while (clipper.Step())
+            {
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                {
+                    const auto& marker = *results.rows[i];
+                    ImGui::PushID(static_cast<int>(marker.id));
+                    ImGui::BeginDisabled(!canSeek || marker.tick > endTick);
+                    const auto pos = ImGui::GetCursorScreenPos();
+                    if (ImGui::Selectable("##marker", marker.tick == currentTick, ImGuiSelectableFlags_DontClosePopups))
+                        jump = marker;
+                    const auto caption = std::format("{}   {}", TimelineMath::FormatTime(marker.tick), marker.name);
+                    ImGui::GetWindowDrawList()->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), caption.c_str());
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::EndPopup();
+
+        // A backward seek can reload the demo and its markers. Finish reading this frame's rows first.
+        if (jump)
+        {
+            const Item item{Kind::Marker, 0, jump->id};
+            TimelineSelection::Set(std::span(&item, 1));
+            if (!Components::Playback::IsPaused())
+                Components::Playback::TogglePaused();
+            Seek(jump->tick, false);
+            const auto view = timeline.GetView();
+            const auto tick = static_cast<std::int64_t>(jump->tick);
+            if (tick < view.start || tick > view.end)
+                timeline.SetView(TimelineMath::Pan(view, tick - (view.start * 0.5 + view.end * 0.5),
+                                                  static_cast<std::int32_t>(endTick)));
         }
     }
 
@@ -2253,6 +2358,8 @@ namespace IWXMVM::UI
                 // (a spot's, and an emitter's: its spread and the way it points)
                 if ((channel == LightLogic::Channel::Cone || channel == LightLogic::Channel::Aim) &&
                     light.kind != Types::LightKind::Spot && !light.particles)
+                continue;
+            if (channel == LightLogic::Channel::Softness && light.kind != Types::LightKind::Spot)
                     continue;
                 // (an emitter's other values: a row once they have keys, so the track doesn't fill with rows)
                 if (LightLogic::IsParticleChannel(channel))
@@ -3628,7 +3735,7 @@ namespace IWXMVM::UI
                 else
                 {
                     // (a walk's piece: its join's point)
-                    JumpTo(static_cast<std::uint32_t>(item.jump.value_or(item.start)));
+                    Seek(item.jump.value_or(item.start), false);
                 }
                 drag = {};
             }
@@ -3638,7 +3745,7 @@ namespace IWXMVM::UI
                 const auto at = GetPathPieceTick(*piece->first, piece->second);
                 SelectPathPiece(piece->first->actor, piece->second);
                 if (at)
-                    JumpTo(ActorToTimeline(*at));
+                    Seek(ActorToTimeline(*at), false);
                 drag = {};
             }
             else if (lane)
@@ -4380,7 +4487,7 @@ namespace IWXMVM::UI
                 ImGui::TextDisabled("%s at %s", TimelineSelection::Describe(items).c_str(),
                                     TimelineMath::FormatTime(menuTick).c_str());
                 if (ImGui::MenuItem(ICON_FA_LOCATION_CROSSHAIRS " Go to"))
-                    JumpTo(menuTick);
+                    Seek(menuTick, false);
                 const auto& only = items.front();
                 if (items.size() == 1 && only.kind == Kind::Key &&
                     only.owner == static_cast<std::uint32_t>(Types::KeyframeablePropertyType::CampathCamera))
@@ -4618,7 +4725,7 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip("The demo stands still here for %.0f s while the camera and the Look keys go on",
                                   Components::BulletTime::DEFAULT_LENGTH / 1000.0);
             if (ImGui::MenuItem(ICON_FA_LOCATION_CROSSHAIRS " Go here"))
-                JumpTo(menuTick);
+                Seek(menuTick, false);
             ImGui::EndPopup();
         }
 
@@ -4634,6 +4741,8 @@ namespace IWXMVM::UI
             ImGui::Separator();
             if (ImGui::MenuItem(ICON_FA_FLAG " Add marker", shortcut("timeline.addMarker").c_str()))
                 AddMarkerAt(menuTick);
+            if (ImGui::MenuItem(ICON_FA_FLAG " Find markers..."))
+                openMarkerSearch = true;
             if (ImGui::MenuItem(ICON_FA_SNOWFLAKE " Bullet time", shortcut("playback.bulletTime").c_str()))
                 AddBulletTime(menuTick);
             AddRow("menu.bullettime");
@@ -5047,6 +5156,15 @@ namespace IWXMVM::UI
             .keywords = "flag bookmark",
         });
 
+        Commands::Register({
+            .id = "timeline.findMarkers",
+            .label = "Find timeline markers",
+            .category = "Timeline",
+            .unavailable = notInDemo,
+            .run = [] { openMarkerSearch = true; },
+            .keywords = "search bookmark flag previous next csv",
+        });
+
         // the items of the shown tracks, by tick, for the keys before and after
         const auto itemTicks = [] {
             std::vector<std::int64_t> ticks;
@@ -5059,12 +5177,13 @@ namespace IWXMVM::UI
             for (const auto& actor : Components::Actors::GetActors())
             {
                 std::ranges::transform(actor.clips, std::back_inserter(ticks),
-                                       [](const auto& clip) { return clip.start; });
+                                       [](const auto& clip) { return ActorToTimeline(clip.start); });
                 std::ranges::transform(actor.faceClips, std::back_inserter(ticks),
-                                       [](const auto& clip) { return clip.start; });
+                                       [](const auto& clip) { return ActorToTimeline(clip.start); });
                 std::ranges::transform(actor.events, std::back_inserter(ticks),
-                                       [](const auto& event) { return event.tick; });
-                std::ranges::transform(actor.keys, std::back_inserter(ticks), [](const auto& key) { return key.tick; });
+                                       [](const auto& event) { return ActorToTimeline(event.tick); });
+                std::ranges::transform(actor.keys, std::back_inserter(ticks),
+                                       [](const auto& key) { return ActorToTimeline(key.tick); });
             }
             std::ranges::transform(Components::Markers::GetAll(), std::back_inserter(ticks),
                                    [](const auto& marker) { return marker.tick; });
@@ -5084,7 +5203,7 @@ namespace IWXMVM::UI
                     const auto current = static_cast<std::int64_t>(Components::Playback::GetTimelineTick());
                     const auto before = std::ranges::lower_bound(ticks, current);
                     if (before != ticks.begin())
-                        JumpTo(static_cast<std::uint32_t>(*std::prev(before)));
+                        Seek(*std::prev(before), false);
                 },
             .keywords = "previous node clip event marker",
         });
@@ -5101,7 +5220,7 @@ namespace IWXMVM::UI
                     const auto current = static_cast<std::int64_t>(Components::Playback::GetTimelineTick());
                     const auto after = std::ranges::upper_bound(ticks, current);
                     if (after != ticks.end())
-                        JumpTo(static_cast<std::uint32_t>(*after));
+                        Seek(*after, false);
                 },
             .keywords = "next node clip event marker",
         });

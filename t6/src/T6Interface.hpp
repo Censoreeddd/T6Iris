@@ -526,6 +526,11 @@ namespace IWXMVM::T6
             return playDemoError;
         }
 
+        std::string_view GetDemoLobbyHint() override
+        {
+            return Theater::GetDemoLobbyHint();
+        }
+
         void Disconnect() override
         {
             Functions::Cbuf_AddText("disconnect");

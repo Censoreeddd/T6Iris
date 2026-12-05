@@ -71,6 +71,7 @@ namespace IWXMVM::T6::Theater
     // without the lobby's players (from the main menu) crashed the game, so outside the lobby nothing is sent. Returns
     // why it didn't play, empty when it did.
     std::string PlayFilmFromLobby(const std::filesystem::path& file);
+    std::string_view GetDemoLobbyHint();
     // the hook that keeps the party of the lobby the Demo tab opened from starting a match (xpartygo)
     void InstallHooks();
     // logs the first few crashing exceptions for this long (where, and the game's and plugins' addresses on the stack)

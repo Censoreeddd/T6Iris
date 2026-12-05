@@ -1,6 +1,7 @@
 #pragma once
 #include "Configuration.hpp"
 #include "Types/Keyframe.hpp"
+#include "UI/SavedLayouts.hpp"
 
 namespace IWXMVM
 {
@@ -57,6 +58,8 @@ namespace IWXMVM
         float layoutPanel = 26.0f;
         float layoutTimeline = 14.0f;
         float layoutTimelineWithGraph = 25.0f;
+        // Shared with other Iris sessions through saved-layouts.json, separately from ordinary config writes.
+        UI::SavedLayouts::Collection savedLayouts;
         // what the view shows besides the game (View menu)
         bool showCampath = true;     // the campath's nodes and line, in the free and orbit cameras
         bool showActorRings = true;  // the rings under actors, on the Actors tab

@@ -575,6 +575,8 @@ TEST("a scene is saved and read back as it was")
     // ids are where the actors are in the scene, the actors looked at too
     actor.id = 1;
     actor.props = {{.model = "radio", .tag = "tag_weapon_left", .offset = {1, 2, 3}, .angles = {10, 20, 30}}};
+    actor.upperBodyOverlay = Clip("pt_reload_stand_rifle", 1200, 1700, 0, false);
+    actor.overlayMask = "j_spinelower, j_wrist_ri";
     Types::Actor other;
     other.id = 7;
     other.name = "Actor 2";
@@ -593,6 +595,12 @@ TEST("a scene is saved and read back as it was")
     CHECK(read.pack == "wmd");
     CHECK(read.actors.size() == 2);
     CHECK(read.actors[0] == actor);
+    auto legacy = json;
+    legacy["actors"][0].erase("upperBodyOverlay");
+    legacy["actors"][0].erase("overlayMask");
+    const auto legacyScene = ActorLogic::SceneFromJson(legacy, 99999);
+    CHECK(!legacyScene.actors[0].upperBodyOverlay);
+    CHECK(legacyScene.actors[0].overlayMask.empty());
     CHECK(read.actors[1].id == 2);
     CHECK(read.actors[1].events[0].lookActor == 1);
     CHECK(read.actors[1].events[0].lookTarget == Types::ActorLookTarget::Actor);

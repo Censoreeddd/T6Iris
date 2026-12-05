@@ -20,6 +20,8 @@ namespace IWXMVM::T6::Props
     void OnFilmStarted();
     // Once a frame of a film, as the lights are added: the props in their bars, and the prop browser's preview
     void AddToScene();
+    // Game thread, after AddToScene has submitted the actor's current pose.
+    std::optional<Types::TargetBone> GetLightAttachment(std::uint32_t actorId, const std::string& bone);
     // the props' DObjs freed, as the mod unloads (main thread)
     void ReleaseAll();
     // DB_LoadXAssets hooked, for the packs to load with the films' maps

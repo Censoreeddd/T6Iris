@@ -1,0 +1,35 @@
+0.3.3
+- Color-detail maps no longer overwrite the base albedo; unsupported detail formulas remain explicitly reported.
+- Automatic BO2 emitter roles and bounded game-light conversion.
+- Backdrops/decals keep visible emission without diffuse/volume illumination.
+- Source SUN disabled when connected Octane daylight supplies a sun.
+- Emission policy participates in material cache identity.
+- Physical calibration and specialized game shader reconstruction remain approximations.
+
+0.3.2
+- Fixed installation discovery: Blender requires literal bl_info metadata.
+- Refresh the interface version when upgrading an already loaded add-on.
+- Tested Blender ZIP installation, enable, reinstall and full Cargo import.
+
+0.3.1
+- Corrected single-layer BO2 screen texture binding and editable emission for
+  both renderer backends. Previously Layer1Map could remain unconnected.
+- Added crate access-screen regression and close-up render verification.
+
+0.3.0
+- One shared version for package metadata and UI; Blender minimum 5.2.2.
+- Explicit Cycles, EEVEE and Octane choices; grouped, expandable import UI.
+- Optional .blend material templates with renderer checks and texture/UV
+  binding, including nested shader groups.
+- Shared BO2 glass/multiply rules and Blender source tint/unlit support.
+- Preserved v1/v2 compatibility, Octane UV/foliage fixes, shared-mesh props,
+  layer blending, reports, repairs and import-failure cleanup.
+- Distributable source contains no personal export paths or game assets.
+
+0.2.4
+- Section-based v2 reader, nested texture discovery, BO2 alpha-role recovery,
+  raw shader metadata and static/dynamic collection separation.
+
+0.2.3
+- Numbered Octane UVs, foliage restoration, texture color-space/image binding,
+  and shared-mesh visibility repairs.

@@ -48,7 +48,7 @@ namespace IWXMVM::UI
         // the demo loading (its file name), and the last that didn't load with why
         std::optional<std::string> GetLoadingDemo() const
         {
-            return loading ? std::optional(loading->load.name) : std::nullopt;
+            return loading && loading->lobbyHint.empty() ? std::optional(loading->load.name) : std::nullopt;
         }
         std::optional<std::pair<std::string, std::string>> GetFailedDemo() const
         {
@@ -118,6 +118,7 @@ namespace IWXMVM::UI
         {
             std::filesystem::path path;
             DemoLoadLogic::Load load;
+            std::string_view lobbyHint;
         };
         std::optional<Loading> loading;
         bool sendNow = false;

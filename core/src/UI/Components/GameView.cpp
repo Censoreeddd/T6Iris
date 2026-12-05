@@ -66,10 +66,13 @@ namespace IWXMVM::UI
 
         // (an actor walking a path turns its whole path around where it stands, as on the Actors tab)
         bool onPath = false;
+        bool isProp = false;
+        if (graphicsManager.GetGizmoTarget() == GFX::GizmoTarget::Actor)
         {
             const auto selected = Components::Actors::GetSelected();
             const auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
             onPath = actor && actor->movement == Types::ActorMovement::Path;
+            isProp = actor && actor->placedProp.has_value();
         }
 
         struct Button
@@ -108,6 +111,13 @@ namespace IWXMVM::UI
                 graphicsManager.SetGizmoMode(button.mode);
                 wasGizmoButtonClickedThisFrame = true;
             }
+            const bool actorRotation = button.mode == GFX::GizmoMode::Rotate &&
+                                       graphicsManager.GetGizmoTarget() == GFX::GizmoTarget::Actor;
+            if (hovered && actorRotation && isProp && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+            {
+                graphicsManager.SetWorldRotation(!graphicsManager.UsesWorldRotation());
+                wasGizmoButtonClickedThisFrame = true;
+            }
 
             // as ImGui's buttons look, the current mode's pressed
             const auto color = button.disabled                                        ? ImGuiCol_Button
@@ -126,7 +136,14 @@ namespace IWXMVM::UI
                 const auto key = button.mode == GFX::GizmoMode::Rotate && !button.disabled
                                      ? Commands::GetShortcut("gizmo.rotate")
                                      : std::string();
-                if (key.empty())
+                if (actorRotation && isProp)
+                    ImGui::SetTooltip("%s%s%s\nHold Shift to snap by 15 degrees.\nRight-click to switch rotation space (%s).",
+                                      button.tooltip, key.empty() ? "" : "  ", key.c_str(),
+                                      graphicsManager.UsesWorldRotation() ? "World" : "Local");
+                else if (actorRotation)
+                    ImGui::SetTooltip("%s%s%s\nHold Shift to snap by 15 degrees.",
+                                      button.tooltip, key.empty() ? "" : "  ", key.c_str());
+                else if (key.empty())
                     ImGui::SetTooltip("%s", button.tooltip);
                 else
                     ImGui::SetTooltip("%s (%s)", button.tooltip, key.c_str());
@@ -923,9 +940,33 @@ namespace IWXMVM::UI
                                static_cast<LONG>(viewportPosition.x + textureSize.x),
                                static_cast<LONG>(viewportPosition.y + textureSize.y)});
 
+        const auto loadingFilm = [&]() -> std::optional<std::string> {
+            const auto game = Mod::GetGameInterface();
+            if (game->GetGame() != Types::Game::T6 || game->GetGameState() == Types::GameState::InDemo)
+                return std::nullopt;
+            const auto loader = UIManager::Get().GetUIComponent<DemoLoader>(Component::DemoLoader);
+            return loader ? loader->GetLoadingDemo() : std::nullopt;
+        }();
         if (switchingRenderSize)
         {
             DrawRenderSizeSwitch();
+        }
+        else if (loadingFilm)
+        {
+            // The native Theater splash can show artwork from a different map.
+            const auto at = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddRectFilled(at, at + textureSize, IM_COL32(18, 18, 18, 255));
+            ImGui::Dummy(textureSize);
+
+            constexpr auto title = "Loading film";
+            const auto line = ImGui::GetTextLineHeightWithSpacing();
+            const auto x = [&](const char* label) {
+                return std::max(0.0f, (textureSize.x - ImGui::CalcTextSize(label).x) / 2.0f);
+            };
+            ImGui::SetCursorPos(ImVec2(x(title), textureSize.y / 2.0f - line));
+            ImGui::TextUnformatted(title);
+            ImGui::SetCursorPos(ImVec2(x(loadingFilm->c_str()), textureSize.y / 2.0f));
+            ImGui::TextUnformatted(loadingFilm->c_str());
         }
         else if (captureManager.IsCapturing() && captureManager.MultiPassEnabled())
         {

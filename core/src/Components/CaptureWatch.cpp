@@ -9,6 +9,12 @@ namespace IWXMVM::Components::CaptureWatch
                static_cast<std::uint32_t>(std::max<std::size_t>(passes, 1));
     }
 
+    bool IsWithinStartFrame(std::uint32_t tick, std::uint32_t requested, std::int32_t framerate)
+    {
+        const auto delta = tick > requested ? tick - requested : requested - tick;
+        return delta <= static_cast<std::uint32_t>(std::max(1000 / std::max(framerate, 1), 1));
+    }
+
     Stop Advance(Watch& watch, std::uint32_t tick, std::uint32_t timelineEnd, std::uint32_t stallFrames)
     {
         // a frozen timeline is held a tick short of the end, see Playback::CalculatePlaybackDelta

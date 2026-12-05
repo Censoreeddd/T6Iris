@@ -489,11 +489,37 @@ TEST("a light's property ids stay with the light, and a light is saved with the 
                                              .firstPerson = Types::LightFirstPerson::ViewGun,
                                              .steady = 0.2f};
     ActorLogic::Scene scene;
-    scene.actors = {actor};
+    Types::Actor target;
+    target.id = 4;
+    scene.actors = {actor, target};
     const auto read = ActorLogic::SceneFromJson(ActorLogic::SceneToJson(scene, "test"), 100000).actors;
-    CHECK(read.size() == 1);
-    CHECK(read[0].light == actor.light);
+    CHECK(read.size() == 2);
+    auto expected = actor.light;
+    expected->follow->target.id = 2;
+    CHECK(read[0].light == expected);
     CHECK(!read[0].effect);
+}
+
+TEST("spot softness and flicker controls interpolate at the same key tick as other light values")
+{
+    auto actor = MakePoint();
+    actor.light->kind = Types::LightKind::Spot;
+    using Channel = LightLogic::Channel;
+    using Type = Types::KeyframeValueType;
+    LightLogic::Keys keys;
+    for (const auto [channel, end] :
+         {std::pair{Channel::Softness, 0.8f}, std::pair{Channel::FlickerAmount, 0.6f},
+          std::pair{Channel::FlickerRate, 20.0f}})
+    {
+        auto& channelKeys = keys[static_cast<std::size_t>(channel)];
+        channelKeys = {MakeKey(0, 0.0f, Type::FloatingPoint), MakeKey(1000, end, Type::FloatingPoint)};
+        for (auto& key : channelKeys)
+            key.interpolation = Types::KeyInterpolation::Linear;
+    }
+    const auto middle = LightLogic::ApplyKeys(*actor.light, keys, 500.0);
+    CHECK(Near(middle.softness, 0.4f));
+    CHECK(Near(middle.flickerAmount, 0.3f));
+    CHECK(Near(middle.flickerRate, 10.0f));
 }
 
 TEST("a light's aim turns the short way between keys, and a key takes the yaw nearest the key before it")

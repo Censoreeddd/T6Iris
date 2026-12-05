@@ -524,6 +524,41 @@ namespace IWXMVM::GFX
         return std::nullopt;
     }
 
+    float UpdateRotationDrag(TranslationGizmoData& drag, glm::vec3 center, glm::vec3 axis, bool grabbed)
+    {
+        const auto& io = ImGui::GetIO();
+        const auto [eye, ray] = GetViewRay({io.MousePos.x, io.MousePos.y});
+        const auto along = glm::dot(ray, axis);
+        std::optional<glm::vec3> radial;
+        if (std::abs(along) > 0.08f)
+        {
+            const auto distance = glm::dot(center - eye, axis) / along;
+            const auto offset = eye + distance * ray - center;
+            if (distance > 0.0f && glm::dot(offset, offset) > 1e-4f)
+                radial = glm::normalize(offset);
+        }
+        if (radial && drag.previousRadial)
+            drag.rotationTravel += std::atan2(glm::dot(axis, glm::cross(*drag.previousRadial, *radial)),
+                                              glm::dot(*drag.previousRadial, *radial));
+        else if (!radial && !grabbed)
+        {
+            // Edge-on rings collapse towards a line perpendicular to the projected axis.
+            const auto pivot = WorldToScreen(center);
+            const auto alongAxis = WorldToScreen(center + axis);
+            glm::vec2 tangent(-1.0f, 0.0f);
+            if (pivot && alongAxis)
+            {
+                const auto projected = *alongAxis - *pivot;
+                if (glm::dot(projected, projected) > 1e-6f)
+                    tangent = glm::normalize(glm::vec2(projected.y, -projected.x));
+            }
+            drag.rotationTravel += glm::radians(glm::dot(tangent, glm::vec2(io.MouseDelta.x, io.MouseDelta.y)) * 0.4f);
+        }
+        drag.previousRadial = radial;
+        const auto step = glm::radians(15.0f);
+        return io.KeyShift ? std::round(drag.rotationTravel / step) * step : drag.rotationTravel;
+    }
+
     void GraphicsManager::DrawTranslationGizmo(glm::vec3& position, glm::mat4 translation,
                                                glm::mat4 rotation, float scale)
     {
@@ -1568,10 +1603,13 @@ namespace IWXMVM::GFX
         objectHoveredThisFrame = false;
         mouseOverView = IsMouseOverGameView();
         // the button let go ends a drag (and counts as on something, so the release doesn't put the gizmo away)
-        if (heldAxis && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        const bool releasedAxis = heldAxis && !ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        if (releasedAxis)
         {
-            heldAxis = std::nullopt;
             objectHoveredThisFrame = true;
+            // A quick drag can deliver its final movement and release in the same frame.
+            if (!heldAxis->rotationAxis)
+                heldAxis.reset();
         }
         const bool wasShown = gizmoShown;
         gizmoShown = false;
@@ -1586,7 +1624,7 @@ namespace IWXMVM::GFX
                 run();
             }
         } atEnd{[&] {
-            if (!gizmoShown)
+            if (!gizmoShown || releasedAxis)
                 heldAxis = std::nullopt;
             if (const auto drag = nodeDrag.Frame(heldNode ? &*heldNode : nullptr))
                 Components::KeyframeManager::Get().EndNodeDrag(*drag);
@@ -1939,7 +1977,7 @@ namespace IWXMVM::GFX
                     {
                         axes[i] = glm::vec3(0.0f);
                         axes[i][i] = 1.0f;
-                        if (gizmoMode == GizmoMode::TranslateLocal)
+                        if (gizmoMode == GizmoMode::TranslateLocal || (turning && prop && !worldRotation))
                             axes[i] = glm::normalize(prop ? rotate[i] : yawAxes[i]);
                     }
                     for (int i = 0; i < 3; ++i)
@@ -1953,8 +1991,7 @@ namespace IWXMVM::GFX
                         // (a person turns about up alone: its third ring)
                         if (!prop && i != 2)
                             continue;
-                        // ring i is about axis i of its yaw: 0 its front (roll), 1 its side (pitch), 2 up (yaw)
-                        const auto b = yawAxes[(i + 1) % 3], c = yawAxes[(i + 2) % 3];
+                        const auto b = axes[(i + 1) % 3], c = axes[(i + 2) % 3];
                         for (int k = 0; k <= 48; ++k)
                         {
                             const auto angle = glm::two_pi<float>() * static_cast<float>(k) / 48.0f;
@@ -1971,6 +2008,11 @@ namespace IWXMVM::GFX
                 {
                     heldAxis.emplace(TranslationGizmoData{*hoveredHandle, glm::vec3{}});
                     heldAxis->startTurn = turn;
+                    if (turning)
+                    {
+                        heldAxis->rotationStart = turn;
+                        heldAxis->rotationAxis = axes[*hoveredHandle];
+                    }
                     grabbed = true;
                 }
                 if (heldAxis)
@@ -1995,7 +2037,9 @@ namespace IWXMVM::GFX
                             position += axes[i] * glm::dot(*at - center, axes[i]);
                         }
                     }
-                    else
+                    else if (heldAxis->rotationAxis &&
+                             (!releasedAxis || ImGui::GetIO().MouseDelta.x != 0.0f ||
+                              ImGui::GetIO().MouseDelta.y != 0.0f))
                     {
                         // The ring turns with the mouse going round the gizmo's middle on the screen, as far as it
                         // goes round (seen from the side the ring's axis points to, a turn the other way round);

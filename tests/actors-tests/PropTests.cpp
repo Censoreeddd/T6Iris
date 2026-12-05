@@ -142,3 +142,64 @@ TEST("a prop has a bar, saves its id with the scene, and has a row of its own ty
     CHECK(back.actors[0].placedProp->scale == 2.5f);
     CHECK(UI::TimelineGroups::GetGroup(chair) == UI::TimelineGroups::Group::Props);
 }
+
+TEST("a duplicated prop owns its keys and keeps its translated motion and curve")
+{
+    const Types::KeyframeableProperty source(Types::KeyframeablePropertyType::SurfaceDepth, "source",
+                                              Types::KeyframeValueType::Vector3, -1000.0f, 1000.0f);
+    const Types::KeyframeableProperty destination(Types::KeyframeablePropertyType::SurfaceDepth, "destination",
+                                                   Types::KeyframeValueType::Vector3, -1000.0f, 1000.0f);
+    Types::Keyframe key(source, 12, glm::vec3(8, 20, -3));
+    key.interpolation = Types::KeyInterpolation::Hold;
+    key.easeIn = 0.25f;
+    key.easeOut = 0.75f;
+    key.handleIn.set = key.handleOut.set = true;
+    key.handleIn.slope[0] = -2;
+    key.handleOut.influence = 0.68f;
+    auto copy = PropLogic::CopyKey(key, destination, PropLogic::Channel::Position, 5, {10, 40, 2});
+    CHECK(copy.id != key.id && &copy.property.get() == &destination && copy.tick == 17);
+    CHECK(Near(copy.value.vector3, {18, 60, -1}) && Near(key.value.vector3, {8, 20, -3}));
+    CHECK(copy.interpolation == key.interpolation && copy.easeIn == key.easeIn && copy.easeOut == key.easeOut);
+    CHECK(copy.handleIn.set && copy.handleIn.slope[0] == -2 && copy.handleOut.set && copy.handleOut.influence == 0.68f);
+    copy.value.vector3.x = 100;
+    CHECK(key.value.vector3.x == 8 && key.handleIn.slope[0] == -2);
+    const auto turn = PropLogic::CopyKey(key, destination, PropLogic::Channel::Turn, INT64_MIN, {40, 2, 1});
+    CHECK(Near(turn.value.vector3, key.value.vector3) && turn.tick == 0);
+    const auto last = PropLogic::CopyKey(key, destination, PropLogic::Channel::Position, INT64_MAX, glm::vec3(0.0f));
+    CHECK(last.tick == UINT32_MAX);
+}
+
+TEST("external prop instances round-trip independent placement and timing alongside legacy map props")
+{
+    auto map = MakeChair();
+    auto first = map;
+    first.name = "Stool A";
+    first.placedProp->id = 6;
+    // A real map model can share this display name. The external reference determines how it is drawn.
+    first.placedProp->externalObj = "../art set/p_rus_chair_metal.obj";
+
+    auto second = first;
+    first.placedProp->materialTints["Paint"] = {1.f, 0.f, 0.f};
+    second.placedProp->materialTints["Paint"] = {0.f, 0.f, 1.f};
+    second.name = "Stool B";
+    second.placedProp->id = 7;
+    second.position = {12.0f, -4.0f, 16.0f};
+    second.yaw = -65.0f;
+    second.placedProp->pitch = 7.0f;
+    second.placedProp->scale = 2.5f;
+    second.placedProp->start = 3200;
+    second.hidden = true;
+
+    ActorLogic::Scene scene;
+    scene.actors = {map, first, second};
+    const auto json = ActorLogic::SceneToJson(scene, "demo");
+    CHECK(!json.at("actors").at(0).at("placedProp").contains("externalObj"));
+    CHECK(json.at("actors").at(1).at("placedProp").at("externalObj") == first.placedProp->externalObj);
+    const auto saved = ActorLogic::SceneFromJson(json, 20000);
+    CHECK(saved.actors.size() == 3);
+    CHECK(saved.actors[0].placedProp && saved.actors[0].placedProp->externalObj.empty());
+    CHECK(saved.actors[1].placedProp == first.placedProp);
+    CHECK(saved.actors[2].placedProp == second.placedProp);
+    CHECK(Near(saved.actors[2].position, second.position) && saved.actors[2].yaw == second.yaw);
+    CHECK(saved.actors[2].hidden && !saved.actors[1].hidden);
+}

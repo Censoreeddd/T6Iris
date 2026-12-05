@@ -29,6 +29,7 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 
 #include <imgui_internal.h>
+#include <windowsx.h>
 
 #include "Renderer.hpp"
 
@@ -82,18 +83,26 @@ namespace IWXMVM::UI
         drawData->DisplaySize = ImVec2(drawData->DisplaySize.x * scale.x, drawData->DisplaySize.y * scale.y);
     }
 
-    // whether a mouse button is pressed and let go (or let go and pressed) in the input events since the last frame
-    bool HasButtonChangedTwice()
+    bool NeedsInputTrickling()
     {
-        int changed = 0;
+        int mouseButtons = 0;
+        ImBitArrayForNamedKeys keys;
         for (const auto& event : ImGui::GetCurrentContext()->InputEventsQueue)
         {
-            if (event.Type != ImGuiInputEventType_MouseButton)
-                continue;
-            const int bit = 1 << event.MouseButton.Button;
-            if (changed & bit)
-                return true;
-            changed |= bit;
+            if (event.Type == ImGuiInputEventType_MouseButton)
+            {
+                const int bit = 1 << event.MouseButton.Button;
+                if (event.MouseButton.Down || (mouseButtons & bit))
+                    return true;
+                mouseButtons |= bit;
+            }
+            else if (event.Type == ImGuiInputEventType_Key && ImGui::IsNamedKey(event.Key.Key))
+            {
+                const auto key = event.Key.Key;
+                if (keys.TestBit(key))
+                    return true;
+                keys.SetBit(key);
+            }
         }
         return false;
     }
@@ -112,12 +121,8 @@ namespace IWXMVM::UI
 
             Renderer::ImGuiNewFrame();
             ImGui_ImplWin32_NewFrame();
-            // The input events of a frame aren't spread over frames (see Initialize), so a button pressed and let go
-            // before a frame came would never be seen down: a click was lost when the frames stopped about as long as
-            // it lasts (in T5 the demo's end rewinds it to a second before, and the render thread, which draws the UI,
-            // waits about 100 ms for the main thread to catch up). Such a frame takes the events up to the second
-            // change of the button, and the next frame the rest.
-            ImGui::GetIO().ConfigInputTrickleEventQueue = HasButtonChangedTwice();
+            // Let a control grab the press position before consuming any subsequent mouse movement.
+            ImGui::GetIO().ConfigInputTrickleEventQueue = NeedsInputTrickling();
             ImGui::NewFrame();
             ImGui::GetIO().ConfigInputTrickleEventQueue = false;
 
@@ -347,6 +352,15 @@ namespace IWXMVM::UI
         }
 
         const auto eventsBefore = ImGui::GetCurrentContext()->InputEventsQueue.Size;
+        // Windows can coalesce mouse moves. The left-button messages still carry the exact drag endpoints.
+        if (uMsg == WM_LBUTTONDOWN || uMsg == WM_LBUTTONDBLCLK || uMsg == WM_LBUTTONUP)
+        {
+            auto& io = ImGui::GetIO();
+            POINT position{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+                ClientToScreen(hWnd, &position);
+            io.AddMousePosEvent(static_cast<float>(position.x), static_cast<float>(position.y));
+        }
         if (ImGui_ImplWin32_WndProcHandler(hWnd, uMsg, wParam, lParam))
         {
             return true;

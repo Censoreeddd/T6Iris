@@ -16,6 +16,7 @@
 #include "ReShade.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Components/CaptureManager.hpp"
+#include "Components/ExternalPropRenderer.hpp"
 #include "Components/Playback.hpp"
 #include "Components/LensFlare.hpp"
 #include "Components/Tracking.hpp"
@@ -61,6 +62,9 @@ namespace IWXMVM::D3D11
         ID3D11Device* device = nullptr;          // held
         ID3D11DeviceContext* context = nullptr;  // held
         ID3D11RenderTargetView* backBufferView = nullptr;
+        // Borrowed only within BeginFrame. Iris effects can read the world and external geometry together.
+        ID3D11ShaderResourceView* externalFrameDepth = nullptr;
+        ID3D11ShaderResourceView* externalWorldDepth = nullptr;
         ID3D11BlendState* opaqueBlendState = nullptr;
         // the game view's picture, scaled with a Catmull-Rom filter (sharper than ImGui's bilinear one, as the
         // picture is shown smaller than the game draws it); none if it couldn't be made, and ImGui's is used
@@ -148,6 +152,7 @@ namespace IWXMVM::D3D11
         ID3D11Texture2D* probeStaging = nullptr;
         bool probePending = false;
         int depthMode = -1;  // none decided
+        bool hardwareDirectionKnown = false;
         std::uint64_t depthLoggedAt = 0;
         std::atomic<float> centerDepth = 0.0f;
         std::atomic<std::uint64_t> centerDepthAt = 0;
@@ -403,6 +408,7 @@ namespace IWXMVM::D3D11
 
         void ReleaseBackBufferView()
         {
+            externalFrameDepth = externalWorldDepth = nullptr;
             SafeRelease(backBufferView);
         }
 
@@ -498,6 +504,7 @@ namespace IWXMVM::D3D11
             SafeRelease(pointSampler);
             probePending = false;
             depthMode = -1;
+            hardwareDirectionKnown = false;
             SafeRelease(blurConstants);
             SafeRelease(blurSampler);
             SafeRelease(blurRasterizer);
@@ -692,6 +699,7 @@ namespace IWXMVM::D3D11
         void ReleaseDevice()
         {
             RetroForget();
+            Components::ExternalPropRenderer::ReleaseDevice();
             ReleaseBackBufferView();
             ReleaseScreenBlur();
             ReleaseShutter();
@@ -1321,6 +1329,8 @@ float4 greenPass(VS_OUTPUT input) : SV_Target
 {
     float z = hardwareDepth.SampleLevel(pointSampler, input.uv, 0);
     bool nothing = depthMode < 1.5f ? z >= 1.0f : z <= 0.0f;
+    if (direction.x < 0.0f)
+        return nothing ? float4(0, 0, 0, 1) : float4(1, 1, 1, 1);
     // (the screen's colour: in pin and followPoint, which this pass has no other use for)
     return nothing ? float4(pin, followPoint, 1.0f) : float4(frame.SampleLevel(pointSampler, input.uv, 0).rgb, 1.0f);
 }
@@ -1941,10 +1951,12 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                 {
                     std::ranges::nth_element(drawn, drawn.begin() + drawn.size() / 2);
                     depthMode = drawn[drawn.size() / 2] > 0.5f ? 1 : 2;
+                    hardwareDirectionKnown = true;
                 }
                 else if (ones != zeros)
                 {
                     depthMode = ones > zeros ? 1 : 2;
+                    hardwareDirectionKnown = true;
                 }
             }
             if (depthMode != previousMode && previousMode != -1)
@@ -1995,7 +2007,8 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             if (!depthResolveShader && !std::exchange(depthResolveTried, true))
             {
                 ID3DBlob* code = nullptr;
-                if (CompileBlurShader("depthResolvePass", "ps_4_0", code) &&
+                // Shader model 4.1 supports an unsized Texture2DMS and dynamic sample indices.
+                if (CompileBlurShader("depthResolvePass", "ps_4_1", code) &&
                     FAILED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
                                                      &depthResolveShader)))
                     depthResolveShader = nullptr;
@@ -2076,6 +2089,8 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             if (!where || !*where)
                 return nullptr;
             ID3D11ShaderResourceView* view = *where;
+            if (externalFrameDepth && view == externalWorldDepth)
+                return externalFrameDepth;
             D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
             view->GetDesc(&desc);
             ID3D11Device* viewDevice = nullptr;
@@ -2274,6 +2289,8 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             const bool normalPass = !depthPass &&
                                     ((passes && capture.GetCurrentPass().type == Components::PassType::Normal) ||
                                      previewed == Components::PassType::Normal);
+            const bool matte = (passes && capture.GetCurrentPass().type == Components::PassType::LumaMatte) ||
+                               previewed == Components::PassType::LumaMatte;
             const bool mattePass = !depthPass && !normalPass &&
                                    ((passes && capture.GetCurrentPass().type == Components::PassType::Matte) ||
                                     previewed == Components::PassType::Matte);
@@ -2426,6 +2443,7 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             const float width = static_cast<float>(blurFrameDesc.Width);
             const float height = static_cast<float>(blurFrameDesc.Height);
             BlurConstants constants{};
+            constants.direction[0] = matte ? -1.0f : 0.0f; // greenPass uses the sign to request a solid matte
             constants.focus = std::max(capture.GetCaptureSettings().depthDistance, 1.0f);
             if (wirePass)
             {
@@ -9494,6 +9512,30 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             state.Restore();
         }
 
+        void DrawExternalProps(IDXGISwapChain* swapChain)
+        {
+            using namespace Components;
+            if (!ExternalPropRenderer::HasInstances())
+                return;
+            const auto flags = Rendering::GetRenderingFlags();
+            if (flags == Types::RenderingFlags_DrawWorld || flags == Types::RenderingFlags_Nothing ||
+                (flags == Types::RenderingFlags_DrawPlayers && !(Rendering::GetGreenScreenKeeps() & Rendering::GreenScreen_Props)))
+                return;
+            if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            const auto view = Tracking::GetView();
+            if (!view || (!backBufferView && !CreateBackBufferView(swapChain)))
+                return;
+            const auto [where, nearPlane] = LensFlare::GetDepthBuffer();
+            externalWorldDepth = where ? *where : nullptr;
+            // T6 uses reversed Z. The normal depth probe can subsequently confirm the direction
+            // or detect a different mode. A multisample source may have no probe result yet.
+            if (externalWorldDepth && !hardwareDirectionKnown)
+                depthMode = 2;
+            externalFrameDepth = ExternalPropRenderer::Draw(device, context, backBufferView, externalWorldDepth,
+                {view->position, view->axis, view->tanHalfFovX, view->tanHalfFovY, nearPlane, depthMode == 2});
+        }
+
         // The frame's work, in turn: the UI made the first time, the game told of the frame, the frame captured (before
         // the UI is drawn over it, as D3D9's EndScene does: the frame prepared last time is the one in the back buffer
         // now), and the UI drawn
@@ -9504,8 +9546,17 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
         void DrawEffects(IDXGISwapChain* swapChain)
         {
             effectsPending = false;
+            frameSwapChain = swapChain;
+            externalFrameDepth = externalWorldDepth = nullptr;
+            Components::ExternalPropRenderer::NewFrame();
+            if (!UI::UIManager::Get().IsInitialized())
+                UI::UIManager::Get().Initialize(nullptr, gameWindow.load());
+            capturedThisFrame = false;
             try
             {
+                if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
+                    ProbeRequestedDepth();
+                DrawExternalProps(swapChain);
                 // (the image planes first, as parts of the scene: the lens and the rest work on the picture with them)
                 DrawImagePlanes(swapChain);
                 DrawParticles(swapChain);
@@ -9526,8 +9577,9 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("Drawing the screen blur or the shutter failed: {}", e.what());
+                LOG_ERROR("Drawing the scene effects failed: {}", e.what());
             }
+            externalFrameDepth = externalWorldDepth = nullptr;
         }
 
         void BeginFrame(IDXGISwapChain* swapChain, bool beforeReShade = false)

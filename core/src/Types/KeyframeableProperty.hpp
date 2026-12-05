@@ -106,6 +106,9 @@ namespace IWXMVM::Types
         // the filmtweaks' exposure of the dark, mid and light range, in stops (T6; with the ranges above)
         FilmtweakExposureRanges,
 
+        // Independent world coordinates for a dolly camera to look at.
+        DollyAimTarget,
+
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among
         // its values; keyframe files name them by their id.

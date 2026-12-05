@@ -136,6 +136,10 @@ namespace IWXMVM
         }
 
         virtual void PlayDemo(std::filesystem::path demoPath) = 0;
+        virtual std::string_view GetDemoLobbyHint()
+        {
+            return {};
+        }
         // why the last PlayDemo sent the game no demo command, empty when it sent one
         virtual std::string GetPlayDemoError()
         {

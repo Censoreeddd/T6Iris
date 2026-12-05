@@ -13,6 +13,7 @@ namespace IWXMVM::Components::CaptureWatch
     // the frames a capture writes without its timeline moving before it stops: STALL_SECONDS of video at its
     // framerate, each pass a frame of its own (only the first pass's frame moves the timeline)
     std::uint32_t GetStallFrames(std::int32_t framerate, std::size_t passes);
+    bool IsWithinStartFrame(std::uint32_t tick, std::uint32_t requested, std::int32_t framerate);
 
     // A capture's frames as written
     struct Watch

@@ -265,18 +265,18 @@ TEST("texture pack: the index and the switches read back; a removed map takes on
 
 TEST("texture pack: what the mod draws: the parts on, the loaded map's say, imported packs win over the built one")
 {
-    TextureLogic::Folder built{"t\\v1", {}};
+    TextureLogic::Folder built{std::filesystem::path("t") / "v1", {}};
     built.index.images["brick_c"] = {4, TextureLogic::FORMAT_DXT1, 2048, 2048, 1, {}, {"mp_nuked", "mp_array"}};
     built.index.images["deck_c"] = {4, TextureLogic::FORMAT_DXT1, 2048, 2048, 1, {}, {"mp_nuked"}};
     built.index.images["gun_c"] = {2, TextureLogic::FORMAT_DXT1, 1024, 1024, 1, {}, {"common_mp"}};
-    TextureLogic::Folder imported{"t\\imported\\HD Bricks", {}};
+    TextureLogic::Folder imported{std::filesystem::path("t") / "imported" / "HD Bricks", {}};
     imported.index.imported = true;
     imported.index.name = "HD Bricks";
     imported.index.images["brick_c"] = {8, TextureLogic::FORMAT_DXT1, 4096, 4096, 1, {}, {}};
 
     const std::vector<std::string> nuketown{"mp_nuked", "common_mp"};
     auto sources = TextureLogic::Resolve({built}, {}, nuketown);
-    CHECK(sources.size() == 3 && sources.at("deck_c").file == std::filesystem::path("t\\v1\\deck_c.dds"));
+    CHECK(sources.size() == 3 && sources.at("deck_c").file == built.path / "deck_c.dds");
     CHECK(sources.at("gun_c").scale == 2);
     // Nuketown off: on Nuketown its textures go, the one shared with Array too (the map loaded says)
     sources = TextureLogic::Resolve({built}, {{"mp_nuked"}, {}, {}}, nuketown);

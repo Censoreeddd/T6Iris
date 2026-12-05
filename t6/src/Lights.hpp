@@ -13,5 +13,7 @@ namespace IWXMVM::T6::Lights
     // As a film starts: the Actors tab gets its (empty) catalog, so it can add lights
     void OnFilmStarted();
     // On the client's thread, once a frame of a film, after the view is built
-    void AddToScene();
+    void AddToScene(std::optional<std::int32_t> firstPersonClient);
+    // Uses the current DObj and pose before the renderer consumes the submission.
+    void OnViewGunSubmitted(void* object, void* pose);
 }  // namespace IWXMVM::T6::Lights

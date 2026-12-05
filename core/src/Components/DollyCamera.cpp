@@ -23,7 +23,8 @@ namespace IWXMVM::Components
             return;
 
         const auto currentTick = Playback::GetTimelineTick();
-        const auto interpolatedValue = keyframeManager.Interpolate(property, currentTick);
+        auto interpolatedValue = keyframeManager.Interpolate(property, currentTick);
+        keyframeManager.ApplyDollyAim(interpolatedValue.cameraData, currentTick);
 
         this->GetPosition() = interpolatedValue.cameraData.position;
         this->GetRotation() = interpolatedValue.cameraData.rotation;

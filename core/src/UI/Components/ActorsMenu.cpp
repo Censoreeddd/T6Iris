@@ -1,4 +1,6 @@
 #include "StdInclude.hpp"
+#include "Components/PairedClips.hpp"
+#include "Utilities/PathUtils.hpp"
 #include "ActorsMenu.hpp"
 #include "imgui_internal.h"
 #include "Renderer.hpp"
@@ -15,6 +17,7 @@
 #include "Components/Actors.hpp"
 #include "Components/PlayerLookLogic.hpp"
 #include "Components/CameraManager.hpp"
+#include "Components/CaptureManager.hpp"
 #include "Components/KillFinder.hpp"
 #include "Components/KillstreakLogic.hpp"
 #include "Components/KeyframeManager.hpp"
@@ -27,6 +30,8 @@
 #include "Components/Loadouts.hpp"
 #include "Components/Playback.hpp"
 #include "Components/PropLogic.hpp"
+#include "Components/ExternalPropPath.hpp"
+#include "Components/ExternalPropRenderer.hpp"
 #include "Components/Props.hpp"
 #include "Components/PoseSignatures.hpp"
 #include "Components/ReloadProfiles.hpp"
@@ -39,6 +44,7 @@
 #include "UI/Components/GameView.hpp"
 #include "Graphics/GizmoState.hpp"
 #include "UI/GaitColors.hpp"
+#include "UI/ExternalPropExport.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Toasts.hpp"
 #include "UI/Components/ReloadStrip.hpp"
@@ -525,6 +531,45 @@ namespace IWXMVM::UI
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(text);
         ImGui::SameLine(start + width);
+    }
+
+    static void DrawBlendReview(const Types::ActorClip& clip, std::optional<std::uint32_t> nextStart)
+    {
+        if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+            return;
+
+        namespace Playback = Components::Playback;
+        const auto& capture = Components::CaptureManager::Get();
+        const auto lastTick = Playback::TimelineToActorTick(Playback::GetTimelineEnd());
+        // A later clip can interrupt this blend before it reaches its midpoint or end.
+        const auto reachable = [&](std::uint64_t tick) {
+            return tick <= lastTick && (!nextStart || tick < *nextStart);
+        };
+        const auto button = [&](const char* id, std::uint64_t tick, bool exists, const char* description) {
+            ImGui::BeginDisabled(!exists || !reachable(tick));
+            if (ImGui::SmallButton(id))
+            {
+                const auto target = Playback::ActorToTimelineTick(static_cast<std::uint32_t>(tick));
+                if (!Playback::IsPaused())
+                    Playback::TogglePaused();
+                if (Playback::IsGameFrozen())
+                    Playback::MoveFrozenTick(target);
+                else
+                    Playback::SeekTimeline(target);
+            }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("%s", description);
+        };
+
+        const auto start = static_cast<std::uint64_t>(clip.start);
+        Label("Inspect");
+        ImGui::BeginDisabled(capture.IsCapturing() || capture.IsRestarting() || (nextStart && *nextStart == start));
+        button("Before##blendReview", start > 0 ? start - 1 : 0, start > 0, "Pause just before the selected clip starts");
+        ImGui::SameLine();
+        button("Middle##blendReview", start + clip.blendIn / 2, clip.blendIn > 1, "Pause halfway through its blend");
+        ImGui::SameLine();
+        button("After##blendReview", start + clip.blendIn, true, "Pause when the incoming clip has its full weight");
+        ImGui::EndDisabled();
     }
 
     // Whether a section shows the options used less, after the ones used most: its Advanced, on its header (kept per
@@ -2262,6 +2307,11 @@ namespace IWXMVM::UI
         };
         // Add: an actor, a dog or a killstreak where the camera looks, at once
         constexpr auto ADD_POPUP = "##addActor";
+        const bool supportsObj = Mod::GetGameInterface()->GetGame() == Types::Game::T6;
+        const auto importObj = [] {
+            const auto& camera = Components::CameraManager::Get().GetActiveCamera();
+            ActorActions::ImportExternalProp(camera->GetPosition(), camera->GetForwardVector());
+        };
         const auto addMenu = [&] {
             const auto add = ActorActions::GetAddUnavailableReason();
             if (ImGui::MenuItem(ICON_FA_USER_PLUS " Add Actor", nullptr, false, !add))
@@ -2294,6 +2344,18 @@ namespace IWXMVM::UI
             ImGuiEx::Keyframeable::Record("actors.add.image");
             ImGui::SetItemTooltip("A picture of your own (a logo, a poster; a PNG keeps its see-through parts), on "
                                   "what the camera looks at, from the playhead");
+            if (supportsObj)
+            {
+                if (ImGui::MenuItem("Import model..."))
+                    importObj();
+                ImGuiEx::Keyframeable::Record("actors.add.importObj");
+                if (std::ranges::any_of(actors, [](const auto& each) {
+                        return each.placedProp && Components::ExternalPropPath::IsObj(each.placedProp->externalObj);
+                    }) && ImGui::MenuItem("Export placed OBJ snapshot..."))
+                    ExportExternalPropSnapshot();
+                if (ImGui::Button("Export animated OBJ props (B/N)..."))
+                    ExportExternalPropMotion();
+            }
             if (ImGui::BeginMenu(ICON_FA_LIGHTBULB " Add Light"))
             {
                 lightMenu();
@@ -2388,6 +2450,13 @@ namespace IWXMVM::UI
             ImGui::SetItemTooltip("A picture of your own (a logo, a poster; a PNG keeps its see-through parts), on "
                                   "what the camera looks at, from the playhead");
 
+            if (supportsObj)
+            {
+                if (ImGui::Button("Import model...", ImVec2(-FLT_MIN, 0)))
+                    importObj();
+                ImGuiEx::Keyframeable::Record("actors.add.importObj");
+            }
+
             const auto hint = "or right-click the ground in the view";
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
                                  (ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(hint).x) / 2.0f);
@@ -2452,7 +2521,7 @@ namespace IWXMVM::UI
                 // (an effect the map hasn't: it doesn't play)
                 const bool missing = actor.effect ? !catalog->effectInfo.contains(actor.effect->name)
                                      : actor.placedProp
-                                         ? !actor.placedProp->IsImage() &&
+                                         ? !actor.placedProp->IsImage() && actor.placedProp->externalObj.empty() &&
                                                !std::ranges::binary_search(catalog->props, actor.placedProp->model)
                                          : std::ranges::any_of(actor.models, [&](const std::string& model) {
                                                return !catalog->FindModel(model);
@@ -2508,8 +2577,7 @@ namespace IWXMVM::UI
                     {
                         Components::Actors::Select(actor.id);
                         page = Page::Look;
-                        // back from a campath node to the actor
-                        GFX::GraphicsManager::Get().FocusActor();
+                        GFX::GraphicsManager::Get().FocusActor(actor.id);
                         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                         {
                             renaming = actor.id;
@@ -3448,6 +3516,90 @@ namespace IWXMVM::UI
         return changed;
     }
 
+    // The held and world parts share a boundary: the world prop begins on the first frame off the bone.
+    static void DrawHeldPropTiming(Types::Actor& actor, std::size_t slot)
+    {
+        namespace Playback = Components::Playback;
+        auto& prop = actor.props[slot];
+        const auto tick = Playback::GetActorTick();
+        Label("Timing");
+        ImGui::BeginDisabled(prop.hideAt && *prop.hideAt <= tick);
+        if (ImGui::SmallButton("Start here"))
+            prop.showAt = tick;
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(tick <= prop.showAt);
+        if (ImGui::SmallButton("End here"))
+            prop.hideAt = tick;
+        ImGui::EndDisabled();
+        if (prop.showAt || prop.hideAt)
+        {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Reset##heldTimes"))
+            {
+                prop.showAt = 0;
+                prop.hideAt.reset();
+            }
+        }
+        const auto shown = Toasts::FormatTime(Playback::ActorToTimelineTick(prop.showAt));
+        const auto hidden = prop.hideAt ? Toasts::FormatTime(Playback::ActorToTimelineTick(*prop.hideAt)) : "end of film";
+        ImGui::TextDisabled("%s to %s", shown.c_str(), hidden.c_str());
+
+        const auto pose = Components::Props::GetHeldPose(actor.id, slot, Components::Actors::GetGeneration(),
+                                                         tick, Playback::GetTimelineTick());
+        const auto& capture = Components::CaptureManager::Get();
+        ImGui::BeginDisabled(!pose || !Playback::IsPaused() || capture.IsCapturing() || capture.IsRestarting());
+        if (ImGui::Button("Release into scene here") && pose)
+        {
+            const auto last = Playback::TimelineToActorTick(Playback::GetTimelineEnd());
+            if (const auto id = Components::Actors::ReleaseHeldProp(actor, *pose, last))
+            {
+                actor.props[slot].hideAt = tick;
+                Components::Actors::Select(id);
+            }
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Pause on a visible prop to end its attachment and start an editable scene prop at its world pose.");
+    }
+
+    static void DrawPropHandoff(Types::Actor& actor, std::size_t slot)
+    {
+        const auto tick = Components::Playback::GetActorTick();
+        const auto& held = actor.props[slot];
+        const auto& capture = Components::CaptureManager::Get();
+        ImGui::BeginDisabled(!Components::Playback::IsPaused() || capture.IsCapturing() || capture.IsRestarting() ||
+                             held.model.empty() || tick <= held.showAt || !held.IsHeldAt(tick));
+        if (ImGui::Button("Hand to actor here..."))
+            ImGui::OpenPopup("##handoff");
+        if (ImGui::BeginPopup("##handoff"))
+        {
+            bool found = false;
+            for (const auto& target : Components::Actors::GetActors())
+            {
+                if (target.id == actor.id || Components::Actors::GetActorKind(target) != Types::ActorKind::Human)
+                    continue;
+                found = true;
+                ImGui::PushID(static_cast<int>(target.id));
+                ImGui::TextUnformatted(target.name.c_str());
+                for (bool right : {false, true})
+                {
+                    if (ImGui::Selectable(right ? "Right hand" : "Left hand"))
+                    {
+                        if (Components::Actors::HandOffProp(actor, target, slot, tick, right))
+                            actor.props[slot].hideAt = tick;
+                        else
+                            Toasts::Show("The prop or actor changed. Reopen the handoff.");
+                    }
+                }
+                ImGui::PopID();
+            }
+            if (!found)
+                ImGui::TextDisabled("Add a second human actor to receive the prop.");
+            ImGui::EndPopup();
+        }
+        ImGui::EndDisabled();
+    }
+
     // The models on the actor's bones: any model the game has loaded, moved and turned from the bone
     void ActorsMenu::RenderProps(Types::Actor& actor, const Catalog& catalog)
     {
@@ -3506,6 +3658,12 @@ namespace IWXMVM::UI
             ImGui::SetNextItemWidth(-FLT_MIN);
             ImGui::DragFloat3("##propAngles", &prop.angles.x, 0.5f, 0.0f, 0.0f, "%.0f deg");
             ImGui::SetItemTooltip("Pitch, yaw and roll from the bone");
+            if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+                Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
+                {
+                    DrawHeldPropTiming(actor, i);
+                    DrawPropHandoff(actor, i);
+                }
             ImGui::PopID();
             if (i + 1 < actor.props.size())
                 ImGui::Separator();
@@ -3515,11 +3673,98 @@ namespace IWXMVM::UI
     void ActorsMenu::RenderClips(Types::Actor& actor, const Catalog& catalog)
     {
         const auto tick = Components::Playback::GetActorTick();
+        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+            Components::Actors::GetActorKind(actor) == Types::ActorKind::Human &&
+            ImGui::TreeNode("Animation overlay"))
+        {
+            auto& overlay = actor.upperBodyOverlay;
+            const auto label = overlay ? overlay->animation.c_str() : "None";
+            if (ImGui::BeginCombo("Animation##upperOverlay", label, ImGuiComboFlags_HeightLarge))
+            {
+                if (ImGui::Selectable("None", !overlay))
+                    overlay.reset();
+                for (const auto& entry : catalog.animations)
+                {
+                    if (entry.kind != Types::AnimationKind::Torso && entry.kind != Types::AnimationKind::FullBody)
+                        continue;
+                    if (ImGui::Selectable(entry.name.c_str(), overlay && overlay->animation == entry.name))
+                    {
+                        if (!overlay)
+                        {
+                            overlay.emplace().start = tick;
+                            overlay->blendIn = 120;
+                        }
+                        overlay->animation = entry.name;
+                        overlay->loop = entry.loop;
+                        if (std::isfinite(entry.duration))
+                            overlay->length =
+                                static_cast<std::uint32_t>(std::clamp(entry.duration * 1000.0f, 1.0f, 600000.0f));
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            if (overlay)
+            {
+                if (ImGui::SmallButton("Upper body"))
+                    actor.overlayMask.clear();
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Lower body"))
+                    actor.overlayMask = "j_hip_le, j_hip_ri";
+                std::array<char, 256> mask{};
+                actor.overlayMask.copy(mask.data(), mask.size() - 1);
+                if (ImGui::InputTextWithHint("Bone mask", "j_spinelower", mask.data(), mask.size(),
+                                             ImGuiInputTextFlags_EnterReturnsTrue))
+                    actor.overlayMask.assign(mask.data());
+                ImGui::SetItemTooltip("Enter comma-separated bone names. Each includes its descendants. Press Enter to apply.");
+                if (ImGui::Button("Start at playhead"))
+                    overlay->start = tick;
+                ImGui::SameLine();
+                ImGui::Text("%.2f s", overlay->start / 1000.0f);
+                const auto minLength = std::uint32_t{1};
+                const auto maxLength = std::uint32_t{600000};
+                ImGui::DragScalar("Duration (ms)", ImGuiDataType_U32, &overlay->length, 10.0f,
+                                  &minLength, &maxLength, "%u", ImGuiSliderFlags_AlwaysClamp);
+                const auto minFade = std::uint32_t{0};
+                const auto maxFade = overlay->length / 2;
+                auto fade = std::min(overlay->blendIn, maxFade);
+                ImGui::BeginDisabled(maxFade == 0);
+                if (ImGui::DragScalar("Fade in/out (ms)", ImGuiDataType_U32, &fade, 5.0f,
+                                      &minFade, &maxFade, "%u", ImGuiSliderFlags_AlwaysClamp))
+                    overlay->blendIn = fade;
+                ImGui::EndDisabled();
+                ImGui::Checkbox("Loop##upperOverlay", &overlay->loop);
+            }
+            ImGui::TreePop();
+        }
         const auto selectedClip = Components::Actors::GetSelectedClip();
         auto clip = std::ranges::find(actor.clips, selectedClip.value_or(0), &Types::ActorClip::id);
         // or one of the Face row's
         const auto selectedFaceClip = Components::Actors::GetSelectedFaceClip();
         const auto faceClip = std::ranges::find(actor.faceClips, selectedFaceClip.value_or(0), &Types::ActorClip::id);
+        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+            Components::Actors::GetActorKind(actor) == Types::ActorKind::Human)
+        {
+            Label("Leg animation");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##legsClip", actor.lowerBodyAnimation.empty() ? "Automatic" : actor.lowerBodyAnimation.c_str()))
+            {
+                static ImGuiTextFilter filter;
+                if (ImGui::IsWindowAppearing()) filter.Clear();
+                filter.Draw("Search");
+                if (ImGui::Selectable("Automatic", actor.lowerBodyAnimation.empty()))
+                    actor.lowerBodyAnimation.clear();
+                for (const auto& entry : catalog.animations)
+                {
+                    if (entry.kind != Types::AnimationKind::FullBody || !entry.loop || !filter.PassFilter(entry.name.c_str()) ||
+                        !Components::Actors::IsAnimationLoaded(entry) ||
+                        Components::Actors::Fits(actor.models, entry.name) == false) continue;
+                    if (ImGui::Selectable(entry.name.c_str(), entry.name == actor.lowerBodyAnimation))
+                        actor.lowerBodyAnimation = entry.name;
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("Loop these legs under upper-body actions and during locomotion. Automatic follows the actor's stance and speed.");
+        }
         const bool advanced = IsAdvanced(Page::Animation);
 
         // + Then: after the selected (or last) clip, its idle, a transition, another look of the walk, a recent
@@ -3528,6 +3773,44 @@ namespace IWXMVM::UI
         constexpr auto BROWSE_POPUP = "##actorAnimationBrowse";
         constexpr auto ADD_THEN_POPUP = "##actorAddThen";
         const bool onFace = faceClip != actor.faceClips.end();
+        if (!onFace && clip != actor.clips.end() && Components::Playback::IsPaused() &&
+            clip->anchor == Types::ActorAnchor::Time && clip->chain == Types::ActorChain::None &&
+            Components::Actors::GetActorKind(actor) == Types::ActorKind::Human &&
+            !Components::CaptureManager::Get().IsCapturing() && !Components::CaptureManager::Get().IsRestarting())
+        {
+            if (ImGui::Button("Sync partner clip...")) ImGui::OpenPopup("##syncPartner");
+            if (ImGui::BeginPopup("##syncPartner"))
+            {
+                bool hasPartner = false;
+                for (auto partner : Components::Actors::GetActors())
+                {
+                    if (partner.id == actor.id || Components::Actors::GetActorKind(partner) != Types::ActorKind::Human ||
+                        partner.clips.empty()) continue;
+                    hasPartner = true;
+                    ImGui::PushID(static_cast<int>(partner.id));
+                    if (ImGui::BeginMenu(partner.name.c_str()))
+                    {
+                        std::optional<std::uint32_t> chosen;
+                        for (const auto& candidate : partner.clips)
+                        {
+                            ImGui::PushID(static_cast<int>(candidate.id));
+                            if (ImGui::MenuItem(candidate.animation.c_str())) chosen = candidate.id;
+                            ImGui::PopID();
+                        }
+                        if (chosen)
+                        {
+                            if (Components::AlignPartnerClip(*clip, partner, *chosen))
+                                Components::Actors::Update(partner, false, "sync partner clip");
+                            else Toasts::Show("Choose a time-anchored partner clip with room at the lead clip's start.");
+                        }
+                        ImGui::EndMenu();
+                    }
+                    ImGui::PopID();
+                }
+                if (!hasPartner) ImGui::TextDisabled("Give a second human actor a body clip.");
+                ImGui::EndPopup();
+            }
+        }
         const auto clicked = ButtonRow(
             "##clipButtons",
             {{ICON_FA_PLUS, onFace ? "Clip" : "Then " ICON_FA_CARET_DOWN,
@@ -4100,6 +4383,12 @@ namespace IWXMVM::UI
                     return;
                 }
             }
+        }
+
+        if (index > 0)
+        {
+            const auto next = std::next(clip);
+            DrawBlendReview(*clip, next == actor.clips.end() ? std::nullopt : std::optional(next->start));
         }
 
         // what can follow it: a transition, another animation (a killstreak's motions have none)
@@ -8275,10 +8564,7 @@ namespace IWXMVM::UI
             if (spot)
             {
                 slider("Cone", Channel::Cone, light.cone, LightLogic::MIN_CONE, LightLogic::MAX_CONE, "%.0f deg");
-                BeginLightRow("Softness");
-                ImGuiEx::DragSlider("##lightSoftness", &light.softness, 0.0f, 1.0f, "%.2f",
-                                    {.flags = ImGuiSliderFlags_AlwaysClamp});
-                ImGuiEx::Keyframeable::Record("actors.light.softness");
+                slider("Softness", Channel::Softness, light.softness, 0.0f, 1.0f, "%.2f");
                 ImGui::SetItemTooltip("How much of its edge fades");
                 // (shadows and highlights where the game's renderer takes them; BO2's lights don't yet)
                 if (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LightShadows)
@@ -8517,15 +8803,9 @@ namespace IWXMVM::UI
 
         if (!particles && header(ICON_FA_BOLT " Flicker", "flicker"))
         {
-            BeginLightRow("Amount");
-            ImGuiEx::DragSlider("##lightFlickerAmount", &light.flickerAmount, 0.0f, 1.0f, "%.2f",
-                                {.flags = ImGuiSliderFlags_AlwaysClamp});
-            ImGuiEx::Keyframeable::Record("actors.light.flicker.amount");
+            slider("Amount", Channel::FlickerAmount, light.flickerAmount, 0.0f, 1.0f, "%.2f");
             ImGui::SetItemTooltip("How far it dips");
-            BeginLightRow("Rate");
-            ImGuiEx::DragSlider("##lightFlickerRate", &light.flickerRate, 0.0f, LightLogic::MAX_FLICKER_RATE, "%.1f /s",
-                                {.flags = ImGuiSliderFlags_AlwaysClamp});
-            ImGuiEx::Keyframeable::Record("actors.light.flicker.rate");
+            slider("Rate", Channel::FlickerRate, light.flickerRate, 0.0f, LightLogic::MAX_FLICKER_RATE, "%.1f /s");
             ImGui::SetItemTooltip("How often it changes");
         }
     }
@@ -8539,7 +8819,8 @@ namespace IWXMVM::UI
         using Channel = PropLogic::Channel;
         auto& prop = *actor.placedProp;
         auto& graphics = GFX::GraphicsManager::Get();
-        const bool known = prop.IsImage() || std::ranges::binary_search(catalog.props, prop.model);
+        const bool imported = !prop.externalObj.empty();
+        const bool known = prop.IsImage() || imported || std::ranges::binary_search(catalog.props, prop.model);
         const auto header = [](const char* label, const char* name) {
             ImGui::Dummy(ImVec2(0, 1));
             const bool open = ImGuiEx::CollapsingHeader(std::format("{}##propSection{}", label, name).c_str(),
@@ -8696,15 +8977,92 @@ namespace IWXMVM::UI
         else if (header(ICON_FA_CUBE " Prop", "prop"))
         {
             BeginLightRow("Model");
-            if (ImGui::Button(std::format("{}  " ICON_FA_CARET_DOWN "##propModel", prop.model).c_str(),
-                              ImVec2(-FLT_MIN, 0)))
+            const auto label = std::format("{}  " ICON_FA_CARET_DOWN "##propModel", imported ? "Use a map model" : prop.model);
+            if (ImGui::Button(label.c_str(), ImVec2(-FLT_MIN, 0)))
             {
                 openPropBrowser = true;
                 propBrowserAdds = false;
-                propBrowsed = prop.model;
+                propBrowsed = imported ? std::string{} : prop.model;
             }
             ImGuiEx::Keyframeable::Record("actors.prop.model");
             ImGui::SetItemTooltip("Another of the map's models, in its place");
+            if (imported)
+            {
+                BeginLightRow("Model source");
+                ImGui::TextWrapped("%s", prop.externalObj.c_str());
+                const auto path = Components::ExternalPropPath::Resolve(Mod::GetGameInterface()->GetDemoInfo().path,
+                                                                        prop.externalObj);
+                if (!Components::ExternalPropPath::IsObj(prop.externalObj))
+                {
+                    BeginLightRow("Animation rig");
+                    if (ImGui::BeginCombo("##sourceRig", prop.clipRig.empty() ? "Choose a loaded body" : prop.clipRig.c_str()))
+                    {
+                        for (const auto& model : catalog.models)
+                            if ((model.kind == Catalog::ModelKind::Body || model.kind == Catalog::ModelKind::FullBody) &&
+                                ImGui::Selectable(model.name.c_str(), model.name == prop.clipRig))
+                                prop.clipRig = model.name;
+                        ImGui::EndCombo();
+                    }
+                    const auto pickClip = [&](const char* label, std::string& selected) {
+                        BeginLightRow(label);
+                        ImGui::PushID(label);
+                        if (ImGui::BeginCombo("##clip", selected.empty() ? "None" : selected.c_str()))
+                        {
+                            static ImGuiTextFilter filter;
+                            if (ImGui::IsWindowAppearing()) filter.Clear();
+                            filter.Draw("Search");
+                            if (ImGui::Selectable("None", selected.empty())) selected.clear();
+                            for (const auto& clip : catalog.animations)
+                                if (!clip.stored && filter.PassFilter(clip.name.c_str()) &&
+                                    ImGui::Selectable(clip.name.c_str(), clip.name == selected))
+                                    selected = clip.name;
+                            ImGui::EndCombo();
+                        }
+                        ImGui::PopID();
+                    };
+                    pickClip("Animation", prop.baseClip);
+                    pickClip("Upper body", prop.upperClip);
+                }
+                const auto status = Components::ExternalPropRenderer::Status(path);
+                if (!status.empty())
+                    ImGui::TextWrapped("%s", status.c_str());
+                for (const auto& name : Components::ExternalPropRenderer::MaterialNames(path))
+                {
+                    BeginLightRow(name.empty() ? "Default material" : name.c_str());
+                    ImGui::PushID(name.c_str());
+                    const auto found = prop.materialTints.find(name);
+                    auto tint = found == prop.materialTints.end() ? std::array{1.f, 1.f, 1.f} : found->second;
+                    if (ImGui::ColorEdit3("##instanceTint", tint.data(), ImGuiColorEditFlags_NoInputs))
+                        prop.materialTints[name] = tint;
+                    ImGui::SetItemTooltip("Multiply this material's texture and diffuse color on this prop only.");
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Texture..."))
+                    {
+                        auto image = PathUtils::OpenFileDialogWide(false, OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR,
+                            L"Diffuse image (*.png;*.jpg;*.bmp;*.tif)\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff\0",
+                            L"png", path.parent_path());
+                        if (image) prop.materialTextures[name] = Components::ExternalPropPath::Store(
+                            Mod::GetGameInterface()->GetDemoInfo().path, *image);
+                    }
+                    if (auto texture = prop.materialTextures.find(name); texture != prop.materialTextures.end())
+                    {
+                        ImGui::TextWrapped("%s", texture->second.c_str());
+                        if (ImGui::SmallButton("Restore texture")) prop.materialTextures.erase(texture);
+                    }
+                    if (prop.materialTints.contains(name))
+                    {
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Reset"))
+                            prop.materialTints.erase(name);
+                    }
+                    ImGui::PopID();
+                }
+                if (ImGui::Button("Relink or reload model..."))
+                    ActorActions::ChooseExternalProp(prop);
+                ImGui::SetItemTooltip("Choose a file for this instance. Pick the same file to reload it for every instance using it.");
+                if (Components::ExternalPropPath::IsObj(prop.externalObj) && ImGui::Button("Export placed OBJ snapshot..."))
+                    ExportExternalPropSnapshot();
+            }
             if (!known)
             {
                 BeginLightRow("");
@@ -8789,13 +9147,25 @@ namespace IWXMVM::UI
                   gizmoMode == GFX::GizmoMode::TranslateLocal, "actors.prop.gizmo"},
                  {ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, "World", "Moves it along the world's axes", false,
                   gizmoMode == GFX::GizmoMode::TranslateGlobal},
-                 {ICON_FA_ROTATE, "Rotate", "Turns it about up", false, gizmoMode == GFX::GizmoMode::Rotate}});
+                 {ICON_FA_ROTATE, "Rotate", "Turns it around the selected axis. Hold Shift to snap by 15 degrees",
+                  false, gizmoMode == GFX::GizmoMode::Rotate}});
             if (gizmo)
             {
                 graphics.SetGizmoMode(*gizmo == 0   ? GFX::GizmoMode::TranslateLocal
                                       : *gizmo == 1 ? GFX::GizmoMode::TranslateGlobal
                                                     : GFX::GizmoMode::Rotate);
                 graphics.FocusActor();
+            }
+            if (graphics.GetGizmoMode() == GFX::GizmoMode::Rotate)
+            {
+                BeginLightRow("Rotation space");
+                const auto world = graphics.UsesWorldRotation();
+                const auto space = ButtonRow(
+                    "##propRotationSpace",
+                    {{ICON_FA_MAXIMIZE, "Local", "Turns it around its own axes", false, !world},
+                     {ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, "World", "Turns it around the world's axes", false, world}});
+                if (space)
+                    graphics.SetWorldRotation(*space == 1);
             }
         }
     }
@@ -8877,8 +9247,10 @@ namespace IWXMVM::UI
             ActorActions::AddProp(propBrowsed, camera->GetPosition(), camera->GetForwardVector());
             return;
         }
-        if (!actor || !actor->placedProp || actor->placedProp->model == propBrowsed)
+        if (!actor || !actor->placedProp ||
+            (actor->placedProp->externalObj.empty() && actor->placedProp->model == propBrowsed))
             return;
+        actor->placedProp->externalObj.clear();
         actor->placedProp->model = propBrowsed;
         Components::Actors::AddRecentProp(propBrowsed);
         Components::Actors::Update(*actor, false, "change the model of " + actor->name);

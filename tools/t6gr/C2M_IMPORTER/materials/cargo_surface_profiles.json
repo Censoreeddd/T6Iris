@@ -1,0 +1,1254 @@
+{
+  "source": "Original Cargo mp_dockside C2M materials; source shader disassembly verifies world/model colorGloss and separateSpec conventions",
+  "shader_facts": {
+    "gloss_exponent": "2^(13*rawAlpha)",
+    "base_color": "rawRGB squared",
+    "separate_specular": "rawRGB squared is source F0",
+    "colorGloss_default_F0": 0.04
+  },
+  "profiles": {
+    "me_floor_concrete": {
+      "name": "me_floor_concrete",
+      "techset": "r0c0n0x0",
+      "surface": "CONCRETE",
+      "settings": {
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "me_floor_concrete_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gme_floor_concrete_c-rgb&~~ad6304a3",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": "colorGloss"
+    },
+    "ch_concretewall10": {
+      "name": "ch_concretewall10",
+      "techset": "r0c0n0x0",
+      "surface": "PLASTER",
+      "settings": {
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "ch_concretewall10_nml",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gch_concretewall10_col-rgb~a87a7e36",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "concrete_bunker_wall_01": {
+      "name": "concrete_bunker_wall_01",
+      "techset": "r0c0n0x0",
+      "surface": "CONCRETE",
+      "settings": {
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "concrete_bunker_wall_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gconcrete_bunker_wall_c-rg~a9cc86ec",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "ct_wall_tile_red01": {
+      "name": "ct_wall_tile_red01",
+      "techset": "r0c0n0x0",
+      "surface": "BRICK",
+      "settings": {
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "ct_tile_red01_nml",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gct_tile_red01_col-rgb&~-r~803a3f3f",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "glo_ship_container_roof": {
+      "name": "glo_ship_container_roof",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "glo_ship_container_roof_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gglo_ship_container_roof_c~de8e8530",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "concrete_floor_rectangle": {
+      "name": "concrete_floor_rectangle",
+      "techset": "r0c0n0x0",
+      "surface": "CONCRETE",
+      "settings": {
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "concrete_floor_rectangle_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gconcrete_floor_rectangle_~4216fb13",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": "colorGloss"
+    },
+    "office_greenwall_01": {
+      "name": "office_greenwall_01",
+      "techset": "r0c0n0s0",
+      "surface": "ASPHALT",
+      "settings": {
+        "occlusionAmount": "1 1 1 1",
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gofficewall01_spec-rgb&~-r~0ece969f",
+          "role": "specularMap"
+        },
+        {
+          "name": "officewall01_nml",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gofficewall01_col",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "metal_wall_oldbrush_silver": {
+      "name": "metal_wall_oldbrush_silver",
+      "techset": "r0c0n0s0",
+      "surface": "ASPHALT",
+      "settings": {
+        "occlusionAmount": "1 1 1 1",
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-geb_art_wall_metal_oldbrus~4a192d56",
+          "role": "specularMap"
+        },
+        {
+          "name": "eb_art_wall_metal_oldbrush_silver_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-geb_art_wall_metal_oldbrush_silver_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "asphalt_cracked01_wet": {
+      "name": "asphalt_cracked01_wet",
+      "techset": "r0c0n0x0",
+      "surface": "ASPHALT",
+      "settings": {
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "asphalt_cracked01_wet_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gasphalt_cracked01_wet_c-r~0a4004fa",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": "colorGloss"
+    },
+    "metal_wall_panel_rounded_dark": {
+      "name": "metal_wall_panel_rounded_dark",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1",
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gmetal_wall_panel_rounded_~0b52eb57",
+          "role": "specularMap"
+        },
+        {
+          "name": "metal_wall_panel_rounded_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gmetal_wall_panel_rounded_dark_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "metal_floor_treadplate_black_wet": {
+      "name": "metal_floor_treadplate_black_wet",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "metal_floor_treadplate_black_wet_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gmetal_floor_treadplate_bl~916ee14e",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": "colorGloss"
+    },
+    "concrete_ground_wet": {
+      "name": "concrete_ground_wet",
+      "techset": "r0c0n0x0",
+      "surface": "GRAVEL",
+      "settings": {
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "concrete_ground_wet_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gconcrete_ground_wet_c-rgb~29e73c4d",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": "colorGloss"
+    },
+    "metal_wall_panel_rounded_light": {
+      "name": "metal_wall_panel_rounded_light",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1",
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gmetal_wall_panel_rounded_~5cae5a44",
+          "role": "specularMap"
+        },
+        {
+          "name": "metal_wall_panel_rounded_n2",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gmetal_wall_panel_rounded_light_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "mp_m_wall_bluepaint01": {
+      "name": "mp_m_wall_bluepaint01",
+      "techset": "r0c0n0s0",
+      "surface": "CONCRETE",
+      "settings": {
+        "occlusionAmount": "0.5 0.5 1 1",
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gmp_m_wall_bluepaint01_s-r~a674a039",
+          "role": "specularMap"
+        },
+        {
+          "name": "mp_m_wall_bluepaint01_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gmp_m_wall_bluepaint01_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "asphalt_cracked04_wet": {
+      "name": "asphalt_cracked04_wet",
+      "techset": "r0c0n0x0",
+      "surface": "ASPHALT",
+      "settings": {
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "asphalt_cracked04_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gasphalt_cracked04_c-rgb&~~8f62264a",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": "colorGloss"
+    },
+    "intro_wall_wood_trim_paint02": {
+      "name": "intro_wall_wood_trim_paint02",
+      "techset": "r0c0n0s0",
+      "surface": "WOOD",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gintro_wall_wood_trim_pain~c2c3c0d2",
+          "role": "specularMap"
+        },
+        {
+          "name": "intro_wall_wood_trim_paint02_nml",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gintro_wall_wood_trim_paint02_col",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "me_cargocontainer_usmc_trimcorner2_wet": {
+      "name": "me_cargocontainer_usmc_trimcorner2_wet",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~$white-rgb&~-r$white&me_carg~61ffb1e8",
+          "role": "specularMap"
+        },
+        {
+          "name": "me_cargocontainer_exttrimcorner01_nml",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gme_cargocontainer_usmc_trim02_col",
+          "role": "colorMap"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "specularMap"
+    },
+    "me_wall_metalpanels_1": {
+      "name": "me_wall_metalpanels_1",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gme_wall_metalpanels_1_spc~22bd5b04",
+          "role": "specularMap"
+        },
+        {
+          "name": "me_wall_metalpanels_1_nml",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gme_wall_metalpanels_1_col",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "metal_cargo_container_side_blue": {
+      "name": "metal_cargo_container_side_blue",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gglo_ship_container_ext_s-~442e278d",
+          "role": "specularMap"
+        },
+        {
+          "name": "glo_ship_container_ext_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gmetal_cargo_container_side_blue_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "specularMap"
+    },
+    "metal_cargo_container_side_orange": {
+      "name": "metal_cargo_container_side_orange",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gglo_ship_container_ext_s-~442e278d",
+          "role": "specularMap"
+        },
+        {
+          "name": "glo_ship_container_ext_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gmetal_cargo_container_side_orange_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "specularMap"
+    },
+    "metal_cargo_container_side_white": {
+      "name": "metal_cargo_container_side_white",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gglo_ship_container_ext_s-~442e278d",
+          "role": "specularMap"
+        },
+        {
+          "name": "glo_ship_container_ext_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gmetal_cargo_container_side_white_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "specularMap"
+    },
+    "metal_ship_container_ext": {
+      "name": "metal_ship_container_ext",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gglo_ship_container_ext_s-~442e278d",
+          "role": "specularMap"
+        },
+        {
+          "name": "glo_ship_container_ext_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gglo_ship_container_ext_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "specularMap"
+    },
+    "metal_wall_ribbed_blue_trimmed_dirty": {
+      "name": "metal_wall_ribbed_blue_trimmed_dirty",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-grus_metal_corrugated_midc~be068b35",
+          "role": "specularMap"
+        },
+        {
+          "name": "rus_metal_corrugated_midcut01_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-grus_metal_corrugated_midcu~76f884ee",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "metal_wall_white_lined": {
+      "name": "metal_wall_white_lined",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-grus_metal_white03_s-rgb&~~41c2b41b",
+          "role": "specularMap"
+        },
+        {
+          "name": "rus_metal_white03_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-grus_metal_white03_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "metal_wall_brushed01": {
+      "name": "metal_wall_brushed01",
+      "techset": "r0c0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gmetal_wall_brushed01_s-rg~2a14093e",
+          "role": "specularMap"
+        },
+        {
+          "name": "$identitynormalmap",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gmetal_wall_brushed01_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "metal_wall_white": {
+      "name": "metal_wall_white",
+      "techset": "r0c0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gjun_art_metal_white_q-rgb~a07b2737",
+          "role": "specularMap"
+        },
+        {
+          "name": "$identitynormalmap",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gjun_art_metal_white_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "asphalt_smooth01": {
+      "name": "asphalt_smooth01",
+      "techset": "r0c0n0x0",
+      "surface": "ASPHALT",
+      "settings": {},
+      "textures": [
+        {
+          "name": "asphalt_smooth01_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gasphalt_smooth01_c-rgb&~-~d3943d49",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": "colorGloss"
+    },
+    "brick_floor_path_border": {
+      "name": "brick_floor_path_border",
+      "techset": "r0c0n0x0",
+      "surface": "BRICK",
+      "settings": {},
+      "textures": [
+        {
+          "name": "eb_art_floor_brickpath_border_dry_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-geb_art_floor_brickpath_bo~30ff92d1",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": "colorGloss"
+    },
+    "brick_floor_path_border_wet": {
+      "name": "brick_floor_path_border_wet",
+      "techset": "r0c0n0x0",
+      "surface": "BRICK",
+      "settings": {},
+      "textures": [
+        {
+          "name": "eb_art_floor_brickpath_border_dry_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-geb_art_floor_brickpath_bo~86e01433",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": "colorGloss"
+    },
+    "concrete_dock_wall_wet": {
+      "name": "concrete_dock_wall_wet",
+      "techset": "r0c0n0x0",
+      "surface": "CONCRETE",
+      "settings": {},
+      "textures": [
+        {
+          "name": "concrete_dock_wall_wet_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gconcrete_dock_wall_wet_c-~00be6736",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "concrete_exposed_wall05": {
+      "name": "concrete_exposed_wall05",
+      "techset": "r0c0n0x0",
+      "surface": "CONCRETE",
+      "settings": {},
+      "textures": [
+        {
+          "name": "concrete_exposed_wall05_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gconcrete_exposed_wall05_c~19ee0a6c",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "concrete_floor_garage01": {
+      "name": "concrete_floor_garage01",
+      "techset": "r0c0n0x0",
+      "surface": "CONCRETE",
+      "settings": {},
+      "textures": [
+        {
+          "name": "concrete_floor_garage01_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gconcrete_floor_garage01_c~ea586054",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": "colorGloss"
+    },
+    "decal_trim_wall_vent": {
+      "name": "decal_trim_wall_vent",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {},
+      "textures": [
+        {
+          "name": "glo_dec_wall_vent_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gglo_dec_wall_vent_c-rgb&~~c3bd598d",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "concrete_ground_cheap": {
+      "name": "concrete_ground_cheap",
+      "techset": "r0c0n0",
+      "surface": "CONCRETE",
+      "settings": {},
+      "textures": [
+        {
+          "name": "concrete_ground_cheap_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gconcrete_ground_cheap_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": null
+    },
+    "asphalt_cracked01": {
+      "name": "asphalt_cracked01",
+      "techset": "r0c0n0x0",
+      "surface": "ASPHALT",
+      "settings": {
+        "colorTint": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "asphalt_cracked01_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gasphalt_cracked01_c-rgb&~~8fd27cc3",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "floor",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_doors_white": {
+      "name": "mtl_p6_cargo_container_doors_white",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {},
+      "textures": [
+        {
+          "name": "p6_cargo_container_doors_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_doors_~1947b443",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_light_outdoorwall": {
+      "name": "mtl_light_outdoorwall",
+      "techset": "r0c0n0x0",
+      "surface": "PLASTIC",
+      "settings": {},
+      "textures": [
+        {
+          "name": "light_outdoorwall_nml",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-glight_outdoorwall_col-rgb~542f7f18",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_doors_blue": {
+      "name": "mtl_p6_cargo_container_doors_blue",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {},
+      "textures": [
+        {
+          "name": "p6_cargo_container_doors_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_doors_~a79e2048",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_doors_orange": {
+      "name": "mtl_p6_cargo_container_doors_orange",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {},
+      "textures": [
+        {
+          "name": "p6_cargo_container_doors_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_doors_~a03e5f7c",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_frame_blue": {
+      "name": "mtl_p6_cargo_container_frame_blue",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {},
+      "textures": [
+        {
+          "name": "p6_cargo_container_frame_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_frame_~f1ee4ed0",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_frame_white": {
+      "name": "mtl_p6_cargo_container_frame_white",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {},
+      "textures": [
+        {
+          "name": "p6_cargo_container_frame_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_frame_~ab96ba78",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_frame_orange": {
+      "name": "mtl_p6_cargo_container_frame_orange",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {},
+      "textures": [
+        {
+          "name": "p6_cargo_container_frame_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_frame_~e574e105",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_side_logo_blue": {
+      "name": "mtl_p6_cargo_container_side_logo_blue",
+      "techset": "r0c0d0n0x0",
+      "surface": "METAL",
+      "settings": {
+        "detailScale": "1 16 1 0"
+      },
+      "textures": [
+        {
+          "name": "metal_cargo_container_side_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_side_l~00a9dea0",
+          "role": "colorGloss"
+        },
+        {
+          "name": "metal_cargo_container_side_n_det",
+          "role": "detailMap"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_side_logo_orange": {
+      "name": "mtl_p6_cargo_container_side_logo_orange",
+      "techset": "r0c0d0n0x0",
+      "surface": "METAL",
+      "settings": {
+        "detailScale": "1 16 1 0"
+      },
+      "textures": [
+        {
+          "name": "metal_cargo_container_side_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_side_l~c9a580ad",
+          "role": "colorGloss"
+        },
+        {
+          "name": "metal_cargo_container_side_n_det",
+          "role": "detailMap"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_frame_red": {
+      "name": "mtl_p6_cargo_container_frame_red",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {},
+      "textures": [
+        {
+          "name": "p6_cargo_container_frame_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_frame_~aff4dd47",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_doors_red": {
+      "name": "mtl_p6_cargo_container_doors_red",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {},
+      "textures": [
+        {
+          "name": "p6_cargo_container_doors_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_doors_~13c5a709",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_side_logo_red": {
+      "name": "mtl_p6_cargo_container_side_logo_red",
+      "techset": "r0c0d0n0x0",
+      "surface": "METAL",
+      "settings": {
+        "detailScale": "1 16 1 0"
+      },
+      "textures": [
+        {
+          "name": "metal_cargo_container_side_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_side_l~5b5f59e0",
+          "role": "colorGloss"
+        },
+        {
+          "name": "metal_cargo_container_side_n_det",
+          "role": "detailMap"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_cargo_container_side_logo_white": {
+      "name": "mtl_p6_cargo_container_side_logo_white",
+      "techset": "r0c0d0n0x0",
+      "surface": "METAL",
+      "settings": {
+        "detailScale": "1 16 1 0"
+      },
+      "textures": [
+        {
+          "name": "metal_cargo_container_side_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_cargo_container_side_l~82417f1b",
+          "role": "colorGloss"
+        },
+        {
+          "name": "metal_cargo_container_side_n_det",
+          "role": "detailMap"
+        }
+      ],
+      "family": "container",
+      "gloss_encoding": "colorGloss"
+    },
+    "concrete_block_wall_01": {
+      "name": "concrete_block_wall_01",
+      "techset": "r0c0n0x0",
+      "surface": "CONCRETE",
+      "settings": {},
+      "textures": [
+        {
+          "name": "ny_manhattan_concrete_blocks_01_nml",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gny_manhattan_concrete_blo~279d30b2",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "metal_wall_grey_dark": {
+      "name": "metal_wall_grey_dark",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gj_metal_grey_s-rgb&~-rj_m~84605033",
+          "role": "specularMap"
+        },
+        {
+          "name": "j_metal_grey_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gj_metal_grey_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "concrete_wall04": {
+      "name": "concrete_wall04",
+      "techset": "r0c0n0x0",
+      "surface": "CONCRETE",
+      "settings": {},
+      "textures": [
+        {
+          "name": "rus_concrete_wall04_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-grus_concrete_wall04_c-rgb~caf6310d",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p6_light_exterior_wall_sml_off": {
+      "name": "mtl_p6_light_exterior_wall_sml_off",
+      "techset": "r0c0n0x0",
+      "surface": "PLASTIC",
+      "settings": {},
+      "textures": [
+        {
+          "name": "p6_light_exterior_wall_sm_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp6_light_exterior_wall_sm~dc701088",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "metal_wall_brushed": {
+      "name": "metal_wall_brushed",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gjun_art_metal_brushed_s-r~e7f4f905",
+          "role": "specularMap"
+        },
+        {
+          "name": "jun_art_metal_brushed_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gjun_art_metal_brushed_c",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "wood_wall_plywood_dark": {
+      "name": "wood_wall_plywood_dark",
+      "techset": "r0c0n0x0",
+      "surface": "WOOD",
+      "settings": {},
+      "textures": [
+        {
+          "name": "rus_art_plywood_light_02_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-grus_art_plywood_light_03_~edbcdaa6",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_p_glo_wall_vent": {
+      "name": "mtl_p_glo_wall_vent",
+      "techset": "r0c0n0x0",
+      "surface": "METAL",
+      "settings": {},
+      "textures": [
+        {
+          "name": "p_glo_wall_vent_n",
+          "role": "normalMap"
+        },
+        {
+          "name": "~~-gp_glo_wall_vent_c-rgb&~-r~232ab9f1",
+          "role": "colorGloss"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "colorGloss"
+    },
+    "mtl_pipes_wall_metal_plaster_offwhite": {
+      "name": "mtl_pipes_wall_metal_plaster_offwhite",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gpipes_wall_metal_spc-rgb&~f4c5f868",
+          "role": "specularMap"
+        },
+        {
+          "name": "pipes_wall_metal_nml",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gpipes_wall_metal_col_plast~11de12f8",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "mtl_pipes_wall_metal_ct_brick_big01": {
+      "name": "mtl_pipes_wall_metal_ct_brick_big01",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-gpipes_wall_metal_spc-rgb&~f4c5f868",
+          "role": "specularMap"
+        },
+        {
+          "name": "pipes_wall_metal_nml",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-gpipes_wall_metal_col_ct_brick_big01",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    },
+    "ship_inside_wall": {
+      "name": "ship_inside_wall",
+      "techset": "r0c0n0s0",
+      "surface": "METAL",
+      "settings": {
+        "occlusionAmount": "1 1 1 1"
+      },
+      "textures": [
+        {
+          "name": "~~-ginside_wall_spc-rgb&~-rin~1c3cc27b",
+          "role": "specularMap"
+        },
+        {
+          "name": "inside_wall_nml",
+          "role": "normalMap"
+        },
+        {
+          "name": "~-ginside_wall_col",
+          "role": "colorMap"
+        }
+      ],
+      "family": "wall",
+      "gloss_encoding": "specularMap"
+    }
+  },
+  "damp_floor_names": [
+    "asphalt_cracked01",
+    "asphalt_cracked01_wet",
+    "asphalt_cracked04_wet",
+    "asphalt_smooth01",
+    "brick_floor_path_border",
+    "brick_floor_path_border_wet",
+    "concrete_floor_garage01",
+    "concrete_floor_rectangle",
+    "concrete_ground_cheap",
+    "concrete_ground_wet",
+    "me_floor_concrete",
+    "metal_floor_treadplate_black_wet"
+  ],
+  "note": "Native GGX is an approximation of game BRDF. Damp coating is optional creative override, never default for all maps.",
+  "physical_paint_calibration": {
+    "scope": "Known separateSpec container surfaces, single-layer materials only",
+    "source_median_F0": 0.15,
+    "scale": 0.25,
+    "target_median_F0": 0.0375,
+    "note": "Physical paint calibration of artistic BO2 reflectivity; spatial variation retained. Not exact game radiance. No new textures, masks, or albedo edits."
+  }
+}

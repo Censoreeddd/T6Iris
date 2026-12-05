@@ -40,6 +40,7 @@ namespace IWXMVM::Components
     // a node's eases that follow Auto Ease, when they do (older builds ignore them)
     constexpr std::string_view NODE_AUTO_EASE_IN = "autoEaseIn";
     constexpr std::string_view NODE_AUTO_EASE_OUT = "autoEaseOut";
+    constexpr std::string_view NODE_AIM_MUTED = "aimMuted";
     constexpr std::string_view NODE_CONSTANT_SPEED = "constantSpeed";
     // the campath's angles are kept as they are set (a node a whole turn on turns the camera that turn): a file
     // without it is from when each node's were taken the short way round from the node's before, and is read so
@@ -145,6 +146,9 @@ namespace IWXMVM::Components
             }
             if (p.type == Types::KeyframeablePropertyType::CampathCamera && KeyframeManager::Get().IsConstantSpeed())
                 propertyObject[NODE_CONSTANT_SPEED] = true;
+
+            if (p.type == Types::KeyframeablePropertyType::DollyAimTarget && KeyframeManager::Get().IsDollyAimMuted())
+                propertyObject[NODE_AIM_MUTED] = true;
 
             json keyframeList = json::array();
             for (auto& k : ks)
@@ -407,6 +411,8 @@ namespace IWXMVM::Components
                     readHandle(NODE_HANDLE_OUT, read.handleOut);
                     keyframes.push_back(KeyframeLogic::Normalize(read, property.type));
                 }
+                if (property.type == Types::KeyframeablePropertyType::DollyAimTarget)
+                    KeyframeManager::Get().LoadDollyAimMuted(propertyObject->value(NODE_AIM_MUTED, false));
                 if (property.valueType == Types::KeyframeValueType::CameraData &&
                     !rootNode.value(NODE_ANGLES_KEPT, false))
                 {

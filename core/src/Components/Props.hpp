@@ -15,6 +15,17 @@ namespace IWXMVM::Components::Props
 {
     void Initialize();
 
+    // Only paused, rendered poses can be detached into the scene. Both clocks identify a frame in frozen time.
+    struct HeldPose
+    {
+        std::uint32_t actor, generation, actorTick, timelineTick;
+        std::size_t slot;
+        glm::vec3 position, angles;
+    };
+    void PublishHeldPoses(std::vector<HeldPose> poses);
+    std::optional<HeldPose> GetHeldPose(std::uint32_t actor, std::size_t slot, std::uint32_t generation,
+                                       std::uint32_t actorTick, std::uint32_t timelineTick);
+
     // The property of a prop's value, made the first time it is asked for: on the render thread, as
     // KeyframeManager::AddProperty is
     const Types::KeyframeableProperty& GetProperty(std::uint32_t prop, PropLogic::Channel channel);
@@ -28,13 +39,13 @@ namespace IWXMVM::Components::Props
     std::shared_ptr<const std::set<std::uint32_t>> GetKeyed();
 
     // A duplicate gets a copy of the prop's keys; those of a deleted prop go, as part of the same undo step
-    void CopyKeys(std::uint32_t from, std::uint32_t to);
+    void CopyKeys(std::uint32_t from, std::uint32_t to, glm::vec3 offset = glm::vec3(0.0f));
     void ClearKeys(std::uint32_t prop);
     // A copy of a prop's keys which outlives the prop (a bar cut, to paste), and giving another prop those keys so many
     // ticks later
     using KeyCopy = std::vector<std::pair<PropLogic::Channel, std::vector<Types::Keyframe>>>;
     KeyCopy TakeKeys(std::uint32_t prop);
-    void PutKeys(std::uint32_t prop, const KeyCopy& keys, std::int64_t ticks);
+    void PutKeys(std::uint32_t prop, const KeyCopy& keys, std::int64_t ticks, glm::vec3 offset = glm::vec3(0.0f));
     // The properties of a prop's values that have keys, which go with its bar as it moves
     std::vector<Types::KeyframeablePropertyType> GetKeyedProperties(std::uint32_t prop);
 

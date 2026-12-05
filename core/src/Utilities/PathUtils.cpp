@@ -146,6 +146,29 @@ namespace IWXMVM::PathUtils
         }
     }
 
+    std::optional<std::filesystem::path> OpenFileDialogWide(bool saveDialog, DWORD flags, const wchar_t* filter,
+                                                             const wchar_t* extension,
+                                                             std::optional<std::filesystem::path> initialDir)
+    {
+        std::vector<wchar_t> file(32768);
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = GetActiveWindow();
+        dialog.lpstrFilter = filter;
+        dialog.nFilterIndex = 1;
+        dialog.lpstrDefExt = extension;
+        dialog.lpstrFile = file.data();
+        dialog.nMaxFile = static_cast<DWORD>(file.size());
+        dialog.lpstrInitialDir = initialDir && !initialDir->empty() ? initialDir->c_str() : nullptr;
+        dialog.Flags = flags | OFN_NOCHANGEDIR;
+
+        if (saveDialog ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog))
+            return std::filesystem::path(file.data());
+        if (const auto error = CommDlgExtendedError())
+            throw std::runtime_error(std::format("Windows file dialog failed (code {})", error));
+        return std::nullopt;
+    }
+
     // TODO: Unicode directories will break this
     std::optional<std::filesystem::path> OpenFolderBrowseDialog()
     {

@@ -1,7 +1,10 @@
 #pragma once
+#include "Components/CameraRecording.hpp"
 #include "Camera.hpp"
 #include "CaptureWatch.hpp"
 #include "RestartLogic.hpp"
+#include "SceneExport.hpp"
+#include "T6GR/BlenderBuild.h"
 #include "Types/RenderingFlags.hpp"
 
 namespace IWXMVM::Components
@@ -12,6 +15,8 @@ namespace IWXMVM::Components
         CameraData,
         ImageSequence,
         ExrSequence,  // OpenEXR images, 16 bit float (a D3D11 game's)
+        T6Recording,
+        PngSequence,
 
         Count
     };
@@ -25,6 +30,7 @@ namespace IWXMVM::Components
         Matte,  // white where the chosen elements are drawn, black elsewhere: their alpha
         Effects,       // the scene's particle effects alone, on the screen's colour (a D3D11 game's)
         EffectsMatte,  // and their alpha, white on black
+        LumaMatte,
         Count
     };
 
@@ -99,6 +105,7 @@ namespace IWXMVM::Components
         {"Full frame", "Everything as the game draws it", PassType::Default, VisibleElements::Everything},
         {"Green screen", "Players and props on a green background, for keying", PassType::Default,
          VisibleElements::OnlyPlayers},
+        {"Luma matte", "Selected geometry in white on black", PassType::LumaMatte, VisibleElements::OnlyPlayers},
         {"World only", "The map without players or props", PassType::Default, VisibleElements::OnlyWorld},
         {"No gun", "Everything but the first person gun", PassType::Default, VisibleElements::WorldAndPlayers},
         {"Gun only", "The first person gun alone", PassType::Default, VisibleElements::OnlyGun},
@@ -200,10 +207,17 @@ namespace IWXMVM::Components
         // take (take0000, ...), each EXR stream in a folder of its own in it (1fullframeEXR, 6depthEXR, ...), with the
         // camera of every frame as a .cam file (camera.cam)
         bool hlaeTake = false;
+        SceneExportSettings sceneExport;
+        BlenderBuildSettings blenderBuild;
+        bool customOutputSize = false;
+        bool saveCameraRecording = false;
+        bool recordImportedCharacters = false;
     };
 
     // the FFmpeg captures are written with (Setup::FFmpegPlaces)
     std::filesystem::path GetFFmpegPath();
+
+    struct TakeRecipe;
 
     class CaptureManager
     {
@@ -221,6 +235,16 @@ namespace IWXMVM::Components
         void ToggleCapture();
         void StartCapture();
         void StopCapture();
+        // Uses the current film and camera. Throws if the film changed or a capture cannot start.
+        void StartTakeStream(const TakeRecipe& recipe, std::size_t index);
+        std::optional<std::string> GetTakeStreamBlockReason(const TakeRecipe& recipe, std::size_t index) const;
+        std::string GetT6RecordingResult() const
+        {
+            std::lock_guard lock(recordingResultMutex);
+            return recordingResult;
+        }
+        std::filesystem::path GetLastTakeRecipe() const { return lastTakeFile; }
+        bool IsRerendering() const { return priorSettings.has_value(); }
         void CaptureFrame();
         void PrepareFrame();
 
@@ -368,7 +392,8 @@ namespace IWXMVM::Components
 
         bool MultiPassEnabled() const
         {
-            return !captureSettings.passes.empty();
+            return captureSettings.outputFormat != OutputFormat::T6Recording && !(captureSettings.sceneExport.enabled && captureSettings.sceneExport.only) &&
+                   !captureSettings.passes.empty();
         }
 
         const PassData& GetCurrentPass() const
@@ -427,6 +452,10 @@ namespace IWXMVM::Components
 
         // StartCapture once the game renders at the capture's size
         void BeginCapture();
+        void OpenCapture();
+        void PublishRecordingResult(std::string message);
+        void RestoreTakeSettings();
+        bool TakeFilmChanged() const;
 
         void OnRenderFrame();
         // a frame of the restart waited for, and its end
@@ -456,6 +485,19 @@ namespace IWXMVM::Components
         bool initialized = false;
         Resolution gameResolution = Resolution(0, 0);
         CaptureSettings captureSettings;
+        // The editor's settings are put back immediately after closing the temporary stream's pipes.
+        std::optional<CaptureSettings> priorSettings;
+        std::size_t replayStreamIndex = 0;
+        std::string replayFilmPath;
+        Camera::Mode replayCamera = Camera::Mode::Count;
+        std::shared_ptr<TakeRecipe> recordingRecipe;
+        std::filesystem::path recordingRecipeFile;
+        std::filesystem::path cameraRecordingFile;
+        std::vector<RecordedCameraFrame> cameraFrames;
+        mutable std::mutex recordingResultMutex;
+        std::string recordingResult;
+        std::filesystem::path lastTakeFile;
+        bool reachedCaptureEnd = false;
 
         // a capture that renders at another size waits for the game to switch to it, and switches back when it ends;
         // Shadow quality waits likewise (see IsRestarting)
