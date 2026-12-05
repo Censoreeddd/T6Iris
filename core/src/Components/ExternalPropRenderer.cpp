@@ -6,6 +6,17 @@
 
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
+#ifdef _MSC_VER
+// The same stop as D3D11.cpp's (see the note there): the DirectX SDK (June 2010) has an older dcommon.h, found
+// first, without D2D1_PIXEL_FORMAT and with the same include guard as the Windows SDK's, so wincodec.h stops at
+// "wincodec.h(1173): 'PixelFormat': unknown override specifier". The type is declared here with the members the
+// Windows SDK gives it. Nothing else of this file uses it.
+struct D2D1_PIXEL_FORMAT
+{
+    DXGI_FORMAT format;
+    UINT alphaMode;  // (a D2D1_ALPHA_MODE there)
+};
+#endif
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
