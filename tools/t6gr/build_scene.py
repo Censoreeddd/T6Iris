@@ -1,7 +1,9 @@
 """Build a T6GR scene from a recorded take and the locally installed BO2 zones."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -15,17 +17,66 @@ from native_oat.glb_adapter import gltf_document, index_gltf_models
 from io_anim_t6gr.reader import Recording
 
 
+# The Unlinker opens <language>_base.ipak for fifteen languages (base.ipak and en_base.ipak are the only ones an English
+# install has). These are the language codes it tries, and the extra IPAKs go in under them.
+IPAK_SLOTS = ("fr", "fc", "ge", "as", "it", "sp", "br", "ru", "po", "ko", "ja", "cz", "fj", "bp", "ms")
+EXTRA_IPAK = re.compile(r"(dlc\d+|patch_mp|mp_.+)", re.IGNORECASE)
+
+
+def ipak_overlay(zone_dir, cache):
+    """Make the Unlinker open the multiplayer DLC and patch IPAKs it never opens by itself.
+
+    A zone's pictures can be streamed from IPAK files. The Unlinker opens base, mp and so, and then only the IPAKs the
+    zone's own key pairs name. A Revolution DLC map (dlc1) names none, and the winter, desert and wet-weather
+    soldiers are in the DLC 3 and 4 files that only their maps name: their pictures then fail to export ("Could not
+    find data for image") and the model or map comes out with plain colours. So the DLC and patch IPAKs are linked
+    into a folder under the <language>_base.ipak names, which an English install lacks, and that folder goes to the
+    Unlinker with --search-path. Hard links, so nothing is copied. Returns (folder, signature of what is linked), or
+    (None, ()) when there is nothing to add or the links can't be made; the build then goes on as it always did."""
+    wanted = [path for path in sorted(zone_dir.glob("*.ipak"), key=lambda path: path.name.casefold())
+              if EXTRA_IPAK.fullmatch(path.stem)][:len(IPAK_SLOTS)]
+    if not wanted:
+        return None, ()
+    folder = cache / "ipak-overlay"
+    linked = []
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        names = {f"{slot}_base.ipak": ipak for slot, ipak in zip(IPAK_SLOTS, wanted)}
+        for stale in folder.glob("*.ipak"):
+            if stale.name not in names:
+                stale.unlink()
+        for name, ipak in names.items():
+            link = folder / name
+            if not (link.is_file() and os.path.samefile(link, ipak)):
+                if link.exists() or link.is_symlink():
+                    link.unlink()
+                os.link(ipak, link)
+            info = ipak.stat()
+            linked.append((name, ipak.name, info.st_size, info.st_mtime_ns))
+    except OSError as error:
+        print("T6GR: could not link the DLC IPAKs for the Unlinker (DLC pictures may stay missing): %s" % error,
+              flush=True)
+        return None, ()
+    return folder, tuple(linked)
+
+
 def extract(helper, zone, cache, world=False):
     info = zone.stat()
-    key = hashlib.sha256(repr((str(zone.resolve()), info.st_size, info.st_mtime_ns,
-                               helper.stat().st_mtime_ns, world)).encode()).hexdigest()
+    overlay, linked = ipak_overlay(zone.parent, cache)
+    identity = (str(zone.resolve()), info.st_size, info.st_mtime_ns, helper.stat().st_mtime_ns, world)
+    if linked:
+        identity += (linked,)
+    key = hashlib.sha256(repr(identity).encode()).hexdigest()
     dest = cache / key
     if not dest.is_dir():
         with tempfile.TemporaryDirectory(dir=cache) as temp:
             output = Path(temp) / "assets"
-            subprocess.run([str(helper), "--no-color", "--include-assets",
-                            "gfxworld,xmodel,image" if world else "xmodel,image",
-                            "--model-format", "GLB", "--image-format", "DDS", "-o", str(output), str(zone)], check=True)
+            command = [str(helper), "--no-color"]
+            if overlay is not None:
+                command += ["--search-path", str(overlay)]
+            command += ["--include-assets", "gfxworld,xmodel,image" if world else "xmodel,image",
+                        "--model-format", "GLB", "--image-format", "DDS", "-o", str(output), str(zone)]
+            subprocess.run(command, check=True)
             try:
                 output.rename(dest)
             except OSError:
