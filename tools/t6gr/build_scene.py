@@ -6,11 +6,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from native_oat.build_scene import build
-from native_oat.glb_adapter import index_gltf_models
+from native_oat.glb_adapter import gltf_document, index_gltf_models
 from io_anim_t6gr.reader import Recording
 
 
@@ -31,6 +32,52 @@ def extract(helper, zone, cache, world=False):
                 if not dest.is_dir():
                     raise
     return dest
+
+
+def model_image_names(model):
+    """File names of the images a model GLB reads. OAT writes them as ../images/<name>."""
+    names = []
+    for image in gltf_document(model).get("images", []):
+        uri = unquote(image.get("uri", ""))
+        if uri.startswith("../images/"):
+            name = uri.removeprefix("../images/")
+            path = Path(name)
+            inside = name and not path.anchor and ".." not in path.parts
+            if inside and name not in names:
+                names.append(name)
+    return names
+
+
+def share_model_images(roots, wanted):
+    """Put every image a recorded model names into the images folder of the zone that owns the model.
+
+    OAT writes a model's images as ../images/<name> beside the model, in its own zone's dump. A material can name an
+    image that a different zone owns, though: the FBI characters use c_gen_arm_rim_mask_c.dds and c_gen_arm_clean_n.dds
+    from common_mp. Blender's glTF importer then logs "Missing image file" and leaves that texture off. Each such image
+    is copied in from whichever extracted zone has it. Returns the names that no extracted zone has."""
+    index = index_gltf_models(roots)
+    absent = set()
+    for name in sorted(wanted):
+        for model in index.get(name, []):
+            export = next((folder for folder in model.parents if folder.name.casefold() == "model_export"), None)
+            if export is None:
+                continue
+            images = export.parent / "images"
+            for image in model_image_names(model):
+                dest = images / image
+                if dest.is_file():
+                    continue
+                source = next((root / "images" / image for root in roots
+                               if (root / "images" / image).is_file()), None)
+                if source is None:
+                    absent.add(image)
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+                    staged = Path(temp) / dest.name
+                    shutil.copyfile(source, staged)
+                    staged.replace(dest)
+    return sorted(absent)
 
 
 def main():
@@ -81,6 +128,9 @@ def main():
                     shutil.copyfile(neutral_source, staged)
                     staged.replace(neutral_dest)
                 break
+    absent = share_model_images(roots, wanted)
+    if absent:
+        print("T6GR: no extracted zone has these model images (they stay off): " + ", ".join(absent), flush=True)
     build(take, worlds[0], roots, take.parent / "scene.blend", renderer=args.renderer,
           texture_root=map_assets, cache_root=cache / "blender-maps")
 

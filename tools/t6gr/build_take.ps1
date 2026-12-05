@@ -22,8 +22,14 @@ try {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required file is missing: $file" }
     }
     Set-Content -LiteralPath $status -Value 'Extracting local BO2 assets and building the T6GR Blender scene...'
+    # Windows PowerShell 5.1 turns the first stderr line of a native program into a terminating error while
+    # $ErrorActionPreference is 'Stop'. Blender writes warnings there (its glTF importer reports a texture that is
+    # not on disk this way and carries on), so only Blender's exit code says whether the build worked.
+    $ErrorActionPreference = 'Continue'
     & $Blender --background --factory-startup --python-exit-code 1 --python $BuildScene -- $Take $zone $helper $cache $Renderer *> $log
-    if ($LASTEXITCODE -ne 0) { throw "Blender exited with code $LASTEXITCODE. See blender-build.log." }
+    $blenderExit = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($blenderExit -ne 0) { throw "Blender exited with code $blenderExit. See blender-build.log." }
     Set-Content -LiteralPath $status -Value 'Saved scene.blend with the BO2 map and recorded T6GR models.'
 } catch {
     Set-Content -LiteralPath $status -Value ('Blender build failed: ' + $_.Exception.Message)
