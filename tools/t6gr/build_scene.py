@@ -180,6 +180,61 @@ def picture_names(material_name):
             ("%s_nml.dds" % base, "%s_n.dds" % stem, "%s_n.dds" % base))
 
 
+def glb_json(path):
+    """The JSON document of a GLB v2, read without loading its binary buffer."""
+    with open(path, "rb") as stream:
+        head = stream.read(20)
+        if len(head) < 20:
+            raise ValueError("Truncated GLB header: " + str(path))
+        magic, version, _ = struct.unpack_from("<4sII", head, 0)
+        size, kind = struct.unpack_from("<I4s", head, 12)
+        if magic != b"glTF" or version != 2 or kind != b"JSON":
+            raise ValueError("Unsupported or invalid GLB v2: " + str(path))
+        body = stream.read(size)
+    if len(body) != size:
+        raise ValueError("Truncated GLB JSON chunk: " + str(path))
+    return json.loads(body.decode("utf-8").rstrip(" \0\t\r\n"))
+
+
+def drawn_materials(roots, wanted, pictures):
+    """How the models of `roots` draw the materials in `wanted` (casefolded names): {name: (colour, normal or None)}.
+
+    Some materials are drawn with pictures that are not named after them: the V-78 VTOL's mtl_veh_t6_v78_vtol_interior
+    uses veh_t6_v78_int_c.dds, and the hunter-killer drone's unlit material uses its body's colour map. The zone that
+    owns a material writes its pictures into every model that uses it, so one of that zone's models shows them.
+    `pictures` maps each file name that some root has (casefolded) to its real spelling; a picture nobody has is not
+    offered, and neither are the engine's own ($-named) pictures."""
+    found = {}
+    for models in index_gltf_models(roots).values():
+        for model in models:
+            if model.suffix.casefold() != ".glb" or re.search(r"_lod[1-9]\d*$", model.stem, re.IGNORECASE):
+                continue
+            try:
+                document = glb_json(model)
+            except (OSError, ValueError):
+                continue
+            images, textures = document.get("images", []), document.get("textures", [])
+
+            def picture(slot):
+                try:
+                    uri = unquote(images[textures[slot["index"]]["source"]]["uri"])
+                except (KeyError, IndexError, TypeError):
+                    return None
+                name = uri.removeprefix("../images/")
+                if name == uri or name.startswith("$") or Path(name).name != name:
+                    return None
+                return pictures.get(name.casefold())
+
+            for material in document.get("materials", []):
+                key = str(material.get("name", "")).casefold()
+                if key not in wanted or key in found:
+                    continue
+                colour = picture((material.get("pbrMetallicRoughness") or {}).get("baseColorTexture"))
+                if colour is not None:
+                    found[key] = (colour, picture(material.get("normalTexture")))
+    return found
+
+
 def texture_gaps(roots, wanted):
     """The materials of the recorded models that their GLB gives no colour map: {model path: [(index, name), ...]}.
 
@@ -219,14 +274,24 @@ def attach_missing_textures(gaps, roots):
             if entry.is_file() and not re.search(r"[%#?\s]", entry.name):
                 pictures.setdefault(entry.name.casefold(), entry.name)
     fixed = []
+    plan = {}
     for model, materials in gaps.items():
-        found = []
+        plan[model] = []
         for number, material_name in materials:
             colours, normals = picture_names(material_name)
             colour = next((pictures[n.casefold()] for n in colours if n.casefold() in pictures), None)
             normal = next((pictures[n.casefold()] for n in normals if n.casefold() in pictures), None)
-            if colour is not None:
-                found.append((number, colour, normal))
+            plan[model].append([number, material_name, colour, normal])
+    # A material whose pictures are not named after it is drawn as the zone that owns it draws it.
+    leftover = {entry[1].casefold() for entries in plan.values() for entry in entries if entry[2] is None}
+    if leftover:
+        drawn = drawn_materials(roots, leftover, pictures)
+        for entries in plan.values():
+            for entry in entries:
+                if entry[2] is None and entry[1].casefold() in drawn:
+                    entry[2], entry[3] = drawn[entry[1].casefold()]
+    for model, entries in plan.items():
+        found = [(number, colour, normal) for number, _, colour, normal in entries if colour is not None]
         if not found:
             continue
         try:
