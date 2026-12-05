@@ -248,7 +248,12 @@ def _rig_omitted_root(context, collection, model_path, model_name, expected, mes
     metadata = export_folder.parent / "xmodel" / (model_name + ".json")
     if not metadata.is_file() or len(expected) != 1 or not meshes:
         return None
-    root_name = json.loads(metadata.read_text(encoding="utf-8")).get("rootBoneName")
+    description = json.loads(metadata.read_text(encoding="utf-8"))
+    root_name = description.get("rootBoneName")
+    if root_name is None and description.get("type") == "rigid" and len(expected) == 1:
+        # A rigid model has a single bone, and OAT names it in the xmodel JSON only for some models (the hunter-killer
+        # drone's has no name). The one bone the take recorded for such a model is that bone.
+        root_name = next(iter(expected))
     if expected != {root_name}:
         return None
     rig = bpy.data.objects.new(model_name + " | Rigid", bpy.data.armatures.new(model_name))

@@ -177,7 +177,8 @@ class GfxWorldDump:
             shader.inputs["Base Color"].default_value = material.diffuse_color
             color_name = source.get("colorMap")
             if color_name:
-                path = textures.get(Path(color_name).name.casefold())
+                # A leading comma marks a picture the map zone only refers to (the dump's name for the owner's asset).
+                path = textures.get(Path(color_name.lstrip(",")).name.casefold())
                 if path is None:
                     missing_images.add(color_name)
                 else:

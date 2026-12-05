@@ -301,6 +301,96 @@ def complete_model_pictures(helper, zone, cache, roots, wanted, fx_roots=()):
     return absent
 
 
+def link_file(source, dest):
+    """Put `source` at `dest`: a hard link when the disk allows one, otherwise a copy. An existing `dest` is kept."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(source, dest)
+        return
+    except FileExistsError:
+        return
+    except OSError:
+        pass
+    if dest.is_file():
+        return
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+        staged = Path(temp) / dest.name
+        shutil.copyfile(source, staged)
+        staged.replace(dest)
+
+
+def lend_map_assets(map_assets, world, lenders):
+    """Give a map the pictures and prop models its own zone only refers to.
+
+    A map's materials and props can use assets that another zone owns: the parking garage sign and the carrier's aircraft
+    pictures belong to common_mp, and so does the V-78 VTOL that Nightclub places. The Unlinker leaves such assets out of
+    the map's dump, so the props came out with missing pictures and one prop came out missing altogether. The map's dump
+    gets a hard link to each one that a lending zone has. Assets the map owns are never replaced.
+    Returns {"models": [...], "images": [...], "absent": [...]}: what was linked, and the pictures nobody has."""
+    data = json.loads(Path(world).read_bytes().decode("utf-8-sig"))
+    placed = {row["model"].casefold() for row in data.get("staticModels", []) if row.get("model")}
+    own = index_gltf_models([map_assets])
+    lent = index_gltf_models(lenders) if lenders else {}
+    models = []
+    for name in sorted(placed - own.keys()):
+        found = lent.get(name, [])
+        if len(found) != 1 or found[0].suffix.casefold() != ".glb":
+            continue
+        export = next((folder for folder in found[0].parents if folder.name.casefold() == "model_export"), None)
+        if export is not None:
+            link_file(found[0], map_assets / "model_export" / found[0].relative_to(export))
+            models.append(name)
+    index = index_gltf_models([map_assets]) if models else own
+    # The pictures: those the world's materials draw with (a leading comma marks one the zone only refers to) and
+    # those the placed props name.
+    wanted = set()
+    for row in data.get("materials", []):
+        name = Path((row.get("colorMap") or "").lstrip(",")).name
+        if name:
+            wanted.add(name + ".dds")
+    for name in placed:
+        for model in index.get(name, []):
+            wanted.update(model_image_names(model))
+    images, absent = [], []
+    for image in sorted(wanted):
+        # $black.dds and the like are the engine's own pictures, which the importer draws as flat colours.
+        if image.startswith("$") or (map_assets / "images" / image).is_file():
+            continue
+        source = next((root / "images" / image for root in lenders if (root / "images" / image).is_file()), None)
+        if source is None:
+            absent.append(image)
+            continue
+        link_file(source, map_assets / "images" / image)
+        images.append(image)
+    return {"models": models, "images": images, "absent": absent}
+
+
+def complete_map_assets(helper, zone, cache, map_assets, world, lenders):
+    """lend_map_assets, asking the patch zones as well when something is still missing. Never stops the build."""
+    result = {"models": [], "images": [], "absent": []}
+    try:
+        result = lend_map_assets(map_assets, world, lenders)
+        if result["absent"]:
+            more = picture_zones(helper, zone, cache)
+            if more:
+                again = lend_map_assets(map_assets, world, [*lenders, *more])
+                result = {"models": result["models"] + again["models"], "images": result["images"] + again["images"],
+                          "absent": again["absent"]}
+    except Exception as error:
+        print("T6GR: could not borrow the map's missing pictures and props (they may stay missing): %s" % error,
+              flush=True)
+        return result
+    if result["models"] or result["images"]:
+        print("T6GR: the map borrowed %d prop model(s) (%s) and %d picture(s) from the shared zones"
+              % (len(result["models"]), ", ".join(result["models"][:6]), len(result["images"])), flush=True)
+    if result["absent"]:
+        shown = result["absent"][:12]
+        print("T6GR: no extracted zone has these map pictures (they stay off): " + ", ".join(shown)
+              + (" and %d more" % (len(result["absent"]) - len(shown)) if len(result["absent"]) > len(shown) else ""),
+              flush=True)
+    return result
+
+
 def has_effect_pictures(root):
     images = root / "images"
     return images.is_dir() and next(images.glob("fxt_*.dds"), None) is not None
@@ -378,6 +468,7 @@ def main():
               if not name.startswith("$")]
     if absent:
         print("T6GR: no extracted zone has these model images (they stay off): " + ", ".join(absent), flush=True)
+    complete_map_assets(helper, zone, cache, map_assets, worlds[0], [*fx_roots, *roots[1:]])
     build(take, worlds[0], roots, take.parent / "scene.blend", renderer=args.renderer,
           texture_root=map_assets, cache_root=cache / "blender-maps", fx_roots=fx_roots)
 
