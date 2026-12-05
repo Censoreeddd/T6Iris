@@ -53,9 +53,11 @@ def decode(row, scale, legacy):
 # Sprites whose picture was not exported are drawn as plain soft puffs, so the effect has to read from its
 # colour alone. The game's soft-sprite materials (..._ds64, ..._ds128) are recorded with a constant dark-blue
 # placeholder instead of their real colour; tint those by what the effect is called.
+BLOOD_TINT = (0.62, 0.03, 0.03)
+WATER_TINT = (0.78, 0.86, 0.92)
 SPRITE_TINTS = (
-    (("blood", "gore"), (0.62, 0.03, 0.03)),
-    (("water", "splash", "mist", "foam", "rain", "drip"), (0.78, 0.86, 0.92)),
+    (("blood", "gore"), BLOOD_TINT),
+    (("water", "splash", "mist", "foam", "rain", "drip"), WATER_TINT),
     (("dirt", "debris", "clump", "dust", "sand", "mud", "rock"), (0.38, 0.30, 0.22)),
     (("fire", "flame", "ember", "spark", "muzzle", "explo"), (1.0, 0.58, 0.20)),
     (("smk", "smoke", "steam", "gas"), (0.42, 0.42, 0.42)),
@@ -76,12 +78,62 @@ def sprite_tint(material_name):
     return NEUTRAL_TINT
 
 
-def tint_colors(material_name, colors):
-    """Swap the placeholder colour for the effect's own tint; the recorded fade (alpha) is kept."""
+def tint_colors(material_name, colors, spray=False):
+    """Swap the placeholder colour for the effect's own tint; the recorded fade (alpha) is kept.
+
+    spray: the sprite sits in a blood spray (see blood_index), so a water-like picture there is blood."""
     if not colors or not all(is_placeholder_color(color) for color in colors):
         return colors
-    red, green, blue = sprite_tint(material_name)
+    tint = sprite_tint(material_name)
+    if spray and tint == WATER_TINT:
+        tint = BLOOD_TINT
+    red, green, blue = tint
     return [(red, green, blue, color[3]) for color in colors]
+
+
+# A hit spawns one effect whose elements share a place and a time: blood bursts, a mist and splashes drawn with the
+# game's water pictures, flesh and dirt chunks. All of its soft sprites are recorded with the same placeholder
+# colour, so a water-like sprite that sits inside the blood bursts (within BLOOD_REACH metres, BLOOD_WINDOW frames)
+# is part of that spray and is tinted like the blood instead of like water.
+BLOOD_WORDS = ("blood", "gore")
+BLOOD_REACH = 2.5
+BLOOD_WINDOW = 15
+
+
+def _cell(point):
+    return tuple(math.floor(value / BLOOD_REACH) for value in point)
+
+
+def _centre(points):
+    return tuple(sum(point[axis] for point in points) / len(points) for axis in range(3))
+
+
+def blood_index(path, legacy, scale=0.0254):
+    """Cell -> [(frame, centre)] of the recorded blood sprites."""
+    index = defaultdict(list)
+    for row in rows(path):
+        if not any(word in row.get("material", "").lower() for word in BLOOD_WORDS):
+            continue
+        try:
+            points = decode(row, scale, legacy)[0]
+            frame = row["frame"]
+        except (KeyError, TypeError, ValueError, struct.error, OverflowError):
+            continue
+        centre = _centre(points)
+        index[_cell(centre)].append((frame, centre))
+    return index
+
+
+def near_blood(index, frame, points):
+    centre = _centre(points)
+    x, y, z = _cell(centre)
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                for other_frame, other in index.get((x + dx, y + dy, z + dz), ()):
+                    if abs(other_frame - frame) <= BLOOD_WINDOW and math.dist(other, centre) <= BLOOD_REACH:
+                        return True
+    return False
 
 
 # A recorded sprite names its material (gfx_fxt_bio_bloodburst_b_ds64) but not its picture. The picture is the
@@ -335,6 +387,7 @@ def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, pare
     pictures = {} if legacy or renderer == "OCTANE" else picture_index(texture_root)
     resolved = {}
     mats = {}
+    blood = blood_index(path, legacy)
     collection = bpy.data.collections.new("T6GR Drawn FX")
     (parent_collection or bpy.context.scene.collection).children.link(collection)
     if frame_offset is None:
@@ -365,7 +418,8 @@ def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, pare
             if resolved[name] is not None and key[1] is resolved[name]:
                 # The recorded V counts down from the top of the picture; Blender counts up from the bottom.
                 quad_uv = [(u, 1.0 - v) for u, v in quad_uv]
-            groups[key].append((points, quad_uv, tint_colors(key[0] or "", quad_color), indices))
+            spray = bool(blood) and sprite_tint(key[0] or "") == WATER_TINT and near_blood(blood, frame, points)
+            groups[key].append((points, quad_uv, tint_colors(key[0] or "", quad_color, spray), indices))
         if not groups:
             continue
         name = f"BO2 FX | Sample {frame}"
