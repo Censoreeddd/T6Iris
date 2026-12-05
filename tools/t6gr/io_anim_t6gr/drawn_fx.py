@@ -19,6 +19,10 @@ def rows(path):
                 yield json.loads(line)
 
 
+class DegenerateQuad(ValueError):
+    """A sprite quad with no area. There is nothing to draw, so leaving it out loses nothing."""
+
+
 def decode(row, scale, legacy):
     if row.get("source_type") not in (0, 1, 2, 4):
         raise ValueError("unsupported primitive")
@@ -46,7 +50,7 @@ def decode(row, scale, legacy):
     for triangle in (indices[:3], indices[3:]):
         a, b, c = (Vector(points[index]) for index in triangle)
         if (b - a).cross(c - a).length_squared < 1e-20:
-            raise ValueError("degenerate triangle")
+            raise DegenerateQuad("degenerate triangle")
     return points, uvs, colors, indices
 
 
@@ -392,7 +396,7 @@ def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, pare
     (parent_collection or bpy.context.scene.collection).children.link(collection)
     if frame_offset is None:
         frame_offset = bpy.context.scene.frame_start
-    report = {"quads": 0, "frames": 0, "skipped": 0, "untextured_quads": 0, "textured_quads": 0}
+    report = {"quads": 0, "frames": 0, "skipped": 0, "degenerate": 0, "untextured_quads": 0, "textured_quads": 0}
     current = -1
     for frame, records in groupby(rows(path), key=lambda row: row["frame"]):
         if type(frame) is not int or frame < current:
@@ -405,6 +409,10 @@ def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, pare
         for row in records:
             try:
                 quad = decode(row, 0.0254, legacy)
+            except DegenerateQuad:
+                # Zero-area quads (an effect's first and last instants) are normal: not a problem to report.
+                report["degenerate"] += 1
+                continue
             except (KeyError, TypeError, ValueError, struct.error, OverflowError):
                 report["skipped"] += 1
                 continue
