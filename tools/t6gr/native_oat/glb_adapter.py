@@ -182,7 +182,15 @@ def _import_gltf_model(path, collection):
     return objects
 
 
-def _choose_rig(objects, expected, model_name):
+# A game skeleton can carry helper joints that never skin the mesh, and OAT leaves them out of the GLB: the
+# campaign soldier c_usa_cia_combat_masonjr_fb records pelvis, torso_stabilizer, back_low, back_mid, neck, head
+# and shoulder next to the 125 j_* bones that do the skinning. Poses are keyed by bone name, so a recorded bone the
+# GLB lacks has nothing to drive and is skipped. A skeleton that lacks more than this share is a different
+# model, and still stops the build.
+IGNORED_MISSING_SHARE = 0.10
+
+
+def _choose_rig(objects, expected, model_name, audit=None):
     rigs = [obj for obj in objects if obj.type == "ARMATURE"]
     if not rigs:
         raise RuntimeError("OAT GLB has no imported armature for T6GR model " + model_name)
@@ -192,8 +200,13 @@ def _choose_rig(objects, expected, model_name):
     actual = {bone.name for bone in rig.pose.bones}
     missing = sorted(expected - actual)
     if missing:
-        raise RuntimeError("T6GR bone names missing from OAT GLB %s: %s" %
-                           (model_name, ", ".join(missing)))
+        if len(missing) > len(expected) * IGNORED_MISSING_SHARE:
+            raise RuntimeError("T6GR bone names missing from OAT GLB %s: %s" %
+                               (model_name, ", ".join(missing)))
+        if audit is not None:
+            audit["ignored_missing_bones"] = missing
+            audit["note"] = ("%d recorded helper bone(s) are not in the GLB and are skipped; the other %d bones "
+                             "are keyed by exact name." % (len(missing), len(expected) - len(missing)))
     return rig
 
 
@@ -318,7 +331,7 @@ def import_t6gr_glb_tracks(context, recording, glb_roots, collection, master, *,
                 objects.append(rig)
                 audit.update(restored_rigid_root=True, missing_bones=[], compatible_by_name=True)
         if rig is None:
-            rig = _choose_rig(objects, expected, name)
+            rig = _choose_rig(objects, expected, name, audit)
         templates[model_id] = {"path": path, "objects": objects, "rig": rig, "meshes": meshes}
 
     instances = []
