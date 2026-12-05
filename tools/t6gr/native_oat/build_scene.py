@@ -113,7 +113,11 @@ def _place_static_models(dump, target, model_index, world_scale):
             @ axes.to_4x4() @ Matrix.Scale(placement["scale"] * world_scale, 4)
         )
         count += 1
-    return {"static_models_placed": count, "missing_static_models": sorted(missing)}
+    materials = {slot.material for source in sources.values() for obj in source.objects
+                 for slot in obj.material_slots if slot.material}
+    return {"static_models_placed": count, "missing_static_models": sorted(missing),
+            "prop_cutout_materials": sum(1 for material in materials if material.get("t6gr_cutout_alpha")),
+            "prop_shadow_only_materials": sorted(m.name for m in materials if m.get("t6gr_shadow_only"))}
 
 
 def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_offset, texture_root,
@@ -125,6 +129,7 @@ def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_off
         digest = hashlib.sha256()
         digest.update(repr((bpy.app.version, world_scale, vertex_stride, uv_offset)).encode())
         for path in (Path(__file__), Path(__file__).with_name("glb_adapter.py"),
+                     Path(__file__).with_name("cutout.py"),
                      Path(sys.modules[GfxWorldDump.__module__].__file__),
                      dump.json_path, dump.vd0_path, dump.vd1_path, dump.index_path):
             with path.open("rb") as stream:
@@ -249,6 +254,7 @@ def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.025
         "limitations": [
             "Inline brush-model surfaces are not composed.",
             "Map materials use exported DDS albedo when available and report missing images.",
+            "Cutout transparency is inferred from each texture's alpha channel; BO2 material techniques are not exported.",
             "BO2 lightmaps and layered shader semantics are not reconstructed.",
             "GLB joint-name coverage is checked, but actual Rush rest-pose, axis, unit, and renderer validation remains required.",
         ] + (["The default sky and sun are placeholders; BO2's own lighting is not reproduced."] if lighting else []),

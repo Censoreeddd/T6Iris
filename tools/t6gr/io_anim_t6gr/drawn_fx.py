@@ -48,6 +48,21 @@ def decode(row, scale, legacy):
     return points, uvs, colors, indices
 
 
+def quad_corners(indices):
+    """Unit-square coordinates for a quad's four vertices, walked round its edge."""
+    corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    first, second = indices[:3], indices[3:]
+    shared = [index for index in first if index in second]
+    apart = [index for index in first if index not in second] + [index for index in second if index not in first]
+    if len(shared) != 2 or len(apart) != 2:
+        return corners
+    ordered = [apart[0], shared[0], apart[1], shared[1]]
+    result = [None] * 4
+    for index, corner in zip(ordered, corners):
+        result[index] = corner
+    return result
+
+
 def legacy_materials(root):
     materials, images = {}, {}
     manifest = root / "fx-textures.jsonl"
@@ -121,6 +136,24 @@ def material(name, image_path, renderer):
         links.new(alpha, alpha_mix.inputs[0])
         links.new(tex.outputs["Alpha"], alpha_mix.inputs[1])
         alpha = alpha_mix.outputs[0]
+    else:
+        # No texture was exported for this sprite, so fade its quad out to a soft round puff.
+        quad = nodes.new("ShaderNodeUVMap")
+        quad.uv_map = "BO2 Quad"
+        distance = nodes.new("ShaderNodeVectorMath")
+        distance.operation = "DISTANCE"
+        distance.inputs[1].default_value = (0.5, 0.5, 0.0)
+        falloff = nodes.new("ShaderNodeMapRange")
+        falloff.interpolation_type = "SMOOTHSTEP"
+        falloff.inputs["From Min"].default_value = 0.5
+        falloff.inputs["From Max"].default_value = 0.0
+        links.new(quad.outputs["UV"], distance.inputs[0])
+        links.new(distance.outputs["Value"], falloff.inputs["Value"])
+        alpha_mix = nodes.new("ShaderNodeMath")
+        alpha_mix.operation = "MULTIPLY"
+        links.new(alpha, alpha_mix.inputs[0])
+        links.new(falloff.outputs["Result"], alpha_mix.inputs[1])
+        alpha = alpha_mix.outputs[0]
     emission = nodes.new("ShaderNodeEmission")
     transparent = nodes.new("ShaderNodeBsdfTransparent")
     mix = nodes.new("ShaderNodeMixShader")
@@ -176,7 +209,7 @@ def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, pare
             continue
         name = f"BO2 FX | Sample {frame}"
         mesh = bpy.data.meshes.new(name)
-        vertices, uvs, colors, faces, face_materials = [], [], [], [], []
+        vertices, uvs, corners, colors, faces, face_materials = [], [], [], [], [], []
         for material_index, (key, quads) in enumerate(groups.items()):
             if key not in mats:
                 mats[key] = material(*key, renderer)
@@ -188,6 +221,7 @@ def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, pare
                 face_materials.extend((material_index, material_index))
                 vertices.extend(points)
                 uvs.extend(quad_uv)
+                corners.extend(quad_corners(indices))
                 colors.extend(quad_color)
             report["quads"] += len(quads)
         mesh.from_pydata(vertices, [], faces)
@@ -197,6 +231,10 @@ def import_drawn_fx(take, result, renderer, *, frame_offset=None, step=1.0, pare
         color_layer = mesh.color_attributes.new(name="BO2 Color", type="FLOAT_COLOR", domain="POINT")
         for loop in mesh.loops:
             uv_layer.data[loop.index].uv = uvs[loop.vertex_index]
+        vertex_of_loop = [0] * len(mesh.loops)
+        mesh.loops.foreach_get("vertex_index", vertex_of_loop)
+        mesh.uv_layers.new(name="BO2 Quad").data.foreach_set(
+            "uv", [value for index in vertex_of_loop for value in corners[index]])
         for index, color in enumerate(colors):
             color_layer.data[index].color_srgb = color
         obj = bpy.data.objects.new(name, mesh)

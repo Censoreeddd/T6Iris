@@ -11,6 +11,8 @@ import os
 import struct
 from pathlib import Path
 
+from native_oat.cutout import fix_material
+
 
 def gltf_document(path):
     """Read JSON from a .gltf or GLB v2 without depending on Blender."""
@@ -170,6 +172,13 @@ def _import_gltf_model(path, collection):
         raise RuntimeError("Blender imported no objects from OAT GLB: " + str(path))
     for obj in objects:
         _link_object(obj, collection)
+    # The export carries no alpha mode, so cutout textures arrive opaque.
+    fixed = set()
+    for obj in objects:
+        for slot in obj.material_slots:
+            if slot.material is not None and slot.material.name not in fixed:
+                fixed.add(slot.material.name)
+                fix_material(slot.material)
     return objects
 
 
