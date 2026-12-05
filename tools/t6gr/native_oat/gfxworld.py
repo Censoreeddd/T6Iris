@@ -162,7 +162,7 @@ class GfxWorldDump:
 
         material_slots = []
         missing_images = set()
-        cutouts, shadow_only = [], []
+        cutouts, shadow_only, invisible = [], [], []
         for material_index, source in enumerate(self.data["materials"]):
             material = bpy.data.materials.new(source.get("name") or "OAT material %d" % material_index)
             material.diffuse_color = (0.38, 0.38, 0.38, 1.0)
@@ -193,6 +193,8 @@ class GfxWorldDump:
                 cutouts.append(material.name)
             if "shadow_only" in changes:
                 shadow_only.append(material.name)
+            if "invisible" in changes:
+                invisible.append(material.name)
             material_slots.append(material)
             mesh.materials.append(material)
         if not material_slots:
@@ -213,4 +215,5 @@ class GfxWorldDump:
         obj["oat_brush_surface_count_skipped"] = len(self.data["surfaces"]) - int(self.data["staticSurfaceCount"])
         obj["oat_static_model_placements_not_composed"] = len(self.data.get("staticModels", []))
         return obj, {**self.summary(), "missing_color_maps": sorted(missing_images),
-                     "cutout_materials": len(cutouts), "shadow_only_materials": shadow_only}
+                     "cutout_materials": len(cutouts), "shadow_only_materials": shadow_only,
+                     "invisible_materials": invisible}

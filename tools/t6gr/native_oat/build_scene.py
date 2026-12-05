@@ -118,7 +118,8 @@ def _place_static_models(dump, target, model_index, world_scale):
                  for slot in obj.material_slots if slot.material}
     return {"static_models_placed": count, "missing_static_models": sorted(missing),
             "prop_cutout_materials": sum(1 for material in materials if material.get("t6gr_cutout_alpha")),
-            "prop_shadow_only_materials": sorted(m.name for m in materials if m.get("t6gr_shadow_only"))}
+            "prop_shadow_only_materials": sorted(m.name for m in materials if m.get("t6gr_shadow_only")),
+            "prop_invisible_materials": sorted(m.name for m in materials if m.get("t6gr_invisible"))}
 
 
 def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_offset, texture_root,

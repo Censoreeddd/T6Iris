@@ -24,6 +24,10 @@ transparency at all.
 They are kept as shadow-ray-only geometry: invisible to the camera and to
 bounce light, but still shadowing the scene.
 
+``global_invisible`` is the game's "draw nothing" material (the switched-off half
+of a ceiling light, the missing glass of a damaged panel).  Its colour map is a
+flat black, so left alone it would draw as black patches; it is made fully clear.
+
 The export has no emission either, so a light fixture's lit face renders as a
 flat diffuse disc under the sky (the grey ovals on mp_express's ceiling).  A
 lamp's colour map paints that face pure white, so for materials named like a
@@ -39,6 +43,7 @@ BLENDED_SHARE = 0.05    # share of translucent texels that makes it a blend
 
 SHADOW_ONLY = re.compile(r"shadow[ _]?caster", re.IGNORECASE)
 NO_ALPHA = re.compile(r"no[ _]?alpha|opaque", re.IGNORECASE)
+INVISIBLE = re.compile(r"(?:^|/)global_invisible(?:\.\d+)?$", re.IGNORECASE)
 # Weapon and attachment surfaces, whose alpha is a camo mask; sight lenses and
 # reticles are the parts of those models that really are see-through.
 CAMO_MASK = re.compile(r"_(?:wpn|attach)_", re.IGNORECASE)
@@ -216,14 +221,28 @@ def _shadow_only(material):
     return True
 
 
+def _invisible(material):
+    """Draw nothing for this surface, to the camera and to shadow rays alike."""
+    tree = material.node_tree
+    output = next((node for node in tree.nodes if node.type == "OUTPUT_MATERIAL" and node.is_active_output), None)
+    if output is None:
+        return False
+    clear = tree.nodes.new("ShaderNodeBsdfTransparent")
+    tree.links.new(clear.outputs[0], output.inputs["Surface"])
+    material["t6gr_invisible"] = True
+    return True
+
+
 def fix_material(material):
-    """Wire cutout alpha and hide shadow-only cards; returns what was changed."""
+    """Wire cutout alpha, hide shadow-only and invisible cards; returns what was changed."""
     tree = getattr(material, "node_tree", None)
     if tree is None:
         return []
     shader = next((node for node in tree.nodes if node.type == "BSDF_PRINCIPLED"), None)
     if shader is None:
         return []
+    if INVISIBLE.search(material.name) and _invisible(material):
+        return ["invisible"]
     changes = []
     if _missing_normal(material):
         changes.append("missing_normal")
