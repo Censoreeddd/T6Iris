@@ -329,7 +329,7 @@ def lend_map_assets(map_assets, world, lenders):
     Returns {"models": [...], "images": [...], "absent": [...], "textured": [...]}: what was linked, the pictures nobody
     has, and the prop materials that were given pictures ("model: material")."""
     data = json.loads(Path(world).read_bytes().decode("utf-8-sig"))
-    placed = {row["model"].casefold() for row in data.get("staticModels", []) if row.get("model")}
+    placed = {row["model"].lstrip(",").casefold() for row in data.get("staticModels", []) if row.get("model")}
     own = index_gltf_models([map_assets])
     lent = index_gltf_models(lenders) if lenders else {}
     models = []

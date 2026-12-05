@@ -95,7 +95,8 @@ def _place_static_models(dump, target, model_index, world_scale):
     missing = set()
     count = 0
     for placement in dump.data.get("staticModels", []):
-        name = placement["model"]
+        # A leading comma marks a model the map's zone only refers to (another zone owns it); its file is found by the name.
+        name = placement["model"].lstrip(",")
         candidates = model_index.get(name.casefold(), [])
         if len(candidates) != 1:
             missing.add(name)
@@ -139,7 +140,7 @@ def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_off
                 digest.update(path.stem.casefold().encode())
                 with path.open("rb") as stream:
                     digest.update(hashlib.file_digest(stream, "sha256").digest())
-        for asset in sorted({row["model"].casefold() for row in dump.data.get("staticModels", [])}):
+        for asset in sorted({row["model"].lstrip(",").casefold() for row in dump.data.get("staticModels", [])}):
             for path in sorted(model_index.get(asset, [])):
                 digest.update(asset.encode())
                 with path.open("rb") as stream:
