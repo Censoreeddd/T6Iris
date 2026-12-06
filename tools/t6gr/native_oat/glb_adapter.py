@@ -6,6 +6,7 @@ OAT GLB route can be evaluated without changing that importer.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import struct
@@ -275,6 +276,25 @@ def _rig_omitted_root(context, collection, model_path, model_name, expected, mes
     return rig
 
 
+# A take now and then has no entry for a model on a single frame, with the model there on the frames either side.
+# Shown as it is, the model blinks out for that frame: a first-person gun or a placed actor flickers all through
+# playback. In the four takes looked at, a hole is either 1 frame or 48 to 78 frames long (0.19 to 0.31 s at 250 fps)
+# and never between. Holes up to FILL_GAP_SECONDS are bridged: the model stays visible and takes the pose between its
+# neighbours. Longer holes are left as recorded.
+FILL_GAP_SECONDS = 0.04
+
+
+def _frames_shown(frames, fps):
+    """The frames a track's model is visible on: those it was recorded on, plus the short holes between them."""
+    limit = max(1, int(fps * FILL_GAP_SECONDS))
+    shown = set(frames)
+    ordered = sorted(shown)
+    for before, after in zip(ordered, ordered[1:]):
+        if 1 < after - before <= limit + 1:
+            shown.update(range(before + 1, after))
+    return shown
+
+
 def _animate_track(recording, key, root, meshes, master, *, world_scale=0.0254,
                    model_units="INCH", frame_offset=0.0, frame_step=1.0):
     import numpy as np
@@ -315,7 +335,7 @@ def _animate_track(recording, key, root, meshes, master, *, world_scale=0.0254,
             curves(root, action, base + ".scale", times, values[:, 7:], clock=clock)
     del channels, buffer
 
-    present = set(frames)
+    present = _frames_shown(frames, recording.fps)
     switches = {frame_offset - frame_step: True}
     previous = False
     for frame in range(recording.frame_count + 1):
@@ -329,12 +349,65 @@ def _animate_track(recording, key, root, meshes, master, *, world_scale=0.0254,
         curves(mesh, visibility, "hide_render", list(switches), list(switches.values()), True)
 
 
+def _model_shape(path):
+    """What makes a model file this model and not another: its mesh data, skeleton and node tree, as a comparable
+    value, or None for a file this cannot read. Materials and pictures are left out on purpose. The export patches
+    pictures into the cached files afterwards, so two copies of one model can differ there and nowhere else."""
+    path = Path(path)
+    if path.suffix.casefold() != ".glb":
+        return None
+    try:
+        raw = path.read_bytes()
+        document, binary, offset = None, b"", 12
+        while offset + 8 <= len(raw):
+            size, kind = struct.unpack_from("<I4s", raw, offset)
+            offset += 8
+            if kind == b"JSON":
+                document = json.loads(raw[offset:offset + size].decode("utf-8").rstrip(" \0\t\r\n"))
+            elif kind == b"BIN\0":
+                binary = raw[offset:offset + size]
+            offset += size
+    except (OSError, ValueError, struct.error):
+        return None
+    if document is None:
+        return None
+    parts = {key: document.get(key) for key in ("scene", "scenes", "nodes", "skins", "meshes", "accessors",
+                                                "bufferViews", "buffers", "animations")}
+    return hashlib.sha256(binary).hexdigest(), json.dumps(parts, sort_keys=True)
+
+
+def _textured_materials(path):
+    try:
+        materials = gltf_document(path).get("materials", [])
+    except (OSError, ValueError):
+        return 0
+    return sum(1 for material in materials
+               if (material.get("pbrMetallicRoughness") or {}).get("baseColorTexture") is not None)
+
+
+def _one_model_file(name, candidates):
+    """The file a recorded model name stands for.
+
+    Several zones of the game can hold the same model: the PMC soldiers are in faction_pmc_mp and faction_multiteam_mp,
+    and the FBI hands in faction_fbi_mp and faction_multiteam_mp. The export extracts every zone that owns a model the
+    take needs, so a take with those soldiers and hands has two copies of each. Copies with the same mesh data,
+    skeleton and node tree are one model and the one with the most coloured materials is used (the first when equal).
+    Files that differ are two models with one name, and that stops the build."""
+    if len(candidates) == 1:
+        return candidates[0]
+    shapes = [_model_shape(path) for path in candidates]
+    if shapes[0] is not None and all(shape == shapes[0] for shape in shapes[1:]):
+        return max(candidates, key=_textured_materials)
+    raise RuntimeError("Ambiguous OAT GLB basename for %s (the files differ): %s" %
+                       (name, ", ".join(str(path) for path in candidates)))
+
+
 def import_t6gr_glb_tracks(context, recording, glb_roots, collection, master, *,
                            world_scale=0.0254, model_units="INCH", frame_offset=0.0,
                            frame_step=1.0, omit=()):
     """Import every T6GR model from OAT GLB and key its matching bone tracks.
 
-    The function fails closed on missing/ambiguous model files, unskinned GLBs,
+    The function fails closed on missing model files, on two different files for one model name, unskinned GLBs,
     or bone-name gaps; it never silently drops a recorded actor. The one exception is a model the caller names in
     `omit`: the caller has found that no zone of the game has a mesh for it (a gun a mod adds, say), says so itself,
     and its tracks are left out. They come back in the result's "omitted" ({model name: track count}).
@@ -362,10 +435,7 @@ def import_t6gr_glb_tracks(context, recording, glb_roots, collection, master, *,
         candidates = index.get(name.casefold(), [])
         if not candidates:
             raise FileNotFoundError("No OAT .glb/.gltf asset found for T6GR model " + name)
-        if len(candidates) != 1:
-            raise RuntimeError("Ambiguous OAT GLB basename for %s: %s" %
-                               (name, ", ".join(str(path) for path in candidates)))
-        path = candidates[0]
+        path = _one_model_file(name, candidates)
         expected = required_bones(recording, model_id)
         audit = audit_glb_for_model(recording, model_id, path)
         reports.append(audit)
