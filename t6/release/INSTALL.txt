@@ -38,7 +38,7 @@ New in 1.4.2:
   section: the path goes to a file of its own and loads on any other map or film,
   starting where the camera is. The whole path, or the nodes you select, can be moved
   and turned as one piece.
-- Take recipes and saved ranges. Every recording keeps an .iris-take.json beside it; the
+- Take recipes and saved ranges. Every recording keeps an .iris-take.json with it; the
   Record tab opens one (Open take..., Last take), compares its settings with the tab's,
   checks whether the scene was edited since and re-records one stream of it. Saved
   ranges keeps a range of the film under a name, and Actor cues saves the actors'
@@ -56,9 +56,12 @@ New in 1.4.2:
   all its effects again at the new size, and the game's memory can't hold that) is held
   back with the reason and the way out (ReShade's Settings > General > Load only enabled
   effects), where it crashed the game before. Pressing the button again goes ahead
-  anyway. Values you set in ReShade's menu and don't save also stay through that reload.
+  anyway.
 - Fixed: An actor's left hand went through its gun; it goes to the grip, as the game
   puts a player's.
+- Fixed: Values you set in ReShade's menu and don't save (Auto Save off) went back to
+  the preset file's at a recording's Render at size (the 2K picture's tweaks at the 4K
+  recording); they stay now.
 - Fixed: After going back on the timeline, a faction emblem (the SEALs' logo) could show
   over a soldier's head: the names, ranks and icons over players follow 2D Elements now.
 - Fixed: In the Blender export, the first-person gun no longer lurches against the view
