@@ -19,6 +19,7 @@
 
 #include "Logger.hpp"
 #include "ReShade.hpp"
+#include "ReShadeCarry.hpp"
 
 namespace IWXMVM::ReShade
 {
@@ -55,6 +56,9 @@ namespace IWXMVM::ReShade
         // ReShade switched to another preset: what keys hold doesn't go through the next read, whose preset's own values
         // are the new preset's
         bool presetChanged = false;
+        // how ReShade's reshade_set_current_preset_path is told from a switch: it comes at the end of each load of its
+        // effects too (see Carrying::PresetEvents)
+        Carrying::PresetEvents presetEvents;
         struct UniformState
         {
             effect_uniform_variable handle{};
@@ -98,14 +102,8 @@ namespace IWXMVM::ReShade
         // What ReShade's menu left unsaved, by id, through a reload of its effects. A 4K capture's render size resets the
         // device, and ReShade loads the preset's file again, the last save's values, so the tweaks made since (a depth
         // of field set for the 2K picture) went back to the file's. Taken in Read from the frame before, put back in
-        // ApplyFrame once the new effects are made.
-        struct Carry
-        {
-            std::string preset;
-            std::unordered_map<std::string, Value> uniforms;
-            std::unordered_map<std::string, bool> techniques;
-        };
-        Carry carry;
+        // ApplyFrame once the new effects are made (see ReShadeCarry.hpp).
+        Carrying::Carry carry;
 
         // the frames ReShade drew its effects in (see GetReload), and whether they're on (its effects' toggle key
         // turns them all off)
@@ -301,7 +299,7 @@ namespace IWXMVM::ReShade
             if (std::exchange(presetChanged, false))
             {
                 // (another preset's own values are the ones to have)
-                carry = {};
+                Carrying::Read(carry, true, nullptr, {});
             }
             else
             {
@@ -313,16 +311,7 @@ namespace IWXMVM::ReShade
                     last = values;
                 }
                 // (a load that hasn't made the effects yet has none: what the one before it took stays)
-                if (before && last.generation == before->generation &&
-                    (!before->uniforms.empty() || !before->techniques.empty()))
-                {
-                    carry = {};
-                    carry.preset = before->presetPath;
-                    for (std::size_t i = 0; i < before->uniforms.size() && i < last.preset.size(); ++i)
-                        carry.uniforms[before->uniforms[i].id] = last.preset[i];
-                    for (std::size_t i = 0; i < before->techniques.size() && i < last.presetOn.size(); ++i)
-                        carry.techniques[before->techniques[i].id] = last.presetOn[i];
-                }
+                Carrying::Read(carry, false, before.get(), last);
                 if (before)
                 {
                     for (std::size_t i = 0; i < uniforms.size() && i < before->uniforms.size(); ++i)
@@ -556,6 +545,8 @@ namespace IWXMVM::ReShade
             if (runtime && drawing != runtime)
                 return;
             runtime = drawing;
+            // (what ReShade's menu says in this present comes after the effects are drawn)
+            Carrying::Drawn(presetEvents);
             if (readAgain)
             {
                 Read();
@@ -593,14 +584,18 @@ namespace IWXMVM::ReShade
         // has the same is left alone, and what keys hold goes by the keys.
         void ApplyCarried(const Effects& now)
         {
-            if (carry.uniforms.empty() && carry.techniques.empty())
-                return;
-            // (a load that hasn't made them yet)
-            if (now.uniforms.empty() && now.techniques.empty())
+            // (none, or a load that hasn't made the effects yet: it stays for the one after)
+            const auto use = Carrying::Check(carry, now);
+            if (use == Carrying::Use::None || use == Carrying::Use::Wait)
                 return;
             const auto kept = std::exchange(carry, {});
-            if (kept.preset != now.presetPath)
+            if (use == Carrying::Use::Drop)
+            {
+                LOG_DEBUG("ReShade: {} values it had before its effects were loaded again were another preset's ({}), "
+                          "and aren't given back",
+                          kept.uniforms.size() + kept.techniques.size(), kept.preset);
                 return;
+            }
 
             std::size_t restored = 0;
             for (std::size_t i = 0; i < uniforms.size() && i < now.uniforms.size(); ++i)
@@ -628,6 +623,9 @@ namespace IWXMVM::ReShade
                 LOG_INFO("ReShade: gave {} values back that its menu had set and not saved, through the reload of its "
                          "effects",
                          restored);
+            else
+                LOG_DEBUG("ReShade: its effects were loaded again with the {} values they had, none changed",
+                          kept.uniforms.size() + kept.techniques.size());
         }
 
         // The frame's values, at its EndScene, before ReShade draws its effects in Present: setting a technique's
@@ -819,6 +817,7 @@ namespace IWXMVM::ReShade
                 return;
             // (the handles are new)
             readAgain = true;
+            Carrying::Reloaded(presetEvents, ended);
             if (!ended)
                 return;
             // (with its toggle off reshade_begin_effects doesn't fire, and a reset took the runtime)
@@ -826,12 +825,28 @@ namespace IWXMVM::ReShade
             effectsOn = reloaded->get_effects_state();
         }
 
-        void OnSetCurrentPresetPath(effect_runtime* changed, const char*)
+        // ReShade says this for a switch of preset, and for each load of its effects too, once it has applied the
+        // preset's file to them: the values its menu set and didn't save went back to the file's then (a capture's
+        // render size loads them all), and they're the ones the mod gives back. Only a switch, or a click on "Reset all
+        // effects", makes the next read take the preset's own (see Carrying::PresetEvents).
+        void OnSetCurrentPresetPath(effect_runtime* changed, const char* applied)
         {
             if (runtime && changed != runtime)
                 return;
             readAgain = true;
-            presetChanged = true;
+            std::string known;
+            {
+                std::lock_guard lock(mutex);
+                if (effects)
+                    known = effects->presetPath;
+            }
+            const bool endsLoad = Carrying::EndsLoad(presetEvents);
+            const bool keeps = Carrying::KeepsUnsaved(endsLoad, known, applied ? applied : "");
+            if (!keeps)
+                presetChanged = true;
+            LOG_DEBUG("ReShade: its preset {} was applied to its effects, {}", applied ? applied : "",
+                      keeps ? "at the end of a load: the values its menu didn't save stay"
+                            : "a switch or a reset: the preset's own values are the ones to have");
         }
 
         bool OnReorderTechniques(effect_runtime* reordered, std::size_t, effect_technique*)
@@ -1091,6 +1106,8 @@ namespace IWXMVM::ReShade
 
     void BeforePresent()
     {
+        // (ReShade's events until the next are in its present)
+        Carrying::NextPresent(presetEvents);
         ApplyFrame();
     }
 

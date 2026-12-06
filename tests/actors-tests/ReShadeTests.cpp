@@ -5,12 +5,14 @@
 
 #include "Components/KeyframeLogic.hpp"
 #include "Components/ReShadeLogic.hpp"
+#include "ReShadeCarry.hpp"
 #include "Components/RuntimeProperties.hpp"
 #include "Components/VisualsLogic.hpp"
 
 using namespace IWXMVM;
 namespace RuntimeProperties = Components::RuntimeProperties;
 namespace ReShadeLogic = Components::ReShadeLogic;
+namespace Carrying = ReShade::Carrying;
 using Type = Types::KeyframeablePropertyType;
 
 namespace
@@ -319,4 +321,300 @@ TEST("ReShade: its clock follows the demo, standing still while paused (E1)")
     clock = ReShadeLogic::AdvanceClock(state, 500);
     CHECK(clock.timer == 500.0f);
     CHECK(clock.frameCount == 2);
+}
+
+namespace
+{
+    const std::string PRESET = "F:\\Games\\ReShadePreset.ini";
+    const std::string OTHER = "F:\\Games\\Other.ini";
+
+    // the effects of a preset as a read lists them (a generation more at each)
+    ReShade::Effects Listed(std::uint32_t generation, const std::string& preset)
+    {
+        auto effects = MakeEffects();
+        effects.presetPath = preset;
+        effects.generation = generation;
+        return effects;
+    }
+
+    // the values of the frame that drew them
+    ReShade::Values ValuesOf(const ReShade::Effects& effects, float value, bool on)
+    {
+        ReShade::Values values;
+        values.generation = effects.generation;
+        values.preset.assign(effects.uniforms.size(), ReShade::Value{value, 0, 0, 0});
+        values.drawn = values.preset;
+        values.presetOn.assign(effects.techniques.size(), on);
+        values.drawnOn = values.presetOn;
+        return values;
+    }
+
+    // The mod's side of a run of ReShade's events, in the order ReShade fires them: what ReShade.cpp decides with
+    // Carrying is here as it decides it, the rest is ReShade's: its value (one uniform and one technique stand for
+    // all), the preset file's, and whether it lists its effects (it doesn't while it loads and makes them).
+    struct Run
+    {
+        Carrying::PresetEvents events;
+        Carrying::Carry carry;
+        bool presetChanged = false;
+        bool readAgain = false;
+        bool runtime = true;  // the mod has ReShade's runtime (a reset of the device takes it until the load ends)
+        std::shared_ptr<const ReShade::Effects> listed;
+        ReShade::Values values;
+        // ReShade's: the preset it has, its effects' values (the menu's, saved or not) and whether it lists them
+        std::string preset = PRESET;
+        float menu = 0.0f;
+        bool menuOn = false;
+        bool listing = true;
+        // the preset file's
+        float file = 0.2f;
+        bool fileOn = false;
+        std::uint32_t restored = 0;
+
+        void Start(float menuValue, bool menuIsOn)
+        {
+            menu = menuValue;
+            menuOn = menuIsOn;
+            listed = std::make_shared<const ReShade::Effects>(Listed(1, preset));
+            values = ValuesOf(*listed, menu, menuOn);
+        }
+
+        // BeforePresent: the frame's EndScene, before ReShade's present
+        void Frame()
+        {
+            Carrying::NextPresent(events);
+            if (!runtime)
+                return;
+            if (readAgain)
+            {
+                Read();
+                readAgain = false;
+            }
+            if (const auto use = Carrying::Check(carry, *listed); use != Carrying::Use::None && use != Carrying::Use::Wait)
+            {
+                const auto kept = std::exchange(carry, {});
+                if (use == Carrying::Use::Give)
+                {
+                    const auto uniform = kept.uniforms.find(listed->uniforms[0].id);
+                    if (uniform != kept.uniforms.end() && uniform->second[0] != menu)
+                    {
+                        menu = uniform->second[0];
+                        ++restored;
+                    }
+                    const auto technique = kept.techniques.find(listed->techniques[0].id);
+                    if (technique != kept.techniques.end() && technique->second != menuOn)
+                    {
+                        menuOn = technique->second;
+                        ++restored;
+                    }
+                }
+            }
+            values = ValuesOf(*listed, menu, menuOn);
+        }
+
+        void Read()
+        {
+            const auto before = listed;
+            if (std::exchange(presetChanged, false))
+                Carrying::Read(carry, true, nullptr, {});
+            else
+                Carrying::Read(carry, false, before.get(), values);
+            auto now = listing ? Listed(before->generation + 1, preset) : ReShade::Effects{};
+            now.presetPath = preset;
+            now.generation = before->generation + 1;
+            listed = std::make_shared<const ReShade::Effects>(std::move(now));
+        }
+
+        // reshade_reloaded_effects; `ended` when ReShade lists techniques at it
+        void Reloaded(bool ended)
+        {
+            readAgain = true;
+            Carrying::Reloaded(events, ended);
+            if (ended)
+                runtime = true;
+        }
+
+        // reshade_begin_effects: the present drew the effects
+        void Drawn()
+        {
+            Carrying::Drawn(events);
+        }
+
+        // ReShade applied the file to the effects (the menu's values are gone) and says reshade_set_current_preset_path
+        // with the preset it has: `now` the one it has by then (another, when the menu switched)
+        void PresetPath(const std::string& now)
+        {
+            menu = file;
+            menuOn = fileOn;
+            readAgain = true;
+            const auto known = listed ? listed->presetPath : std::string();
+            preset = now;
+            const bool endsLoad = Carrying::EndsLoad(events);
+            if (!Carrying::KeepsUnsaved(endsLoad, known, preset))
+                presetChanged = true;
+        }
+    };
+}  // namespace
+
+TEST("ReShade: a load of all its effects at a new render size gives the values its menu didn't save back")
+{
+    // Auto Save off: the menu's value (0.8) and a technique turned on aren't in the file (0.2, off)
+    for (const bool runtimeKept : {true, false})
+    {
+        Run run;
+        run.Start(0.8f, true);
+        run.Frame();
+        CHECK(run.values.preset[0][0] == 0.8f);
+        // the device is reset and ReShade loads its effects again, the first of its two events with none listed
+        run.listing = false;
+        run.runtime = runtimeKept;
+        run.Reloaded(false);
+        for (int i = 0; i < 20; ++i)
+            run.Frame();
+        // its files are read: the preset's file is applied to the effects, and it says so
+        run.PresetPath(PRESET);
+        // the effects are made one a frame and listed again when they're made, and it says so
+        for (int i = 0; i < 5; ++i)
+            run.Frame();
+        run.listing = true;
+        run.Reloaded(true);
+        run.Drawn();
+        run.Frame();
+        run.Frame();
+        CHECK(run.menu == 0.8f);
+        CHECK(run.menuOn);
+        CHECK(run.restored == 2);
+        CHECK(run.values.preset[0][0] == 0.8f);
+        CHECK(run.carry.Empty());
+    }
+}
+
+TEST("ReShade: a load of one effect gives them back too, whichever way its events come")
+{
+    for (const bool listedAtStart : {false, true})
+    {
+        Run run;
+        run.Start(0.8f, false);
+        run.Frame();
+        run.Frame();
+        // one present: the effect goes, the file is applied, it says so; the effects are made over the next
+        run.listing = false;
+        run.Reloaded(listedAtStart);
+        run.PresetPath(PRESET);
+        run.Frame();
+        run.Frame();
+        run.listing = true;
+        run.Reloaded(true);
+        run.Frame();
+        run.Frame();
+        CHECK(run.menu == 0.8f);
+        CHECK(run.restored == 1);
+    }
+}
+
+TEST("ReShade: its menu's reset of all effects takes the preset's own values, not the unsaved ones")
+{
+    Run run;
+    run.Start(0.8f, false);
+    run.Frame();
+    // a present that drew its effects, then its overlay, where the click is (a load that ended in this present, before
+    // the effects, doesn't make it the load's)
+    run.Frame();
+    run.Reloaded(true);
+    run.Drawn();
+    run.PresetPath(PRESET);
+    run.Frame();
+    run.Frame();
+    CHECK(run.menu == 0.2f);
+    CHECK(run.restored == 0);
+    CHECK(run.carry.Empty());
+}
+
+TEST("ReShade: another preset has its own values, whether ReShade loads its effects again for it or not")
+{
+    Run switched;
+    switched.Start(0.8f, false);
+    switched.Frame();
+    switched.Frame();
+    switched.Drawn();
+    switched.PresetPath(OTHER);
+    switched.Frame();
+    switched.Frame();
+    CHECK(switched.menu == 0.2f);
+    CHECK(switched.restored == 0);
+    CHECK(switched.listed->presetPath == OTHER);
+
+    // (a preset with other preprocessor definitions makes it load all its effects: its path comes at the end)
+    Run loaded;
+    loaded.Start(0.8f, false);
+    loaded.Frame();
+    loaded.listing = false;
+    loaded.Reloaded(false);
+    loaded.Frame();
+    loaded.PresetPath(OTHER);
+    loaded.Frame();
+    loaded.listing = true;
+    loaded.Reloaded(true);
+    loaded.Frame();
+    loaded.Frame();
+    CHECK(loaded.menu == 0.2f);
+    CHECK(loaded.restored == 0);
+    CHECK(loaded.listed->presetPath == OTHER);
+}
+
+TEST("ReShade: the end of a load is told from a click, however long after its start")
+{
+    Carrying::PresetEvents events;
+    Carrying::NextPresent(events);
+    Carrying::Reloaded(events, false);
+    for (int i = 0; i < 100; ++i)
+        Carrying::NextPresent(events);
+    CHECK(Carrying::EndsLoad(events));
+    // (its start is spent by then: a click later is a click, though a load ended in an earlier present)
+    Carrying::NextPresent(events);
+    Carrying::Reloaded(events, true);
+    Carrying::NextPresent(events);
+    Carrying::Drawn(events);
+    CHECK(!Carrying::EndsLoad(events));
+    // a click in a present no load came in
+    Carrying::NextPresent(events);
+    CHECK(!Carrying::EndsLoad(events));
+    // the preset a load applied is the one that was read, or nothing was read yet
+    CHECK(Carrying::KeepsUnsaved(true, PRESET, PRESET));
+    CHECK(Carrying::KeepsUnsaved(true, "", PRESET));
+    CHECK(!Carrying::KeepsUnsaved(true, PRESET, OTHER));
+    CHECK(!Carrying::KeepsUnsaved(false, PRESET, PRESET));
+}
+
+TEST("ReShade: what the read before took stays for the one after while ReShade lists no effects")
+{
+    const auto old = Listed(1, PRESET);
+    const ReShade::Effects empty{.presetPath = PRESET, .generation = 2};
+    Carrying::Carry carry;
+    // the read a load's start asked for: the old effects were listed and their frame's values are theirs
+    Carrying::Read(carry, false, &old, ValuesOf(old, 0.8f, true));
+    CHECK(carry.uniforms.size() == old.uniforms.size());
+    CHECK(carry.techniques.size() == old.techniques.size());
+    CHECK(carry.uniforms.at(old.uniforms[0].id)[0] == 0.8f);
+    CHECK(carry.techniques.at(old.techniques[0].id));
+    // the read after it lists none: the carry stays, and waits
+    Carrying::Read(carry, false, &empty, ValuesOf(empty, 0.2f, false));
+    CHECK(carry.uniforms.at(old.uniforms[0].id)[0] == 0.8f);
+    CHECK(Carrying::Check(carry, empty) == Carrying::Use::Wait);
+    // values of another generation than the effects' aren't theirs
+    const auto later = Listed(3, PRESET);
+    auto wrong = ValuesOf(later, 0.1f, false);
+    wrong.generation = 99;
+    Carrying::Read(carry, false, &later, wrong);
+    CHECK(carry.uniforms.at(old.uniforms[0].id)[0] == 0.8f);
+    // the new effects are the same preset's: given; another's: dropped
+    CHECK(Carrying::Check(carry, later) == Carrying::Use::Give);
+    CHECK(Carrying::Check(carry, Listed(3, OTHER)) == Carrying::Use::Drop);
+    // a switch of preset empties it
+    Carrying::Read(carry, true, &later, ValuesOf(later, 0.1f, false));
+    CHECK(carry.Empty());
+    CHECK(Carrying::Check(carry, later) == Carrying::Use::None);
+    // the first read has no effects before it
+    Carrying::Read(carry, false, nullptr, {});
+    CHECK(carry.Empty());
 }
