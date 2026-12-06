@@ -32,8 +32,11 @@ namespace IWXMVM::Components
         // wrong, and return whether they did it.
         bool Save(const std::filesystem::path& path);
         // Replaces the edited camera's nodes (and the look-at targets, when the file has them) with the file's, the
-        // first node at the playhead: one step to undo. The nodes become the timeline's selection.
-        bool Load(const std::filesystem::path& path);
+        // first node at the playhead: one step to undo. The nodes become the timeline's selection. With atCamera the
+        // path is also put with its first node where the camera is, facing the way it does (as StartAtCamera does,
+        // within the same step), so a path saved on one map starts where you've flown to on another; without it, the
+        // path is where it was saved.
+        bool Load(const std::filesystem::path& path, bool atCamera);
         // where the campaths are kept, made when asked (the file dialogs open there)
         static std::filesystem::path GetFolder();
 

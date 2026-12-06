@@ -243,6 +243,78 @@ TEST("campath transform: the turn to the camera's heading is never more than hal
         }
 }
 
+TEST("campath transform: a path read from a file starts at the camera, its look-at targets and shape with it")
+{
+    // (the path from the first real test: saved on one map, put at the camera on another)
+    std::vector<Types::Keyframe> nodes = {
+        Node(30260, {2232.6238f, 3201.7578f, 114.87997f}, {-4.420729f, 452.62323f, -0.0f}, 60.0f),
+        Node(30762, {2232.6238f, 3266.8f, 114.87997f}, {-4.420729f, 452.62323f, 0.0f}, 60.0f),
+        Node(31038, {2232.6238f, 3294.8f, 114.87997f}, {-10.4f, 448.4f, -0.0f}, 60.0f),
+    };
+    nodes[1].interpolation = Types::KeyInterpolation::Smooth;
+    nodes[1].easeOut = 0.47f;
+    std::vector<Types::Keyframe> aim = {Target(30695, {2225.5796f, 3386.5896f, 123.0489f})};
+    const auto before = nodes;
+    const auto aimBefore = aim;
+    const glm::vec3 camera(-300.0f, 120.0f, 64.0f);
+
+    CHECK(CampathTransform::PlaceAtCamera(nodes, aim, camera, 200.0f, NearestOf));
+
+    // the first node is the camera's place, and its heading the camera's
+    CHECK(Near(nodes[0].value.cameraData.position, camera, 1.0e-3f));
+    CHECK_NEAR(std::remainder(nodes[0].value.cameraData.rotation.y - 200.0f, 360.0f), 0.0f, 1.0e-3);
+    // the others kept their shape: as far on, turned by the same heading (about 3 degrees round from the path's line)
+    const float turned = 200.0f - 452.62323f;
+    const glm::mat3 turn = CampathTransform::TurnMatrix({0.0f, turned, 0.0f});
+    for (std::size_t i = 1; i < nodes.size(); ++i)
+    {
+        const auto offset = before[i].value.cameraData.position - before[0].value.cameraData.position;
+        CHECK(Near(nodes[i].value.cameraData.position - nodes[0].value.cameraData.position, turn * offset, 1.0e-2f));
+        CHECK_NEAR(nodes[i].value.cameraData.rotation.y - nodes[0].value.cameraData.rotation.y,
+                   before[i].value.cameraData.rotation.y - before[0].value.cameraData.rotation.y, 1.0e-3);
+        CHECK_NEAR(nodes[i].value.cameraData.rotation.x, before[i].value.cameraData.rotation.x, 1.0e-4);
+    }
+    // (it went along the line it was on, which is now the camera's line less the 2.6 degrees it was off by)
+    CHECK(Near(glm::normalize(nodes[1].value.cameraData.position - nodes[0].value.cameraData.position),
+               Forward({0.0f, 200.0f - 2.62323f, 0.0f}), 1.0e-3f));
+    // times, fields of view and how each node eases are the file's
+    for (std::size_t i = 0; i < nodes.size(); ++i)
+    {
+        CHECK(nodes[i].tick == before[i].tick);
+        CHECK_NEAR(nodes[i].value.cameraData.fov, before[i].value.cameraData.fov, 1.0e-6);
+    }
+    CHECK(nodes[1].interpolation == Types::KeyInterpolation::Smooth);
+    CHECK_NEAR(nodes[1].easeOut, 0.47f, 1.0e-6);
+    // the look-at target went the same way, so it is looked at from where it was
+    CHECK(aim[0].tick == aimBefore[0].tick);
+    CHECK(Near(aim[0].value.vector3 - nodes[0].value.cameraData.position,
+               turn * (aimBefore[0].value.vector3 - before[0].value.cameraData.position), 1.0e-2f));
+}
+
+TEST("campath transform: a path with no look-at targets or no nodes is put without trouble, one already there is left")
+{
+    std::vector<Types::Keyframe> nodes = {Node(0, {10.0f, 20.0f, 30.0f}, {1.0f, 2.0f, 3.0f}),
+                                          Node(500, {40.0f, 20.0f, 30.0f}, {1.0f, 2.0f, 3.0f})};
+    std::vector<Types::Keyframe> none;
+
+    // no targets: the nodes still go
+    CHECK(CampathTransform::PlaceAtCamera(nodes, none, {5.0f, 6.0f, 7.0f}, 90.0f, NearestOf));
+    CHECK(none.empty());
+    CHECK(Near(nodes[0].value.cameraData.position, {5.0f, 6.0f, 7.0f}, 1.0e-3f));
+
+    // already at the camera (where it was put, facing as it faces): nothing to do, nothing moved
+    const auto placed = nodes;
+    CHECK(!CampathTransform::PlaceAtCamera(nodes, none, {5.0f, 6.0f, 7.0f}, nodes[0].value.cameraData.rotation.y,
+                                           NearestOf));
+    for (std::size_t i = 0; i < nodes.size(); ++i)
+        CHECK(Near(nodes[i].value.cameraData.position, placed[i].value.cameraData.position, 1.0e-6f));
+
+    // nothing to put
+    std::vector<Types::Keyframe> empty;
+    CHECK(!CampathTransform::PlaceAtCamera(empty, none, {1.0f, 2.0f, 3.0f}, 45.0f, NearestOf));
+    CHECK(empty.empty());
+}
+
 // ---- CampathFile ----
 
 TEST("campath file: a path comes back as it was written, shapes and all")

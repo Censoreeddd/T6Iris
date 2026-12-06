@@ -74,6 +74,9 @@ namespace IWXMVM
         bool sceneInFilm = true;
         // the mod's blurs and lens effects drawn after ReShade's effects, not before them
         bool effectsAfterReShade = false;
+        // a campath loaded from a file starts at the camera (its first node where the camera is, facing the way it
+        // does), so the same movement goes wherever you've flown to; off, it comes in where it was saved
+        bool campathLoadsAtCamera = true;
         // the logo animation played once as the game starts
         bool showIntroLogo = true;
         // models drawn at their best detail while a film plays, however far they are

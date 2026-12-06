@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <span>
+#include <vector>
 
 #include "glm/gtx/euler_angles.hpp"
 #include "Types/Keyframe.hpp"
@@ -98,5 +99,33 @@ namespace IWXMVM::Components::CampathTransform
         change.turn.y = static_cast<float>(std::remainder(static_cast<double>(cameraYaw - first.rotation.y), 360.0));
         change.move = cameraPosition - first.position;
         return change;
+    }
+
+    // A path that isn't in the map yet (one read from a file) put as the change puts it: its nodes, and the dolly's
+    // look-at targets with them (they are points of the map, so they go the same way).
+    template <typename NearestAngles>
+    void Place(std::vector<Types::Keyframe>& nodes, std::vector<Types::Keyframe>& aim, const Change& change,
+               NearestAngles nearestAngles)
+    {
+        for (auto& node : nodes)
+            node.value.cameraData = Apply(node.value.cameraData, change, nearestAngles);
+        for (auto& target : aim)
+            target.value = Types::KeyframeValue(Apply(target.value.vector3, change));
+    }
+
+    // That path started at the camera: its first node where the camera is, facing the way the camera does (see
+    // StartAt). False, and nothing moved, when it has no nodes or already starts there.
+    template <typename NearestAngles>
+    bool PlaceAtCamera(std::vector<Types::Keyframe>& nodes, std::vector<Types::Keyframe>& aim,
+                       glm::vec3 cameraPosition, float cameraYaw, NearestAngles nearestAngles)
+    {
+        const auto first = GetFirst(nodes);
+        if (!first)
+            return false;
+        const auto change = StartAt(first->value.cameraData, cameraPosition, cameraYaw);
+        if (change.IsNone())
+            return false;
+        Place(nodes, aim, change, nearestAngles);
+        return true;
     }
 }  // namespace IWXMVM::Components::CampathTransform

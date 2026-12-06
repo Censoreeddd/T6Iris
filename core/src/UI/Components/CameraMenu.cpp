@@ -926,6 +926,15 @@ namespace IWXMVM::UI
             CommandButton(ICON_FA_FILE_ARROW_DOWN " Save...", "campath.save", "campath.save", ImVec2(half, 0));
             ImGui::SameLine();
             CommandButton(ICON_FA_FILE_IMPORT " Load...", "campath.load", "campath.load", ImVec2(half, 0));
+
+            // a path saved on another map has that map's places: loaded, it starts where the camera is (or stays
+            // where it was saved)
+            auto& preferences = PreferencesConfiguration::Get();
+            if (ImGui::Checkbox("Start a loaded path at the camera", &preferences.campathLoadsAtCamera))
+                Configuration::Get().Write(true);
+            ImGui::SetItemTooltip("On: Load puts the path's first node where the camera is, facing the way it does, so "
+                                  "the same movement starts wherever you have flown to on this map. Off: the path "
+                                  "comes in where it was saved, which suits the map it was saved on");
         }
 
         if (nodes.empty())

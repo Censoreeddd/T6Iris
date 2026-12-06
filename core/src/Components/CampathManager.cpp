@@ -3,6 +3,7 @@
 
 #include "CampathFile.hpp"
 #include "Mod.hpp"
+#include "Configuration/PreferencesConfiguration.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Commands.hpp"
 #include "UI/Toasts.hpp"
@@ -197,6 +198,14 @@ namespace IWXMVM::Components
             return *active;
         }
 
+        // whether there is a camera to put a path by: not when the dolly is the only one there has been
+        bool HasPlacementCamera()
+        {
+            auto& cameraManager = CameraManager::Get();
+            return cameraManager.GetActiveCamera()->GetMode() != Camera::Mode::Dolly ||
+                   static_cast<bool>(cameraManager.GetPreviousActiveCamera());
+        }
+
         // the nodes and look-at targets a drag of Move or Turn is on, as they were when it began
         struct Drag
         {
@@ -361,7 +370,7 @@ namespace IWXMVM::Components
         return true;
     }
 
-    bool CampathManager::Load(const std::filesystem::path& path)
+    bool CampathManager::Load(const std::filesystem::path& path, bool atCamera)
     {
         const auto name = path.filename().string();
         nlohmann::json root;
@@ -396,6 +405,15 @@ namespace IWXMVM::Components
         auto& keyframeManager = KeyframeManager::Get();
         if (drag)
             CancelTransform();
+        // The path from another map isn't where you are: with the camera for it, the path (and its look-at targets) is
+        // put with its first node there, facing the way the camera does, before it is added, so it is the same step
+        const bool put = atCamera && HasPlacementCamera();
+        if (put)
+        {
+            auto& camera = GetPlacementCamera();
+            CampathTransform::PlaceAtCamera(campath->nodes, campath->aim, camera.GetPosition(), camera.GetRotation().y,
+                                            MathUtils::NearestAngles);
+        }
         // (one step: the old nodes out, the file's in, its speed, and the look-at targets with them)
         auto& history = UndoHistory::Get();
         history.BeginGroup("load a campath");
@@ -419,12 +437,13 @@ namespace IWXMVM::Components
         const auto length = CampathFile::GetLength(*campath);
         auto message = std::format("Loaded {}: {} nodes{}", path.stem().string(), campath->nodes.size(),
                                    length > 0 ? std::format(", {:.1f} s", length / 1000.0) : std::string());
+        message += put ? ", starting at the camera" : ", where it was saved";
         if (const auto end = Mod::GetGameInterface()->GetDemoInfo().endTick; end > 0 && campath->start + length > end)
             message += " (past the end of this demo)";
         if (campath->skipped > 0)
             message += std::format(" ({} left out)", campath->skipped);
-        LOG_INFO("Loaded the campath {} ({} nodes, first at tick {})", path.string(), campath->nodes.size(),
-                 campath->start);
+        LOG_INFO("Loaded the campath {} ({} nodes, first at tick {}{})", path.string(), campath->nodes.size(),
+                 campath->start, put ? ", started at the camera" : "");
         UI::Toasts::Show(std::move(message), true);
         return true;
     }
@@ -636,8 +655,9 @@ namespace IWXMVM::Components
                 [this] {
                     const auto path = PathUtils::OpenFileDialog(
                         false, OFN_EXPLORER | OFN_FILEMUSTEXIST, "Campath (*.json)\0*.json\0", "json", GetFolder());
+                    // (at the camera or where it was saved, as the Camera tab's tick says)
                     if (path)
-                        Load(*path);
+                        Load(*path, PreferencesConfiguration::Get().campathLoadsAtCamera);
                 },
             .keywords = "dolly path nodes import open file another map",
         });
@@ -657,8 +677,7 @@ namespace IWXMVM::Components
                 []() -> std::optional<std::string> {
                 if (auto reason = WhyNoNodes())
                     return reason;
-                if (CameraManager::Get().GetActiveCamera()->GetMode() == Camera::Mode::Dolly &&
-                    !CameraManager::Get().GetPreviousActiveCamera())
+                if (!HasPlacementCamera())
                     return "Switch to another camera first";
                 return std::nullopt;
             },
