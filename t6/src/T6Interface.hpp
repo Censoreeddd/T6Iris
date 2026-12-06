@@ -1250,12 +1250,37 @@ namespace IWXMVM::T6
             typedef void(__cdecl * UI_SetVisibilityBit_t)(int localClientNum, int bit, int on);
             reinterpret_cast<UI_SetVisibilityBit_t>(GetGameAddresses().UI_SetVisibilityBit())(
                 0, VISIBILITY_BIT_HUD_HARDCORE, hud.showPlayerHUD ? 0 : 1);
-            // the names, ranks and icons over players: their defaults back, or 0; and the objectives' icons
+            // the names, ranks and icons over players: their defaults back, or 0, with 2D Elements as well as Icons and
+            // Text. Left at their defaults with 2D Elements off, they showed a faction's emblem and name over a
+            // soldier's head once the film was taken back in time (demo_back): the theater's HUD flag (2D Elements
+            // off) is not asked by every place the game queues a name (the one cg_drawFriendlyNames turns on, 0x582950,
+            // doesn't), so what is drawn is held to nothing here
+            const bool overhead = hud.show2DElements && hud.showIconsAndText;
+            {
+                // (a diagnostic: what the game has the settings at as each frame starts, when that changes, at most
+                // once a second: they were put as the frame before left them, unless the game moved them since)
+                static std::string last;
+                static std::uint64_t lastAt = 0;
+                const auto number = [](std::string_view name) {
+                    const auto value = Functions::GetDvarNumber(name);
+                    return value ? std::format("{:g}", *value) : std::string("?");
+                };
+                const auto now = std::format("names {}, ranks {}, icons {}, drawFriendlyNames {}; shown {}",
+                                             number("cg_overheadNamesSize"), number("cg_overheadRankSize"),
+                                             number("cg_overheadIconSize"), number("cg_drawFriendlyNames"), overhead);
+                if (now != last && GetTickCount64() - lastAt >= 1000)
+                {
+                    last = now;
+                    lastAt = GetTickCount64();
+                    LOG_DEBUG("T6: the names over players: {}", now);
+                }
+            }
             for (const auto name : {"cg_overheadNamesSize", "cg_overheadRankSize", "cg_overheadIconSize"})
             {
                 if (const auto standard = Functions::GetDvarDefault(name))
-                    Functions::SetDvarNumber(name, hud.showIconsAndText ? *standard : 0.0f);
+                    Functions::SetDvarNumber(name, overhead ? *standard : 0.0f);
             }
+            // (and the objectives' icons)
             Functions::SetDvarNumber("ui_hud_showobjicons", hud.showIconsAndText ? 1.0f : 0.0f);
             Theater::SetPopupsShown(hud.showIconsAndText);
             Functions::SetDvarNumber("cg_drawShellshock", hud.showShellshock ? 1.0f : 0.0f);
