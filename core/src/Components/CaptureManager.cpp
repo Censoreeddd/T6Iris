@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include <unordered_set>
 #include "CaptureManager.hpp"
 #include "ExrSequence.hpp"
 #include "CaptureOutputDirectory.hpp"
@@ -24,6 +25,7 @@
 #include "Components/TexturePack.hpp"
 #include "Graphics/Graphics.hpp"
 #include "Utilities/PathUtils.hpp"
+#include "Utilities/Faults.hpp"
 #include "Setup/Folders.hpp"
 #include "UI/Toasts.hpp"
 #include "D3D9.hpp"
@@ -909,7 +911,8 @@ namespace IWXMVM::Components
         if (step == Step::Ask)
         {
             if (restart->heldMs)
-                LOG_INFO("ReShade loaded its effects: the renderer restarts after {} ms", restart->heldMs);
+                LOG_INFO("ReShade loaded its effects: the renderer restarts after {} ms; {}", restart->heldMs,
+                         Faults::DescribeMemory());
             // (the loading screen has been drawn by now, so the picture has it)
             D3D9::KeepWindowPicture();
             if (!AskForRestart(kind))
@@ -1280,7 +1283,9 @@ namespace IWXMVM::Components
         {
             StartCapture();
             if (!IsCapturing() && !switchingRenderSize)
-                throw std::runtime_error("The stream could not start. Check the recording folder, FFmpeg and Iris log.");
+                throw std::runtime_error(!startRefusal.empty()
+                                             ? startRefusal
+                                             : "The stream could not start. Check the recording folder, FFmpeg and Iris log.");
         }
         catch (...)
         {
@@ -1311,8 +1316,68 @@ namespace IWXMVM::Components
         replayCamera = Camera::Mode::Count;
     }
 
+    std::optional<std::string> CaptureManager::GetMemoryWarning() const
+    {
+        std::lock_guard lock(memoryWarningMutex);
+        const auto& size = captureSettings.renderResolution;
+        if (!size || !memoryWarned || !AddressSpaceLogic::IsLive(memoryWarned, GetTickCount64()) ||
+            memoryWarned->width != size->width || memoryWarned->height != size->height)
+            return std::nullopt;
+        return memoryWarning;
+    }
+
+    bool CaptureManager::HoldForMemory(const Resolution& target)
+    {
+        // ReShade makes all its effects again at the size, a thing that took the game's last memory (the effects it has
+        // loaded are what counts: with "Load only enabled effects" it lists those alone)
+        const auto effects = ReShade::GetEffects();
+        std::unordered_set<std::string_view> files;
+        if (effects)
+            for (const auto& technique : effects->techniques)
+                files.insert(technique.file);
+        const auto loaded = static_cast<std::uint32_t>(files.size());
+        const auto need = AddressSpaceLogic::GetRenderNeed(target.width, target.height, loaded);
+        std::lock_guard lock(memoryWarningMutex);
+        if (need.None())
+        {
+            memoryWarned.reset();
+            memoryWarning.clear();
+            return false;
+        }
+        const auto stats = Faults::ReadMemory();
+        const AddressSpaceLogic::AddressSpace space{stats.freeAddressSpace, stats.largestFreeBlock};
+        const bool isShort = AddressSpaceLogic::IsShortForRender(space, need);
+        LOG_INFO("Render at {} with {} ReShade effects loaded: {}; it wants about {} MB ({} MB in one piece){}",
+                 target.ToString(), loaded, AddressSpaceLogic::Describe(space), need.free >> 20, need.largest >> 20,
+                 isShort ? ": short" : "");
+        const auto now = GetTickCount64();
+        if (!isShort)
+        {
+            memoryWarned.reset();
+            memoryWarning.clear();
+            return false;
+        }
+        if (AddressSpaceLogic::Confirms(memoryWarned, target.width, target.height, now))
+        {
+            LOG_WARN("The capture at {} goes ahead on a second press, with the memory short for ReShade's {} effects",
+                     target.ToString(), loaded);
+            memoryWarned.reset();
+            memoryWarning.clear();
+            return false;
+        }
+        memoryWarned = AddressSpaceLogic::Warn(memoryWarned, target.width, target.height, now);
+        memoryWarning = AddressSpaceLogic::DescribeHeldBack(target.width, target.height, loaded, space, need);
+        startRefusal = memoryWarning;
+        auto logged = memoryWarning;
+        std::ranges::replace(logged, '\n', ' ');
+        LOG_ERROR("The capture at {} is held back for the memory: {}", target.ToString(), logged);
+        UI::Toasts::Show(std::format("Not enough memory to render at {}: see the Capture window", target.ToString()));
+        return true;
+    }
+
     void CaptureManager::StartCapture()
     {
+        startRefusal.clear();
         if (captureSettings.startTick >= captureSettings.endTick)
         {
             LOG_ERROR("Start tick must be less than end tick");
@@ -1325,6 +1390,10 @@ namespace IWXMVM::Components
         const auto sceneOnly = captureSettings.sceneExport.enabled && captureSettings.sceneExport.only;
         const bool resizing = !sceneOnly && captureSettings.outputFormat != OutputFormat::T6Recording &&
             captureSettings.renderResolution.has_value() && GetBackBufferSize() != captureSettings.renderResolution;
+
+        // (held back for the memory: the game would crash)
+        if (resizing && HoldForMemory(captureSettings.renderResolution.value()))
+            return;
 
         // the capture starts once the game renders at the size asked for, see OnRenderFrame
         // (the view's own size for the shape goes with the capture's: back after it, see UpdatePreviewSize)

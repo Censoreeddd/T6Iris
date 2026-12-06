@@ -1,4 +1,7 @@
 #pragma once
+#include <cstdint>
+#include <optional>
+#include <string>
 
 namespace IWXMVM::Components::AddressSpaceLogic
 {
@@ -20,4 +23,60 @@ namespace IWXMVM::Components::AddressSpaceLogic
 
     // "425 MB free, the largest block 325 MB"
     std::string Describe(const AddressSpace& space);
+
+    // ---- a capture's render size ----
+    // A capture that renders at another size than the window's (2K, 4K) has ReShade make all its effects again at that
+    // size: each is compiled at it (none is in ReShade's cache at a size it hasn't had), on a thread for each core of the
+    // PC, and its textures and shaders made. With a full ReShade folder loaded ("Load only enabled effects" off: 1,044
+    // effects) that wants more of the game's address space than a game with its models and animations has left. A 2,560
+    // x 1,440 render with 293 MB free (77 MB in one piece) died in ReShade's bad allocation as the load ended; a 3,840
+    // x 2,160 one with 164 MB free ran out of it while the effects compiled. The check is for those: it holds the
+    // capture back, saying why, and the next press of the button goes ahead anyway.
+
+    // ReShade with this many effects loaded or more is what takes the memory (a few effects don't)
+    inline constexpr std::uint32_t HEAVY_EFFECTS = 64;
+    // what a render at a size wants, for each pixel of it: of the address space in all, and in one piece (what its
+    // largest textures and arrays are made of: the capture's own frames too)
+    inline constexpr std::uint64_t RENDER_FREE_PER_PIXEL = 60;
+    inline constexpr std::uint64_t RENDER_BLOCK_PER_PIXEL = 32;
+
+    struct RenderNeed
+    {
+        std::uint64_t free = 0;
+        std::uint64_t largest = 0;
+
+        // none: ReShade has too few effects loaded to make the check worth it
+        bool None() const
+        {
+            return free == 0 && largest == 0;
+        }
+    };
+
+    // What a render at width x height wants with ReShade's `effects` loaded (none below HEAVY_EFFECTS)
+    RenderNeed GetRenderNeed(std::int32_t width, std::int32_t height, std::uint32_t effects);
+    // Whether the address space is short of it (no need is never short)
+    bool IsShortForRender(const AddressSpace& space, const RenderNeed& need);
+
+    // The capture that was held back: its size and when (ms of the clock), for the next press to go ahead. It goes ahead
+    // once a moment has passed (not the second click of a double click) and not long after.
+    struct Warning
+    {
+        std::int32_t width = 0;
+        std::int32_t height = 0;
+        std::uint64_t at = 0;
+    };
+    inline constexpr std::uint64_t CONFIRM_AFTER_MS = 1500;
+    inline constexpr std::uint64_t CONFIRM_WITHIN_MS = 120000;
+
+    // Whether a press for this size at `now` is the one after a warning of it
+    bool Confirms(const std::optional<Warning>& warned, std::int32_t width, std::int32_t height, std::uint64_t now);
+    // The warning once this size is held back at `now`: the one before's if it is of the same size and still counts (so
+    // a press too soon after it doesn't push the time on), else a new one
+    Warning Warn(const std::optional<Warning>& warned, std::int32_t width, std::int32_t height, std::uint64_t now);
+    // Whether the warning is still to be shown (and counts for a press to go ahead)
+    bool IsLive(const std::optional<Warning>& warned, std::uint64_t now);
+
+    // What to tell the person: why the capture was held back, and what to do, in lines
+    std::string DescribeHeldBack(std::int32_t width, std::int32_t height, std::uint32_t effects, const AddressSpace& space,
+                                 const RenderNeed& need);
 }  // namespace IWXMVM::Components::AddressSpaceLogic

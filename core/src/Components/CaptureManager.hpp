@@ -2,6 +2,7 @@
 #include "Components/CameraRecording.hpp"
 #include "Camera.hpp"
 #include "CaptureWatch.hpp"
+#include "AddressSpaceLogic.hpp"
 #include "RestartLogic.hpp"
 #include "SceneExport.hpp"
 #include "T6GR/BlenderBuild.h"
@@ -245,6 +246,11 @@ namespace IWXMVM::Components
         }
         std::filesystem::path GetLastTakeRecipe() const { return lastTakeFile; }
         bool IsRerendering() const { return priorSettings.has_value(); }
+        // A capture at another size than the window's is held back when the game hasn't the memory left for ReShade to
+        // make its effects again at it (AddressSpaceLogic::GetRenderNeed), which crashed the game: what to tell the
+        // person (why, and what to do) while the render size selected is the one held back, until it lapses. The next
+        // press of Capture goes ahead.
+        std::optional<std::string> GetMemoryWarning() const;
         void CaptureFrame();
         void PrepareFrame();
 
@@ -452,6 +458,8 @@ namespace IWXMVM::Components
 
         // StartCapture once the game renders at the capture's size
         void BeginCapture();
+        // whether StartCapture holds a capture at `target` back for the memory (and says so), see GetMemoryWarning
+        bool HoldForMemory(const Resolution& target);
         void OpenCapture();
         void PublishRecordingResult(std::string message);
         void RestoreTakeSettings();
@@ -508,6 +516,12 @@ namespace IWXMVM::Components
         std::atomic_bool holdingStart = false;
         Resolution switchTarget = Resolution(0, 0);
         bool renderSizeChanged = false;
+        // a capture held back for the memory: its size and when, what the person is told, and (for a take's stream,
+        // which throws) why the last StartCapture didn't begin
+        mutable std::mutex memoryWarningMutex;
+        std::optional<AddressSpaceLogic::Warning> memoryWarned;
+        std::string memoryWarning;
+        std::string startRefusal;
         // The view in the shape the capture renders at, while not capturing (a D3D11 game's, which resizes its
         // buffers in place): the size the game renders at for it now, the render size's shape fitted into the
         // window's size, and none while the shape is the window's own. The game's size (gameResolution) stays the

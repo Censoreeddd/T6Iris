@@ -1295,6 +1295,18 @@ namespace IWXMVM::UI
                 ImGui::PopStyleColor();
             }
 
+            // a capture held back for the game's memory (StartCapture): why, and what to do
+            if (const auto held = captureManager.GetMemoryWarning(); held && !captureManager.IsCapturing())
+            {
+                ImGui::Dummy(ImVec2(0, ImGui::GetStyle().ItemSpacing.y * 2));
+                ImGui::PushStyleColor(ImGuiCol_Text, {249.0f / 255.0f, 22.0f / 255.0f, 22.0f / 255.0f, 1.0f});
+                ImGui::PushFont(UIManager::Get().GetBoldFont());
+                ImGui::TextWrapped("Not enough memory for this render size");
+                ImGui::PopFont();
+                ImGui::PopStyleColor();
+                ImGui::TextWrapped("%s", held->c_str());
+            }
+
             if (captureManager.IsCapturing())
             {
                 ImGui::Dummy(ImVec2(0, ImGui::GetStyle().ItemSpacing.y * 4));
