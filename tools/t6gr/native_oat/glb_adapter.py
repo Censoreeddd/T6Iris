@@ -337,6 +337,11 @@ def _rig_omitted_root(context, collection, model_path, model_name, expected, mes
         group.add(list(range(len(mesh.data.vertices))), 1.0, "REPLACE")
         modifier = mesh.modifiers.new("T6GR Rigid Skin", "ARMATURE")
         modifier.object = rig
+    # The single bone only carries the model's animation, so it is kept out of the viewport like every other rig's bones.
+    from io_anim_t6gr.rig_display import hide_bones
+    rig.show_in_front = False
+    rig.data.display_type = "STICK"
+    hide_bones(rig)
     return rig
 
 

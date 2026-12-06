@@ -175,7 +175,8 @@ def _material_slots(dump, book, label):
     for number, row in enumerate(dump.data["materials"]):
         name = str(row.get("name") or "OAT material %d" % number)
         stack = book.stack(name, row)
-        key = tuple((position, layer.name.casefold()) for position, layer in stack)
+        key = tuple((position, layer.name.casefold(), layer.techset, layer.color, layer.normal, layer.spec)
+                    for position, layer in stack)
         if key not in built:
             material = bo2_material.build_material(book, name, stack)
             material.diffuse_color = (0.38, 0.38, 0.38, 1.0)

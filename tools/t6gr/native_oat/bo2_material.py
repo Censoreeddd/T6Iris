@@ -70,6 +70,33 @@ def material_files(roots):
     return found
 
 
+def composite_key(name):
+    """The material file of a generated, layered material: ``generated/_57n_95`` for ``*57n_95(wpc/a:wpc/b)``. The
+    file names the pictures of every layer, so a layer whose own material is in no zone is still known."""
+    name = name.lstrip(",")
+    if name.startswith("*") and "(" in name and name.endswith(")"):
+        return ("generated/_" + name[1:name.index("(")]).casefold()
+    return None
+
+
+_DECAL_TOKEN = re.compile(r"^([a-z])(\d)c(\d)(?:[a-z]\d)*$")
+
+
+def split_techset(techset):
+    """(the base layer's techset, {layer number: that decal's token}) of a layered material's techset.
+
+    ``lit_sm_r0c0n0x0_b1c1s1_m2c2`` is a base layer ``lit_sm_r0c0n0x0``, a blended decal ``b1c1s1`` (colour and
+    specular) and a multiply decal ``m2c2``. The number after the letter says which layer the token is about."""
+    base, decals = [], {}
+    for token in techset.split("_"):
+        found = _DECAL_TOKEN.match(token)
+        if found and found.group(2) == found.group(3) and int(found.group(2)) > 0:
+            decals[int(found.group(2))] = token
+        else:
+            base.append(token)
+    return "_".join(base), decals
+
+
 @dataclass
 class Layer:
     """What one material says about itself."""
@@ -141,6 +168,47 @@ def layer_from_dump(name, row):
                  spec=str(row.get("specularMap") or "").lstrip(","))
 
 
+def layers_from_composite(names, js):
+    """The layers of a layered material, from the one generated file that holds them all.
+
+    Its textures are named after the layer they belong to (``colorMap``, ``colorMap1``, ``normalMap1``,
+    ``specularMap2``...; the first layer has no number) and its techset says how each decal is put on."""
+    base_techset, decals = split_techset(str(js.get("techniqueSet") or ""))
+    pictures = {}
+    for texture in js.get("textures") or []:
+        image = str(texture.get("image") or "").lstrip(",")
+        if image and not image.startswith("$"):
+            pictures.setdefault(str(texture.get("name") or ""), image)
+    state = _main_state(js)
+    constants = {}
+    for constant in js.get("constants") or []:
+        if constant.get("name") and isinstance(constant.get("literal"), list):
+            constants[constant["name"]] = constant["literal"]
+    layers = []
+    for number, name in enumerate(names):
+        suffix = "" if number == 0 else str(number)
+        layer = Layer(name=name, source="json", color=pictures.get("colorMap" + suffix, ""),
+                      normal=pictures.get("normalMap" + suffix, ""), spec=pictures.get("specularMap" + suffix, ""))
+        if number == 0:
+            layer.techset = base_techset
+            layer.camera_region = str(js.get("cameraRegion") or "")
+            layer.alpha_test = str(state.get("alphaTest") or "disabled")
+            layer.blend = _blend_of(state)
+            layer.constants = constants
+        else:
+            token = decals.get(number, "")
+            # The decal's own letters with the layer number set to 0 are what a single material's techset says.
+            layer.techset = re.sub(r"(?<=[a-z])\d", "0", token)
+            if token.startswith("m"):
+                layer.blend = "multiply"
+            elif token or layer.color.startswith("~-g"):
+                layer.blend = "alpha"
+            if token.startswith("t"):
+                layer.alpha_test = "ge128"  # a tested decal is cut at the game's usual threshold
+        layers.append(layer)
+    return layers
+
+
 def look_of(layer):
     """What kind of surface the material is, from its techset first (C2M's rules) and its render state second."""
     technique = layer.techset.casefold()
@@ -184,6 +252,9 @@ class Images:
                 self.index.setdefault(path.stem.casefold(), path)
         self.loaded = {}
         self.missing = set()
+
+    def has(self, name):
+        return bool(name) and Path(name.lstrip(",")).name.casefold() in self.index
 
     def get(self, name, colour):
         """The Blender image of picture `name`, as colour (sRGB) or as data, or None when the dump has no such file."""
@@ -249,19 +320,49 @@ class Book:
         self.layers[key] = layer
         return layer
 
+    def _json(self, path):
+        try:
+            return json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return None
+
     def stack(self, name, row):
-        """The layers of a world material, as far as they are known. The dump's own entry stands in for the first
-        layer of a generated material, since it names the first layer's pictures."""
+        """The layers of a world material, as far as they are known. A layered material's own generated file names
+        every layer's pictures and how each decal is put on; failing that, each layer's material file is read, and
+        the world dump's own entry stands in for the first layer, since it names the first layer's pictures."""
         names = layers_of(name)
+        key = composite_key(name) if len(names) > 1 else None
+        path = self._file_index().get(key) if key else None
+        js = self._json(path) if path is not None else None
+        if js is not None:
+            layers = layers_from_composite(names, js)
+            self._heal(layers[0], row)
+            self.json_layers.update(layer_name.casefold() for layer_name in names)
+            return list(enumerate(layers))
         stack = []
         for position, layer_name in enumerate(names):
             layer = self.layer(layer_name)
             if layer is None and position == 0:
                 layer = layer_from_dump(layer_name, row)
                 self.dump_layers.add(layer_name.casefold())
+            elif layer is not None and position == 0 and layer.source == "json":
+                self._heal(layer, row)
             if layer is not None:
                 stack.append((position, layer))
         return stack
+
+    def _heal(self, layer, row):
+        """A material file can name a picture the extraction does not hold. The world dump names the first layer's
+        pictures itself, so one of those that is on disk takes its place and the surface is never left bare. Only a
+        picture the file names is replaced (the dump's entry of a layered material can name a decal's specular map,
+        so it never adds a map the shader does not use), and a colour map the file leaves out is taken from the dump."""
+        for attribute, key in (("color", "colorMap"), ("normal", "normalMap"), ("spec", "specularMap")):
+            named = str(row.get(key) or "").lstrip(",")
+            current = getattr(layer, attribute)
+            if not named or not self.images.has(named):
+                continue
+            if (current and not self.images.has(current)) or (attribute == "color" and not current):
+                setattr(layer, attribute, named)
 
 
 def normal_group():

@@ -20,9 +20,12 @@ assets, validate their skin joints against T6GR bone names, and key those bones 
   DirectX to OpenGL; the specular map's alpha becomes roughness; a decal layer is mixed in through its own UV map with
   the weight the vertex colour carries (green, blue, alpha for layers two to four); a multiply decal darkens what is
   under it. The scene builder asks the Unlinker for `--include-assets material` once per zone file
-  (`materials-<hash>` in the cache) and reads `materials/<name>.json` from there. A layer the map's own zone does not
-  hold is looked up in common_mp's materials. A material with no file falls back to the world dump's entry, which names
-  only the first layer's colour, normal and specular maps.
+  (`materials-<hash>` in the cache) and reads `materials/<name>.json` from there. A surface made of several layers
+  (`*57n_95(wpc/a:wpc/b)`) has one generated file, `materials/generated/_57n_95.json`, that names every layer's
+  pictures (`colorMap`, `colorMap1`, `normalMap2`, ...) and, in its techset, how each decal goes on (`b1c1` blended,
+  `m2c2` multiply, `t1c1n1s1` tested); that file is read first, so a decal whose own material no zone holds is still
+  drawn. Failing that, each layer is looked up in the map's materials and then in common_mp's, and a material with no
+  file falls back to the world dump's entry, which names only the first layer's colour, normal and specular maps.
 - Props and actors lose the importer's bone clutter: the glTF importer's icosphere bone shapes are deleted, bones are
   drawn as sticks and put in a hidden `T6GR bones` collection (skinning and keying still work; *Edit T6GR Rig* shows
   them), and a static prop's armature is taken apart so the prop can be merged into one mesh object. Normal maps of
