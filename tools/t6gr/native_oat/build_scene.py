@@ -19,6 +19,7 @@ if __package__ in (None, ""):
 
 from native_oat.gfxworld import GfxWorldDump
 from native_oat.glb_adapter import import_t6gr_glb_tracks, index_gltf_models, _import_gltf_model
+from native_oat.viewport import merge_prop_parts
 
 def _status(folder, message):
     temporary = folder / "native-oat-build.partial"
@@ -94,6 +95,8 @@ def _place_static_models(dump, target, model_index, world_scale):
     sources = {}
     missing = set()
     count = 0
+    placed = {}
+    sizes = {}  # per model: the objects its source collection held as imported and as merged
     for placement in dump.data.get("staticModels", []):
         # A leading comma marks a model the map's zone only refers to (another zone owns it); its file is found by the name.
         name = placement["model"].lstrip(",")
@@ -104,10 +107,19 @@ def _place_static_models(dump, target, model_index, world_scale):
         if name not in sources:
             sources[name] = bpy.data.collections.new("T6GR prop | " + name)
             _import_gltf_model(candidates[0], sources[name])
+            # One mesh object per prop instead of a root empty plus one per material: every placement of the prop is
+            # that many fewer objects for Blender to draw on every redraw.
+            imported = len(sources[name].objects)
+            merge_prop_parts(sources[name], name)
+            sizes[name] = (imported, len(sources[name].objects))
         instance = bpy.data.objects.new(name, None)
         instance.instance_type = "COLLECTION"
         instance.instance_collection = sources[name]
+        # The empty only says where the prop stands. Hidden in the viewport it is one more object per prop that
+        # Blender does not have to draw; the prop itself still shows and renders.
+        instance.show_instancer_for_viewport = False
         target.objects.link(instance)
+        placed[name] = placed.get(name, 0) + 1
         axes = Matrix(tuple(placement[f"axis{i}"] for i in range(3))).transposed()
         instance.matrix_world = (
             Matrix.Translation(Vector(placement["origin"]) * world_scale)
@@ -116,7 +128,14 @@ def _place_static_models(dump, target, model_index, world_scale):
         count += 1
     materials = {slot.material for source in sources.values() for obj in source.objects
                  for slot in obj.material_slots if slot.material}
+    as_imported = sum(sizes[name][0] * number for name, number in placed.items())
+    merged = sum(sizes[name][1] * number for name, number in placed.items())
+    print("Static models: %d placed, %d objects to draw instead of %d as imported" % (count, merged, as_imported),
+          flush=True)
     return {"static_models_placed": count, "missing_static_models": sorted(missing),
+            "prop_models_merged": sum(1 for before, after in sizes.values() if after < before),
+            "prop_objects_as_imported": as_imported,
+            "prop_objects_merged": merged,
             "prop_cutout_materials": sum(1 for material in materials if material.get("t6gr_cutout_alpha")),
             "prop_shadow_only_materials": sorted(m.name for m in materials if m.get("t6gr_shadow_only")),
             "prop_invisible_materials": sorted(m.name for m in materials if m.get("t6gr_invisible"))}
@@ -131,7 +150,7 @@ def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_off
         digest = hashlib.sha256()
         digest.update(repr((bpy.app.version, world_scale, vertex_stride, uv_offset)).encode())
         for path in (Path(__file__), Path(__file__).with_name("glb_adapter.py"),
-                     Path(__file__).with_name("cutout.py"),
+                     Path(__file__).with_name("cutout.py"), Path(__file__).with_name("viewport.py"),
                      Path(sys.modules[GfxWorldDump.__module__].__file__),
                      dump.json_path, dump.vd0_path, dump.vd1_path, dump.index_path):
             with path.open("rb") as stream:
@@ -200,6 +219,9 @@ def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.025
     bpy.ops.wm.read_homefile(use_empty=True)
     if renderer == "CYCLES":
         bpy.context.scene.render.engine = "CYCLES"
+        # The rendered viewport is what a scene this size is slowest in. Cycles falls back to the CPU on its own when
+        # Blender's preferences have no GPU set up, so this costs nothing where there is none.
+        bpy.context.scene.cycles.device = "GPU"
     else:
         try:
             addon_utils.enable("octane", default_set=True)

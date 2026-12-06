@@ -16,7 +16,12 @@ assets, validate their skin joints against T6GR bone names, and key those bones 
 - OAT GLB skin-joint coverage checks and a Blender armature adapter. Rigid GLBs can restore a single root bone
   when the OAT XModel metadata names the same bone as T6GR.
 - Static placements can instance the exported model GLBs. The report lists models that could not be placed.
-- Recorded dimensions when available and a Cycles or optional Octane scene-engine selection. The scene builder
+- Props stay light to move around in. `viewport.py` folds a prop's root empty and per-material mesh objects into one
+  mesh object (only when they all sit at the origin and nothing animates, rigs or modifies them), and the placement
+  empties are hidden in the viewport. Geometry, normals, UVs, colour attributes, materials and renders are
+  unchanged; a map's props come to about a third of the objects Blender has to draw on each redraw.
+- Recorded dimensions when available and a Cycles (on the GPU when Blender has one set up) or optional Octane
+  scene-engine selection. The scene builder
   does not render. An optional `--map-cache` directory stores the static collection for reuse across takes.
 
 ## Not implemented or not verified
