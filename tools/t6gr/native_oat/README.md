@@ -9,9 +9,27 @@ assets, validate their skin joints against T6GR bone names, and key those bones 
 
 - The dump schema written by `.t6gr-oat-build/t6-gfxworld-dumper.patch`: world counts, materials, surfaces,
   static-model rows, brush-model rows and raw vertex/index sidecars.
-- Static surfaces in the first `staticSurfaceCount` entries. The current reader uses the patched export's 36-byte
-  `vd0` vertex stride, XYZ at byte 0, and half-float UV0 at byte 20. Each surface's `o0` byte offset locates
-  its vertex array, so padding between arrays is handled.
+- Static surfaces in the first `staticSurfaceCount` entries, read in bulk with numpy (`world.py`; the carrier's 87,591
+  vertices take about a second and a half including its 222 materials). The reader uses the patched export's 36-byte
+  `vd0` vertex stride: XYZ at byte 0, the vertex colour at 16, half-float UV0 at 20, and the game's normal at 24
+  (signed 10:10:10:2). The `vd1` array holds one more UV map per decal layer (UV1 to UV3). Each surface's `o0` and `o1`
+  byte offsets locate its arrays, so padding between arrays is handled. A surface that shares another's vertices
+  (`vc` of 0) is read from that array.
+- The surfaces' materials are built from the game's own material files (`bo2_material.py`), the way C2M builds them:
+  the techset says whether the colour map's alpha is a cutout, a blend or the gloss; the normal map is flipped from
+  DirectX to OpenGL; the specular map's alpha becomes roughness; a decal layer is mixed in through its own UV map with
+  the weight the vertex colour carries (green, blue, alpha for layers two to four); a multiply decal darkens what is
+  under it. The scene builder asks the Unlinker for `--include-assets material` once per zone file
+  (`materials-<hash>` in the cache) and reads `materials/<name>.json` from there. A layer the map's own zone does not
+  hold is looked up in common_mp's materials. A material with no file falls back to the world dump's entry, which names
+  only the first layer's colour, normal and specular maps.
+- Props and actors lose the importer's bone clutter: the glTF importer's icosphere bone shapes are deleted, bones are
+  drawn as sticks and put in a hidden `T6GR bones` collection (skinning and keying still work; *Edit T6GR Rig* shows
+  them), and a static prop's armature is taken apart so the prop can be merged into one mesh object. Normal maps of
+  props and actors are flipped from DirectX to OpenGL as the map's are.
+- The map cache (`--map-cache`) is keyed by the converter's own files, the dump, and the name, size and modified time
+  of every material file, picture and prop model, so reading a map back costs a stat per file, not a hash of every
+  picture.
 - T6GR camera import through `io_anim_t6gr.importer` with `categories=[]`.
 - OAT GLB skin-joint coverage checks and a Blender armature adapter. Rigid GLBs can restore a single root bone
   when the OAT XModel metadata names the same bone as T6GR.
@@ -32,9 +50,11 @@ assets, validate their skin joints against T6GR bone names, and key those bones 
 - OAT GLB bone names can be compared to T6GR dictionary names, but actual armature rest transforms, T6GR-vs-GLB
   axis/unit alignment, weapon attachments and playback still require the real Rush GLBs and a Blender playback check.
 - Inline brush-model surfaces and their entity transforms are not composed.
-- GfxWorld materials retain source material and image names. With `--texture-root`, the prototype packs available
-  DDS color maps and reports missing images. Octane uses its add-on's material converter. BO2 shader graphs,
-  lightmaps, additional map texture channels, and alpha behavior still need scene-level verification.
+- GfxWorld materials retain source material and image names. With `--texture-root`, the builder packs the DDS pictures
+  each material names and reports the ones it could not find. Octane uses its add-on's material converter. Lightmaps
+  are not reconstructed, and the layered shader graph has been compared with C2M's on one map (mp_carrier) rather than
+  on every map. Four-layer surfaces' fourth UV map (`UV3`) is read by the same rule as the others but is the least
+  checked.
 - Scene properties request a renderer and resolution; this prototype does not render or verify Cycles/Octane results.
 
 ## Inputs and invocation
@@ -45,8 +65,13 @@ by exact case-insensitive basename matching to the T6GR model dictionary. Every 
 Run from Blender's Python environment after the T6GR tools are available beside this module:
 
 ```text
-blender --background --python build_scene.py -- take.t6gr map.gfxworld.json scene.blend --glb-root oat-xmodels
+blender --background --python build_scene.py -- take.t6gr map.gfxworld.json scene.blend --glb-root oat-xmodels \
+    --texture-root map-assets --material-root map-assets --material-root common-materials
 ```
+
+Each `--material-root` is a folder that holds a `materials` directory written by the Unlinker (`--include-assets
+material`); the first folder that has a material wins. Without any, the map is built from the world dump's own
+material entries.
 
 This path does not call GrayWolf, does not invoke OAT, and does not modify or install into the B1 game folder. It
 expects OAT dump files and GLBs to have been produced separately.

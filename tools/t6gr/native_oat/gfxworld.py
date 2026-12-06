@@ -122,15 +122,33 @@ class GfxWorldDump:
         return positions, uvs, faces, material_indices
 
     def compose_world_mesh(self, bpy, *, collection=None, unit_scale=0.0254,
-                           vertex_stride=VERTEX_STRIDE, uv_offset=UV_HALF_OFFSET, texture_root=None):
+                           vertex_stride=VERTEX_STRIDE, uv_offset=UV_HALF_OFFSET, texture_root=None,
+                           material_roots=()):
         """Create the static world mesh in Blender's Z-up space.
 
-        Positions remain in the T6GR world axes and use its default inch-to-metre
-        factor. Each surface addresses its local vertex array by byte offset
-        in vd0, allowing for padding between arrays.
+        The vertex layout this tool's Unlinker writes is read in bulk, with its normals, vertex colours and decal UVs
+        and with each material built from the game's own shader data (world.py). A dump with another layout, or one
+        the bulk reader cannot make sense of, falls back to the position-and-UV0 reader below.
         """
         if not math.isfinite(unit_scale) or unit_scale <= 0:
             raise ValueError("unit_scale must be finite and positive")
+        if vertex_stride == VERTEX_STRIDE and uv_offset == UV_HALF_OFFSET:
+            from native_oat.world import compose_world
+
+            try:
+                return compose_world(self, bpy, collection=collection, unit_scale=unit_scale,
+                                     texture_root=texture_root, material_roots=material_roots)
+            except Exception as error:  # the older reader below still makes a map of it
+                import traceback
+
+                traceback.print_exc()
+                print("T6GR: the full world reader failed (%s); using the basic one" % error, flush=True)
+        return self._compose_basic(bpy, collection=collection, unit_scale=unit_scale, vertex_stride=vertex_stride,
+                                   uv_offset=uv_offset, texture_root=texture_root)
+
+    def _compose_basic(self, bpy, *, collection=None, unit_scale=0.0254,
+                       vertex_stride=VERTEX_STRIDE, uv_offset=UV_HALF_OFFSET, texture_root=None):
+        """Positions and UV0 only, one colour-map material per world material."""
         positions, uvs, faces, polygon_materials = self._read_geometry(unit_scale, uv_offset, vertex_stride)
         if not faces:
             raise ValueError("GfxWorld dump contains no static world triangles")

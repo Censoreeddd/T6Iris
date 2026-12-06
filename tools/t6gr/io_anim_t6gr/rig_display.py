@@ -23,7 +23,32 @@ def _joint_shape():
     return shape
 
 
+BONE_COLLECTION = 'T6GR bones'
+
+
+def hide_bones(rig):
+    """Keep a skeleton working but out of the viewport.
+
+    A game character has a hundred bones and a gun nearly as many; drawn, they bury the model. Bones in a switched-off
+    bone collection are not drawn, cannot be picked and still skin the mesh and take keyframes, so the rig behaves as
+    it did. Edit T6GR Rig switches the collection back on.
+    """
+    armature = rig.data
+    collection = armature.collections_all.get(BONE_COLLECTION)
+    if collection is None:
+        collection = armature.collections.new(BONE_COLLECTION)
+    for bone in armature.bones:
+        collection.assign(bone)
+    collection.is_visible = False
+
+
+def show_bones(rig):
+    for collection in rig.data.collections_all:
+        collection.is_visible = True
+
+
 def configure_rig_display(rig):
+    show_bones(rig)
     # Match the original size relative to the rest skeleton, including the
     # model origin in the bounds. The rest bones themselves drive skinning.
     low, high = [0.0] * 3, [0.0] * 3

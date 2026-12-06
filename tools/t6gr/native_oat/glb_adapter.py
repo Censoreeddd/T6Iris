@@ -142,6 +142,73 @@ def _bone_shapes(objects):
             for bone in obj.pose.bones if bone.custom_shape is not None}
 
 
+def quiet_rigs(objects):
+    """Leave the imported skeletons working and out of the way; return the objects without the importer's helpers.
+
+    Blender's glTF importer draws every bone as an icosphere (one shared object, referenced by each bone) and keeps the
+    skeleton in front of the model. A character has about a hundred bones, so each one arrives wrapped in a hundred
+    balls that the viewport has to draw on every redraw and that hide the model. The bones keep skinning and keying
+    exactly as before; they are only no longer drawn until Edit T6GR Rig asks for them."""
+    import bpy
+    from io_anim_t6gr.rig_display import hide_bones
+
+    shapes = _bone_shapes(objects)
+    for obj in objects:
+        if obj.type != "ARMATURE":
+            continue
+        for bone in obj.pose.bones:
+            bone.custom_shape = None
+        obj.show_in_front = False
+        obj.data.display_type = "STICK"
+        obj.data.show_bone_custom_shapes = False
+        hide_bones(obj)
+    kept = [obj for obj in objects if obj not in shapes]
+    for shape in shapes:
+        mesh = shape.data if shape.type == "MESH" else None
+        bpy.data.objects.remove(shape, do_unlink=True)
+        if mesh is not None and mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
+    for collection in list(bpy.data.collections):
+        if collection.name.startswith("glTF_not_exported") and not collection.objects and not collection.children:
+            bpy.data.collections.remove(collection)
+    return kept
+
+
+def strip_static_rigs(collection):
+    """Remove the skeletons from a prop that stands still, and return how many it removed.
+
+    A map's static models are never posed, so a skinned prop's armature, armature modifier and vertex groups can only
+    cost time: an extra object to draw and to evaluate for each of them. The glTF importer builds the mesh in the
+    pose the skeleton rests in, which is the pose the skin leaves it in with no animation, so the mesh stays where
+    and what it was. A rig it cannot take apart safely is left alone."""
+    import bpy
+    from native_oat.viewport import world_matrix
+
+    removed = 0
+    for rig in [obj for obj in collection.objects if obj.type == "ARMATURE"]:
+        skinned = [obj for obj in collection.objects if obj.type == "MESH"
+                   and any(modifier.type == "ARMATURE" and modifier.object == rig for modifier in obj.modifiers)]
+        worlds = {obj: world_matrix(obj) for obj in skinned}
+        children = [obj for obj in collection.objects if obj.parent == rig and obj not in skinned]
+        if any(matrix is None for matrix in worlds.values()) or any(world_matrix(obj) is None for obj in children):
+            continue
+        worlds.update({obj: world_matrix(obj) for obj in children})
+        for obj in skinned:
+            for modifier in [item for item in obj.modifiers if item.type == "ARMATURE" and item.object == rig]:
+                obj.modifiers.remove(modifier)
+            obj.vertex_groups.clear()
+        for obj, matrix in worlds.items():
+            obj.parent = None
+            obj.matrix_parent_inverse.identity()
+            obj.matrix_basis = matrix
+        armature = rig.data
+        bpy.data.objects.remove(rig, do_unlink=True)
+        if armature is not None and armature.users == 0:
+            bpy.data.armatures.remove(armature)
+        removed += 1
+    return removed
+
+
 def _import_gltf_model(path, collection):
     import bpy
     import tempfile
@@ -180,12 +247,9 @@ def _import_gltf_model(path, collection):
         raise RuntimeError("Blender imported no objects from OAT GLB: " + str(path))
     for obj in objects:
         _link_object(obj, collection)
-    # Blender's glTF importer makes a small icosphere to draw a skeleton's bones with and leaves it among the imported
-    # objects. Kept visible it renders as a white ball at the origin of every rigged model: a gun's grip, a
-    # character's feet, each instance of a rigged prop.
-    for shape in _bone_shapes(objects):
-        shape.hide_render = True
-        shape.hide_viewport = True
+    # The importer's bone icospheres would render as white balls at the origin of every rigged model, and drawn they
+    # bury it. They are removed and the bones are hidden (quiet_rigs).
+    objects = quiet_rigs(objects)
     materials = {}
     for obj in objects:
         for slot in obj.material_slots:

@@ -14,6 +14,7 @@ from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
+from native_oat.bo2_material import layer_from_json, layers_of, material_files
 from native_oat.build_scene import build
 from native_oat.glb_adapter import gltf_document, index_gltf_models
 from io_anim_t6gr.drawn_fx import picture_index, sprite_materials, sprite_picture
@@ -91,6 +92,117 @@ def extract(helper, zone, cache, world=False):
                 if not dest.is_dir():
                     raise
     return dest
+
+
+def dump_materials(helper, zone, cache):
+    """The material files the Unlinker writes for `zone` (its shader names, textures and decal layers), kept in a folder
+    of the cache of their own. The folder holds a ``materials`` directory; it is made once per zone file and reused.
+
+    This is a separate, small pass on purpose: the model and picture dumps stay exactly as they were, a cache made
+    before this existed needs nothing redone, and an Unlinker that cannot write materials only costs the map its
+    shader detail. Returns the folder, or None (with a note) when the files could not be written. Never raises."""
+    try:
+        info = zone.stat()
+        identity = ("materials", str(zone.resolve()), info.st_size, info.st_mtime_ns, helper.stat().st_mtime_ns)
+        dest = cache / ("materials-" + hashlib.sha256(repr(identity).encode()).hexdigest()[:24])
+        if not dest.is_dir():
+            with tempfile.TemporaryDirectory(dir=cache) as temp:
+                output = Path(temp) / "assets"
+                subprocess.run([str(helper), "--no-color", "--include-assets", "material", "-o", str(output), str(zone)],
+                               check=True, timeout=900)
+                output.mkdir(exist_ok=True)  # a zone without materials still gets a (finished) folder
+                try:
+                    output.rename(dest)
+                except OSError:
+                    if not dest.is_dir():
+                        raise
+        return dest if (dest / "materials").is_dir() else None
+    except (OSError, subprocess.SubprocessError) as error:
+        print("T6GR: could not read the materials of %s (its surfaces keep to plain colour maps): %s"
+              % (zone.name, str(error)[:160]), flush=True)
+        return None
+
+
+_WORLDS = {}
+
+
+def world_data(path):
+    """The parsed GfxWorld dump, read once per build (it is a large file and three steps need it)."""
+    key = str(path)
+    if key not in _WORLDS:
+        _WORLDS[key] = json.loads(Path(path).read_bytes().decode("utf-8-sig"))
+    return _WORLDS[key]
+
+
+def unseen_layers(world, roots):
+    """The layer materials of the world's surfaces that no material file of `roots` describes. The engine's own
+    ($-named) materials have no file and are not counted."""
+    files = material_files(roots)
+    missing = set()
+    for row in world_data(world).get("materials", []):
+        for layer in layers_of(str(row.get("name") or "")):
+            if layer and not layer.startswith("$") and layer.casefold() not in files:
+                missing.add(layer.casefold())
+    return missing
+
+
+def map_material_roots(helper, zone, cache, map_assets, world):
+    """The folders that hold the material files describing the map's surfaces, and the zones that supplied them.
+
+    The map's own material files come first. A surface layer a shared zone owns (the generic concrete and metal of
+    common_mp) is not in the map's dump, so common_mp's materials are written as well when the map needs any. Returns
+    (folders, [zone files besides the map whose materials were used]). Never stops the build: with no material files a
+    map is built from the base picture of each surface, as it was before."""
+    roots, owners = [], []
+    try:
+        own = map_assets if (map_assets / "materials").is_dir() else dump_materials(helper, zone, cache)
+        if own is not None:
+            roots.append(own)
+        missing = unseen_layers(world, roots)
+        common = zone.parent / "common_mp.ff"
+        if missing and own is not None and common != zone and common.is_file():
+            extra = dump_materials(helper, common, cache)
+            if extra is not None and missing & material_files([extra]).keys():
+                roots.append(extra)
+                owners.append(common)
+        if roots:
+            left = unseen_layers(world, roots)
+            print("T6GR: %d map material layer(s) described by the game's material files%s"
+                  % (len(layers_in_world(world)) - len(left),
+                     "; %d not found (they keep their base picture)" % len(left) if left else ""), flush=True)
+    except Exception as error:
+        print("T6GR: could not gather the map's material files (surfaces keep to plain colour maps): %s" % error,
+              flush=True)
+    return roots, owners
+
+
+def layers_in_world(world):
+    """Every layer material the world's surfaces are made of, the engine's own ($-named) ones left out."""
+    names = set()
+    for row in world_data(world).get("materials", []):
+        for layer in layers_of(str(row.get("name") or "")):
+            if layer and not layer.startswith("$"):
+                names.add(layer.casefold())
+    return names
+
+
+def layer_pictures(world, roots):
+    """The picture file names the world's material layers draw with (colour, normal and specular maps), read from the
+    material files in `roots`."""
+    files = material_files(roots)
+    wanted = set()
+    for layer in sorted(layers_in_world(world)):
+        path = files.get(layer)
+        if path is None:
+            continue
+        try:
+            found = layer_from_json(layer, json.loads(path.read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError):
+            continue
+        for image in (found.color, found.normal, found.spec):
+            if image:
+                wanted.add(Path(image).name + ".dds")
+    return wanted
 
 
 def model_image_names(model):
@@ -390,7 +502,7 @@ def link_file(source, dest):
         staged.replace(dest)
 
 
-def lend_map_assets(map_assets, world, lenders):
+def lend_map_assets(map_assets, world, lenders, material_roots=()):
     """Give a map the pictures and prop models its own zone only refers to.
 
     A map's materials and props can use assets that another zone owns: the parking garage sign and the carrier's aircraft
@@ -399,7 +511,7 @@ def lend_map_assets(map_assets, world, lenders):
     gets a hard link to each one that a lending zone has. Assets the map owns are never replaced.
     Returns {"models": [...], "images": [...], "absent": [...], "textured": [...]}: what was linked, the pictures nobody
     has, and the prop materials that were given pictures ("model: material")."""
-    data = json.loads(Path(world).read_bytes().decode("utf-8-sig"))
+    data = world_data(world)
     placed = {row["model"].lstrip(",").casefold() for row in data.get("staticModels", []) if row.get("model")}
     own = index_gltf_models([map_assets])
     lent = index_gltf_models(lenders) if lenders else {}
@@ -421,13 +533,15 @@ def lend_map_assets(map_assets, world, lenders):
         gaps = texture_gaps([map_assets], placed)
         if gaps:
             textured = attach_missing_textures(gaps, [map_assets, *lenders])
-    # The pictures: those the world's materials draw with (a leading comma marks one the zone only refers to) and
-    # those the placed props name.
+    # The pictures: those the world's materials draw with (a leading comma marks one the zone only refers to), those
+    # their layers and decals draw with, and those the placed props name.
     wanted = set()
     for row in data.get("materials", []):
         name = Path((row.get("colorMap") or "").lstrip(",")).name
         if name:
             wanted.add(name + ".dds")
+    if material_roots:
+        wanted |= layer_pictures(world, material_roots)
     for name in placed:
         for model in index.get(name, []):
             wanted.update(model_image_names(model))
@@ -445,15 +559,15 @@ def lend_map_assets(map_assets, world, lenders):
     return {"models": models, "images": images, "absent": absent, "textured": textured}
 
 
-def complete_map_assets(helper, zone, cache, map_assets, world, lenders):
+def complete_map_assets(helper, zone, cache, map_assets, world, lenders, material_roots=()):
     """lend_map_assets, asking the patch zones as well when something is still missing. Never stops the build."""
     result = {"models": [], "images": [], "absent": [], "textured": []}
     try:
-        result = lend_map_assets(map_assets, world, lenders)
+        result = lend_map_assets(map_assets, world, lenders, material_roots)
         if result["absent"]:
             more = picture_zones(helper, zone, cache)
             if more:
-                again = lend_map_assets(map_assets, world, [*lenders, *more])
+                again = lend_map_assets(map_assets, world, [*lenders, *more], material_roots)
                 result = {"models": result["models"] + again["models"], "images": result["images"] + again["images"],
                           "absent": again["absent"], "textured": result["textured"] + again["textured"]}
     except Exception as error:
@@ -639,11 +753,24 @@ def main():
               if not name.startswith("$")]
     if absent:
         print("T6GR: no extracted zone has these model images (they stay off): " + ", ".join(absent), flush=True)
-    complete_map_assets(helper, zone, cache, map_assets, worlds[0], [*fx_roots, *roots[1:]])
+    # The surfaces' shaders: the game's material files say what each layer of a surface is and which pictures it draws
+    # with. A zone whose materials the map used (common_mp) also lends the pictures of those materials.
+    material_roots, material_owners = map_material_roots(helper, zone, cache, map_assets, worlds[0])
+    lenders = [*fx_roots, *roots[1:]]
+    for owner in material_owners:
+        try:
+            lender = extract(helper, owner, cache)
+            if lender not in lenders:
+                lenders.append(lender)
+        except Exception as error:
+            print("T6GR: could not extract %s for the map's material pictures (they may stay off): %s"
+                  % (owner.name, error), flush=True)
+    complete_map_assets(helper, zone, cache, map_assets, worlds[0], lenders, material_roots)
     sprite_roots = [*fx_roots, *patch_effect_zones(helper, zone, cache, take.parent / "fx-sprites.jsonl",
                                                    [map_assets, *roots, *fx_roots])]
     build(take, worlds[0], roots, take.parent / "scene.blend", renderer=args.renderer,
-          texture_root=map_assets, cache_root=cache / "blender-maps", fx_roots=sprite_roots, omit_models=omitted)
+          texture_root=map_assets, cache_root=cache / "blender-maps", fx_roots=sprite_roots, omit_models=omitted,
+          material_roots=material_roots)
 
 
 if __name__ == "__main__":

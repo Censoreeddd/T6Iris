@@ -201,6 +201,37 @@ def _missing_normal(material):
     return cut
 
 
+def directx_normals(material):
+    """Turn the green channel of every normal map over; returns how many maps it did.
+
+    The game's normal maps are DirectX style (green points down the picture) and Blender reads OpenGL style, so an
+    unchanged map lights every bump the wrong way round. This is the convention C2M and the SEModel importer here use.
+    A map that is already behind the flip is left alone."""
+    from native_oat.bo2_material import NORMAL_GROUP, normal_group
+
+    tree = material.node_tree
+    changed = 0
+    for node in list(tree.nodes):
+        if node.type != "NORMAL_MAP" or not node.inputs["Color"].is_linked:
+            continue
+        link = node.inputs["Color"].links[0]
+        source = link.from_node
+        if source.type == "GROUP" and source.node_tree is not None and source.node_tree.name.startswith(NORMAL_GROUP):
+            continue
+        flip = tree.nodes.new("ShaderNodeGroup")
+        flip.node_tree = normal_group()
+        flip.label = "DirectX to OpenGL normal"
+        flip.location = (node.location.x - 220, node.location.y)
+        from_socket = link.from_socket
+        tree.links.remove(link)
+        tree.links.new(from_socket, flip.inputs[0])
+        tree.links.new(flip.outputs[0], node.inputs["Color"])
+        changed += 1
+    if changed:
+        material["t6gr_directx_normals"] = True
+    return changed
+
+
 def _shadow_only(material):
     """Show the surface to shadow rays only; everything else sees through it."""
     tree = material.node_tree
@@ -233,6 +264,29 @@ def _invisible(material):
     return True
 
 
+def fix_shaded_material(material):
+    """What a material built from the game's own shader data still needs from its name: shadow-only cards and lamps.
+
+    The techset says what is a cutout, so no picture is read for that; a lamp's lit face is the one thing only its
+    picture shows."""
+    tree = getattr(material, "node_tree", None)
+    shader = next((node for node in tree.nodes if node.type == "BSDF_PRINCIPLED"), None) if tree else None
+    if shader is None:
+        return []
+    changes = []
+    if _missing_normal(material):
+        changes.append("missing_normal")
+    if SHADOW_ONLY.search(material.name) and _shadow_only(material):
+        changes.append("shadow_only")
+    if (LIGHT_FIXTURE.search(material.name) and not UNLIT_FIXTURE.search(material.name)
+            and not CAMO_MASK.search(material.name) and not shader.inputs["Emission Strength"].is_linked):
+        colour = _colour_texture(shader)
+        if colour is not None and colour.image is not None and has_glow(colour.image):
+            _glow(material, shader, colour)
+            changes.append("glow")
+    return changes
+
+
 def fix_material(material):
     """Wire cutout alpha, hide shadow-only and invisible cards; returns what was changed."""
     tree = getattr(material, "node_tree", None)
@@ -246,6 +300,8 @@ def fix_material(material):
     changes = []
     if _missing_normal(material):
         changes.append("missing_normal")
+    if directx_normals(material):
+        changes.append("normal_flip")
     if shader.inputs["Alpha"].is_linked:
         return changes
     if _missing_colour(material, shader):

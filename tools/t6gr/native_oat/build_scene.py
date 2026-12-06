@@ -17,8 +17,9 @@ import bpy
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from native_oat.bo2_material import material_files
 from native_oat.gfxworld import GfxWorldDump
-from native_oat.glb_adapter import import_t6gr_glb_tracks, index_gltf_models, _import_gltf_model
+from native_oat.glb_adapter import import_t6gr_glb_tracks, index_gltf_models, _import_gltf_model, strip_static_rigs
 from native_oat.viewport import merge_prop_parts
 
 def _status(folder, message):
@@ -97,6 +98,7 @@ def _place_static_models(dump, target, model_index, world_scale):
     count = 0
     placed = {}
     sizes = {}  # per model: the objects its source collection held as imported and as merged
+    skeletons = 0
     for placement in dump.data.get("staticModels", []):
         # A leading comma marks a model the map's zone only refers to (another zone owns it); its file is found by the name.
         name = placement["model"].lstrip(",")
@@ -107,9 +109,11 @@ def _place_static_models(dump, target, model_index, world_scale):
         if name not in sources:
             sources[name] = bpy.data.collections.new("T6GR prop | " + name)
             _import_gltf_model(candidates[0], sources[name])
+            imported = len(sources[name].objects)
+            # A static prop has no use for a skeleton, and a skinned one cannot be merged with it.
+            skeletons += strip_static_rigs(sources[name])
             # One mesh object per prop instead of a root empty plus one per material: every placement of the prop is
             # that many fewer objects for Blender to draw on every redraw.
-            imported = len(sources[name].objects)
             merge_prop_parts(sources[name], name)
             sizes[name] = (imported, len(sources[name].objects))
         instance = bpy.data.objects.new(name, None)
@@ -133,6 +137,7 @@ def _place_static_models(dump, target, model_index, world_scale):
     print("Static models: %d placed, %d objects to draw instead of %d as imported" % (count, merged, as_imported),
           flush=True)
     return {"static_models_placed": count, "missing_static_models": sorted(missing),
+            "prop_skeletons_removed": skeletons,
             "prop_models_merged": sum(1 for before, after in sizes.values() if after < before),
             "prop_objects_as_imported": as_imported,
             "prop_objects_merged": merged,
@@ -142,7 +147,7 @@ def _place_static_models(dump, target, model_index, world_scale):
 
 
 def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_offset, texture_root,
-                 static_model_root=None):
+                 static_model_root=None, material_roots=()):
     name = "T6GR Map"
     model_index = index_gltf_models([static_model_root]) if static_model_root else {}
     cache = None
@@ -151,20 +156,27 @@ def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_off
         digest.update(repr((bpy.app.version, world_scale, vertex_stride, uv_offset)).encode())
         for path in (Path(__file__), Path(__file__).with_name("glb_adapter.py"),
                      Path(__file__).with_name("cutout.py"), Path(__file__).with_name("viewport.py"),
+                     Path(__file__).with_name("world.py"), Path(__file__).with_name("bo2_material.py"),
                      Path(sys.modules[GfxWorldDump.__module__].__file__),
                      dump.json_path, dump.vd0_path, dump.vd1_path, dump.index_path):
+            if not path.is_file():
+                continue
             with path.open("rb") as stream:
                 digest.update(hashlib.file_digest(stream, "sha256").digest())
+        # The pictures, models and material files are told apart by name, size and modified time. That is what the
+        # extraction cache itself goes by, and reading every picture of a map back just to hash it cost seconds a build.
+        def signature(label, path):
+            info = path.stat()
+            digest.update(repr((label, info.st_size, info.st_mtime_ns)).encode())
+
+        for material, path in sorted(material_files([root for root in (texture_root, *material_roots) if root]).items()):
+            signature(material, path)
         if texture_root:
             for path in sorted(Path(texture_root).rglob("*.dds")):
-                digest.update(path.stem.casefold().encode())
-                with path.open("rb") as stream:
-                    digest.update(hashlib.file_digest(stream, "sha256").digest())
+                signature(path.stem.casefold(), path)
         for asset in sorted({row["model"].lstrip(",").casefold() for row in dump.data.get("staticModels", [])}):
             for path in sorted(model_index.get(asset, [])):
-                digest.update(asset.encode())
-                with path.open("rb") as stream:
-                    digest.update(hashlib.file_digest(stream, "sha256").digest())
+                signature(asset, path)
         cache = Path(cache_root).resolve() / (digest.hexdigest() + ".blend")
         if cache.is_file():
             with bpy.data.libraries.load(str(cache)) as (source, target):
@@ -179,7 +191,8 @@ def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_off
     parent.children.link(collection)
     _, report = dump.compose_world_mesh(
         bpy, collection=collection, unit_scale=world_scale,
-        vertex_stride=vertex_stride, uv_offset=uv_offset, texture_root=texture_root
+        vertex_stride=vertex_stride, uv_offset=uv_offset, texture_root=texture_root,
+        material_roots=[root for root in material_roots if root]
     )
     if static_model_root:
         props = bpy.data.collections.new("Static models")
@@ -200,7 +213,7 @@ def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_off
 
 def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.0254,
           vertex_stride=36, uv_offset=20, renderer="CYCLES", texture_root=None, cache_root=None, fx_roots=None,
-          omit_models=()):
+          omit_models=(), material_roots=()):
     t6gr_root = Path(__file__).resolve().parent.parent
     if str(t6gr_root) not in sys.path:
         sys.path.insert(0, str(t6gr_root))
@@ -240,7 +253,7 @@ def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.025
     map_report = _compose_map(
         dump, scene_collection, cache_root=cache_root, world_scale=world_scale,
         vertex_stride=vertex_stride, uv_offset=uv_offset, texture_root=texture_root,
-        static_model_root=texture_root,
+        static_model_root=texture_root, material_roots=list(material_roots),
     )
     _status(output_path.parent, "Importing T6GR camera track")
     camera_result = import_recording(
@@ -284,9 +297,10 @@ def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.025
         "omitted_models": actor_result["omitted"],
         "limitations": [
             "Inline brush-model surfaces are not composed.",
-            "Map materials use exported DDS albedo when available and report missing images.",
-            "Cutout transparency is inferred from each texture's alpha channel; BO2 material techniques are not exported.",
-            "BO2 lightmaps and layered shader semantics are not reconstructed.",
+            "Map materials are built from the game's own material files (shader name, colour, normal and specular maps, "
+            "decal layers mixed by vertex colour as C2M does) and report missing images; a material the Unlinker did "
+            "not write falls back to its colour map alone.",
+            "BO2 lightmaps are not reconstructed.",
             "GLB joint-name coverage is checked, but actual Rush rest-pose, axis, unit, and renderer validation remains required.",
         ] + (["The default sky and sun are placeholders; BO2's own lighting is not reproduced."] if lighting else []),
     }
@@ -321,6 +335,8 @@ def main():
                         help="OAT model export folder; repeat for additional roots")
     parser.add_argument("--renderer", choices=("CYCLES", "OCTANE"), default="CYCLES")
     parser.add_argument("--texture-root", type=Path, help="Directory containing exported map DDS images")
+    parser.add_argument("--material-root", action="append", default=[], type=Path,
+                        help="Folder holding a materials directory the Unlinker wrote; repeat for more")
     parser.add_argument("--map-cache", type=Path, help="Reusable directory for built Blender maps")
     parser.add_argument("--world-scale", type=float, default=0.0254)
     parser.add_argument("--vertex-stride", type=int, default=36)
@@ -332,7 +348,7 @@ def main():
         build(args.take, args.gfxworld_json, args.glb_root, output,
               world_scale=args.world_scale, vertex_stride=args.vertex_stride,
               uv_offset=args.uv_offset, renderer=args.renderer, texture_root=args.texture_root,
-              cache_root=args.map_cache)
+              cache_root=args.map_cache, material_roots=args.material_root)
     except Exception as error:
         _status(output.parent, "Native OAT scene build failed: " + str(error))
         traceback.print_exc()
