@@ -9,6 +9,65 @@ Built on IWXMVM (https://github.com/reallyluckyy/IWXMVM) by reallyluckyy and its
 contributors, through Iris Studio; Black Ops II runs with Plutonium's files
 (https://plutonium.pw).
 
+New in 1.4.2:
+- Export to Blender (T6GR). The Record tab's T6GR export section records a stretch of
+  the film as scene data (no footage) and builds an editable Blender scene from it: the
+  map and its props, the players and actors with their guns, effects, lights, the camera
+  and every movement, for Cycles or Octane. The tools are in this zip
+  (Plugins\T6iris\t6gr, with the Unlinker that reads your own game's zones), so nothing
+  is downloaded: choose your own Blender (5.2 or newer) once under Blender setup (see
+  EXPORT TO BLENDER below). Players in camera frame only and Drawn FX sprites are among
+  its options, and each take gets a folder of its own (scene.blend is inside). The scene
+  looks like the game: skin on the characters, the pictures of the guns, props and maps
+  (the DLC maps' and the winter, desert and wet soldiers' too), the first-person gun
+  held to the view, muzzle flashes, bullet tracers, blood, smoke, glowing lamps, and a
+  sky and a sun.
+- More characters. The other factions' 68 multiplayer characters
+  (T6iris-mp-characters.bin) are in the actor picker, listed under the multiplayer maps
+  they belong to (This map first, the game's own models marked original), with the look
+  the map uses (sand, snow, wet). Preferences: More multiplayer characters turns them
+  off.
+- The campaign's people. Woods, Hudson, Menendez, Savimbi, Harper, Salazar, Briggs,
+  Mason and the rest of the mission zones' people, 26 outfits
+  (T6iris-campaign-models.bin), listed under their missions in the Actors tab. Their
+  faces move: the game's own face clips are in the Face rows. Preferences: Campaign
+  characters and Moving faces turn them off.
+- Numbered cameras. Up to 8 campaths, each with its own nodes and a name you can give
+  it: switch with Alt+1 to Alt+8, and cut between them on the timeline.
+- Save and load a campath. File menu, or Save and Load in the Camera tab's Campath
+  section: the path goes to a file of its own and loads on any other map or film,
+  starting where the camera is. The whole path, or the nodes you select, can be moved
+  and turned as one piece.
+- Take recipes and saved ranges. Every recording keeps an .iris-take.json beside it; the
+  Record tab opens one (Open take..., Last take), compares its settings with the tab's,
+  checks whether the scene was edited since and re-records one stream of it. Saved
+  ranges keeps a range of the film under a name, and Actor cues saves the actors'
+  authored events in a range for sound and effects work.
+- Also new. Actors: an animation overlay on the upper or lower body (with a bone mask),
+  a partner's clip lined up with another's, a held prop handed over to another actor,
+  and external OBJ props and .semodel characters. The dolly camera's Aim at target.
+  Saved layouts for the editor's windows. A sturdier film load (a pre-roll when seeking
+  back, a longer wait for the Theater to load).
+- Crash reports. What ends the game (the error, where it was, the game's memory) is
+  written to IWXMVM.log, and a game that dies while a film plays now closes instead of
+  hanging. Shader compiles, image loads, drawing and the editor's own windows are
+  guarded, and big lens dirt pictures are loaded at a size the game has room for.
+- Recording at 2K and 4K. A Render at size that ReShade can't be made again at (it makes
+  all its effects again at the new size, and the game's memory can't hold that) is held
+  back with the reason and the way out (ReShade's Settings > General > Load only enabled
+  effects), where it crashed the game before. Pressing the button again goes ahead
+  anyway. Values you set in ReShade's menu and don't save also stay through that reload.
+- Fixed: An actor's left hand went through its gun; it goes to the grip, as the game
+  puts a player's.
+- Fixed: After going back on the timeline, a faction emblem (the SEALs' logo) could show
+  over a soldier's head: the names, ranks and icons over players follow 2D Elements now.
+- Fixed: In the Blender export, the first-person gun no longer lurches against the view
+  or shows see-through patches; models the game's zones hold twice no longer blink out;
+  a gun a client or server mod adds is left out and listed, not a failure of the whole
+  scene; smoke is no longer black and blood is red; "draw nothing" materials are clear;
+  props and pictures a zone only refers to are found (the drone, riot shields, scopes,
+  the frag grenade); the importer's white bone shape no longer shows.
+
 New in 1.4.1:
 - A short logo animation plays once as the game starts (Preferences: Logo animation
   at start turns it off).
@@ -369,13 +428,20 @@ INSTALL
    with t6mp.exe / the Redacted client), and let it merge with the Plugins folder
    that's already there.
 
-   Also copy T6iris-campaign-animations.bin into your Black Ops II folder itself
-   (next to t6mp.exe), for the campaign's animations.
+   Also copy the three .bin files from this zip into your Black Ops II folder itself
+   (next to t6mp.exe):
+       T6iris-campaign-animations.bin   the campaign's animations
+       T6iris-mp-characters.bin         the other factions' multiplayer characters
+       T6iris-campaign-models.bin       the campaign's people
 
    You should end up with:
        <Black Ops II>\Plugins\T6iris.Red32n
        <Black Ops II>\Plugins\T6iris\ffmpeg.exe
+       <Black Ops II>\Plugins\T6iris\t6gr\        (the Blender export's tools)
+       <Black Ops II>\Plugins\T6iris\tools\iwxanimpack.exe
        <Black Ops II>\T6iris-campaign-animations.bin
+       <Black Ops II>\T6iris-mp-characters.bin
+       <Black Ops II>\T6iris-campaign-models.bin
 
 3. Let Redacted load plugins that aren't its own: open Redacted.ini in your Black
    Ops II folder and make sure it has these two lines (add them at the end if
@@ -397,6 +463,26 @@ USE
 - Open the Demo tab and press PLAY on a film, or start one from the game's Theater.
 - Recordings go to <Black Ops II>\iris\recordings unless you pick another folder in
   the Record tab. Your settings and keyframes are kept in <Black Ops II>\iris too.
+
+
+EXPORT TO BLENDER
+-----------------
+
+You need Blender 5.2 or newer (blender.exe, free from blender.org). Everything else is
+in this zip, in Plugins\T6iris\t6gr, and reads your own copy of the game: there is
+nothing to download.
+
+1. Open a film and, in the Record tab, open the T6GR export section. Under Blender
+   setup, choose your blender.exe (once).
+2. Set the capture range (In and Out) and press Export Blender scene. The film's scene
+   data is recorded without footage, then Blender builds the scene in the background;
+   the section says when it is done.
+3. scene.blend is in a T6GR-<time> folder inside your recordings folder, under
+   "3D Animation". Open it in Blender. A scene can be built again from a recording
+   with Source: Existing T6GR file.
+
+The first export of a map reads its zone from <Black Ops II>\zone\all and builds the
+map; it is kept in <Black Ops II>\iris\t6gr-cache, so later exports of that map are quicker.
 
 
 IF IT DOESN'T SHOW UP
@@ -441,9 +527,10 @@ before starting the game again: each start begins a new log.
 UNINSTALL
 ---------
 
-Delete Plugins\T6iris.Red32n, the Plugins\T6iris folder and
-T6iris-campaign-animations.bin. The T6iris-*.txt files the game folder may have
-are T6iris's settings for packs; they can go too.
+Delete Plugins\T6iris.Red32n, the Plugins\T6iris folder (with t6gr in it), and
+T6iris-campaign-animations.bin, T6iris-mp-characters.bin and T6iris-campaign-models.bin.
+The T6iris-*.txt files the game folder may have are T6iris's settings for packs; they
+can go too, and so can <Black Ops II>\iris\t6gr-cache.
 
 
 LICENSE
@@ -451,5 +538,8 @@ LICENSE
 
 T6iris is free software under the GNU General Public License v3 (LICENSE.txt).
 Its source code is at: SOURCE_URL
+The source code of Plugins\T6iris\t6gr\oat\Unlinker.exe (OpenAssetTools with changes of its
+own, GPL-3.0) is in the companion source archive that comes with this release, at the
+same place.
 The libraries it uses and their licenses are listed in THIRD-PARTY.txt and the
 licenses folder.

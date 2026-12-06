@@ -1,4 +1,4 @@
-# T6Iris 1.4.1
+# T6Iris 1.4.2
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,13 +6,15 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.4.1.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.4.2.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge.
-3. Copy `T6iris-campaign-animations.bin` next to `t6mp.exe` for the campaign's animations.
+3. Copy the three `.bin` files next to `t6mp.exe`: `T6iris-campaign-animations.bin` (the campaign's animations), `T6iris-mp-characters.bin` (the other factions' multiplayer characters) and `T6iris-campaign-models.bin` (the campaign's people).
 4. Open `Redacted.ini` in the Black Ops II folder and, under `[Plugins]`, set `AllowUnofficial = 1` (add both lines if they aren't there).
 5. Start the game with Redacted, and press **F1** to show or hide the editor.
+
+To export a film to Blender, choose your own `blender.exe` (Blender 5.2 or newer) once in the Record tab's *T6GR export* section, under *Blender setup*. The export's tools are in the zip's `Plugins` folder (`Plugins\T6iris\t6gr`) and read your own copy of the game: there is nothing else to download.
 
 If the game crashes as it starts, try it with other plugins taken out of the `Plugins` folder, and send `IWXMVM.log`.
 
@@ -20,8 +22,9 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 
 - **Cameras:** free, dolly (campaths with keyframes) and bone cameras; lenses, depth of field with bokeh, shake, lens flares and lens dirt.
 - **Look:** colour grading, sky and fog (with presets of your own), any of the game's dvars with a control of its own, your own game `.cfg` files, and ReShade's effects keyed in a tab of their own.
-- **Scene:** actors (any multiplayer character) with animations, guns, shots and hits; killstreaks with moving parts, lights, exhaust and blasts; props and effects (dragged in from their browsers) and pictures of your own. An actor can **shoot at** another.
+- **Scene:** actors (any multiplayer character, and the campaign's named people) with animations, guns, shots and hits; killstreaks with moving parts, lights, exhaust and blasts; props and effects (dragged in from their browsers) and pictures of your own. An actor can **shoot at** another.
 - **Record:** ProRes or video straight from the game, and multi-pass streams: Full frame, **Green screen**, World only, Depth, Normals and **Wireframe**; a **Low Poly** look.
+- **Blender:** a stretch of the film built as an editable Blender scene: the map and its props, the characters with their guns, effects, lights, the camera and every movement (the *T6GR export* section of the Record tab).
 - **The editor:** tabs as icons on the right, a glass look with a gradient you can colour, and the Alte Haas Grotesk font.
 
 ## Screenshots
@@ -49,6 +52,24 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ![The Normals pass: surfaces coloured by which way they face, with the list of streams](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/normals.webp)
 
 **Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **Depth**, **Normals** and **Wireframe**.
+
+## New in 1.4.2
+
+- **Export to Blender (T6GR).** The Record tab's *T6GR export* section records a stretch of the film as scene data (no footage) and builds an editable Blender scene from it: the map and its props, the players and actors with their guns, effects, lights, the camera and every movement, for Cycles or Octane. The tools come in the zip (`Plugins\T6iris\t6gr`, with the Unlinker that reads your own game's zones), so nothing is downloaded: you choose your own Blender (5.2 or newer) once under *Blender setup*. *Players in camera frame only* and *Drawn FX sprites* are among its options, and each take gets a folder of its own (`scene.blend` is inside). The scene looks like the game: skin on the characters, the pictures of the guns, props and maps (the DLC maps' and the winter, desert and wet soldiers' too), the first-person gun held to the view, muzzle flashes, bullet tracers, blood, smoke, glowing lamps, and a sky and a sun.
+- **More characters.** The other factions' 68 multiplayer characters (`T6iris-mp-characters.bin`) are in the actor picker, listed under the multiplayer maps they belong to (*This map* first, the game's own models marked *original*), with the look the map uses (sand, snow, wet). *Preferences: More multiplayer characters* turns them off.
+- **The campaign's people.** Woods, Hudson, Menendez, Savimbi, Harper, Salazar, Briggs, Mason and the rest of the mission zones' people, 26 outfits (`T6iris-campaign-models.bin`), listed under their missions in the Actors tab. Their faces move: the game's own face clips are in the Face rows. *Preferences: Campaign characters* and *Moving faces* turn them off.
+- **Numbered cameras.** Up to 8 campaths, each with its own nodes and a name you can give it: switch with **Alt+1** to **Alt+8**, and cut between them on the timeline.
+- **Save and load a campath.** *File* menu, or *Save* and *Load* in the Camera tab's Campath section: the path goes to a file of its own and loads on any other map or film, starting where the camera is. The whole path, or the nodes you select, can be moved and turned as one piece.
+- **Take recipes and saved ranges.** Every recording keeps an `.iris-take.json` beside it; the Record tab opens one (*Open take...*, *Last take*), compares its settings with the tab's, checks whether the scene was edited since and *re-records one stream* of it. *Saved ranges* keeps a range of the film under a name, and *Actor cues* saves the actors' authored events in a range for sound and effects work.
+- **Also new.** Actors: an animation overlay on the upper or lower body (with a bone mask), a partner's clip lined up with another's, a held prop handed over to another actor, and external OBJ props and `.semodel` characters. The dolly camera's *Aim at target*. *Saved layouts* for the editor's windows. A sturdier film load (a pre-roll when seeking back, a longer wait for the Theater to load).
+- **Crash reports.** What ends the game (the error, where it was, the game's memory) is written to `IWXMVM.log`, and a game that dies while a film plays now closes instead of hanging. Shader compiles, image loads, drawing and the editor's own windows are guarded, and big lens dirt pictures are loaded at a size the game has room for.
+- **Recording at 2K and 4K.** A *Render at* size that ReShade can't be made again at (it makes all its effects again at the new size, and the game's memory can't hold that) is held back with the reason and the way out (ReShade's *Settings > General > Load only enabled effects*), where it crashed the game before. Pressing the button again goes ahead anyway. Values you set in ReShade's menu and don't save also stay through that reload.
+
+Fixed:
+
+- An actor's left hand went through its gun; it goes to the grip, as the game puts a player's.
+- After going back on the timeline, a faction emblem (the SEALs' logo) could show over a soldier's head: the names, ranks and icons over players follow *2D Elements* now.
+- The Blender export: the first-person gun no longer lurches against the view or shows see-through patches; models the game's zones hold twice no longer blink out; a gun a client or server mod adds is left out and listed, not a failure of the whole scene; smoke is no longer black and blood is red; "draw nothing" materials are clear; props and pictures a zone only refers to are found (the drone, riot shields, scopes, the frag grenade); the importer's white bone shape no longer shows.
 
 ## New in 1.4.1
 

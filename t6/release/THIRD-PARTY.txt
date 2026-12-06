@@ -34,6 +34,30 @@ against OpenAssetTools (GPL-3.0) with its libraries: zlib, LibTomCrypt, LibTomMa
 salsa20, minilzo and lzx. Its source code is with
 T6iris's (INSTALL.txt says where).
 
+T6iris-mp-characters.bin and T6iris-campaign-models.bin hold the models of the other
+multiplayer factions' characters and of the campaign's people, read from the game's zones
+(zone/all/*.ff) with T6iris's t6/tools/models (in its source code), which is built against
+OpenAssetTools (GPL-3.0) too. The models are Activision's, from the game; the files only let
+the multiplayer game use what the game already has.
+
+Plugins\T6iris\t6gr is the Blender export (T6GR): scripts that run inside your own Blender and
+read the zones of your own copy of the game (the maps' and models' pictures are Activision's,
+read from the game). It holds:
+
+  io_anim_t6gr                  the T6GR importer for Blender (its header names Airyz, with a
+                                Blender 5 compatibility update)
+  io_model_semodel_blender_28   the SEModel importer for Blender, MIT (copyright 2019 Nick; its
+                                LICENSE is in its folder)
+  oat\Unlinker.exe              OpenAssetTools' Unlinker, GPL-3.0
+                                (https://github.com/Laupetin/OpenAssetTools, base commit
+                                9dca965366541504b71fa8cfb7ac049cb9b717e1), with changes of
+                                its own: a dumper of Black Ops II's GfxWorld (a map's
+                                geometry) and clearer error reports. Its licence text and
+                                notice are oat\LICENSE.txt and oat\NOTICE.txt. Its matching
+                                source code is the OpenAssetTools folder of the companion
+                                source archive that comes with this release (INSTALL.txt
+                                says where).
+
 Alte Haas Grotesk, the editor's font, comes with its author's licence text:
 
   Alte Haas Grotesk is a typeface that look like an helvetica printed in an old
