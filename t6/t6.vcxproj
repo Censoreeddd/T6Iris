@@ -146,6 +146,7 @@
     <ClInclude Include="src\Addresses.hpp" />
     <ClInclude Include="src\Bones.hpp" />
     <ClInclude Include="src\Camera.hpp" />
+    <ClInclude Include="src\LeftHand.hpp" />
     <ClInclude Include="src\Lights.hpp" />
     <ClInclude Include="src\Props.hpp" />
     <ClInclude Include="src\CampaignModels.hpp" />

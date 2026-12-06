@@ -2,6 +2,7 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Props.hpp"
 #include "CampaignModels.hpp"
+#include "LeftHand.hpp"
 #include "MapCharacters.hpp"
 
 #include <intrin.h>
@@ -151,6 +152,11 @@ namespace IWXMVM::T6::Props
                 std::uint32_t mask;
             };
             std::vector<Camo> camos;
+            // the left hand on the gun (LeftHand): the body's arm, found the first time it's asked for (none for a body
+            // without the arm's bones), and whether the grip held the hand at the gun the time before
+            bool gripLooked = false;
+            std::optional<LeftHand::Rig> grip;
+            bool gripHeld = false, gripTold = false;
         };
         std::map<std::uint64_t, Drawn> drawnModels;  // by actor id
         // (ownHandles as drawnModels has them now, after some went)
@@ -1707,6 +1713,90 @@ namespace IWXMVM::T6::Props
             }
         }
 
+        // An actor's left hand on its gun's grip (LeftHand), as the game puts a player's: the arm is bent to reach where
+        // the weapon file says the hand goes. A person's tree only plays the animation, which has the hand a few inches
+        // back of that, on the gun's magazine. The arm's bones are asked for first, so the game has worked them out and
+        // leaves what is put here (as PoseFace's are), then moved in the DObj's skeleton (at +0x54).
+        void PoseGrip(std::uint32_t key, Drawn& drawn, void* pose, const LeftHand::Input& input)
+        {
+            constexpr std::size_t DOBJ_NUM_MODELS = 9, DOBJ_SKEL = 0x54, DOBJ_MODELS = 0x78;
+            const auto obj = drawn.obj;
+            if (!obj || !pose)
+                return;
+            const auto bytes = static_cast<const std::uint8_t*>(obj);
+            if (!drawn.gripLooked)
+            {
+                // (the body's bones, as its XModel keeps them: the first of the DObj's models)
+                drawn.gripLooked = true;
+                const auto models = *reinterpret_cast<const std::uint8_t* const* const*>(bytes + DOBJ_MODELS);
+                if (bytes[DOBJ_NUM_MODELS] == 0 || !models || IsBadReadPtr(models, sizeof(void*)) || !models[0])
+                    return;
+                const auto view = ViewModel(models[0]);
+                if (!view || view->numBones < view->numRootBones || view->numBones > MAX_DOBJ_BONES)
+                    return;
+                typedef std::uint32_t(__cdecl * SL_FindString_t)(const char* text);
+                const auto find = [](const char* text) {
+                    return static_cast<std::uint16_t>(
+                        reinterpret_cast<SL_FindString_t>(GetGameAddresses().SL_FindString())(text) & 0xFFFF);
+                };
+                const LeftHand::Names names{.spine = find("j_spine4"),
+                                            .gun = find("tag_weapon_right"),
+                                            .clavicleLeft = find("j_clavicle_le"),
+                                            .shoulderLeft = find("j_shoulder_le"),
+                                            .elbowLeft = find("j_elbow_le"),
+                                            .wristLeft = find("j_wrist_le"),
+                                            .twistLeft = find("j_wristtwist_le"),
+                                            .clavicleRight = find("j_clavicle_ri"),
+                                            .shoulderRight = find("j_shoulder_ri"),
+                                            .elbowRight = find("j_elbow_ri"),
+                                            .wristRight = find("j_wrist_ri")};
+                std::vector<glm::vec3> rest(view->numBones, glm::vec3(0.0f));
+                const auto bones = GetRestBones(*view);
+                for (std::size_t b = view->numRootBones; b < bones.size() && b < rest.size(); ++b)
+                    rest[b] = bones[b].translation;
+                const LeftHand::Body body{view->numRootBones,
+                                          {view->boneNames, view->numBones},
+                                          {view->parentList, view->numBones - view->numRootBones},
+                                          rest};
+                drawn.grip = LeftHand::BuildRig(body, names);
+                LOG_DEBUG("T6: actor {}: {}", key,
+                          drawn.grip ? std::format("the left arm's {} bones can be put on its gun's grip ({} bones in "
+                                                   "the body; {} arms)",
+                                                   drawn.grip->moved.size(), view->numBones,
+                                                   drawn.grip->otherArms ? "not a soldier's" : "a soldier's")
+                                     : std::string("no left arm to put on a gun's grip"));
+            }
+            if (!drawn.grip || (!drawn.grip->posed && !LeftHand::IsNeeded(*drawn.grip, input)))
+                return;
+            auto& rig = *drawn.grip;
+            float axis[3][3]{}, at[3]{};
+            std::uint8_t highest = 0;
+            for (const auto bone : rig.asks)
+            {
+                if (!Bones::GetWorldBoneByIndex(pose, obj, bone, axis, at))
+                    return;
+                highest = std::max(highest, bone);
+            }
+            const auto skel = *reinterpret_cast<LeftHand::SkelBone* const*>(bytes + DOBJ_SKEL);
+            const std::size_t count = static_cast<std::size_t>(highest) + 1;
+            if (!skel || IsBadWritePtr(skel, count * sizeof(LeftHand::SkelBone)))
+                return;
+            const bool held = LeftHand::Pose({skel, count}, rig, input);
+            // (the first time, and as it takes hold and lets go: for the log, with where the animation has the wrist on
+            // the gun, which a player's is (-4.5, 2.3, -4.2) at, to see why the grip holds or doesn't)
+            if (held != drawn.gripHeld || !drawn.gripTold)
+            {
+                drawn.gripHeld = held;
+                drawn.gripTold = true;
+                const auto& grip = GripLogic::PickGrip(input.weapon.standing, input.weapon.prone, input.lying);
+                LOG_DEBUG("T6: actor {}'s left hand {} its gun's grip (offset {:.1f} {:.1f} {:.1f}, turn {:.0f} {:.0f} "
+                          "{:.0f}, a {}, {:.0f}% shown): its wrist is at ({:.1f}, {:.1f}, {:.1f}) of the gun, {:.0f}% held",
+                          key, held ? "is on" : "is not on", grip.offset.x, grip.offset.y, grip.offset.z, grip.angles.x,
+                          grip.angles.y, grip.angles.z, magic_enum::enum_name(input.weapon.kind), input.share * 100.0f,
+                          rig.wristOnGun.x, rig.wristOnGun.y, rig.wristOnGun.z, rig.weight * 100.0f);
+            }
+        }
+
         // Draws models (the first the body, the others sharing its bones) at a place, their DObj made the first time
         // (and again once the game has freed it, as it frees the client's DObjs with a map)
         GR::SceneSampler43 sampler;
@@ -1724,7 +1814,7 @@ namespace IWXMVM::T6::Props
                   float scale, glm::vec3 lightingOffset = glm::vec3(0.0f, 0.0f, 32.0f),
                   const ActorLogic::TreeWeights* shown = nullptr, const std::vector<std::string>* upcoming = nullptr,
                   Components::SceneObject kind = Components::SceneObject::Props,
-                  const OverlayPlayback& overlay = {})
+                  const OverlayPlayback& overlay = {}, const LeftHand::Input* grip = nullptr)
         {
             // the animations it shows: those its tree has, else the tree made again with them too
             std::vector<std::string> animations;
@@ -2194,6 +2284,9 @@ namespace IWXMVM::T6::Props
             }
             // (what the tree's animations move is only left to the game where there is a tree to move it)
             PoseFace(key, drawn.obj, entity, drawn.tree ? shown : nullptr);
+            // (the left hand on the gun's grip, for a person with a gun in hand: where a tree has the arm)
+            if (grip && drawn.tree)
+                PoseGrip(key, drawn, entity, *grip);
             if (key != PREVIEW_KEY && Components::SceneExport::Get().Active())
             {
                 // The file format predates Iris. Placed actors use Player and placed props use Vehicle
@@ -4468,6 +4561,29 @@ namespace IWXMVM::T6::Props
             for (const auto t : hidden)
                 if (!shown.contains(t))
                     models.push_back(std::format("!{}^{}", t, gunIndex));
+        }
+
+        // What puts an actor's left hand on its gun (LeftHand): the weapon file's grip for the gun and the attachments it
+        // has on, and what the actor shows now (lying down, a reload or a clip with its Left hand off take the grip
+        // away). None for a gun the game's files don't have.
+        std::optional<LeftHand::Input> GripFor(const Types::Actor& actor, const ActorLogic::TreeWeights& shown)
+        {
+            const auto info = weaponInfo.find(actor.weapon);
+            if (info == weaponInfo.end() || !Readable(info->second.variant, LeftHand::VARIANT_READ_SIZE) ||
+                !Readable(info->second.def, LeftHand::WEAPDEF_READ_SIZE))
+                return std::nullopt;
+            std::vector<const std::uint8_t*> uniques;
+            for (const auto& name : actor.attachments)
+            {
+                const auto attachment = std::ranges::find(info->second.attachments, name, &WeaponAttachmentInfo::name);
+                if (attachment != info->second.attachments.end() && Readable(attachment->unique, LeftHand::UNIQUE_READ_SIZE))
+                    uniques.push_back(attachment->unique);
+            }
+            LeftHand::Input input;
+            input.weapon = LeftHand::ReadWeapon(info->second.variant, info->second.def, uniques);
+            input.lying = ActorLogic::IsProneShown(shown);
+            input.share = GripLogic::GetGripShare(shown);
+            return input;
         }
     }  // namespace
 
@@ -9286,9 +9402,15 @@ namespace IWXMVM::T6::Props
                 position.z += Components::VehicleLogic::GetDropHeight(actor, tick);
                 PoseKillstreak(actor, info, tick, position, angles.y, body, shown);
             }
+            // (its left hand on its gun's grip, as the game puts a player's: for a person with the gun in hand, drawn
+            // or not, as a pass that leaves the guns out keeps the arms as the others have them)
+            std::optional<LeftHand::Input> grip;
+            if (!killstreak && !actor.weapon.empty() && !drops.gunHeld && !drops.gunDropped)
+                grip = GripFor(actor, shown);
             drawing = Drawing::Person;
             Draw(actor.id, own.models, position, angles, 1.0f, glm::vec3(0.0f, 0.0f, 40.0f), &shown, &upcoming,
-                 killstreak ? Components::SceneObject::Killstreaks : Components::SceneObject::Actors, overlayPlayback);
+                 killstreak ? Components::SceneObject::Killstreaks : Components::SceneObject::Actors, overlayPlayback,
+                 grip ? &*grip : nullptr);
             drawing = Drawing::Game;
             if (!actor.props.empty())
                 if (const auto owner = drawnModels.find(actor.id); owner != drawnModels.end() && owner->second.drawn)

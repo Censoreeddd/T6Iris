@@ -135,6 +135,7 @@
     <ClCompile Include="BoneCameraTests.cpp" />
     <ClCompile Include="CharacterLogicTests.cpp" />
     <ClCompile Include="GripTests.cpp" />
+    <ClCompile Include="LeftHandTests.cpp" />
     <ClCompile Include="ShotTests.cpp" />
     <ClCompile Include="LiveActorTests.cpp" />
     <ClCompile Include="LiveGameTests.cpp" />
