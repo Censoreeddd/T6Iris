@@ -30,7 +30,18 @@ try {
     $blenderExit = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     if ($blenderExit -ne 0) { throw "Blender exited with code $blenderExit. See blender-build.log." }
-    Set-Content -LiteralPath $status -Value 'Saved scene.blend with the BO2 map and recorded T6GR models.'
+    $message = 'Saved scene.blend with the BO2 map and recorded T6GR models.'
+    # build_scene.py names the recorded models no zone of the game has a mesh for (a gun a client or server mod adds)
+    # and builds the rest; say so here, where the plugin shows it, so a gun that is not in the scene is not a mystery.
+    $left = Select-String -LiteralPath $log -ErrorAction SilentlyContinue `
+        -Pattern '^T6GR: left out \(no zone of the game has them\): (.+)$' | Select-Object -First 1
+    if ($left) {
+        $names = @($left.Matches[0].Groups[1].Value.Trim() -split ',\s*' | Where-Object { $_ })
+        $shown = ($names | Select-Object -First 4) -join ', '
+        if ($names.Count -gt 4) { $shown += " and $($names.Count - 4) more" }
+        $message += " Left out, since no zone of the game has them: $shown."
+    }
+    Set-Content -LiteralPath $status -Value $message
 } catch {
     Set-Content -LiteralPath $status -Value ('Blender build failed: ' + $_.Exception.Message)
     exit 1

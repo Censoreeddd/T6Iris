@@ -331,14 +331,17 @@ def _animate_track(recording, key, root, meshes, master, *, world_scale=0.0254,
 
 def import_t6gr_glb_tracks(context, recording, glb_roots, collection, master, *,
                            world_scale=0.0254, model_units="INCH", frame_offset=0.0,
-                           frame_step=1.0):
+                           frame_step=1.0, omit=()):
     """Import every T6GR model from OAT GLB and key its matching bone tracks.
 
     The function fails closed on missing/ambiguous model files, unskinned GLBs,
-    or bone-name gaps; it never silently drops a recorded actor.
+    or bone-name gaps; it never silently drops a recorded actor. The one exception is a model the caller names in
+    `omit`: the caller has found that no zone of the game has a mesh for it (a gun a mod adds, say), says so itself,
+    and its tracks are left out. They come back in the result's "omitted" ({model name: track count}).
     """
     import bpy
 
+    left_out = {name.casefold() for name in omit}
     index = index_gltf_models(glb_roots)
     shared_image_folders[:] = sorted({
         export_folder.parent / "images"
@@ -346,7 +349,12 @@ def import_t6gr_glb_tracks(context, recording, glb_roots, collection, master, *,
         for export_folder in [next((f for f in model.parents if f.name.casefold() == "model_export"), None)]
         if export_folder is not None
     })
-    model_ids = sorted({key[2] for key in recording.tracks})
+    model_ids = sorted({key[2] for key in recording.tracks if recording.models[key[2]].casefold() not in left_out})
+    omitted = {}
+    for key in recording.tracks:
+        name = recording.models[key[2]]
+        if name.casefold() in left_out:
+            omitted[name] = omitted.get(name, 0) + 1
     templates = {}
     reports = []
     for model_id in model_ids:
@@ -378,6 +386,8 @@ def import_t6gr_glb_tracks(context, recording, glb_roots, collection, master, *,
     model_track_counts = {}
     for key in recording.tracks:
         model_id = key[2]
+        if recording.models[model_id].casefold() in left_out:
+            continue
         template = templates[model_id]
         count = model_track_counts.get(model_id, 0)
         model_track_counts[model_id] = count + 1
@@ -393,4 +403,4 @@ def import_t6gr_glb_tracks(context, recording, glb_roots, collection, master, *,
         _animate_track(recording, key, rig, meshes, master, world_scale=world_scale,
                        model_units=model_units, frame_offset=frame_offset, frame_step=frame_step)
         instances.append({"key": key, "root": rig, "objects": objects, "meshes": meshes})
-    return {"instances": instances, "audits": reports}
+    return {"instances": instances, "audits": reports, "omitted": omitted}

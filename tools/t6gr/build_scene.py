@@ -24,6 +24,11 @@ from io_anim_t6gr.reader import Recording
 IPAK_SLOTS = ("fr", "fc", "ge", "as", "it", "sp", "br", "ru", "po", "ko", "ja", "cz", "fj", "bp", "ms")
 EXTRA_IPAK = re.compile(r"(dlc\d+|patch_mp|mp_.+)", re.IGNORECASE)
 
+# The log line that lists recorded models no zone of the game has a mesh for. build_take.ps1 shows it in the status.
+LEFT_OUT = "T6GR: left out (no zone of the game has them): "
+# The zones of a language folder (the english one beside zone/all) only hold text, never a model.
+LANGUAGE_ZONE = re.compile(r"(?:en|fr|fc|ge|as|it|sp|br|ru|po|ko|ja|cz|fj|bp|ms)_", re.IGNORECASE)
+
 
 def ipak_overlay(zone_dir, cache):
     """Make the Unlinker open the multiplayer DLC and patch IPAKs it never opens by itself.
@@ -492,6 +497,37 @@ def effect_picture_zones(helper, zone, cache, roots):
     return [root] if has_effect_pictures(root) else []
 
 
+def list_owned_models(helper, candidate, timeout=None):
+    """(the models `candidate` owns, why none could be listed or ""). The Unlinker lists a reference with a leading
+    comma; only the zone that owns a model can write its mesh, so references are ignored."""
+    result = subprocess.run([str(helper), "--no-color", "--skip-obj", "--list", str(candidate)],
+                            capture_output=True, text=True, errors="replace", timeout=timeout)
+    owned = {line[8:].strip().casefold() for line in result.stdout.splitlines()
+             if line.startswith("xmodel, ") and not line[8:].startswith(",")}
+    note = ""
+    if not owned and result.returncode:
+        lines = (result.stderr + "\n" + result.stdout).splitlines()
+        note = next((line.strip() for line in lines if line.strip()), "")[:160] or "exit code %d" % result.returncode
+    return owned, note
+
+
+def other_zone_files(zone):
+    """Zones kept in folders beside zone\\all, where a client or a mod puts its own: the Redacted client's patch_redacted.ff
+    is in zone\\redacted. Language folders are left out."""
+    files = []
+    try:
+        folders = sorted(zone.parent.parent.iterdir(), key=lambda p: p.name.casefold())
+        for folder in folders:
+            if not folder.is_dir() or folder.resolve() == zone.parent.resolve():
+                continue
+            found = sorted(folder.glob("*.ff"), key=lambda p: p.name.casefold())
+            if found and not all(LANGUAGE_ZONE.match(p.name) for p in found):
+                files.extend(found)
+    except OSError:
+        pass
+    return files
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("take", "zone", "helper", "cache"):
@@ -518,16 +554,36 @@ def main():
             break
         if candidate == zone:
             continue
-        result = subprocess.run([str(helper), "--no-color", "--skip-obj", "--list", str(candidate)],
-                                capture_output=True, text=True, errors="replace")
-        owned = {line[8:].strip().casefold() for line in result.stdout.splitlines()
-                 if line.startswith("xmodel, ") and not line[8:].startswith(",")}
+        owned, _ = list_owned_models(helper, candidate)
         if owned & missing:
             root = extract(helper, candidate, cache)
             roots.append(root)
             missing -= index_gltf_models([root]).keys()
-    if missing:
-        raise RuntimeError("Could not export recorded model(s): " + ", ".join(sorted(missing)))
+    # What no zone of the game owns may be in a zone a client or mod keeps beside them. Trying those never stops the
+    # build: a zone the Unlinker cannot read (a client's own format) is noted in the log and the models are left out.
+    unreadable = []
+    for candidate in (other_zone_files(zone) if missing else []):
+        if not missing:
+            break
+        try:
+            owned, note = list_owned_models(helper, candidate, timeout=120)
+            if owned & missing:
+                root = extract(helper, candidate, cache)
+                roots.append(root)
+                missing -= index_gltf_models([root]).keys()
+            elif note:
+                unreadable.append("%s\\%s (%s)" % (candidate.parent.name, candidate.name, note))
+        except (OSError, subprocess.SubprocessError) as error:
+            unreadable.append("%s\\%s (%s)" % (candidate.parent.name, candidate.name, str(error)[:120]))
+    # Some models belong to no zone of the game: the guns a client or a server mod adds (Redacted's MSR and PPSh, a
+    # server's custom weapons) live in that mod's own files. No mesh can be written for them, and one such gun held by
+    # another player must not cost the whole scene. Leave them out and say so (the status line shows this line).
+    omitted = set(missing)
+    if omitted:
+        print(LEFT_OUT + ", ".join(sorted(omitted)), flush=True)
+        if unreadable:
+            print("T6GR: these zones could not be read, so they may hold the left-out models: " + "; ".join(unreadable),
+                  flush=True)
     # A world zone can refer to the stock neutral normal map owned by common_mp.
     neutral_name = "global_normal_flat_16x16.dds"
     neutral_dest = map_assets / "images" / neutral_name
@@ -541,13 +597,13 @@ def main():
                     staged.replace(neutral_dest)
                 break
     fx_roots = effect_picture_zones(helper, zone, cache, [map_assets] + roots)
-    absent = [name for name in complete_model_pictures(helper, zone, cache, roots, wanted, fx_roots)
+    absent = [name for name in complete_model_pictures(helper, zone, cache, roots, wanted - omitted, fx_roots)
               if not name.startswith("$")]
     if absent:
         print("T6GR: no extracted zone has these model images (they stay off): " + ", ".join(absent), flush=True)
     complete_map_assets(helper, zone, cache, map_assets, worlds[0], [*fx_roots, *roots[1:]])
     build(take, worlds[0], roots, take.parent / "scene.blend", renderer=args.renderer,
-          texture_root=map_assets, cache_root=cache / "blender-maps", fx_roots=fx_roots)
+          texture_root=map_assets, cache_root=cache / "blender-maps", fx_roots=fx_roots, omit_models=omitted)
 
 
 if __name__ == "__main__":

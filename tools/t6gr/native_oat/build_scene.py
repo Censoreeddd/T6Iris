@@ -180,7 +180,8 @@ def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_off
 
 
 def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.0254,
-          vertex_stride=36, uv_offset=20, renderer="CYCLES", texture_root=None, cache_root=None, fx_roots=None):
+          vertex_stride=36, uv_offset=20, renderer="CYCLES", texture_root=None, cache_root=None, fx_roots=None,
+          omit_models=()):
     t6gr_root = Path(__file__).resolve().parent.parent
     if str(t6gr_root) not in sys.path:
         sys.path.insert(0, str(t6gr_root))
@@ -233,8 +234,11 @@ def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.025
     _status(output_path.parent, "Importing and bone-matching OAT GLB actor models")
     actor_result = import_t6gr_glb_tracks(
         bpy.context, recording, glb_roots, take_collection, master,
-        world_scale=world_scale, model_units="INCH", frame_step=1.0
+        world_scale=world_scale, model_units="INCH", frame_step=1.0, omit=omit_models
     )
+    if actor_result["omitted"]:
+        # Said in the scene as well as the build log, so nobody wonders where a recorded gun went.
+        scene["t6gr_omitted_models"] = ", ".join(sorted(actor_result["omitted"]))
     octane_report = None
     if renderer == "OCTANE":
         _status(output_path.parent, "Converting assembly materials to Octane")
@@ -255,6 +259,7 @@ def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.025
         "lighting": lighting,
         "actors": actor_result["audits"],
         "actor_tracks_imported": len(actor_result["instances"]),
+        "omitted_models": actor_result["omitted"],
         "limitations": [
             "Inline brush-model surfaces are not composed.",
             "Map materials use exported DDS albedo when available and report missing images.",
