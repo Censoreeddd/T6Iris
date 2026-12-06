@@ -8,6 +8,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector, Euler
 from .reader import Recording, CATEGORIES, paths_from_matches
+from .camera_clock import retime_cameras, fill_stalls
 from .take_contents import collect
 from .rig_display import configure_rig_display
 
@@ -246,7 +247,7 @@ def import_steps(context, filepath, roots, *, preset='BO2_C2M', world_scale=0.02
                      frame_offset=0, timing='AUTO', camera_active=True, bo2_camo='NONE',
                      motion_storage='EDITABLE', categories=None, cue_sheet_path='', obj_snapshot_path='',
                      pov_reference_path='', scene_effects=None, fx_texture_root='',
-                     ):
+                     retime_camera=True):
     started = time.perf_counter()
     if bo2_camo not in ('NONE', 'AFTERLIFE'):
         raise ValueError('Unknown BO2 camo override: ' + str(bo2_camo))
@@ -276,8 +277,18 @@ def import_steps(context, filepath, roots, *, preset='BO2_C2M', world_scale=0.02
     workbench_track = load_camera_track(filepath, recording.frame_count, recording.fps)
     from .workbench_visibility import load_visibility, animate_hidden_parts, animate_pov_visibility
     visibility_track = load_visibility(filepath, recording.frame_count, recording.fps)
+    retimed = 0
+    frame_ticks = (recording.timeline or {}).get('frame_ticks')
     if workbench_track:
         recording.cameras = np.asarray([row['camera'] for row in workbench_track], dtype=np.float64)
+    elif retime_camera:
+        # The game's clock repeats and skips ticks on a loaded machine, and the camera follows it while
+        # everything else moves evenly: the view lurches against the gun. Show each camera at a smooth time.
+        if frame_ticks is not None and len(frame_ticks) == recording.frame_count:
+            recording.cameras, moved = retime_cameras(recording.cameras, frame_ticks, recording.fps)
+        else:
+            recording.cameras, moved = fill_stalls(recording.cameras)
+        retimed = int(moved.sum())
     contents, tracks, matches = collect(recording, roots, categories)
     paths = paths_from_matches(recording.models, matches)
     bone_sets = {}
@@ -498,6 +509,7 @@ def import_steps(context, filepath, roots, *, preset='BO2_C2M', world_scale=0.02
                 q = Euler(tuple(math.radians(v) for v in (90-row[4], row[6], row[5]-90)), 'XYZ').to_quaternion()
             if prev and prev.dot(q) < 0: q.negate()
             poses.append(tuple(q)); prev = q
+        report['camera_retimed_frames'] = retimed
         curves(camera, action, 'location', times, recording.cameras[:,1:4]*world_scale)
         curves(camera, action, 'rotation_quaternion', times, poses)
         resolution = ((workbench_track[0]['width'], workbench_track[0]['height'])
