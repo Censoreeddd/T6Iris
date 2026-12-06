@@ -9,6 +9,7 @@ import numpy as np
 from mathutils import Matrix, Vector, Euler
 from .reader import Recording, CATEGORIES, paths_from_matches
 from .camera_clock import retime_cameras, fill_stalls
+from .viewmodel_lock import locked_rows
 from .take_contents import collect
 from .rig_display import configure_rig_display
 
@@ -106,7 +107,7 @@ def sample_rig(recording, key, layout, translation_factor, buffer):
     previous = [None] * len(layout)
     frame_count = len(recording.tracks[key]['frames'])
     convert_pose = [bone.bone.convert_local_to_pose for _, _, _, bone, _ in layout]
-    for frame, rows in enumerate(recording.track_rows(key)):
+    for frame, rows in enumerate(locked_rows(recording, key)):
         row_bytes = rows.tobytes()
         if row_bytes == prior_rows:
             # The pose and its quaternion signs are unchanged. Still write a
@@ -279,6 +280,8 @@ def import_steps(context, filepath, roots, *, preset='BO2_C2M', world_scale=0.02
     visibility_track = load_visibility(filepath, recording.frame_count, recording.fps)
     retimed = 0
     frame_ticks = (recording.timeline or {}).get('frame_ticks')
+    recording.recorded_cameras = recording.cameras
+    recording.shown_cameras = None
     if workbench_track:
         recording.cameras = np.asarray([row['camera'] for row in workbench_track], dtype=np.float64)
     elif retime_camera:
@@ -289,6 +292,8 @@ def import_steps(context, filepath, roots, *, preset='BO2_C2M', world_scale=0.02
         else:
             recording.cameras, moved = fill_stalls(recording.cameras)
         retimed = int(moved.sum())
+        # The first-person gun and hands follow the camera shown, not the one recorded (viewmodel_lock).
+        recording.shown_cameras = recording.cameras
     contents, tracks, matches = collect(recording, roots, categories)
     paths = paths_from_matches(recording.models, matches)
     bone_sets = {}
@@ -569,6 +574,9 @@ def import_steps(context, filepath, roots, *, preset='BO2_C2M', world_scale=0.02
                                       if row['event'].get('kind') == 'player_tracer']
                     add_tracer_guides(collection, master, player_tracers, world_scale, frame_offset, step)
                 if scene_effects:
+                    from .tracer_streaks import draw as draw_tracers
+                    if streaks := draw_tracers(collection, master, engine_events, world_scale, frame_offset, step, fps):
+                        report['iris_timeline']['tracer_streaks'] = streaks
                     report['iris_timeline']['effect_points'] = import_effect_points(
                         collection, master, engine_events, world_scale, frame_offset, step)
                     report['iris_timeline']['brushes'] = import_brush_poses(

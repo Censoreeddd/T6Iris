@@ -177,6 +177,28 @@ def picture_index(texture_root):
     return index
 
 
+def _picture_candidates(words):
+    """The word lists a material name can stand for: the whole name, then with up to MAX_SUFFIX_WORDS shader words cut."""
+    for dropped in range(MAX_SUFFIX_WORDS + 1):
+        kept = words[:len(words) - dropped]
+        if len(kept) < MIN_PICTURE_WORDS and dropped:
+            break
+        yield kept
+
+
+def _grouped_picture(index, kept):
+    """The picture the game files under a group word its material leaves out, or None.
+
+    The muzzle flash is drawn with gfx_fxt_gas_flash, but its picture is fxt_fire_gas_flash: the one extra word
+    (fire) sits between the fxt_ prefix and the rest of the name. Only a single, unambiguous picture counts."""
+    if kept[0] != "fxt" or len(kept) < MIN_PICTURE_WORDS:
+        return None
+    tail = "_" + "_".join(kept[1:])
+    found = [path for name, path in index.items()
+             if name.startswith("fxt_") and name.endswith(tail) and name.count("_") == len(kept)]
+    return found[0] if len(found) == 1 else None
+
+
 def sprite_picture(index, material_name):
     """The picture file a recorded sprite material draws, or None when the zone has no such picture."""
     if not index or not material_name:
@@ -185,15 +207,31 @@ def sprite_picture(index, material_name):
     for prefix in MATERIAL_PREFIXES:
         if name.startswith(prefix):
             name = name[len(prefix):]
-    words = name.split("_")
-    for dropped in range(MAX_SUFFIX_WORDS + 1):
-        kept = words[:len(words) - dropped]
-        if len(kept) < MIN_PICTURE_WORDS and dropped:
-            break
+    candidates = list(_picture_candidates(name.split("_")))
+    for kept in candidates:
         for candidate in ("_".join(kept), "_".join(word for word in kept if word not in PICTURE_ONLY_WORDS)):
             if candidate in index:
                 return index[candidate]
+    for kept in candidates:
+        found = _grouped_picture(index, kept)
+        if found is not None:
+            return found
     return None
+
+
+MATERIAL_FIELD = re.compile(rb'"material"\s*:\s*"([^"]*)"')
+
+
+def sprite_materials(path):
+    """The material names the recorded sprites are drawn with, read without decoding a single quad (a 50 MB capture
+    takes a tenth of a second). The build uses it to see which effect pictures a take still lacks."""
+    names = set()
+    with Path(path).open("rb") as stream:
+        while line := stream.readline(1 << 20):
+            match = MATERIAL_FIELD.search(line)
+            if match:
+                names.add(match.group(1).decode("utf-8", "replace"))
+    return names
 
 
 def is_additive(material_name):

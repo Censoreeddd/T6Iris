@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from native_oat.build_scene import build
 from native_oat.glb_adapter import gltf_document, index_gltf_models
+from io_anim_t6gr.drawn_fx import picture_index, sprite_materials, sprite_picture
 from io_anim_t6gr.reader import Recording
 
 
@@ -497,6 +498,43 @@ def effect_picture_zones(helper, zone, cache, roots):
     return [root] if has_effect_pictures(root) else []
 
 
+def pictureless_sprites(sprites, roots):
+    """The sprite materials of the capture `sprites` (fx-sprites.jsonl) that no picture in `roots` is drawn with."""
+    index = picture_index(os.pathsep.join(str(root) for root in roots))
+    return sorted(name for name in sprite_materials(sprites) if name and sprite_picture(index, name) is None)
+
+
+def patch_effect_zones(helper, zone, cache, sprites, roots):
+    """The patch zones that hold effect pictures the take's sprites are drawn with and `roots` lack.
+
+    The muzzle flash, the flame that licks out of a barrel and a few smoke puffs are drawn with pictures the title
+    update ships in patch_mp, not with the ones common_mp or the map own. Without them every shot is a plain
+    grey puff. The zones are only extracted (once, the dump is cached) when the take has a sprite that needs them,
+    and only the ones that supply at least one such picture are returned. Never stops the build."""
+    try:
+        if not sprites.is_file():
+            return []
+        needed = pictureless_sprites(sprites, roots)
+        if not needed:
+            return []
+        found = []
+        for root in picture_zones(helper, zone, cache):
+            index = picture_index(str(root))
+            if any(sprite_picture(index, name) for name in needed):
+                found.append(root)
+        left = pictureless_sprites(sprites, [*roots, *found])
+        if left:
+            shown = left[:6]
+            print("T6GR: no zone has pictures for these effect sprites (they are drawn as plain puffs): "
+                  + ", ".join(shown) + (" and %d more" % (len(left) - len(shown)) if len(left) > len(shown) else ""),
+                  flush=True)
+        return found
+    except Exception as error:
+        print("T6GR: could not look for the muzzle flash and other patch effect pictures (they may stay plain): %s"
+              % error, flush=True)
+        return []
+
+
 def list_owned_models(helper, candidate, timeout=None):
     """(the models `candidate` owns, why none could be listed or ""). The Unlinker lists a reference with a leading
     comma; only the zone that owns a model can write its mesh, so references are ignored."""
@@ -602,8 +640,10 @@ def main():
     if absent:
         print("T6GR: no extracted zone has these model images (they stay off): " + ", ".join(absent), flush=True)
     complete_map_assets(helper, zone, cache, map_assets, worlds[0], [*fx_roots, *roots[1:]])
+    sprite_roots = [*fx_roots, *patch_effect_zones(helper, zone, cache, take.parent / "fx-sprites.jsonl",
+                                                   [map_assets, *roots, *fx_roots])]
     build(take, worlds[0], roots, take.parent / "scene.blend", renderer=args.renderer,
-          texture_root=map_assets, cache_root=cache / "blender-maps", fx_roots=fx_roots, omit_models=omitted)
+          texture_root=map_assets, cache_root=cache / "blender-maps", fx_roots=sprite_roots, omit_models=omitted)
 
 
 if __name__ == "__main__":
