@@ -1,12 +1,16 @@
 #include "StdInclude.hpp"
 #include "CampathManager.hpp"
 
+#include "CampathFile.hpp"
 #include "Mod.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Commands.hpp"
 #include "UI/Toasts.hpp"
 #include "UI/TimelineSelection.hpp"
+#include "UndoHistory.hpp"
 #include "Playback.hpp"
+#include "Utilities/MathUtils.hpp"
+#include "Utilities/PathUtils.hpp"
 
 namespace IWXMVM::Components
 {
@@ -167,6 +171,145 @@ namespace IWXMVM::Components
             if (cameraManager.GetActiveCamera()->GetMode() == Camera::Mode::Free)
                 UI::UIManager::Get().GetUIComponent(UI::Component::GameView)->SetHasFocus(true);
         }
+
+        const Types::KeyframeableProperty& GetAimProperty()
+        {
+            return KeyframeManager::Get().GetProperty(Types::KeyframeablePropertyType::DollyAimTarget);
+        }
+
+        std::optional<std::string> WhyNoNodes()
+        {
+            if (auto reason = NotInDemo())
+                return reason;
+            if (KeyframeManager::Get().GetKeyframes(GetCampathProperty()).empty())
+                return "The campath has no nodes";
+            return std::nullopt;
+        }
+
+        // The camera a path is put by: the one flying, or the one before it while the dolly plays the path (whose
+        // view is the path's, not a place to put it)
+        Camera& GetPlacementCamera()
+        {
+            auto& cameraManager = CameraManager::Get();
+            auto& active = cameraManager.GetActiveCamera();
+            if (active->GetMode() == Camera::Mode::Dolly && cameraManager.GetPreviousActiveCamera())
+                return *cameraManager.GetPreviousActiveCamera();
+            return *active;
+        }
+
+        // the nodes and look-at targets a drag of Move or Turn is on, as they were when it began
+        struct Drag
+        {
+            std::vector<Types::Keyframe> nodes;
+            std::vector<Types::Keyframe> aim;
+            bool wholePath = false;
+            CampathTransform::Change change;
+        };
+        std::optional<Drag> drag;
+
+        const Types::Keyframe* FindKey(const std::vector<Types::Keyframe>& keys, std::int32_t id)
+        {
+            const auto it = std::ranges::find(keys, id, &Types::Keyframe::id);
+            return it == keys.end() ? nullptr : &*it;
+        }
+
+        // the keys as they were, back in the live ones (a preview moved them)
+        void PutBack(const Drag& taken)
+        {
+            auto& keyframeManager = KeyframeManager::Get();
+            auto& live = keyframeManager.GetKeyframes(GetCampathProperty());
+            for (const auto& before : taken.nodes)
+                if (auto it = std::ranges::find(live, before.id, &Types::Keyframe::id); it != live.end())
+                    it->value = before.value;
+            if (!taken.aim.empty())
+            {
+                auto& targets = keyframeManager.GetKeyframes(GetAimProperty());
+                for (const auto& before : taken.aim)
+                    if (auto it = std::ranges::find(targets, before.id, &Types::Keyframe::id); it != targets.end())
+                        it->value = before.value;
+                keyframeManager.SortAndSaveKeyframes(targets);
+            }
+        }
+
+        // the live keys put as the change has them, the keys it began from kept as they were
+        void PutChanged(const Drag& taken, const CampathTransform::Change& change)
+        {
+            auto& keyframeManager = KeyframeManager::Get();
+            auto& live = keyframeManager.GetKeyframes(GetCampathProperty());
+            for (const auto& before : taken.nodes)
+                if (auto it = std::ranges::find(live, before.id, &Types::Keyframe::id); it != live.end())
+                    it->value.cameraData =
+                        CampathTransform::Apply(before.value.cameraData, change, MathUtils::NearestAngles);
+            if (!taken.aim.empty())
+            {
+                auto& targets = keyframeManager.GetKeyframes(GetAimProperty());
+                for (const auto& before : taken.aim)
+                    if (auto it = std::ranges::find(targets, before.id, &Types::Keyframe::id); it != targets.end())
+                        it->value = Types::KeyframeValue(CampathTransform::Apply(before.value.vector3, change));
+                // (the dolly camera aims at what it has published)
+                keyframeManager.SortAndSaveKeyframes(targets);
+            }
+        }
+
+        // what a change is called in the undo history ("turn the campath", "move 3 nodes")
+        std::string Describe(const CampathTransform::Change& change, const Drag& taken)
+        {
+            const bool moves = change.move != glm::vec3(0.0f);
+            const bool turns = change.turn != glm::vec3(0.0f);
+            const char* what = moves && turns ? "move and turn" : turns ? "turn" : "move";
+            if (taken.wholePath)
+                return std::format("{} the campath", what);
+            return std::format("{} {}", what, KeyframeManager::DescribeKeys(GetCampathProperty(), taken.nodes.size()));
+        }
+
+        // The change made as one step to undo, from the keys as they were: the live ones are put back first, so the
+        // step has the true "before" however the preview moved them
+        void Commit(const Drag& taken, const CampathTransform::Change& change, const std::string& label)
+        {
+            auto& keyframeManager = KeyframeManager::Get();
+            PutBack(taken);
+            auto nodes = taken.nodes;
+            for (auto& node : nodes)
+                node.value.cameraData =
+                    CampathTransform::Apply(node.value.cameraData, change, MathUtils::NearestAngles);
+            auto targets = taken.aim;
+            for (auto& target : targets)
+                target.value = Types::KeyframeValue(CampathTransform::Apply(target.value.vector3, change));
+
+            auto& history = UndoHistory::Get();
+            history.BeginGroup(label);
+            keyframeManager.ChangeKeyframes(GetCampathProperty(), std::move(nodes), label);
+            if (!targets.empty())
+                keyframeManager.ChangeKeyframes(GetAimProperty(), std::move(targets), label);
+            history.EndGroup();
+        }
+
+        // the keys of a path as the timeline's selection
+        std::vector<UI::TimelineSelection::Item> NodeItems(const std::vector<Types::Keyframe>& nodes)
+        {
+            std::vector<UI::TimelineSelection::Item> items;
+            for (const auto& node : nodes)
+                items.push_back(UI::TimelineSelection::KeyItem(Types::KeyframeablePropertyType::CampathCamera, node.id));
+            return items;
+        }
+
+        // a file written beside its place first, so a crash while writing doesn't leave half a file
+        bool WriteFile(const std::filesystem::path& path, const std::string& text)
+        {
+            std::error_code error;
+            if (path.has_parent_path())
+                std::filesystem::create_directories(path.parent_path(), error);
+            auto temporary = path;
+            temporary += ".tmp";
+            {
+                std::ofstream file(temporary, std::ios::binary);
+                file << text;
+                if (!file)
+                    return false;
+            }
+            std::filesystem::rename(temporary, path, error);
+            return !error;
+        }
     }  // namespace
 
     void CampathManager::ClearNodes()
@@ -178,6 +321,225 @@ namespace IWXMVM::Components
         keyframeManager.ClearKeyframes(property);
         keyframeManager.SortAndSaveKeyframes(keyframeManager.GetKeyframes(property));
         UI::Toasts::Show("Campath cleared", true);
+    }
+
+    std::filesystem::path CampathManager::GetFolder()
+    {
+        const auto folder = PathUtils::GetModPath() / "campaths";
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        return folder;
+    }
+
+    bool CampathManager::Save(const std::filesystem::path& path)
+    {
+        auto& keyframeManager = KeyframeManager::Get();
+        CampathFile::Campath campath;
+        campath.nodes = keyframeManager.GetKeyframes(GetCampathProperty());
+        if (campath.nodes.empty())
+        {
+            UI::Toasts::Show("The campath has no nodes to save");
+            return false;
+        }
+        campath.game = std::string(magic_enum::enum_name(Mod::GetGameInterface()->GetGame()));
+        campath.demo = Mod::GetGameInterface()->GetDemoInfo().name;
+        campath.constantSpeed = keyframeManager.IsConstantSpeed();
+        const auto& targets = keyframeManager.GetKeyframes(GetAimProperty());
+        campath.hasAim = !targets.empty();
+        campath.aimMuted = keyframeManager.IsDollyAimMuted();
+        campath.aim = targets;
+        campath.start = CampathFile::GetStart(campath);
+
+        if (!WriteFile(path, CampathFile::Write(campath).dump(2)))
+        {
+            LOG_ERROR("Failed to write the campath to {}", path.string());
+            UI::Toasts::Show(std::format("Couldn't write {}", path.filename().string()));
+            return false;
+        }
+        LOG_INFO("Saved the campath ({} nodes) to {}", campath.nodes.size(), path.string());
+        UI::Toasts::Show(std::format("Campath saved as {}: {} nodes", path.stem().string(), campath.nodes.size()));
+        return true;
+    }
+
+    bool CampathManager::Load(const std::filesystem::path& path)
+    {
+        const auto name = path.filename().string();
+        nlohmann::json root;
+        {
+            std::ifstream file(path, std::ios::binary);
+            if (!file)
+            {
+                LOG_ERROR("Failed to open the campath {}", path.string());
+                UI::Toasts::Show(std::format("Couldn't open {}", name));
+                return false;
+            }
+            try
+            {
+                root = nlohmann::json::parse(file);
+            }
+            catch (const std::exception& e)
+            {
+                LOG_ERROR("Failed to parse the campath {} ({})", path.string(), e.what());
+                UI::Toasts::Show(std::format("{} isn't a campath file", name));
+                return false;
+            }
+        }
+        std::string why;
+        auto campath = CampathFile::Read(root, GetCampathProperty(), GetAimProperty(), Playback::GetTimelineTick(), &why);
+        if (!campath)
+        {
+            LOG_ERROR("Failed to read the campath {}: {}", path.string(), why);
+            UI::Toasts::Show(std::format("{}: {}", name, why));
+            return false;
+        }
+
+        auto& keyframeManager = KeyframeManager::Get();
+        if (drag)
+            CancelTransform();
+        // (one step: the old nodes out, the file's in, its speed, and the look-at targets with them)
+        auto& history = UndoHistory::Get();
+        history.BeginGroup("load a campath");
+        const auto old = keyframeManager.GetKeyframes(GetCampathProperty());
+        if (!old.empty())
+            keyframeManager.RemoveKeyframes(GetCampathProperty(), old, "load a campath");
+        keyframeManager.AddKeyframes(GetCampathProperty(), campath->nodes);
+        keyframeManager.SetConstantSpeed(campath->constantSpeed);
+        if (campath->hasAim)
+        {
+            const auto oldTargets = keyframeManager.GetKeyframes(GetAimProperty());
+            if (!oldTargets.empty())
+                keyframeManager.RemoveKeyframes(GetAimProperty(), oldTargets, "load a campath");
+            if (!campath->aim.empty())
+                keyframeManager.AddKeyframes(GetAimProperty(), campath->aim);
+            keyframeManager.SetDollyAimMuted(campath->aimMuted);
+        }
+        history.EndGroup();
+        UI::TimelineSelection::Set(NodeItems(keyframeManager.GetKeyframes(GetCampathProperty())));
+
+        const auto length = CampathFile::GetLength(*campath);
+        auto message = std::format("Loaded {}: {} nodes{}", path.stem().string(), campath->nodes.size(),
+                                   length > 0 ? std::format(", {:.1f} s", length / 1000.0) : std::string());
+        if (const auto end = Mod::GetGameInterface()->GetDemoInfo().endTick; end > 0 && campath->start + length > end)
+            message += " (past the end of this demo)";
+        if (campath->skipped > 0)
+            message += std::format(" ({} left out)", campath->skipped);
+        LOG_INFO("Loaded the campath {} ({} nodes, first at tick {})", path.string(), campath->nodes.size(),
+                 campath->start);
+        UI::Toasts::Show(std::move(message), true);
+        return true;
+    }
+
+    std::vector<std::int32_t> CampathManager::GetTransformNodes() const
+    {
+        const auto& nodes = KeyframeManager::Get().GetKeyframes(GetCampathProperty());
+        std::vector<std::int32_t> selected;
+        for (const auto& item : UI::TimelineSelection::Get())
+        {
+            if (item.kind != UI::TimelineSelection::Kind::Key ||
+                item.owner != static_cast<std::uint32_t>(Types::KeyframeablePropertyType::CampathCamera))
+                continue;
+            const auto id = static_cast<std::int32_t>(item.id);
+            if (FindKey(nodes, id))
+                selected.push_back(id);
+        }
+        if (selected.size() >= 2)
+            return selected;
+        selected.clear();
+        for (const auto& node : nodes)
+            selected.push_back(node.id);
+        return selected;
+    }
+
+    bool CampathManager::IsTransforming() const
+    {
+        return drag.has_value();
+    }
+
+    void CampathManager::BeginTransform(bool aimFollows)
+    {
+        if (drag)
+            CancelTransform();
+        auto& keyframeManager = KeyframeManager::Get();
+        const auto& nodes = keyframeManager.GetKeyframes(GetCampathProperty());
+        const auto ids = GetTransformNodes();
+        Drag taken;
+        for (const auto& node : nodes)
+            if (std::ranges::find(ids, node.id) != ids.end())
+                taken.nodes.push_back(node);
+        if (taken.nodes.empty())
+            return;
+        taken.wholePath = taken.nodes.size() == nodes.size();
+        if (aimFollows && taken.wholePath)
+            taken.aim = keyframeManager.GetKeyframes(GetAimProperty());
+        drag = std::move(taken);
+    }
+
+    void CampathManager::PreviewTransform(CampathTransform::Pivot pivot, glm::vec3 turn, glm::vec3 move)
+    {
+        if (!drag)
+            return;
+        // (the pivot from the nodes as they began, so it stays while they move)
+        drag->change = CampathTransform::Change{
+            .pivot = CampathTransform::GetPivot(pivot, drag->nodes, GetPlacementCamera().GetPosition()),
+            .turn = turn,
+            .move = move};
+        PutChanged(*drag, drag->change);
+    }
+
+    void CampathManager::CancelTransform()
+    {
+        if (!drag)
+            return;
+        PutBack(*drag);
+        drag.reset();
+    }
+
+    void CampathManager::EndTransform()
+    {
+        if (!drag)
+            return;
+        const auto taken = std::move(*drag);
+        drag.reset();
+        if (taken.change.IsNone())
+        {
+            PutBack(taken);
+            return;
+        }
+        Commit(taken, taken.change, Describe(taken.change, taken));
+    }
+
+    bool CampathManager::StartAtCamera(bool aimFollows)
+    {
+        auto& keyframeManager = KeyframeManager::Get();
+        const auto& nodes = keyframeManager.GetKeyframes(GetCampathProperty());
+        const auto first = CampathTransform::GetFirst(nodes);
+        if (!first)
+        {
+            UI::Toasts::Show("The campath has no nodes");
+            return false;
+        }
+        if (drag)
+            CancelTransform();
+        auto& camera = GetPlacementCamera();
+        const auto change = CampathTransform::StartAt(first->value.cameraData, camera.GetPosition(), camera.GetRotation().y);
+        if (change.IsNone())
+        {
+            UI::Toasts::Show("The campath already starts at the camera");
+            return false;
+        }
+        Drag taken;
+        taken.nodes = nodes;
+        taken.wholePath = true;
+        if (aimFollows)
+            taken.aim = keyframeManager.GetKeyframes(GetAimProperty());
+        Commit(taken, change, "start the campath at the camera");
+        UI::Toasts::Show("Campath moved to the camera", true);
+        return true;
+    }
+
+    void CampathManager::SelectAllNodes()
+    {
+        UI::TimelineSelection::Set(NodeItems(KeyframeManager::Get().GetKeyframes(GetCampathProperty())));
     }
 
     void CampathManager::Initialize()
@@ -248,6 +610,64 @@ namespace IWXMVM::Components
             },
             .run = [this] { ClearNodes(); },
             .keywords = "dolly path delete remove nodes",
+        });
+        // the campath in a file of its own, to load on another map
+        UI::Commands::Register({
+            .id = "campath.save",
+            .label = "Save the campath to a file...",
+            .category = "Campath",
+            .unavailable = WhyNoNodes,
+            .run =
+                [this] {
+                    const auto path = PathUtils::OpenFileDialog(
+                        true, OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT, "Campath (*.json)\0*.json\0",
+                        "json", GetFolder());
+                    if (path)
+                        Save(*path);
+                },
+            .keywords = "dolly path nodes export file keep",
+        });
+        UI::Commands::Register({
+            .id = "campath.load",
+            .label = "Load a campath from a file...",
+            .category = "Campath",
+            .unavailable = NotInDemo,
+            .run =
+                [this] {
+                    const auto path = PathUtils::OpenFileDialog(
+                        false, OFN_EXPLORER | OFN_FILEMUSTEXIST, "Campath (*.json)\0*.json\0", "json", GetFolder());
+                    if (path)
+                        Load(*path);
+                },
+            .keywords = "dolly path nodes import open file another map",
+        });
+        UI::Commands::Register({
+            .id = "campath.selectAll",
+            .label = "Select every campath node",
+            .category = "Campath",
+            .unavailable = WhyNoNodes,
+            .run = [this] { SelectAllNodes(); },
+            .keywords = "dolly path nodes all move turn",
+        });
+        UI::Commands::Register({
+            .id = "campath.startAtCamera",
+            .label = "Start the campath at the camera",
+            .category = "Campath",
+            .unavailable =
+                []() -> std::optional<std::string> {
+                if (auto reason = WhyNoNodes())
+                    return reason;
+                if (CameraManager::Get().GetActiveCamera()->GetMode() == Camera::Mode::Dolly &&
+                    !CameraManager::Get().GetPreviousActiveCamera())
+                    return "Switch to another camera first";
+                return std::nullopt;
+            },
+            .run =
+                [this] {
+                    // (the look-at targets go with the path when it has them)
+                    StartAtCamera(true);
+                },
+            .keywords = "dolly path nodes move turn place put here another map",
         });
         UI::Commands::Register({
             .id = "campath.constantSpeed",

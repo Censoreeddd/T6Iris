@@ -16,6 +16,7 @@
 #include "Components/Tracking.hpp"
 #include "UI/TrackTarget.hpp"
 #include "Components/KeyframeManager.hpp"
+#include "Components/CampathManager.hpp"
 #include "UI/Components/GameView.hpp"
 #include "Events.hpp"
 #include "Components/KillFinder.hpp"
@@ -748,6 +749,109 @@ namespace IWXMVM::UI
         }
     }
 
+    // The whole path moved and turned as one piece, to put it on another map or turn it to face another way. Dragging a
+    // field shows the path as it goes, and letting go makes the drag one step to undo; a field starts at nothing each
+    // time, as a change to make. Two nodes or more selected on the timeline are what it changes, else every node, and
+    // the dolly's look-at targets with it when it is all of them. Start at the camera puts the first node where the
+    // camera is, facing the way it does.
+    void DrawPathTransform(const std::vector<Types::Keyframe>& nodes)
+    {
+        using Components::CampathTransform::Pivot;
+        constexpr float columnPercent = 0.4f;
+        // (what is being dragged, kept from frame to frame)
+        static Pivot pivot = Pivot::FirstNode;
+        static glm::vec3 move(0.0f), turn(0.0f);
+        static bool aimFollows = true;
+        auto& manager = Components::CampathManager::Get();
+        auto& keyframeManager = Components::KeyframeManager::Get();
+
+        if (!ImGui::TreeNodeEx("Move and turn the path",
+                               ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen))
+            return;
+        ImGui::PushID("pathTransform");
+
+        const auto count = manager.GetTransformNodes().size();
+        const bool whole = count == nodes.size();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", whole ? std::format("Every node ({})", count).c_str()
+                                        : std::format("The {} selected nodes", count).c_str());
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x -
+                             ImGui::CalcTextSize("Select all").x - ImGui::GetStyle().FramePadding.x * 2);
+        if (ImGui::SmallButton("Select all"))
+            Commands::Run("campath.selectAll");
+        ImGui::SetItemTooltip("Selects every node of the path on the timeline. Two nodes or more selected are what "
+                              "Move and Turn change; with fewer, they change the whole path");
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Turn about");
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetWindowWidth() * columnPercent);
+        ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * (1.0f - columnPercent) - ImGui::GetStyle().WindowPadding.x);
+        constexpr std::array<const char*, 3> PIVOTS = {"First node", "Middle of the path", "Camera"};
+        if (ImGui::BeginCombo("##pivot", PIVOTS[static_cast<int>(pivot)]))
+        {
+            for (int i = 0; i < static_cast<int>(PIVOTS.size()); ++i)
+                if (ImGui::Selectable(PIVOTS[i], static_cast<int>(pivot) == i))
+                    pivot = static_cast<Pivot>(i);
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("The spot the path turns about: its first node (which stays where it is), the middle of "
+                              "its nodes, or where the camera is");
+
+        const auto row = [&](const char* label, const char* id, glm::vec3& values, float speed, const char* tooltip) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(label);
+            ImGui::SetItemTooltip("%s", tooltip);
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetWindowWidth() * columnPercent);
+            ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * (1.0f - columnPercent) -
+                                    ImGui::GetStyle().WindowPadding.x);
+            const bool changed = ImGui::DragFloat3(id, glm::value_ptr(values), speed, 0.0f, 0.0f, "%.1f");
+            ImGui::SetItemTooltip("%s", tooltip);
+            if (changed)
+            {
+                if (!manager.IsTransforming())
+                    manager.BeginTransform(aimFollows);
+                manager.PreviewTransform(pivot, turn, move);
+            }
+            // (let go of, or no field is active any more: the drag is made a step, and the fields start again)
+            if (ImGui::IsItemDeactivated() || (manager.IsTransforming() && !ImGui::IsAnyItemActive()))
+            {
+                manager.EndTransform();
+                move = turn = glm::vec3(0.0f);
+            }
+        };
+        row("Move", "##move", move, 1.0f, "Along the map's axes (X, Y, Z), in units. Drag, or Ctrl+click to type");
+        row("Turn", "##turn", turn, 0.25f,
+            "Pitch, yaw, roll in degrees. Yaw turns the path about the vertical, which is its heading; pitch and roll "
+            "tilt it. Drag, or Ctrl+click to type");
+
+        const auto& targets =
+            keyframeManager.GetKeyframes(keyframeManager.GetProperty(Types::KeyframeablePropertyType::DollyAimTarget));
+        if (!targets.empty())
+        {
+            ImGui::Checkbox("Look-at targets go with it", &aimFollows);
+            ImGui::SetItemTooltip("The dolly's look-at targets are points of the map: with this on they move and turn "
+                                  "with the whole path, so it keeps looking at the same places from it");
+        }
+
+        const auto reason = Commands::GetUnavailableReason("campath.startAtCamera");
+        ImGui::BeginDisabled(reason.has_value());
+        if (ImGui::Button(ICON_FA_LOCATION_CROSSHAIRS " Start at the camera", ImVec2(-FLT_MIN, 0)))
+            manager.StartAtCamera(aimFollows);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("%s%s",
+                              "Puts the whole path's first node where the camera is, turned to face the way the "
+                              "camera does: fly to where it should begin on this map, and press this",
+                              reason ? std::format("\n{}", *reason).c_str() : "");
+        ImGui::TextDisabled("Undo takes a move or turn back.");
+
+        ImGui::PopID();
+        ImGui::TreePop();
+    }
+
     // The campath, under every camera's settings: the node at the playhead with its diamond, its position, angles and
     // field of view (changing them keys them there, as on the Visuals tab), its interpolation and eases, and how fast
     // the camera goes along the path
@@ -816,9 +920,18 @@ namespace IWXMVM::UI
         ImGui::SameLine();
         CommandButton(ICON_FA_PLAY " Play", "campath.play", "campath.play", ImVec2(third, 0));
 
+        // the path kept in a file of its own, to put on another map (also in the File menu)
+        {
+            const auto half = std::floor((ImGui::GetContentRegionAvail().x - spacing) / 2);
+            CommandButton(ICON_FA_FILE_ARROW_DOWN " Save...", "campath.save", "campath.save", ImVec2(half, 0));
+            ImGui::SameLine();
+            CommandButton(ICON_FA_FILE_IMPORT " Load...", "campath.load", "campath.load", ImVec2(half, 0));
+        }
+
         if (nodes.empty())
         {
-            ImGui::TextDisabled("Fly and press %s.", Commands::GetShortcut("campath.addNode").c_str());
+            ImGui::TextDisabled("Fly and press %s, or load a saved campath.",
+                                Commands::GetShortcut("campath.addNode").c_str());
             ImGui::PopID();
             return;
         }
@@ -980,6 +1093,8 @@ namespace IWXMVM::UI
             ImGui::TextDisabled("One node: add another for a path.");
         }
 
+        ImGui::Spacing();
+        DrawPathTransform(nodes);
         ImGui::Spacing();
         DrawNodes(nodes);
         ImGui::PopID();

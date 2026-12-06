@@ -113,6 +113,8 @@ namespace IWXMVM::UI
         CommandMenuItem("file.save");
         CommandMenuItem("file.importKeys");
         CommandMenuItem("file.exportKeys");
+        CommandMenuItem("campath.load");
+        CommandMenuItem("campath.save");
         ImGui::Separator();
         CommandMenuItem("file.preferences", "Preferences...");
         CommandMenuItem("help.controls", "Controls...");

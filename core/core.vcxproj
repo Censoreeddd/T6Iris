@@ -347,6 +347,8 @@
     <ClInclude Include="src\Components\CampaignMapLogic.hpp" />
     <ClInclude Include="src\Components\MapMenuLogic.hpp" />
     <ClInclude Include="src\Components\CampathManager.hpp" />
+    <ClInclude Include="src\Components\CampathFile.hpp" />
+    <ClInclude Include="src\Components\CampathTransform.hpp" />
     <ClInclude Include="src\Components\DefaultCamera.hpp" />
     <ClInclude Include="src\Components\DollyCamera.hpp" />
     <ClInclude Include="src\Components\FreeCamera.hpp" />
