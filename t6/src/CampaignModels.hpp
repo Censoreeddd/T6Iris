@@ -2,7 +2,8 @@
 #include "StdInclude.hpp"
 
 // People of the campaign (Woods, ...) as models of the multiplayer game: a model pack (t6xmodelpack, "T6iris-campaign-
-// models.bin" in the game's folder) read and rebuilt in memory as the game lays an XModel out (OpenAssetTools'
+// models.bin" in the release's Plugins\T6iris\packs, or next to the game's .exe) read and rebuilt in memory as the game
+// lays an XModel out (OpenAssetTools'
 // T6_Assets.h at 32 bits), each surface's vertices and triangles in Direct3D buffers of its own, as the game's models
 // have them (the game's log showed: one buffer each, exactly vertCount * 32 and triCount * 6 bytes, default usage).
 // The people's zones can't be loaded by the multiplayer game (it hung), so their meshes are built here instead; they
@@ -35,9 +36,10 @@ namespace IWXMVM::T6::CampaignModels
         std::uint32_t bones = 0;
     };
 
-    // Reads the pack and builds its models (those already built by name are left as they are). Returns a line for the
-    // log: what was built, or why it wasn't.
-    std::string Load(const std::filesystem::path& file, const Donors& donors);
+    // Reads the pack and builds its models (those already built by name are left as they are). The models' small text
+    // files of settings (T6iris-hair.txt) are kept in settingsFolder, the game's, wherever the pack is. Returns a line
+    // for the log: what was built, or why it wasn't.
+    std::string Load(const std::filesystem::path& file, const Donors& donors, const std::filesystem::path& settingsFolder);
 
     // The built models' textures: each image of the pack read from the game's archives (sp.ipak, base.ipak, ...: where they are), made a Direct3D texture, and
     // each surface's material made again from the game's own of its techset with those textures. Game's thread, after

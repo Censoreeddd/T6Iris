@@ -692,9 +692,9 @@ namespace IWXMVM::T6::CampaignModels
         }
     }  // namespace
 
-    std::string Load(const std::filesystem::path& file, const Donors& donors)
+    std::string Load(const std::filesystem::path& file, const Donors& donors, const std::filesystem::path& settings)
     {
-        settingsFolder = file.parent_path();
+        settingsFolder = settings;
         std::ifstream stream(file, std::ios::binary);
         if (!stream)
             return std::format("{} isn't in the game's folder", file.filename().string());

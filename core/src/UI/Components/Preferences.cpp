@@ -234,14 +234,14 @@ namespace IWXMVM::UI
             changed |= ImGui::Checkbox("More multiplayer characters", &preferences.extraCharacters);
             ImGui::SetItemTooltip("The other factions' characters (PLA, PMC, SEALs, FBI, ISA and Cordis, with their snow, "
                                   "wet and sand looks) join the Actors tab's Character list, up to 68 beside the map's "
-                                  "own. They are built a few seconds into a film from T6iris-mp-characters.bin, next to "
-                                  "the game's .exe. Switched off, none are built; the ones already built stay until the "
-                                  "game closes");
+                                  "own. They are built a few seconds into a film from T6iris-mp-characters.bin, in "
+                                  "Plugins\\T6iris\\packs. Switched off, none are built; the ones already built stay until "
+                                  "the game closes");
             changed |= ImGui::Checkbox("Campaign characters", &preferences.campaignCharacters);
             ImGui::SetItemTooltip("The campaign's named people (Woods, Hudson, Menendez, Harper, Salazar, Briggs, Savimbi "
                                   "and others, 26 outfits) join the Actors tab's Character list under their missions. "
                                   "They are built a little after the multiplayer ones from T6iris-campaign-models.bin, "
-                                  "next to the game's .exe. Switched off, none are built; the ones already built stay "
+                                  "in Plugins\\T6iris\\packs. Switched off, none are built; the ones already built stay "
                                   "until the game closes");
             changed |= ImGui::Checkbox("Moving faces", &preferences.movingFaces);
             ImGui::SetItemTooltip("Actors' faces move with the game's face animations, as its players' faces do: "

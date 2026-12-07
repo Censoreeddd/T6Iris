@@ -82,10 +82,10 @@ namespace IWXMVM
         // models drawn at their best detail while a film plays, however far they are
         bool bestModelDetail = true;
         // Black Ops 2: the multiplayer game's other factions' characters (68 models) joining the Actors tab's list, built
-        // from T6iris-mp-characters.bin (next to the game's .exe) a few seconds into a film
+        // from T6iris-mp-characters.bin (in Plugins\T6iris\packs) a few seconds into a film
         bool extraCharacters = true;
         // Black Ops 2: the campaign's named people (Woods, Hudson, Menendez, Harper, Salazar...: 26 models) joining the
-        // Actors tab's list under their missions, built from T6iris-campaign-models.bin (next to the game's .exe) a little
+        // Actors tab's list under their missions, built from T6iris-campaign-models.bin (in Plugins\T6iris\packs) a little
         // after the multiplayer ones
         bool campaignCharacters = true;
         // Black Ops 2: the actors' faces move with the face animations the game has (pf_*), as its players' faces do

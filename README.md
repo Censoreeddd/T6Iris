@@ -69,11 +69,12 @@ You need **Call of Duty: Black Ops II** on PC with the **Redacted** client.
 1. Download `T6iris-<version>.zip` from [Releases](https://github.com/Censoreeddd/T6Iris/releases).
 2. Close the game.
 3. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with `t6mp.exe` and Redacted), and let
-   it merge with the one that's there.
-4. Copy `T6iris-campaign-animations.bin` into the Black Ops II folder itself, next to `t6mp.exe`.
-5. Open `Redacted.ini` in the Black Ops II folder and, under `[Plugins]`, set `AllowUnofficial = 1` (add the two lines
+   it merge with the one that's there. It holds everything (the plugin, FFmpeg, the Blender export's tools and the packs
+   of animations and characters, in `Plugins\T6iris\packs`), so there are no other files to copy. The three
+   `T6iris-*.bin` files of an earlier version, if they are next to `t6mp.exe`, can be deleted.
+4. Open `Redacted.ini` in the Black Ops II folder and, under `[Plugins]`, set `AllowUnofficial = 1` (add the two lines
    if they aren't there). Without it Redacted doesn't load T6Iris at all.
-6. Start the game with Redacted. Press **F1** to show or hide the editor, and pick a film on the Demo tab.
+5. Start the game with Redacted. Press **F1** to show or hide the editor, and pick a film on the Demo tab.
 
 If the game crashes as it starts, take out other plugins from the `Plugins` folder for a try (other editors, consoles
 or recorders can hook the same parts of the game), and send `IWXMVM.log` from the Black Ops II folder in an issue.

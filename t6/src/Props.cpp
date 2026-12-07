@@ -2390,6 +2390,19 @@ namespace IWXMVM::T6::Props
             GetModuleFileNameA(nullptr, path, MAX_PATH);
             return std::filesystem::path(path).parent_path();
         }
+
+        // Where a pack's file is. The release carries its packs in Plugins\T6iris\packs, so that copying the Plugins
+        // folder is all an install takes; a pack a player builds (the other games' animations) and an install of before
+        // have it next to the game's .exe, which is where it's looked for when the release's folder hasn't it. Where both
+        // have it, the release's is read: the other is what an earlier install left.
+        std::filesystem::path PackFile(const char* name)
+        {
+            std::error_code error;
+            auto shipped = GameFolder() / "Plugins" / "T6iris" / "packs" / name;
+            if (std::filesystem::is_regular_file(shipped, error))
+                return shipped;
+            return GameFolder() / name;
+        }
         std::filesystem::path PendingFile()
         {
             return GameFolder() / "T6iris-pack-loading-with-film.txt";
@@ -3267,7 +3280,7 @@ namespace IWXMVM::T6::Props
 
         // The characters the multiplayer game hasn't loaded in a film: those of its other factions (their zones aren't
         // loaded in a match) and the campaign's named people (whose zones it can't load at all). Each set is built from a
-        // pack next to the game's .exe in a film, as models of the game, with the textures read from the game's
+        // pack (PackFile finds it) in a film, as models of the game, with the textures read from the game's
         // archives. Preferences asks for them (More multiplayer characters, Campaign characters: on by default); a pack
         // is read as a film plays, the campaign's a little after the multiplayer one so that their pauses don't add up,
         // so switching one on builds it within a few seconds, and switched off nothing more is built (what was built
@@ -3310,7 +3323,9 @@ namespace IWXMVM::T6::Props
         {
             const auto donors = CollectDonors();
             const auto before = CampaignModels::GetAll().size();
-            LOG_INFO("T6: character pack: {}", CampaignModels::Load(GameFolder() / pack.file, donors));
+            // (the models' text files of settings stay in the game's folder, wherever the pack is)
+            const auto file = PackFile(pack.file);
+            LOG_INFO("T6: character pack {}: {}", file.string(), CampaignModels::Load(file, donors, GameFolder()));
             BuildCatalog();
             // (an actor whose character wasn't in the catalog when the film loaded, the pack's not built yet, tried and
             // gave up on it: it looks again now)
@@ -3511,7 +3526,7 @@ namespace IWXMVM::T6::Props
             if (due)
             {
                 std::error_code error;
-                if (!std::filesystem::is_regular_file(GameFolder() / due->file, error) || ++due->tries > 5)
+                if (!std::filesystem::is_regular_file(PackFile(due->file), error) || ++due->tries > 5)
                     due->gaveUp = true;
                 else if (BuildCharacterPack(*due))
                 {
@@ -3897,7 +3912,7 @@ namespace IWXMVM::T6::Props
         void ReadPackedAnimations(std::size_t packIndex)
         {
             const auto& pack = ANIMATION_PACKS[packIndex];
-            const auto path = GameFolder() / pack.file;
+            const auto path = PackFile(pack.file);
             const auto PackedAnimationsFile = [&] { return path; };
             // (as its file is now: read once, and again only when it's another)
             std::error_code error;
@@ -5178,9 +5193,11 @@ namespace IWXMVM::T6::Props
         // (the campaign's animations are the animation pack's alone: what a clip of one says when it isn't there)
         {
             std::error_code error;
-            if (!std::filesystem::is_regular_file(GameFolder() / ANIMATION_PACKS[0].file, error))
+            if (!std::filesystem::is_regular_file(PackFile(ANIMATION_PACKS[0].file), error))
                 catalog->animationStoreError =
-                    std::format("{} isn't in the Black Ops II folder, next to the game's .exe", ANIMATION_PACKS[0].file);
+                    std::format("{} isn't in the Black Ops II folder's Plugins\\T6iris\\packs (the release's Plugins "
+                                "folder has it)",
+                                ANIMATION_PACKS[0].file);
         }
         // (no packs offered in BO2 for now: More characters... and its messages left out, as no pack loads in a film)
         // (nothing of the zones while one loads)

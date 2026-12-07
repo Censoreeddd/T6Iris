@@ -39,6 +39,10 @@ New in 1.4.2:
   (T6iris-campaign-models.bin), listed under their missions in the Actors tab. Their
   faces move: the game's own face clips are in the Face rows. Preferences: Campaign
   characters and Moving faces turn them off.
+- The packs come in the Plugins folder. The campaign's animations and the two packs of
+  characters are in Plugins\T6iris\packs, so copying the Plugins folder is the whole
+  install: no .bin files to place next to t6mp.exe. The three of an earlier version
+  that are there can be deleted.
 - Numbered cameras. Up to 8 campaths, each with its own nodes and a name you can give
   it: switch with Alt+1 to Alt+8, and cut between them on the timeline.
 - Save and load a campath. File menu, or Save and Load in the Camera tab's Campath
@@ -436,22 +440,22 @@ INSTALL
 1. Close the game.
 2. Copy the "Plugins" folder from this zip into your Black Ops II folder (the one
    with t6mp.exe / the Redacted client), and let it merge with the Plugins folder
-   that's already there.
-
-   Also copy the three .bin files from this zip into your Black Ops II folder itself
-   (next to t6mp.exe):
-       T6iris-campaign-animations.bin   the campaign's animations
-       T6iris-mp-characters.bin         the other factions' multiplayer characters
-       T6iris-campaign-models.bin       the campaign's people
+   that's already there. That is all the copying there is: the folder holds the
+   plugin, FFmpeg, the Blender export's tools and the packs of the campaign's
+   animations and of the characters, so there are no other files to place.
 
    You should end up with:
        <Black Ops II>\Plugins\T6iris.Red32n
        <Black Ops II>\Plugins\T6iris\ffmpeg.exe
        <Black Ops II>\Plugins\T6iris\t6gr\        (the Blender export's tools)
        <Black Ops II>\Plugins\T6iris\tools\iwxanimpack.exe
-       <Black Ops II>\T6iris-campaign-animations.bin
-       <Black Ops II>\T6iris-mp-characters.bin
-       <Black Ops II>\T6iris-campaign-models.bin
+       <Black Ops II>\Plugins\T6iris\packs\
+           T6iris-campaign-animations.bin   the campaign's animations
+           T6iris-mp-characters.bin         the other factions' multiplayer characters
+           T6iris-campaign-models.bin       the campaign's people
+
+   If you have those three .bin files next to t6mp.exe from an earlier version, delete
+   them: the ones in Plugins\T6iris\packs are read.
 
 3. Let Redacted load plugins that aren't its own: open Redacted.ini in your Black
    Ops II folder and make sure it has these two lines (add them at the end if
@@ -537,8 +541,9 @@ before starting the game again: each start begins a new log.
 UNINSTALL
 ---------
 
-Delete Plugins\T6iris.Red32n, the Plugins\T6iris folder (with t6gr in it), and
-T6iris-campaign-animations.bin, T6iris-mp-characters.bin and T6iris-campaign-models.bin.
+Delete Plugins\T6iris.Red32n and the Plugins\T6iris folder (FFmpeg, the Blender export's
+tools and the packs are in it), and any T6iris-*.bin next to t6mp.exe (packs of an
+earlier version, and the other games' animations you built in Preferences).
 The T6iris-*.txt files the game folder may have are T6iris's settings for packs; they
 can go too, and so can <Black Ops II>\iris\t6gr-cache.
 
