@@ -57,6 +57,11 @@ New in 1.4.2:
 - Tilt anything up and down. In the view, the Rotate gizmo's green ring tilts a person,
   a dog, a killstreak or an effect up and down and its red ring leans it over, as it
   already did a prop; the Actors tab's Advanced settings have a Tilt row for them too.
+- ReShade's depth with anti-aliasing. The game's anti-aliasing (MSAA) leaves ReShade no
+  depth to read, so effects that use it (MXAO, depth of field, fog) see none. Their depth
+  texture is now the game's depth with its samples resolved to one, the one the lens blur
+  reads (Preferences: ReShade depth with anti-aliasing, on by default; with anti-aliasing
+  off it does nothing).
 - Also new. Actors: an animation overlay on the upper or lower body (with a bone mask,
   and the animation browser to pick its animation from),
   a partner's clip lined up with another's, a held prop handed over to another actor,

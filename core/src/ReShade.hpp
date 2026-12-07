@@ -123,6 +123,11 @@ namespace IWXMVM::ReShade
     // (render thread, at the frame's EndScene, before ReShade's Present draws the effects) the frame's values: those
     // asked for, those keys hold, and a save of the preset
     void BeforePresent();
+    // (render thread, each frame in the present's BeforeEffects stage) the depth ReShade's effects read as their DEPTH
+    // texture in place of the one it picks itself, for a game whose own depth it can't read (a multisampled one, the
+    // game with anti-aliasing on, resolved to one sample): a D3D11 shader resource view, or none for ReShade's own.
+    // Given to the effects as they begin; the frame's end sets none
+    void SetDepthTexture(void* shaderResourceView);
     // (render thread, as the mod unloads) the preset's own values back and the add-on unregistered
     void Shutdown();
 

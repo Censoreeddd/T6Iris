@@ -224,6 +224,15 @@ namespace IWXMVM::UI
                               "not under them. For ReShade effects that read the depth, like MXAO, which shade a "
                               "blurred picture with sharp shadows otherwise. ReShade's grain or sharpening gets blurred "
                               "with it then");
+        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+        {
+            changed |= ImGui::Checkbox("ReShade depth with anti-aliasing", &preferences.reshadeAntiAliasedDepth);
+            ImGui::SetItemTooltip("ReShade can't read the game's depth with its anti-aliasing (MSAA) on, so effects that "
+                                  "use the depth, like MXAO, depth of field or fog, see none. This gives them the depth "
+                                  "with its samples resolved to one, the one the lens blur reads, as ReShade's depth "
+                                  "texture. Its depth settings (reversed, upside down) are as without anti-aliasing. With "
+                                  "anti-aliasing off it does nothing");
+        }
         changed |= ImGui::Checkbox("Logo animation at start", &preferences.showIntroLogo);
         ImGui::SetItemTooltip("The logo plays once as the game starts (a click or a key skips it)");
         if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)

@@ -74,6 +74,9 @@ namespace IWXMVM
         bool sceneInFilm = true;
         // the mod's blurs and lens effects drawn after ReShade's effects, not before them
         bool effectsAfterReShade = false;
+        // Black Ops 2 with anti-aliasing on: ReShade can't read the game's depth buffer (multisampled), so its effects
+        // are given the depth with its samples resolved to one, the lens blur's, as their DEPTH texture
+        bool reshadeAntiAliasedDepth = true;
         // a campath loaded from a file starts at the camera (its first node where the camera is, facing the way it
         // does), so the same movement goes wherever you've flown to; off, it comes in where it was saved
         bool campathLoadsAtCamera = true;

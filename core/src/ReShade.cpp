@@ -52,6 +52,8 @@ namespace IWXMVM::ReShade
 
         // the render thread's
         effect_runtime* runtime = nullptr;
+        // the depth the effects read in place of ReShade's own (SetDepthTexture)
+        std::atomic<void*> depthTexture = nullptr;
         bool readAgain = true;
         // ReShade switched to another preset: what keys hold doesn't go through the next read, whose preset's own values
         // are the new preset's
@@ -534,6 +536,17 @@ namespace IWXMVM::ReShade
         std::atomic<bool> presentLoadStarted = false;
         constexpr std::uint64_t PRESENT_LOAD_START_MS = 10000;
 
+        // ReShade's own depth selection can't read a multisampled depth buffer, so the effects get the mod's resolved one
+        // as their DEPTH texture as they begin (after ReShade's selection, whose handler is registered first)
+        void GiveDepth(effect_runtime* drawing)
+        {
+            const auto view = depthTexture.load();
+            if (!view)
+                return;
+            const reshade::api::resource_view handle{reinterpret_cast<std::uint64_t>(view)};
+            drawing->update_texture_bindings("DEPTH", handle, handle);
+        }
+
         void OnBeginEffects(effect_runtime* drawing, reshade::api::command_list*, reshade::api::resource_view,
                             reshade::api::resource_view)
         {
@@ -545,6 +558,7 @@ namespace IWXMVM::ReShade
             if (runtime && drawing != runtime)
                 return;
             runtime = drawing;
+            GiveDepth(drawing);
             // (what ReShade's menu says in this present comes after the effects are drawn)
             Carrying::Drawn(presetEvents);
             if (readAgain)
@@ -965,11 +979,12 @@ namespace IWXMVM::ReShade
         // (reshade_reloaded_effects fires as one starts, the old ones gone, and again once they're all made). When the
         // buffers were resized last, and whether a load has started since: one that doesn't start isn't waited for.
 
-        void OnPresentBeginEffects(effect_runtime*, reshade::api::command_list*, reshade::api::resource_view,
+        void OnPresentBeginEffects(effect_runtime* drawing, reshade::api::command_list*, reshade::api::resource_view,
                                    reshade::api::resource_view)
         {
             ++effectFrames;
             drewEffects = true;
+            GiveDepth(drawing);
         }
 
         void OnPresentReloadedEffects(effect_runtime* reloaded)
@@ -1111,8 +1126,14 @@ namespace IWXMVM::ReShade
         ApplyFrame();
     }
 
+    void SetDepthTexture(void* shaderResourceView)
+    {
+        depthTexture = shaderResourceView;
+    }
+
     void OnDeviceReset()
     {
+        depthTexture = nullptr;
         effectFramesAtReset = effectFrames.load();
         loadEvents = 0;
         presentLoadStarted = false;

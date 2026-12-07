@@ -2767,6 +2767,30 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             return usable ? view : nullptr;
         }
 
+        // ReShade's effects read the depth buffer as a plain texture, which the game's isn't with its anti-aliasing on
+        // (multisampled: ReShade finds none), so they're given the lens blur's resolved one (each pixel's nearest
+        // sample) as their DEPTH texture (Preferences), until the frame's end. With a plain depth buffer, it's ReShade's
+        // own to find, as it was
+        void GiveReShadeDepth()
+        {
+            ID3D11ShaderResourceView* resolved = nullptr;
+            if (PreferencesConfiguration::Get().reshadeAntiAliasedDepth)
+            {
+                const auto where = Components::LensFlare::GetDepthBuffer().first;
+                if (where && *where)
+                {
+                    D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+                    (*where)->GetDesc(&desc);
+                    if (desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2DMS)
+                        resolved = ResolveDepth(*where);
+                }
+            }
+            static bool logged = false;
+            if (resolved && !std::exchange(logged, true))
+                LOG_INFO("ReShade: the game's depth is multisampled, so its effects read it resolved to one sample");
+            ReShade::SetDepthTexture(resolved);
+        }
+
         // A spot asked for (RequestDepthAt) read by the probe from the lens flare's depth buffer, while the probe isn't
         // busy (with the lens's pin): the result read back as the lens's are (ReadProbe)
         void ProbeRequestedDepth()
@@ -10599,12 +10623,15 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                         if (!chain || !Adopt(chain))
                         {
                             frameSwapChain = nullptr;
+                            ReShade::SetDepthTexture(nullptr);
                             return;
                         }
                         reshadeFrameAt = GetTickCount64();
                         BeginFrame(chain, true);
                         // (the frame's ReShade values, after the UI's changes and before it draws its effects)
                         ReShade::BeforePresent();
+                        // (and the depth its effects read, when the game's is one it can't)
+                        GiveReShadeDepth();
                         // (a stream recorded without ReShade's effects, and those that are a picture of the
                         // editor's own, its depth and such: captured before them, with the editor's own drawn)
                         if (auto& capture = Components::CaptureManager::Get();
@@ -10621,6 +10648,8 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                         break;
                     }
                     case ReShade::PresentStage::AfterEffects:
+                        // (its effects have read the depth: none is kept past them)
+                        ReShade::SetDepthTexture(nullptr);
                         if (frameSwapChain)
                         {
                             if (effectsPending)
@@ -10629,6 +10658,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                         }
                         break;
                     case ReShade::PresentStage::AfterOverlay:
+                        ReShade::SetDepthTexture(nullptr);
                         if (!frameSwapChain)
                             return;
                         // (its effects didn't draw after all: the mod's now, late for a frame)
