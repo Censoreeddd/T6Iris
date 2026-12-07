@@ -6482,18 +6482,42 @@ namespace IWXMVM::UI
                                       "ground (dirt, snow, concrete). Heavy: more of both");
             }
         }
+        // its body tilted about its feet (Black Ops II draws a person, a dog and a killstreak so): up and down, and over
+        const bool tilts = Components::Actors::CanTilt(actor);
+        if (tilts && !actor.effect)
+        {
+            Label("Tilt");
+            float tilt[2] = {actor.pitch, actor.roll};
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::DragFloat2("##actorTilt", tilt, 0.5f, -180.0f, 180.0f, "%.1f deg"))
+            {
+                actor.pitch = tilt[0];
+                actor.roll = tilt[1];
+            }
+            ImGuiEx::Keyframeable::Record("actors.movement.tilt");
+            ImGui::SetItemTooltip("Pitch and roll of its whole body about its feet: pitch tilts it up and down (positive "
+                                  "is nose down, 90 lays it face down), roll leans it over. The gizmo's Rotate rings do "
+                                  "it too: the green one up and down, the red one over. Right-click: stand it upright");
+            if (ImGui::BeginPopupContextItem("##actorTiltMenu"))
+            {
+                if (ImGui::MenuItem(ICON_FA_ROTATE_LEFT " Stand it upright", nullptr, false,
+                                    actor.pitch != 0.0f || actor.roll != 0.0f))
+                    actor.pitch = actor.roll = 0.0f;
+                ImGui::EndPopup();
+            }
+        }
         // the gizmo (free and orbit cameras) moves along the actor's axes or the world's, or turns it
         Label("Gizmo");
         const auto gizmoMode = graphics.GetGizmoMode();
+        const std::string rotateTip =
+            std::string(actor.movement == Movement::Path ? "Turns its whole path around where it stands" : "Turns it") +
+            (tilts ? ". Its green ring tilts it up and down, its red ring over" : "");
         const auto gizmo =
             ButtonRow("##actorGizmo", {{ICON_FA_MAXIMIZE, "Local", "Moves it along its own axes", false,
                                         gizmoMode == GFX::GizmoMode::TranslateLocal, "actors.movement.gizmo"},
                                        {ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, "World", "Moves it along the world's axes",
                                         false, gizmoMode == GFX::GizmoMode::TranslateGlobal},
-                                       {ICON_FA_ROTATE, "Rotate",
-                                        actor.movement == Movement::Path ? "Turns its whole path around where it stands"
-                                                                         : "Turns it",
-                                        false,
+                                       {ICON_FA_ROTATE, "Rotate", rotateTip.c_str(), false,
                                         gizmoMode == GFX::GizmoMode::Rotate}});
         if (gizmo)
         {
@@ -8088,7 +8112,9 @@ namespace IWXMVM::UI
                   gizmoMode == GFX::GizmoMode::TranslateLocal, "actors.effect.gizmo"},
                  {ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, "World", "Moves it along the world's axes", false,
                   gizmoMode == GFX::GizmoMode::TranslateGlobal},
-                 {ICON_FA_ROTATE, "Rotate", "Turns it about up", false, gizmoMode == GFX::GizmoMode::Rotate}});
+                 {ICON_FA_ROTATE, "Rotate",
+                  "Turns it: the blue ring about up, the green one up and down, the red one over", false,
+                  gizmoMode == GFX::GizmoMode::Rotate}});
             if (gizmo)
             {
                 graphics.SetGizmoMode(*gizmo == 0   ? GFX::GizmoMode::TranslateLocal
@@ -8751,7 +8777,8 @@ namespace IWXMVM::UI
                                                   "Moves it along the world's axes", false, !turning,
                                                   "actors.light.gizmo"}};
                 if (spot)
-                    gizmos.push_back({ICON_FA_ROTATE, "Rotate", "Turns it about up", false, turning,
+                    gizmos.push_back({ICON_FA_ROTATE, "Rotate",
+                                      "Turns it: the red ring about up, the green one up and down", false, turning,
                                       "actors.light.gizmo.rotate"});
                 if (const auto gizmo = ButtonRow("##lightGizmo", gizmos))
                 {

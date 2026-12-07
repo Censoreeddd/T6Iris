@@ -1105,7 +1105,13 @@ namespace IWXMVM::GFX
         {
             if (!Components::Actors::IsVisible(actor, tick))
                 continue;
-            const auto feet = Components::Actors::EvaluatePlacement(actor, tick).position;
+            const auto placed = Components::Actors::EvaluatePlacement(actor, tick);
+            const auto feet = placed.position;
+            // (one tilted by its head's way)
+            const auto up = actor.pitch != 0.0f || actor.roll != 0.0f
+                                ? glm::mat3(glm::eulerAngleZYX(glm::radians(placed.yaw), glm::radians(actor.pitch),
+                                                               glm::radians(actor.roll)))[2]
+                                : glm::vec3(0.0f, 0.0f, 1.0f);
             // (a killstreak by its body: a helicopter's origin is its rotor)
             const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models);
             const auto sphere =
@@ -1118,7 +1124,7 @@ namespace IWXMVM::GFX
             const auto hit = actor.light ? ActorLogic::RayHitsSphere(camera, ray, light, LIGHT_PICK_RADIUS)
                              : killstreak ? ActorLogic::RayHitsSphere(
                                                 camera, ray, feet + glm::vec3(0.0f, 0.0f, sphere.up), sphere.radius)
-                                          : ActorLogic::RayHitsActor(camera, ray, feet);
+                                          : ActorLogic::RayHitsActor(camera, ray, feet, up);
             if (hit && *hit < nearest)
             {
                 nearest = *hit;
@@ -1373,9 +1379,27 @@ namespace IWXMVM::GFX
         // (one on a path turns its whole path around where it stands)
         if (gizmoMode == GizmoMode::Rotate && !point)
         {
-            glm::vec3 rotation(0.0f, placement.yaw, 0.0f);
+            // (an effect, a person, a dog or a killstreak turns up and down and over too)
+            const bool tilts = Components::Actors::CanTilt(actor);
+            glm::vec3 rotation = tilts && actor.effect ? glm::vec3(actor.effect->pitch, placement.yaw, actor.effect->roll)
+                                 : tilts               ? glm::vec3(actor.pitch, placement.yaw, actor.roll)
+                                                       : glm::vec3(0.0f, placement.yaw, 0.0f);
+            const auto turnedFrom = rotation;
             DrawRotationGizmo(rotation, translate, scale);
             placement.yaw = std::remainder(rotation.y, 360.0f);
+            if (tilts && rotation != turnedFrom)
+            {
+                if (actor.effect)
+                {
+                    actor.effect->pitch = std::clamp(rotation.x, -90.0f, 90.0f);
+                    actor.effect->roll = std::remainder(rotation.z, 360.0f);
+                }
+                else
+                {
+                    actor.pitch = rotation.x;
+                    actor.roll = rotation.z;
+                }
+            }
         }
         else
         {
@@ -1945,6 +1969,9 @@ namespace IWXMVM::GFX
             {
                 gizmoShown = true;
                 const bool prop = chosen->placedProp.has_value();
+                // (an effect, and in Black Ops II a person, a dog or a killstreak, turn up and down and over too, not
+                // about up alone: by the effect's own pitch and roll, and by the actor's tilt)
+                const bool tilts = !prop && Components::Actors::CanTilt(*chosen);
                 // (a point of its path selected: the gizmo moves the point, along the world's axes or its own)
                 const auto waypoint = Components::Actors::GetSelectedWaypoint();
                 const bool onPoint = !prop && chosen->movement == Types::ActorMovement::Path && waypoint &&
@@ -1957,19 +1984,33 @@ namespace IWXMVM::GFX
                 const auto placement = Components::Actors::EvaluatePlacement(*chosen, actorTick);
                 auto position = prop ? keyedProp.position : onPoint ? chosen->path[*waypoint] : placement.position;
                 glm::vec3 turn = prop ? glm::vec3(keyedProp.placedProp->pitch, keyedProp.yaw, keyedProp.placedProp->roll)
-                                      : glm::vec3(0.0f, placement.yaw, 0.0f);
+                                 : tilts && chosen->effect
+                                     ? glm::vec3(chosen->effect->pitch, placement.yaw, chosen->effect->roll)
+                                 : tilts ? glm::vec3(chosen->pitch, placement.yaw, chosen->roll)
+                                         : glm::vec3(0.0f, placement.yaw, 0.0f);
                 const auto startPosition = position;
                 const auto startTurn = turn;
-                // The gizmo at its middle: a person's waist (its feet are its place), a prop's origin; a little
-                // smaller than a node's, so it fits a person. Its rings stand upright, turned by its yaw alone: the
-                // flat one turns its yaw, the one across its side its pitch, the one across its front its roll, so
-                // they don't tip into the ground as it does.
+                // The gizmo at its middle: a person's waist (its feet are its place, and a tilted one's middle goes
+                // with its body), a prop's origin; a little smaller than a node's, so it fits a person. Its rings of
+                // a person stand upright, turned by its yaw alone: the flat one (blue) turns its yaw, the one across
+                // its side (green) tilts it up and down, the one across its front (red) leans it over, so they don't
+                // tip into the ground as it does.
                 const auto lift = prop || onPoint ? glm::vec3(0.0f) : glm::vec3(0.0f, 0.0f, 36.0f);
                 const auto size = ViewLines::GetNodeSize(eyeForLights, position + lift) * 0.6f;
                 std::array<glm::vec3, 3> axes{};
                 std::array<std::vector<glm::vec3>, 3> shapes;
+                // (where its middle is: a tilted body's waist is turned about its feet; as it was when a ring was
+                // taken hold of, so the ring doesn't go round with the turn it is making)
+                const bool bodyTilts = tilts && !chosen->effect;  // (an effect has no body: its pitch is the way it fires)
+                const auto centerNow = [&] {
+                    const auto& tilt = heldAxis ? heldAxis->startTurn : turn;
+                    return position + (bodyTilts ? glm::mat3(glm::eulerAngleZYX(glm::radians(tilt.y), glm::radians(tilt.x),
+                                                                                glm::radians(tilt.z))) *
+                                                       lift
+                                                 : lift);
+                };
                 const auto makeShapes = [&] {
-                    const auto center = position + lift;
+                    const auto center = centerNow();
                     const auto yawAxes = glm::mat3(glm::eulerAngleZYX(glm::radians(turn.y), 0.0f, 0.0f));
                     const auto rotate = glm::mat3(
                         glm::eulerAngleZYX(glm::radians(turn.y), glm::radians(turn.x), glm::radians(turn.z)));
@@ -1977,7 +2018,7 @@ namespace IWXMVM::GFX
                     {
                         axes[i] = glm::vec3(0.0f);
                         axes[i][i] = 1.0f;
-                        if (gizmoMode == GizmoMode::TranslateLocal || (turning && prop && !worldRotation))
+                        if (gizmoMode == GizmoMode::TranslateLocal || (turning && (prop ? !worldRotation : tilts)))
                             axes[i] = glm::normalize(prop ? rotate[i] : yawAxes[i]);
                     }
                     for (int i = 0; i < 3; ++i)
@@ -1988,8 +2029,8 @@ namespace IWXMVM::GFX
                             shapes[i] = {center, center + axes[i] * size * 2.5f};
                             continue;
                         }
-                        // (a person turns about up alone: its third ring)
-                        if (!prop && i != 2)
+                        // (one that doesn't tilt turns about up alone: its third ring)
+                        if (!prop && !tilts && i != 2)
                             continue;
                         const auto b = axes[(i + 1) % 3], c = axes[(i + 2) % 3];
                         for (int k = 0; k <= 48; ++k)
@@ -2023,7 +2064,7 @@ namespace IWXMVM::GFX
                     {
                         // along the axis, on the plane through it that faces the camera most, from where it was
                         // grabbed (the gizmo's middle above its feet the same way)
-                        const auto center = position + lift;
+                        const auto center = centerNow();
                         const auto towardsCamera = glm::normalize(GetFrameView().position - center);
                         const auto normal = std::abs(glm::dot(axes[(i + 1) % 3], towardsCamera)) >
                                                     std::abs(glm::dot(axes[(i + 2) % 3], towardsCamera))
@@ -2044,7 +2085,7 @@ namespace IWXMVM::GFX
                         // The ring turns with the mouse going round the gizmo's middle on the screen, as far as it
                         // goes round (seen from the side the ring's axis points to, a turn the other way round);
                         // seen nearly edge on, by the mouse's movement across. Shift turns in steps of 15 degrees.
-                        const auto center = position + lift;
+                        const auto center = centerNow();
                         const auto ringAxis = glm::mat3(glm::eulerAngleZYX(glm::radians(turn.y), 0.0f, 0.0f))[i];
                         const auto facing = glm::dot(ringAxis, glm::normalize(GetFrameView().position - center));
                         const auto middle = WorldToScreen(center);
@@ -2095,7 +2136,20 @@ namespace IWXMVM::GFX
                         else if (onPoint)
                             ActorLogic::MoveWaypoint(changed, *waypoint, position);
                         else
+                        {
                             Components::Actors::ApplyPlacement(changed, actorTick, position, turn.y);
+                            if (tilts && changed.effect)
+                            {
+                                // (as its Facing row has them: straight up to straight down)
+                                changed.effect->pitch = std::clamp(turn.x, -90.0f, 90.0f);
+                                changed.effect->roll = std::remainder(turn.z, 360.0f);
+                            }
+                            else if (tilts)
+                            {
+                                changed.pitch = turn.x;
+                                changed.roll = turn.z;
+                            }
+                        }
                         if (changed != *chosen)
                             Components::Actors::Update(changed);
                         makeShapes();

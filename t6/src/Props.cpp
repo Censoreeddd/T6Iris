@@ -9384,7 +9384,8 @@ namespace IWXMVM::T6::Props
             // (a killstreak as the game's vehicle code moves it: a car on the ground under its wheels, leaning; a
             // helicopter tilted and drifting where it hovers; the care package falling from its drone)
             auto position = placement.position;
-            glm::vec3 angles(0.0f, placement.yaw, 0.0f);
+            // (tilted about its feet by its Tilt: up and down, and over)
+            glm::vec3 angles(actor.pitch, placement.yaw, actor.roll);
             const auto killstreak = Components::KillstreakLogic::FindByModels(actor.models);
             if (!killstreak && actor.movement == Types::ActorMovement::Path && actor.followGround)
             {
@@ -9408,12 +9409,17 @@ namespace IWXMVM::T6::Props
                 if (body)
                 {
                     if (info.vehicleClass == Types::VehicleClass::Car)
+                    {
                         LayOnGround(info.wheels, position, angles);
+                        // (its Tilt on top of how the ground has it)
+                        angles.x += actor.pitch;
+                        angles.z += actor.roll;
+                    }
                     else
                     {
                         position += body->drift;
-                        angles.x = body->pitch;
-                        angles.z = body->roll;
+                        angles.x = body->pitch + actor.pitch;
+                        angles.z = body->roll + actor.roll;
                     }
                 }
                 position.z += Components::VehicleLogic::GetDropHeight(actor, tick);

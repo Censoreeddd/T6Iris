@@ -1383,6 +1383,20 @@ namespace IWXMVM::Components::Actors
         return Types::ActorKind::Human;
     }
 
+    bool CanTilt(const Types::Actor& actor)
+    {
+        // (an effect's pitch and roll are drawn in every game; the others' tilt only by Black Ops II)
+        if (actor.effect)
+            return true;
+        if (actor.light || actor.placedProp || actor.mortar)
+            return false;
+        const auto game = Mod::GetGameInterface();
+        if (!game || game->GetGame() != Types::Game::T6)
+            return false;
+        const auto kind = GetActorKind(actor);
+        return kind == Types::ActorKind::Human || kind == Types::ActorKind::Dog || kind == Types::ActorKind::Vehicle;
+    }
+
     float GetFlyHeight(const Types::Actor& actor)
     {
         const auto killstreak = KillstreakLogic::FindByModels(actor.models);

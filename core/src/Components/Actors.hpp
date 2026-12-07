@@ -106,6 +106,10 @@ namespace IWXMVM::Components::Actors
     // body's bones say once the game has had the model loaded, else as its character's kind says (see
     // CharacterLogic::GetActorKind), else a person
     Types::ActorKind GetActorKind(const Types::Actor& actor);
+    // whether the actor can be turned up and down and over, not about up alone: an effect (by its pitch and roll) and,
+    // in Black Ops II, a person, a dog or a killstreak (by its pitch and roll, see Types::Actor::pitch); a prop turns
+    // on all three axes as well (by its own)
+    bool CanTilt(const Types::Actor& actor);
     // how high above the ground a flying killstreak's points are put (Types::Actor::flyHeight), 0 for other actors
     float GetFlyHeight(const Types::Actor& actor);
     // a killstreak's body at a tick: its tilt, drift, wheels and steering as it moves then (see VehicleLogic::GetBody),

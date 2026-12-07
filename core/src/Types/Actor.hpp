@@ -760,6 +760,11 @@ namespace IWXMVM::Types
         std::vector<ActorClip> faceClips;
         glm::vec3 position{};
         float yaw = 0.0f;  // degrees
+        // its body tilted about its feet, on top of its yaw (a person's, a dog's, a killstreak's, drawn so by Black
+        // Ops II): the game's way, so pitch is positive nose down and roll leans it over; 0 stands it upright, wherever
+        // it goes and whatever it plays (see Components::Actors::CanTilt)
+        float pitch = 0.0f;  // degrees
+        float roll = 0.0f;
         bool hidden = false;
         ActorMovement movement = ActorMovement::Still;
         std::vector<ActorKey> keys;   // sorted by tick

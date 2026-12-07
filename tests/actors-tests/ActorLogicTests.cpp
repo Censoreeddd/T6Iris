@@ -300,6 +300,36 @@ TEST("a ray picks an actor by its body, and misses beside it")
     CHECK_NEAR(*down, 128.0, 0.1);
 }
 
+TEST("a tilted actor is picked along its tilt, and the tilt is saved with the scene")
+{
+    // nose down 90 degrees about its feet: lying face down with its head toward +x (the game's way, pitch positive
+    // down; the up of (pitch 90, yaw 0, roll 0), as the view's picking works it out)
+    const glm::vec3 feet(100, 0, 0);
+    const glm::vec3 lying(1, 0, 0);
+    const auto along = ActorLogic::RayHitsActor({140, 0, 100}, {0, 0, -1}, feet, lying);
+    CHECK(along.has_value());
+    CHECK_NEAR(*along, 84.0, 0.1);
+    // (where its head would be standing is empty, and past its feet is not it)
+    CHECK(!ActorLogic::RayHitsActor({140, 0, 100}, {0, 0, -1}, feet));
+    CHECK(!ActorLogic::RayHitsActor({90, 0, 100}, {0, 0, -1}, feet, lying));
+
+    auto actor = ActorWith({});
+    actor.pitch = 90.0f;
+    actor.roll = -25.0f;
+    const ActorLogic::Scene scene{{actor}, ""};
+    auto json = ActorLogic::SceneToJson(scene, "demo");
+    const auto read = ActorLogic::SceneFromJson(nlohmann::json::parse(json.dump()), 99999);
+    CHECK(read.actors.size() == 1);
+    CHECK(read.actors[0].pitch == 90.0f);
+    CHECK(read.actors[0].roll == -25.0f);
+    // a scene from before it has them upright
+    json["actors"][0].erase("pitch");
+    json["actors"][0].erase("roll");
+    const auto old = ActorLogic::SceneFromJson(json, 99999);
+    CHECK(old.actors[0].pitch == 0.0f);
+    CHECK(old.actors[0].roll == 0.0f);
+}
+
 TEST("notetracks are passed once each as a clip plays, again each play of a loop")
 {
     const auto once = ActorWith({Clip("reload", 1000, 3000, 0, false)});

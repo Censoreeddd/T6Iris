@@ -3813,13 +3813,13 @@ namespace IWXMVM::ActorLogic
         return std::max(0.0f, along - std::sqrt(radius * radius - distance * distance));
     }
 
-    std::optional<float> RayHitsActor(glm::vec3 origin, glm::vec3 direction, glm::vec3 feet)
+    std::optional<float> RayHitsActor(glm::vec3 origin, glm::vec3 direction, glm::vec3 feet, glm::vec3 up)
     {
         // a capsule from the feet to about the head of a standing actor (a crouching one is lower, but is still
-        // picked by its upper body's space)
+        // picked by its upper body's space), along its up when it is tilted
         constexpr float RADIUS = 16.0f, HEIGHT = 72.0f;
-        const auto bottom = feet + glm::vec3(0, 0, RADIUS);
-        const auto axis = glm::vec3(0, 0, HEIGHT - 2 * RADIUS);
+        const auto bottom = feet + up * RADIUS;
+        const auto axis = up * (HEIGHT - 2 * RADIUS);
 
         // the closest points of the ray and the capsule's segment
         const auto w = origin - bottom;
@@ -6663,6 +6663,8 @@ namespace IWXMVM::ActorLogic
                 {"faceClips", faceClips},
                 {"position", {actor.position.x, actor.position.y, actor.position.z}},
                 {"yaw", actor.yaw},
+                {"pitch", actor.pitch},
+                {"roll", actor.roll},
                 {"hidden", actor.hidden},
                 {"movement", static_cast<int>(actor.movement)},
                 {"keys", keys},
@@ -6915,6 +6917,8 @@ namespace IWXMVM::ActorLogic
             if (position.size() == 3)
                 actor.position = {position[0], position[1], position[2]};
             actor.yaw = node.value("yaw", 0.0f);
+            actor.pitch = node.value("pitch", 0.0f);
+            actor.roll = node.value("roll", 0.0f);
             actor.hidden = node.value("hidden", false);
             actor.movement = static_cast<Types::ActorMovement>(
                 std::clamp(node.value("movement", 0), 0, static_cast<int>(Types::ActorMovement::Attached)));

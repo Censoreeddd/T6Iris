@@ -669,9 +669,11 @@ namespace IWXMVM::ActorLogic
     void ApplyPlacement(Types::Actor& actor, std::uint32_t tick, glm::vec3 position, float yaw,
                         const AnimationLookup& animations);
 
-    // How far along a ray (from its origin, along its unit direction) it first touches an actor standing there: an
-    // upright capsule about a person's size; none if it misses
-    std::optional<float> RayHitsActor(glm::vec3 origin, glm::vec3 direction, glm::vec3 feet);
+    // How far along a ray (from its origin, along its unit direction) it first touches an actor standing there: a
+    // capsule about a person's size, upright or, for one tilted (Types::Actor::pitch), along up (a unit vector, from
+    // its feet to its head); none if it misses
+    std::optional<float> RayHitsActor(glm::vec3 origin, glm::vec3 direction, glm::vec3 feet,
+                                      glm::vec3 up = glm::vec3(0.0f, 0.0f, 1.0f));
     // the same of a sphere (a killstreak's body, see KillstreakLogic::GetPickSphere)
     std::optional<float> RayHitsSphere(glm::vec3 origin, glm::vec3 direction, glm::vec3 center, float radius);
 

@@ -54,7 +54,11 @@ New in 1.4.2:
   checks whether the scene was edited since and re-records one stream of it. Saved
   ranges keeps a range of the film under a name, and Actor cues saves the actors'
   authored events in a range for sound and effects work.
-- Also new. Actors: an animation overlay on the upper or lower body (with a bone mask),
+- Tilt anything up and down. In the view, the Rotate gizmo's green ring tilts a person,
+  a dog, a killstreak or an effect up and down and its red ring leans it over, as it
+  already did a prop; the Actors tab's Advanced settings have a Tilt row for them too.
+- Also new. Actors: an animation overlay on the upper or lower body (with a bone mask,
+  and the animation browser to pick its animation from),
   a partner's clip lined up with another's, a held prop handed over to another actor,
   and external OBJ props and .semodel characters. The dolly camera's Aim at target.
   Saved layouts for the editor's windows. A sturdier film load (a pre-roll when seeking

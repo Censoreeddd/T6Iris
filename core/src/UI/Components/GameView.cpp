@@ -68,12 +68,15 @@ namespace IWXMVM::UI
         // (an actor walking a path turns its whole path around where it stands, as on the Actors tab)
         bool onPath = false;
         bool isProp = false;
+        // (one that turns up and down and over too, not about up alone: an effect, a person, a dog, a killstreak)
+        bool tilts = false;
         if (graphicsManager.GetGizmoTarget() == GFX::GizmoTarget::Actor)
         {
             const auto selected = Components::Actors::GetSelected();
             const auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
             onPath = actor && actor->movement == Types::ActorMovement::Path;
             isProp = actor && actor->placedProp.has_value();
+            tilts = actor && !isProp && Components::Actors::CanTilt(*actor);
         }
 
         struct Button
@@ -141,6 +144,10 @@ namespace IWXMVM::UI
                     ImGui::SetTooltip("%s%s%s\nHold Shift to snap by 15 degrees.\nRight-click to switch rotation space (%s).",
                                       button.tooltip, key.empty() ? "" : "  ", key.c_str(),
                                       graphicsManager.UsesWorldRotation() ? "World" : "Local");
+                else if (actorRotation && tilts)
+                    ImGui::SetTooltip("%s%s%s\nHold Shift to snap by 15 degrees.\nThe green ring tilts it up and down, "
+                                      "the red one leans it over.",
+                                      button.tooltip, key.empty() ? "" : "  ", key.c_str());
                 else if (actorRotation)
                     ImGui::SetTooltip("%s%s%s\nHold Shift to snap by 15 degrees.",
                                       button.tooltip, key.empty() ? "" : "  ", key.c_str());
