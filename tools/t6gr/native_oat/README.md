@@ -32,7 +32,9 @@ assets, validate their skin joints against T6GR bone names, and key those bones 
   props and actors are flipped from DirectX to OpenGL as the map's are.
 - The map cache (`--map-cache`) is keyed by the converter's own files, the dump, and the name, size and modified time
   of every material file, picture and prop model, so reading a map back costs a stat per file, not a hash of every
-  picture.
+  picture. A cached map is named `<generation>-<digest>.blend`, the generation being taken from the converter's own
+  files; when a new one is written, the cached maps of any other generation (they can never be read again) and
+  half-written files a day old are removed, so an update does not leave a copy of every map behind.
 - T6GR camera import through `io_anim_t6gr.importer` with `categories=[]`.
 - OAT GLB skin-joint coverage checks and a Blender armature adapter. Rigid GLBs can restore a single root bone
   when the OAT XModel metadata names the same bone as T6GR.

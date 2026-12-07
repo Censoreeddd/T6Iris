@@ -6,7 +6,9 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
+import time
 import traceback
 import uuid
 from pathlib import Path
@@ -152,13 +154,20 @@ def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_off
     model_index = index_gltf_models([static_model_root]) if static_model_root else {}
     cache = None
     if cache_root:
-        digest = hashlib.sha256()
-        digest.update(repr((bpy.app.version, world_scale, vertex_stride, uv_offset)).encode())
+        # The converter's own code decides what a cached map holds, so it names the cache's generation: a file of an
+        # older generation can never be read again and is removed once a new one is written (see prune_map_cache).
+        generation = hashlib.sha256()
+        generation.update(repr((bpy.app.version, world_scale, vertex_stride, uv_offset)).encode())
         for path in (Path(__file__), Path(__file__).with_name("glb_adapter.py"),
                      Path(__file__).with_name("cutout.py"), Path(__file__).with_name("viewport.py"),
                      Path(__file__).with_name("world.py"), Path(__file__).with_name("bo2_material.py"),
-                     Path(sys.modules[GfxWorldDump.__module__].__file__),
-                     dump.json_path, dump.vd0_path, dump.vd1_path, dump.index_path):
+                     Path(sys.modules[GfxWorldDump.__module__].__file__)):
+            if path.is_file():
+                with path.open("rb") as stream:
+                    generation.update(hashlib.file_digest(stream, "sha256").digest())
+        generation = generation.hexdigest()[:10]
+        digest = hashlib.sha256(generation.encode())
+        for path in (dump.json_path, dump.vd0_path, dump.vd1_path, dump.index_path):
             if not path.is_file():
                 continue
             with path.open("rb") as stream:
@@ -177,7 +186,7 @@ def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_off
         for asset in sorted({row["model"].lstrip(",").casefold() for row in dump.data.get("staticModels", [])}):
             for path in sorted(model_index.get(asset, [])):
                 signature(asset, path)
-        cache = Path(cache_root).resolve() / (digest.hexdigest() + ".blend")
+        cache = Path(cache_root).resolve() / ("%s-%s.blend" % (generation, digest.hexdigest()[:40]))
         if cache.is_file():
             with bpy.data.libraries.load(str(cache)) as (source, target):
                 if name not in source.collections:
@@ -208,7 +217,44 @@ def _compose_map(dump, parent, *, cache_root, world_scale, vertex_stride, uv_off
             os.replace(staged, cache)
         finally:
             staged.unlink(missing_ok=True)
+        prune_map_cache(cache.parent, generation)
     return report
+
+
+_CACHED_MAP = re.compile(r"^(?:(?P<generation>[0-9a-f]{10})-[0-9a-f]{40}|[0-9a-f]{64})\.blend$")
+_LEFTOVER = re.compile(r"^[0-9a-f]{32}\.blend$")
+
+
+def prune_map_cache(folder, generation, *, leftover_seconds=24 * 3600):
+    """Remove the cached maps that this converter can no longer read, so the folder does not grow by a copy of every map
+    with each update (a map is about a hundred megabytes).
+
+    A cached map belongs to the generation of converter code that wrote it; only files named like the cache's own
+    (``<generation>-<digest>.blend``, or the bare digests older versions wrote) and of another generation are removed,
+    and so are half-written files left by an interrupted build that are a day old. Anything else in the folder is
+    left alone. Never raises: a file that is in use is simply kept."""
+    now = time.time()
+    removed = 0
+    try:
+        entries = list(Path(folder).iterdir())
+    except OSError:
+        return 0
+    for path in entries:
+        try:
+            if not path.is_file():
+                continue
+            found = _CACHED_MAP.match(path.name)
+            stale = found is not None and found.group("generation") != generation
+            if not stale and _LEFTOVER.match(path.name):
+                stale = now - path.stat().st_mtime > leftover_seconds
+            if stale:
+                path.unlink()
+                removed += 1
+        except OSError:
+            continue
+    if removed:
+        print("T6GR: removed %d cached map(s) written by an older version of the converter" % removed, flush=True)
+    return removed
 
 
 def build(take_path, gfxworld_path, glb_roots, output_path, *, world_scale=0.0254,
