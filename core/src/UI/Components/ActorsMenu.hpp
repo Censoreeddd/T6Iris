@@ -4,6 +4,7 @@
 #include "Components/Actors.hpp"
 #include "Components/ReloadLogic.hpp"
 #include "UI/PanelLogic.hpp"
+#include <span>
 
 namespace IWXMVM::UI
 {
@@ -21,11 +22,13 @@ namespace IWXMVM::UI
     // search, a filter of those that fit the actor's models (the first, its body, shows them) and a preview, opened with
     // ImGui::OpenPopup(popupId); returns whether one was chosen into choice (a double-click or Use). Those the game
     // hasn't loaded are listed as such and can't be chosen. With facesOnly, of the animations of the face alone (for the
-    // Face row). Its animations can be dragged onto actors' lanes on the timeline, as a drag and drop payload of this
+    // Face row); with kinds, of the animations of those kinds alone (the Animation overlay's: those it can play). Its
+    // animations can be dragged onto actors' lanes on the timeline, as a drag and drop payload of this
     // type (the animation's name, ending in a zero): those of the face onto the Face row
     inline constexpr const char* ANIMATION_PAYLOAD = "IWXMVM_ACTOR_ANIMATION";
     bool AnimationBrowser(const char* popupId, const Types::ActorCatalog& catalog, const std::vector<std::string>& models,
-                          std::string& choice, std::string& filter, std::string& category, bool facesOnly = false);
+                          std::string& choice, std::string& filter, std::string& category, bool facesOnly = false,
+                          std::span<const Types::AnimationKind> kinds = {});
     // The characters to choose from in a combo (id) showing preview: the favourites, the map's own, then those of each
     // level, with a search. A first row keep, if any, chooses none; peopleOnly leaves out dogs and killstreaks. Calls
     // choose with what was chosen, null for keep. The combo is recorded for the harness as record and its rows as
@@ -235,6 +238,8 @@ namespace IWXMVM::UI
         // the browser opened from the look list (its Browse...), and what it shows chosen
         bool openLookBrowser = false;
         std::string lookBrowsed;
+        // what the Animation overlay's Browse... shows chosen (the overlay's animation, when it opens)
+        std::string overlayBrowsed;
 
         std::string animationFilter;
         std::string animationCategory = "All";

@@ -939,12 +939,13 @@ namespace IWXMVM::UI
     // A window of every animation the game has (Components::Actors::GetAnimationList), by where they are from, sorted
     // into categories, with favorites, a search, a filter of those that fit the actor's models (F3, on unless turned
     // off: then those that don't are marked, saying why; while the models load, nothing until it is known what fits
-    // them) and a preview on its body; of the face's alone, those animations only. Those the animation store loads
-    // from the pack as they are used are marked so (as the character picker marks the characters that load as they
-    // are chosen); without the pack, those the game hasn't loaded are greyed and can't be chosen. Returns whether one
-    // was chosen (a double-click or Use).
+    // them) and a preview on its body; of the face's alone, those animations only; with kinds, those of them alone (the
+    // Animation overlay's). Those the animation store loads from the pack as they are used are marked so (as the
+    // character picker marks the characters that load as they are chosen); without the pack, those the game hasn't
+    // loaded are greyed and can't be chosen. Returns whether one was chosen (a double-click or Use).
     bool AnimationBrowser(const char* popupId, const Catalog& catalog, const std::vector<std::string>& models,
-                          std::string& choice, std::string& filter, std::string& category, bool facesOnly)
+                          std::string& choice, std::string& filter, std::string& category, bool facesOnly,
+                          std::span<const Types::AnimationKind> kinds)
     {
         bool chosen = false;
         // A popup sizes itself to what it holds, so the parts get sizes of their own; sized from what is left, they
@@ -1002,6 +1003,12 @@ namespace IWXMVM::UI
             if (animation.index == SIZE_MAX && Components::KillstreakLogic::IsMotion(animation.name))
                 return !facesOnly && !Components::Actors::Fits(models, animation.name).value_or(true);
             return fits && animation.index < fits->size() && !(*fits)[animation.index];
+        };
+        // (of the kinds asked for, if any: by the game's own kind of each where it has it, as the overlay's dropdown
+        // goes by)
+        const auto ofKinds = [&](const Listed& animation) {
+            return kinds.empty() ||
+                   std::ranges::find(kinds, animation.loaded ? animation.loaded->kind : animation.kind) != kinds.end();
         };
 
         // (the list taking what the window's size leaves)
@@ -1079,9 +1086,9 @@ namespace IWXMVM::UI
         std::vector<const Listed*> shown;
         for (const auto& animation : listed.animations)
         {
-            if ((facesOnly && animation.kind != Types::AnimationKind::Face) || (loadedOnly && !inMemory(animation)) ||
-                (!from.empty() && listed.headings[animation.heading] != from) || waiting ||
-                (fitting && misfits(animation)))
+            if ((facesOnly && animation.kind != Types::AnimationKind::Face) || !ofKinds(animation) ||
+                (loadedOnly && !inMemory(animation)) || (!from.empty() && listed.headings[animation.heading] != from) ||
+                waiting || (fitting && misfits(animation)))
                 continue;
             if (!std::ranges::all_of(words, [&](const std::string& word) {
                     return animation.lowerName.find(word) != std::string::npos ||
@@ -3726,6 +3733,23 @@ namespace IWXMVM::UI
             ImGui::TreeNode("Animation overlay"))
         {
             auto& overlay = actor.upperBodyOverlay;
+            // what it can play: the torso's animations (MP's pt_) and the whole body's; the dropdown lists those, and
+            // so does the browser
+            static constexpr std::array<Types::AnimationKind, 2> OVERLAY_KINDS{Types::AnimationKind::Torso,
+                                                                               Types::AnimationKind::FullBody};
+            // an animation of the dropdown's or the browser's as the overlay's (starting one at the playhead if there
+            // is none), with its length and whether it loops
+            const auto setOverlay = [&](const Catalog::Animation& entry) {
+                if (!overlay)
+                {
+                    overlay.emplace().start = tick;
+                    overlay->blendIn = 120;
+                }
+                overlay->animation = entry.name;
+                overlay->loop = entry.loop;
+                if (std::isfinite(entry.duration))
+                    overlay->length = static_cast<std::uint32_t>(std::clamp(entry.duration * 1000.0f, 1.0f, 600000.0f));
+            };
             const auto label = overlay ? overlay->animation.c_str() : "None";
             if (ImGui::BeginCombo("Animation##upperOverlay", label, ImGuiComboFlags_HeightLarge))
             {
@@ -3733,24 +3757,28 @@ namespace IWXMVM::UI
                     overlay.reset();
                 for (const auto& entry : catalog.animations)
                 {
-                    if (entry.kind != Types::AnimationKind::Torso && entry.kind != Types::AnimationKind::FullBody)
+                    if (std::ranges::find(OVERLAY_KINDS, entry.kind) == OVERLAY_KINDS.end())
                         continue;
                     if (ImGui::Selectable(entry.name.c_str(), overlay && overlay->animation == entry.name))
-                    {
-                        if (!overlay)
-                        {
-                            overlay.emplace().start = tick;
-                            overlay->blendIn = 120;
-                        }
-                        overlay->animation = entry.name;
-                        overlay->loop = entry.loop;
-                        if (std::isfinite(entry.duration))
-                            overlay->length =
-                                static_cast<std::uint32_t>(std::clamp(entry.duration * 1000.0f, 1.0f, 600000.0f));
-                    }
+                        setOverlay(entry);
                 }
                 ImGui::EndCombo();
             }
+            // Browse...: the animation browser the Animation section has, of those the overlay can play, opening on
+            // the one it has
+            constexpr auto OVERLAY_BROWSER = "##actorOverlayBrowser";
+            if (ImGui::Button(ICON_FA_FOLDER_OPEN " Browse...##overlayBrowse", ImVec2(-FLT_MIN, 0)))
+            {
+                overlayBrowsed = overlay ? overlay->animation : std::string();
+                ImGui::OpenPopup(OVERLAY_BROWSER);
+            }
+            ImGuiEx::Keyframeable::Record("actors.overlay.browse");
+            ImGui::SetItemTooltip("Every animation it can play, with a search, categories and a preview: double-click "
+                                  "one to use it as the overlay");
+            if (AnimationBrowser(OVERLAY_BROWSER, catalog, actor.models, overlayBrowsed, animationFilter,
+                                 animationCategory, false, OVERLAY_KINDS))
+                if (const auto* entry = catalog.FindAnimation(overlayBrowsed))
+                    setOverlay(*entry);
             if (overlay)
             {
                 if (ImGui::SmallButton("Upper body"))
