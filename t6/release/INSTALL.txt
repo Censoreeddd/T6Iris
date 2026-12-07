@@ -21,7 +21,14 @@ New in 1.4.2:
   looks like the game: skin on the characters, the pictures of the guns, props and maps
   (the DLC maps' and the winter, desert and wet soldiers' too), the first-person gun
   held to the view, muzzle flashes, bullet tracers, blood, smoke, glowing lamps, and a
-  sky and a sun.
+  sky and a sun. The map is built the way the game draws it: the decals on its walls
+  and floors, the normal and specular maps, vertex colours and the game's own normals,
+  cut-out leaves and fences, glass and glowing screens. A map's props come as far fewer
+  objects (a big map went from about 13,000 to about 5,000), so the scene is lighter to
+  move around in, and the characters show no bone shapes: the bones are sticks in a
+  hidden T6GR bones collection (Edit T6GR Rig shows them). Exported maps are kept in
+  iris\t6gr-cache, and copies an update has made unreadable are cleared out by
+  themselves.
 - More characters. The other factions' 68 multiplayer characters
   (T6iris-mp-characters.bin) are in the actor picker, listed under the multiplayer maps
   they belong to (This map first, the game's own models marked original), with the look

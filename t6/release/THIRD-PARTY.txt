@@ -57,6 +57,12 @@ read from the game). It holds:
                                 source code is the OpenAssetTools folder of the companion
                                 source archive that comes with this release (INSTALL.txt
                                 says where).
+  native_oat                    T6iris's own scripts that build the map and its materials in
+                                Blender. How they read a material (its techset decides a
+                                cut-out, a blend, a gloss, a multiply decal, glass or a lit
+                                surface; the vertex colour mixes the decal layers in) was
+                                written with the C2M Map Importer as the reference (by
+                                SHEILAN and its contributors, GPL-3.0-or-later).
 
 Alte Haas Grotesk, the editor's font, comes with its author's licence text:
 

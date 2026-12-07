@@ -3,7 +3,7 @@
 <p align="center">A movie-making editor for <b>Call of Duty: Black Ops II</b> films (theater demos), on the Redacted client.</p>
 
 <p align="center">
-  <a href="https://github.com/SonderEnterprises/T6Iris/releases"><img src="https://img.shields.io/github/v/release/SonderEnterprises/T6Iris?label=Download" alt="Download"></a>
+  <a href="https://github.com/Censoreeddd/T6Iris/releases"><img src="https://img.shields.io/github/v/release/Censoreeddd/T6Iris?label=Download" alt="Download"></a>
 </p>
 
 T6Iris loads into Black Ops II as a Redacted plugin and puts an editor around film playback: a timeline you can rewind,
@@ -19,7 +19,7 @@ It's built on [Iris Studio](https://github.com/yerbisonline/IrisStudio), a fork 
 
 > [!NOTE]
 > **Test releases.** Most of the code was written by an AI (Claude), directed and tested by its makers. Expect rough
-> edges, and report problems in [Issues](https://github.com/SonderEnterprises/T6Iris/issues) with your `IWXMVM.log`.
+> edges, and report problems in [Issues](https://github.com/Censoreeddd/T6Iris/issues) with your `IWXMVM.log`.
 
 ## Features
 
@@ -66,7 +66,7 @@ It's built on [Iris Studio](https://github.com/yerbisonline/IrisStudio), a fork 
 
 You need **Call of Duty: Black Ops II** on PC with the **Redacted** client.
 
-1. Download `T6iris-<version>.zip` from [Releases](https://github.com/SonderEnterprises/T6Iris/releases).
+1. Download `T6iris-<version>.zip` from [Releases](https://github.com/Censoreeddd/T6Iris/releases).
 2. Close the game.
 3. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with `t6mp.exe` and Redacted), and let
    it merge with the one that's there.
@@ -99,7 +99,7 @@ Requirements: Visual Studio 2022 (or its Build Tools) with the C++ desktop workl
 [DirectX SDK (June 2010)](https://www.microsoft.com/en-us/download/details.aspx?id=6812) with `DXSDK_DIR` pointing to it.
 
 ```bash
-git clone --recursive https://github.com/SonderEnterprises/T6Iris.git
+git clone --recursive https://github.com/Censoreeddd/T6Iris.git
 ```
 
 ```bash
