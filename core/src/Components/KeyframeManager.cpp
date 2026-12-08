@@ -199,7 +199,7 @@ namespace IWXMVM::Components
     // the Depth of Field section's other blurs (Features_ScreenBlur); the type held from key to key
     Types::KeyframeableProperty dofBlurType(Types::KeyframeablePropertyType::DepthOfFieldBlurType,
                                             ICON_FA_CAMERA " DOF Type", Types::KeyframeValueType::FloatingPoint, 0,
-                                            3);
+                                            4);
     Types::KeyframeableProperty dofFocusDistance(Types::KeyframeablePropertyType::DepthOfFieldFocusDistance,
                                                  ICON_FA_CAMERA " DOF Focus Distance",
                                                  Types::KeyframeValueType::FloatingPoint, 0, 5000);
@@ -235,7 +235,7 @@ namespace IWXMVM::Components
                                                Types::KeyframeValueType::FloatingPoint, 0.1f, 1);
     Types::KeyframeableProperty dofFocusMode(Types::KeyframeablePropertyType::DepthOfFieldFocusMode,
                                              ICON_FA_CAMERA " DOF Focus Mode", Types::KeyframeValueType::FloatingPoint,
-                                             0, 2);
+                                             0, 3);
     Types::KeyframeableProperty dofFocusPointX(Types::KeyframeablePropertyType::DepthOfFieldFocusPointX,
                                                ICON_FA_CAMERA " DOF Focus Point X",
                                                Types::KeyframeValueType::FloatingPoint, 0, 1);
@@ -245,6 +245,21 @@ namespace IWXMVM::Components
     Types::KeyframeableProperty dofFocusSmoothing(Types::KeyframeablePropertyType::DepthOfFieldFocusSmoothing,
                                                   ICON_FA_CAMERA " DOF Focus Smoothing",
                                                   Types::KeyframeValueType::FloatingPoint, 0, 2);
+    Types::KeyframeableProperty dofAutoFocusArea(Types::KeyframeablePropertyType::DepthOfFieldAutoFocusArea,
+                                                 ICON_FA_CAMERA " DOF Auto Focus Area",
+                                                 Types::KeyframeValueType::FloatingPoint, 0.2f, 1);
+    Types::KeyframeableProperty dofAutoFocusSize(Types::KeyframeablePropertyType::DepthOfFieldAutoFocusSize,
+                                                 ICON_FA_CAMERA " DOF Auto Focus Size",
+                                                 Types::KeyframeValueType::FloatingPoint, 0.02f, 0.4f);
+    Types::KeyframeableProperty dofCinematicIntensity(Types::KeyframeablePropertyType::DepthOfFieldCinematicIntensity,
+                                                      ICON_FA_CAMERA " DOF Cinematic Intensity",
+                                                      Types::KeyframeValueType::FloatingPoint, 0, 4);
+    Types::KeyframeableProperty dofCinematicEdge(Types::KeyframeablePropertyType::DepthOfFieldCinematicEdge,
+                                                 ICON_FA_CAMERA " DOF Cinematic Edge",
+                                                 Types::KeyframeValueType::FloatingPoint, 0, 1);
+    Types::KeyframeableProperty dofCinematicFringe(Types::KeyframeablePropertyType::DepthOfFieldCinematicFringe,
+                                                   ICON_FA_CAMERA " DOF Cinematic Fringe",
+                                                   Types::KeyframeValueType::FloatingPoint, 0, 1);
     Types::KeyframeableProperty dofBlurStrength(Types::KeyframeablePropertyType::DepthOfFieldBlurStrength,
                                                 ICON_FA_WIND " Blur Strength",
                                                 Types::KeyframeValueType::FloatingPoint, 0, 0.3f);
@@ -348,6 +363,11 @@ namespace IWXMVM::Components
         InitializeProperty(dofFocusPointX);
         InitializeProperty(dofFocusPointY);
         InitializeProperty(dofFocusSmoothing);
+        InitializeProperty(dofAutoFocusArea);
+        InitializeProperty(dofAutoFocusSize);
+        InitializeProperty(dofCinematicIntensity);
+        InitializeProperty(dofCinematicEdge);
+        InitializeProperty(dofCinematicFringe);
         InitializeProperty(cameraShakeIntensity);
         InitializeProperty(cameraShakeRotation);
         InitializeProperty(cameraShakePosition);

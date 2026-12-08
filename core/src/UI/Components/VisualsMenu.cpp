@@ -1688,9 +1688,11 @@ namespace IWXMVM::UI
     void VisualsMenu::DrawFocusPin()
     {
         auto& dof = visuals.dof;
-        const bool lensOn = dof.enabled && static_cast<int>(std::round(dof.blurType)) == Types::DoF::BLUR_LENS;
+        const bool lensOn = dof.enabled && dof.GetDepthBlur() == Types::DoF::BLUR_LENS;
         const bool shown = ImGui::GetFrameCount() - lensRowsShownAt <= 2;
-        if (!lensOn || !shown || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+        // (Auto focus has no pin: it finds the subject itself)
+        if (!lensOn || !shown || static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_AUTO ||
+            Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
         {
             pickingFocus = false;
             pickingFocus2 = false;
@@ -1819,12 +1821,12 @@ namespace IWXMVM::UI
 
         // where it focuses: a distance, or whatever is under the pin each frame
         {
-            constexpr std::array MODES = {"Distance", "Follow Pin", "Track"};
+            constexpr std::array MODES = {"Distance", "Follow Pin", "Track", "Auto"};
             Types::KeyframeValue value(dof.focusMode);
             modified = ImGuiEx::Keyframeable::Row(
                            "Focus", Property::DepthOfFieldFocusMode, value,
                            [&](const char* id, Types::KeyframeValue& edited) {
-                               int mode = std::clamp(static_cast<int>(std::round(edited.floatingPoint)), 0, 2);
+                               int mode = std::clamp(static_cast<int>(std::round(edited.floatingPoint)), 0, 3);
                                const bool changed =
                                    ImGui::Combo(id, &mode, MODES.data(), static_cast<int>(MODES.size()));
                                if (changed)
@@ -1833,13 +1835,15 @@ namespace IWXMVM::UI
                            },
                            "Focus Mode") ||
                        modified;
-            dof.focusMode = std::clamp(std::round(value.floatingPoint), 0.0f, 2.0f);
+            dof.focusMode = std::clamp(std::round(value.floatingPoint), 0.0f, 3.0f);
             ImGui::SetItemTooltip("Distance: sharp at the Focus Distance. Follow Pin: sharp at whatever is under the "
                                   "pin, as it moves. Track: sharp on a player (or a spot of the map) wherever it goes, "
-                                  "without keys.");
+                                  "without keys. Auto: sharp on the subject in frame, found by itself: the nearest "
+                                  "sizeable thing about the picture's middle.");
         }
         const bool followPin = static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_FOLLOW_POINT;
         const bool track = static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_TRACK;
+        const bool automatic = static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_AUTO;
 
         // Track: what it follows, chosen or clicked on the picture
         auto focusTrack = Components::Tracking::GetFocusTrack();
@@ -1874,6 +1878,27 @@ namespace IWXMVM::UI
         if (track)
         {
         }
+        else if (automatic)
+        {
+            modified = ImGuiEx::Keyframeable::SliderFloat("Smoothing", &dof.focusSmoothing, 0, 2,
+                                                          Property::DepthOfFieldFocusSmoothing, "%.2f s",
+                                                          {.resetValue = defaults.focusSmoothing}) ||
+                       modified;
+            ImGui::SetItemTooltip("About how long the focus takes to move to a new subject, in the film's time (0 at "
+                                  "once)");
+            modified = ImGuiEx::Keyframeable::SliderFloat("Look Area", &dof.autoFocusArea, 0.2f, 1,
+                                                          Property::DepthOfFieldAutoFocusArea, "%.2f",
+                                                          {.resetValue = defaults.autoFocusArea}) ||
+                       modified;
+            ImGui::SetItemTooltip("How much of the picture's middle it looks at for the subject: less ignores what is "
+                                  "near the edges");
+            modified = ImGuiEx::Keyframeable::SliderFloat("Subject Size", &dof.autoFocusSize, 0.02f, 0.4f,
+                                                          Property::DepthOfFieldAutoFocusSize, "%.2f",
+                                                          {.resetValue = defaults.autoFocusSize}) ||
+                       modified;
+            ImGui::SetItemTooltip("How big a part of what it looks at a thing must be to be the subject: smaller "
+                                  "finds smaller and nearer things, larger only big ones");
+        }
         else if (followPin)
         {
             modified = ImGuiEx::Keyframeable::SliderFloat("Smoothing", &dof.focusSmoothing, 0, 2,
@@ -1893,12 +1918,12 @@ namespace IWXMVM::UI
         }
 
         // the pin: picked on the picture, or moved with its rows
-        if (!track && ImGui::Button(pickingFocus ? ICON_FA_CROSSHAIRS " Click the Picture..."
-                                                 : ICON_FA_CROSSHAIRS " Pick Focus"))
+        if (!track && !automatic && ImGui::Button(pickingFocus ? ICON_FA_CROSSHAIRS " Click the Picture..."
+                                                               : ICON_FA_CROSSHAIRS " Pick Focus"))
             pickingFocus = !pickingFocus;
-        if (!track)
+        if (!track && !automatic)
             ImGui::SetItemTooltip("Then click on the picture where it should be sharp (Escape cancels)");
-        if (const auto distance = D3D11::GetPointDepth(); distance && !track)
+        if (const auto distance = D3D11::GetPointDepth(); distance && !track && !automatic)
         {
             ImGui::SameLine();
             ImGui::TextDisabled("at the pin: %.0f", *distance);
@@ -1915,7 +1940,7 @@ namespace IWXMVM::UI
                 }
             }
         }
-        if (!track)
+        if (!track && !automatic)
         {
             modified = ImGuiEx::Keyframeable::SliderFloat("Pin X", &dof.focusPointX, 0, 1,
                                                           Property::DepthOfFieldFocusPointX, "%.3f",
@@ -2073,6 +2098,24 @@ namespace IWXMVM::UI
                                                       {.resetValue = defaults.bokehScaleY}) ||
                    modified;
         ImGui::SetItemTooltip("How tall the discs are: under 1 they're ovals, wide and flat");
+        if (dof.IsCinematic())
+        {
+            modified = ImGuiEx::Keyframeable::SliderFloat("Disc Brightness", &dof.cinematicIntensity, 0, 4,
+                                                          Property::DepthOfFieldCinematicIntensity, "%.2f",
+                                                          {.origin = 1.0f, .resetValue = defaults.cinematicIntensity}) ||
+                       modified;
+            ImGui::SetItemTooltip("How bright the discs of the far lights are (they are added up where they overlap)");
+            modified = ImGuiEx::Keyframeable::SliderFloat("Disc Edge", &dof.cinematicEdge, 0, 1,
+                                                          Property::DepthOfFieldCinematicEdge, "%.2f",
+                                                          {.resetValue = defaults.cinematicEdge}) ||
+                       modified;
+            ImGui::SetItemTooltip("How soft the discs' edges are: 0 is crisp, 1 is soft");
+            modified = ImGuiEx::Keyframeable::SliderFloat("Colour Fringe", &dof.cinematicFringe, 0, 1,
+                                                          Property::DepthOfFieldCinematicFringe, "%.2f",
+                                                          {.resetValue = defaults.cinematicFringe}) ||
+                       modified;
+            ImGui::SetItemTooltip("A fine colour fringe at the discs' edges, as a real lens leaves");
+        }
 
         ImGui::Dummy(ImVec2(0.0f, 5.0f));
         if (ImGui::Checkbox("Show Focus", &dof.showFocus))
@@ -2122,23 +2165,37 @@ namespace IWXMVM::UI
         const auto features = Mod::GetGameInterface()->GetSupportedFeatures();
         if ((features & Types::Features_ScreenBlur) && (features & Types::Features_LensBlur))
         {
-            constexpr std::array DOF_TYPES = {"Depth of Field", "Lens (Bokeh)"};
+            constexpr std::array DOF_TYPES = {"Depth of Field", "Lens (Bokeh)", "Cinematic Bokeh"};
             Types::KeyframeValue value(dof.blurType);
             modified = ImGuiEx::Keyframeable::Row(
                            "Type", Property::DepthOfFieldBlurType, value,
                            [&](const char* id, Types::KeyframeValue& edited) {
-                               int type = static_cast<int>(std::round(edited.floatingPoint)) == Types::DoF::BLUR_LENS;
-                               const bool changed = ImGui::Combo(id, &type, DOF_TYPES.data(), 2);
+                               const auto now = static_cast<int>(std::round(edited.floatingPoint));
+                               int type = now == Types::DoF::BLUR_CINEMATIC ? 2 : (now == Types::DoF::BLUR_LENS ? 1 : 0);
+                               const bool changed =
+                                   ImGui::Combo(id, &type, DOF_TYPES.data(), static_cast<int>(DOF_TYPES.size()));
                                if (changed)
-                                   edited.floatingPoint =
-                                       static_cast<float>(type ? Types::DoF::BLUR_LENS : Types::DoF::BLUR_DEPTH);
+                                   edited.floatingPoint = static_cast<float>(
+                                       type == 2 ? Types::DoF::BLUR_CINEMATIC
+                                                 : (type == 1 ? Types::DoF::BLUR_LENS : Types::DoF::BLUR_DEPTH));
                                return changed;
                            },
                            "Depth of Field Type") ||
                        modified;
             // (an older project's directional or radial type stays until another is picked: the Blur section shows it)
             const auto picked = static_cast<int>(std::round(value.floatingPoint));
-            dof.blurType = static_cast<float>(std::clamp(picked, 0, 3));
+            const bool toCinematic = picked == Types::DoF::BLUR_CINEMATIC && !dof.IsCinematic();
+            dof.blurType = static_cast<float>(std::clamp(picked, 0, 4));
+            // (the cinematic look's start, picked: a cat's eye towards the picture's edges and softly brighter rims,
+            // where they were still at nothing)
+            if (toCinematic)
+            {
+                if (dof.bokehSwirl == defaults.bokehSwirl)
+                    dof.bokehSwirl = 0.35f;
+                if (dof.bokehRing == defaults.bokehRing)
+                    dof.bokehRing = 0.15f;
+                modified = true;
+            }
 
             if (dof.GetDepthBlur() == Types::DoF::BLUR_LENS)
             {

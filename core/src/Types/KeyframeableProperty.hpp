@@ -56,7 +56,7 @@ namespace IWXMVM::Types
         // the sky's rotation about the up axis, degrees (Features_SkyRotation)
         SunSkyRotation,
 
-        // The Depth of Field section's type (held from key to key: 0 the game's depth of field, 3 the Lens; 1
+        // The Depth of Field section's type (held from key to key: 0 the game's depth of field, 3 the Lens, 4 the cinematic bokeh; 1
         // directional and 2 radial in projects from before the Blur section had them, Types::DoF::GetScreenBlur); and
         // the Blur section's strength, direction, centre and the sharp middle's size (Features_ScreenBlur)
         DepthOfFieldBlurType,
@@ -82,8 +82,8 @@ namespace IWXMVM::Types
         // and their width and height (an oval bokeh)
         DepthOfFieldBokehScaleX,
         DepthOfFieldBokehScaleY,
-        // where the lens focuses: by distance or on the pin (held from key to key, 0 distance, 1 the pin), and the
-        // pin, 0 to 1 across and down
+        // where the lens focuses: by distance, on the pin, on a track or on the subject in frame (held from key to key,
+        // 0 distance, 1 the pin, 2 the track, 3 auto), and the pin, 0 to 1 across and down
         DepthOfFieldFocusMode,
         DepthOfFieldFocusPointX,
         DepthOfFieldFocusPointY,
@@ -111,6 +111,14 @@ namespace IWXMVM::Types
         CameraCut,
         // Independent world coordinates for a dolly camera to look at.
         DollyAimTarget,
+
+        // the Lens blur's Auto focus (how much of the picture's middle it looks at, how big a part of it a subject must
+        // be) and the cinematic bokeh's discs (their brightness, edge softness and colour fringes)
+        DepthOfFieldAutoFocusArea,
+        DepthOfFieldAutoFocusSize,
+        DepthOfFieldCinematicIntensity,
+        DepthOfFieldCinematicEdge,
+        DepthOfFieldCinematicFringe,
 
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among

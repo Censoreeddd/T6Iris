@@ -23,18 +23,25 @@ namespace IWXMVM::Types
             BLUR_DIRECTIONAL = 1,  // smeared along a direction, as if moving fast
             BLUR_RADIAL = 2,       // streaked out from a point, as if zooming
             BLUR_LENS = 3,         // a camera lens's: sharp at the focus distance, bokeh elsewhere (Features_LensBlur)
+            BLUR_CINEMATIC = 4,    // the lens with a cinema lens's bokeh: each bright light its own crisp disc
         };
         float blurType = static_cast<float>(BLUR_DEPTH);
         // The Blur section's: none, or the directional or radial (BLUR_DIRECTIONAL, BLUR_RADIAL) over the whole
         // picture, on whether the depth of field is or not, and drawn over it
         float screenBlur = 0.0f;
 
-        // the depth of field's kind, BLUR_DEPTH or BLUR_LENS (a project's older directional or radial blurType is the
-        // Blur section's now, the game's depth of field off with it as it was)
+        // the depth of field's kind, BLUR_DEPTH or BLUR_LENS (the cinematic bokeh is the lens, with IsCinematic; a
+        // project's older directional or radial blurType is the Blur section's now, the game's depth of field off with
+        // it as it was)
         int GetDepthBlur() const
         {
             const auto type = static_cast<int>(std::round(blurType));
-            return type == BLUR_LENS ? BLUR_LENS : BLUR_DEPTH;
+            return type == BLUR_LENS || type == BLUR_CINEMATIC ? BLUR_LENS : BLUR_DEPTH;
+        }
+        // whether the lens is the cinematic bokeh's
+        bool IsCinematic() const
+        {
+            return static_cast<int>(std::round(blurType)) == BLUR_CINEMATIC;
         }
         // the Blur section's kind, 0 none: its own, else an older project's directional or radial blurType (while the
         // depth of field is on, as it was then)
@@ -84,12 +91,22 @@ namespace IWXMVM::Types
             FOCUS_DISTANCE = 0,
             FOCUS_FOLLOW_POINT = 1,
             FOCUS_TRACK = 2,  // on what Components::Tracking's focus track follows, as far away as it is
+            FOCUS_AUTO = 3,   // on the subject in frame: the nearest sizeable thing about the picture's middle
         };
         float focusMode = static_cast<float>(FOCUS_DISTANCE);
         float focusPointX = 0.5f;
         float focusPointY = 0.5f;
         // Follow Pin: about how many seconds of the film the focus takes to get to what's under the pin (0 at once)
         float focusSmoothing = 0.3f;
+        // Auto focus: how much of the picture's middle it looks at, 0.2 (a small middle) to 1 (all of it), and how big a
+        // part of that a thing must be to count as the subject, 0.02 to 0.4 (smaller finds smaller things)
+        float autoFocusArea = 0.7f;
+        float autoFocusSize = 0.08f;
+        // The cinematic bokeh's: how bright its discs are (0 to 4), how soft their edges (0 crisp, 1 soft) and how much
+        // colour fringes their edges (0 none, 1 much)
+        float cinematicIntensity = 1.0f;
+        float cinematicEdge = 0.2f;
+        float cinematicFringe = 0.3f;
         // (not a setting: the picture shows what's in focus while the section is open with it on)
         bool showFocus = false;
     };

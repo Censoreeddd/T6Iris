@@ -135,6 +135,21 @@ namespace IWXMVM::Components::VisualsLogic
             MakeSetting("r_dof_iris_focussmoothing", "Focus Smoothing", Kind::Number,
                         Property::DepthOfFieldFocusSmoothing,
                         [](Settings& s) -> float& { return s.dof.focusSmoothing; }),
+            MakeSetting("r_dof_iris_autofocusarea", "Auto Focus Area", Kind::Number,
+                        Property::DepthOfFieldAutoFocusArea,
+                        [](Settings& s) -> float& { return s.dof.autoFocusArea; }),
+            MakeSetting("r_dof_iris_autofocussize", "Auto Focus Size", Kind::Number,
+                        Property::DepthOfFieldAutoFocusSize,
+                        [](Settings& s) -> float& { return s.dof.autoFocusSize; }),
+            MakeSetting("r_dof_iris_cinematicintensity", "Cinematic Intensity", Kind::Number,
+                        Property::DepthOfFieldCinematicIntensity,
+                        [](Settings& s) -> float& { return s.dof.cinematicIntensity; }),
+            MakeSetting("r_dof_iris_cinematicedge", "Cinematic Edge", Kind::Number,
+                        Property::DepthOfFieldCinematicEdge,
+                        [](Settings& s) -> float& { return s.dof.cinematicEdge; }),
+            MakeSetting("r_dof_iris_cinematicfringe", "Cinematic Fringe", Kind::Number,
+                        Property::DepthOfFieldCinematicFringe,
+                        [](Settings& s) -> float& { return s.dof.cinematicFringe; }),
 
             // SUN
             MakeSetting("r_lighttweaksuncolor", "Sun Color", Kind::Color, Property::SunLightColor,
@@ -497,6 +512,11 @@ namespace IWXMVM::Components::VisualsLogic
             case Property::DepthOfFieldFocusPointX:
             case Property::DepthOfFieldFocusPointY:
             case Property::DepthOfFieldFocusSmoothing:
+            case Property::DepthOfFieldAutoFocusArea:
+            case Property::DepthOfFieldAutoFocusSize:
+            case Property::DepthOfFieldCinematicIntensity:
+            case Property::DepthOfFieldCinematicEdge:
+            case Property::DepthOfFieldCinematicFringe:
                 return (features & Types::Features_ScreenBlur) && (features & Types::Features_LensBlur);
             case Property::SurfaceDepth:
             case Property::BumpStrength:

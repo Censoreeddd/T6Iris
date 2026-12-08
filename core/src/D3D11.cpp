@@ -145,6 +145,23 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* lensGatherShader = nullptr;
         ID3D11PixelShader* lensTileMaxShader = nullptr;
         ID3D11PixelShader* lensTileDilateShader = nullptr;
+        // the cinematic bokeh's: the prepare that takes the far lights out of the gather, the discs' vertex and pixel
+        // shaders and their added blend, and two half size pictures: the lights it took out (their colour and blur) and
+        // the discs drawn from them
+        ID3D11PixelShader* lensPrepareCinematicShader = nullptr;
+        ID3D11VertexShader* bokehVertexShader = nullptr;
+        ID3D11PixelShader* bokehPixelShader = nullptr;
+        ID3D11BlendState* bokehBlend = nullptr;
+        ID3D11Texture2D* bokehTextures[2]{};
+        ID3D11RenderTargetView* bokehTargets[2]{};
+        ID3D11ShaderResourceView* bokehViews[2]{};
+        UINT bokehWidth = 0, bokehHeight = 0;
+        bool bokehShadersTried = false;
+        std::uint64_t bokehRetryAt = 0;
+        // Auto focus's step shader (made when it's first used; Follow Pin's focusStepShader is its fallback)
+        ID3D11PixelShader* autoFocusStepShader = nullptr;
+        bool autoFocusTried = false;
+        std::uint64_t autoFocusRetryAt = 0;
         ID3D11Texture2D* lensHalfTextures[2]{};
         ID3D11RenderTargetView* lensHalfTargets[2]{};
         ID3D11ShaderResourceView* lensHalfViews[2]{};
@@ -1072,8 +1089,29 @@ namespace IWXMVM::D3D11
             return true;
         }
 
+        void ReleaseCinematic()
+        {
+            SafeRelease(lensPrepareCinematicShader);
+            SafeRelease(bokehVertexShader);
+            SafeRelease(bokehPixelShader);
+            SafeRelease(bokehBlend);
+            for (int i = 0; i < 2; ++i)
+            {
+                SafeRelease(bokehViews[i]);
+                SafeRelease(bokehTargets[i]);
+                SafeRelease(bokehTextures[i]);
+            }
+            bokehWidth = bokehHeight = 0;
+            bokehShadersTried = false;
+            bokehRetryAt = 0;
+            SafeRelease(autoFocusStepShader);
+            autoFocusTried = false;
+            autoFocusRetryAt = 0;
+        }
+
         void ReleaseScreenBlur()
         {
+            ReleaseCinematic();
             SafeRelease(blurVertexShader);
             SafeRelease(blurPixelShader);
             SafeRelease(lensPixelShader);
@@ -1533,9 +1571,13 @@ cbuffer Blur : register(b0)
     float ring;        // lens: 0 to 1, the discs brighter at their rims
     float2 bokehScale; // lens: the discs' width and height, 0.1 to 1 of their size (an oval bokeh)
     float focus2;      // lens: a second focus distance, sharp as well (0 for none)
-    float focus2Unused0;
-    float focus2Unused1;
-    float focus2Unused2;
+    float bokehMode;       // lens: 1 the cinematic bokeh (its far lights drawn as discs)
+    float bokehIntensity;  // cinematic: how bright the discs are, 0 to 4
+    float bokehEdge;       // cinematic: 0 crisp edges to 1 soft ones
+    float bokehFringe;     // cinematic: 0 to 1, how much colour fringes the discs' edges
+    float autoFocus;       // lens: 1 the focus on the subject in frame (its own step, autoFocusStep)
+    float autoArea;        // auto focus: how much of the picture's middle it looks at, 0.2 to 1
+    float autoSize;        // auto focus: how big a part of that a thing must be to be the subject, 0.02 to 0.4
 };
 Texture2D frame : register(t0);
 Texture2D<float> depth : register(t1);          // linear: each pixel's distance from the camera
@@ -1596,7 +1638,8 @@ float4 ps(VS_OUTPUT input) : SV_Target
     return float4(color / TAPS, 1.0f);
 }
 
-// The lens: each pixel's blur from its depth (a circle of confusion), gathered from rings of taps shaped as the
+)"
+                                                R"(// The lens: each pixel's blur from its depth (a circle of confusion), gathered from rings of taps shaped as the
 // aperture; a tap counts when its own blur reaches this pixel or it's farther, so a sharp thing in front doesn't
 // smear over what's behind it. Highlights spread into discs.
 // the radius in pixels of a thin lens's circle of confusion at depth d focused at s: f^2 / (N (S - f)) on the sensor
@@ -1619,6 +1662,101 @@ float apertureShape(float angle)
     float a = fmod(angle + 6.28318531f, side) - side * 0.5f;
     return cos(side * 0.5f) / cos(a);
 }
+// Auto focus: the subject in frame. The depth at a grid of points over the picture (32 x 18), each counted by how
+// near the middle it is (a gaussian as wide as autoArea) into bins of depth (each 1.18 times the one before); the sky
+// and what has no depth are left out. The subject is the nearest cluster (a bin and the two beside it) of at least
+// autoSize of what's counted; the one the focus is on already needs only 0.6 of that, so the focus doesn't hunt between
+// two. Its depth: the mean of the nearer half of the cluster's, the near side of a face or a gun, where its eyes or its
+// sights are. 0 when there's nothing to focus on.
+static const int AUTO_COLUMNS = 32;
+static const int AUTO_ROWS = 18;
+static const int AUTO_SAMPLES = 576;
+static const int AUTO_BINS = 64;
+static const float AUTO_LN_FIRST = 0.6931f;  // ln 2: the first bin starts at a depth of 2
+static const float AUTO_PER_LN = 6.1555f;    // bins to a unit of ln depth: the last ends at 65500
+float autoSubject(float previous)
+{
+    float depths[AUTO_SAMPLES];
+    float weights[AUTO_SAMPLES];
+    float bins[AUTO_BINS];
+    [unroll] for (int b = 0; b < AUTO_BINS; ++b)
+        bins[b] = 0.0f;
+    float sigma = max(autoArea, 0.1f) * 0.45f;
+    float total = 0.0f;
+    [loop] for (int i = 0; i < AUTO_SAMPLES; ++i)
+    {
+        float2 at = float2((i % AUTO_COLUMNS + 0.5f) / AUTO_COLUMNS, (i / AUTO_COLUMNS + 0.5f) / AUTO_ROWS);
+        float2 away = (at - 0.5f) * float2(aspect, 1.0f);
+        float d = sceneDepth(at);
+        float w = exp(-0.5f * dot(away, away) / (sigma * sigma));
+        bool counted = d > 0.0f && d < 900000.0f && w > 0.02f;
+        depths[i] = counted ? d : 0.0f;
+        weights[i] = counted ? w : 0.0f;
+        if (counted)
+        {
+            int bin = clamp((int)((log(max(d, 1.0f)) - AUTO_LN_FIRST) * AUTO_PER_LN), 0, AUTO_BINS - 1);
+            bins[bin] += w;
+            total += w;
+        }
+    }
+    if (total < 0.3f)
+        return 0.0f;
+    float needed = max(autoSize, 0.02f) * total;
+    int found = -1;
+    [loop] for (int c = 0; c < AUTO_BINS; ++c)
+    {
+        float below = c > 0 ? bins[max(c - 1, 0)] : 0.0f;
+        float above = c < AUTO_BINS - 1 ? bins[min(c + 1, AUTO_BINS - 1)] : 0.0f;
+        float mass = bins[c] + below + above;
+        float centre = exp((c + 0.5f) / AUTO_PER_LN + AUTO_LN_FIRST);
+        bool current = previous > 0.0f && abs(log(centre / previous)) < 0.2f;
+        if (found < 0 && mass >= needed * (current ? 0.6f : 1.0f))
+            found = c;
+    }
+    if (found < 0)
+        return 0.0f;
+    // (the cluster's thickest bin, of it and the next)
+    int best = found;
+    float bestMass = -1.0f;
+    [unroll] for (int k = 0; k < 2; ++k)
+    {
+        int c = min(found + k, AUTO_BINS - 1);
+        float below = c > 0 ? bins[max(c - 1, 0)] : 0.0f;
+        float above = c < AUTO_BINS - 1 ? bins[min(c + 1, AUTO_BINS - 1)] : 0.0f;
+        float mass = bins[c] + below + above;
+        if (mass > bestMass)
+        {
+            bestMass = mass;
+            best = c;
+        }
+    }
+    float lo = exp((best - 1) / AUTO_PER_LN + AUTO_LN_FIRST);
+    float hi = exp((best + 2) / AUTO_PER_LN + AUTO_LN_FIRST);
+    float sum = 0.0f;
+    float count = 0.0f;
+    [loop] for (int j = 0; j < AUTO_SAMPLES; ++j)
+    {
+        float d = depths[j];
+        if (d >= lo && d < hi)
+        {
+            sum += d * weights[j];
+            count += weights[j];
+        }
+    }
+    float mean = sum / max(count, 0.0001f);
+    float nearSum = 0.0f;
+    float nearCount = 0.0f;
+    [loop] for (int m = 0; m < AUTO_SAMPLES; ++m)
+    {
+        float d = depths[m];
+        if (d >= lo && d <= mean)
+        {
+            nearSum += d * weights[m];
+            nearCount += weights[m];
+        }
+    }
+    return nearCount > 0.0f ? nearSum / nearCount : mean;
+}
 // Follow Pin's focus, a step towards the depth under the pin each frame (in 1 / depth, as a lens's focus moves); none
 // before (0) or a step of 1 takes it at once
 float focusStep(VS_OUTPUT input) : SV_Target
@@ -1628,6 +1766,20 @@ float focusStep(VS_OUTPUT input) : SV_Target
     float previous = smoothedFocus.Load(int3(0, 0, 0));
     if (target <= 0.0f)
         return previous > 0.0f ? previous : 100000.0f;
+    if (previous <= 0.0f || follow >= 1.0f)
+        return target;
+    return 1.0f / lerp(1.0f / previous, 1.0f / target, follow);
+}
+// Auto focus's step, its own shader (Follow Pin's is as it was): the same, towards the subject in frame instead of what
+// is under the pin (a hair's change isn't followed, so the focus doesn't creep)
+float autoFocusStep(VS_OUTPUT input) : SV_Target
+{
+    float previous = smoothedFocus.Load(int3(0, 0, 0));
+    float target = autoSubject(previous);
+    if (target <= 0.0f)
+        return previous > 0.0f ? previous : 100000.0f;
+    if (previous > 0.0f && abs(target / previous - 1.0f) < 0.015f)
+        target = previous;
     if (previous <= 0.0f || follow >= 1.0f)
         return target;
     return 1.0f / lerp(1.0f / previous, 1.0f / target, follow);
@@ -1667,6 +1819,8 @@ float4 probe(VS_OUTPUT input) : SV_Target
 Texture2D<float4> halfSize : register(t4);     // the gather's: the prepared; the composite's: the gathered
 Texture2D<float4> preparedHalf : register(t5); // the composite's: the prepared (its blurs)
 Texture2D<float> tiles : register(t6);         // the most blur of each tile (the dilate's: before reach)
+Texture2D<float4> bokehLayer : register(t7);   // the composite's: the cinematic bokeh's discs, at half size
+Texture2D<float4> excessLayer : register(t8);  // the discs' vertex shader's: the half size pixels' spots (rgb) and blur (a)
 
 float focusNow()
 {
@@ -1698,20 +1852,29 @@ float lensCoc(float d)
 // the blur, as the scene's light was before the picture clipped it, so it spreads into a bright disc. Only such spots:
 // a bright sky or wall is left as it is, so it doesn't swallow the edges of what's in front of it.
 float luma(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
-float highlightGain(float2 uv, float3 color)
+// how much of a spot a colour is, 0 to 1: bright, and brighter than everything a few pixels round it (the cinematic
+// bokeh looks a little farther, for its larger lights)
+float spotOf(float2 uv, float3 color)
 {
     float l = luma(color);
     float bright = saturate((l - 0.5f) / 0.5f);
-    if (highlights <= 0.0f || bright <= 0.0f)
-        return 1.0f;
+    if (bright <= 0.0f)
+        return 0.0f;
+    float reach = bokehMode > 0.5f ? 9.0f : 6.0f;
     float around = 0.0f;
     [unroll] for (int i = 0; i < 8; ++i)
     {
         float a = i * 0.785398f;
-        around = max(around, luma(frame.SampleLevel(pointSampler, uv + float2(cos(a), sin(a)) * 6.0f * pixel, 0).rgb));
+        around = max(around, luma(frame.SampleLevel(pointSampler, uv + float2(cos(a), sin(a)) * reach * pixel, 0).rgb));
     }
     float spot = saturate((l - around) / 0.3f);
-    return 1.0f + highlights * 2.0f * spot * bright * bright;
+    return spot * bright * bright;
+}
+float highlightGain(float2 uv, float3 color)
+{
+    if (highlights <= 0.0f)
+        return 1.0f;
+    return 1.0f + highlights * 2.0f * spotOf(uv, color);
 }
 
 // The blur is gathered as the scene's light was before the picture clipped it: each colour stretched out towards
@@ -1735,20 +1898,20 @@ float3 fromHdr(float3 c)
     return c * (squeezed / max(v, 0.0001f));
 }
 
-float4 lensPrepare(VS_OUTPUT input) : SV_Target
+// The four full size pixels of a half size one: their nearest blur (a near thing's edge keeps it), and the colour of
+// those of them at that blur (a near thing's colour isn't mixed with what's behind it)
+float3 prepareTaps(float2 uv, out float nearest)
 {
-    // the four pixels' nearest blur (a near thing's edge keeps it), and the colour of those of them at that blur (a
-    // near thing's colour isn't mixed with what's behind it)
     float2 half_ = pixel * 0.5f;
     float2 offsets[4] = {float2(-half_.x, -half_.y), float2(half_.x, -half_.y), float2(-half_.x, half_.y),
                          float2(half_.x, half_.y)};
     float cocs[4];
     float3 colors[4];
-    float nearest = 1000000.0f;
+    nearest = 1000000.0f;
     [unroll] for (int i = 0; i < 4; ++i)
     {
-        cocs[i] = lensCoc(sceneDepth(input.uv + offsets[i]));
-        colors[i] = frame.SampleLevel(pointSampler, input.uv + offsets[i], 0).rgb;
+        cocs[i] = lensCoc(sceneDepth(uv + offsets[i]));
+        colors[i] = frame.SampleLevel(pointSampler, uv + offsets[i], 0).rgb;
         nearest = min(nearest, cocs[i]);
     }
     float3 color = 0.0f;
@@ -1759,8 +1922,33 @@ float4 lensPrepare(VS_OUTPUT input) : SV_Target
         color += colors[j] * w;
         total += w;
     }
-    color /= max(total, 1.0f);
+    return color / max(total, 1.0f);
+}
+float4 lensPrepare(VS_OUTPUT input) : SV_Target
+{
+    float nearest;
+    float3 color = prepareTaps(input.uv, nearest);
     return float4(toHdr(color) * highlightGain(input.uv, color), nearest);
+}
+// The cinematic bokeh's: the same, but a far light with a wide enough blur (a spot) is taken out of what's gathered and
+// kept in the other target (its colour and blur) to be drawn as a disc. A near one stays in the gather: it covers what's
+// behind it.
+struct PREPARED
+{
+    float4 gathered : SV_Target0;
+    float4 spots : SV_Target1;
+};
+PREPARED lensPrepareCinematic(VS_OUTPUT input)
+{
+    float nearest;
+    float3 color = prepareTaps(input.uv, nearest);
+    float spot = spotOf(input.uv, color);
+    float disc = nearest > 0.0f ? saturate(spot * 2.0f) * saturate((nearest - 2.5f) / 3.0f) : 0.0f;
+    float gain = highlights > 0.0f ? 1.0f + highlights * 2.0f * spot : 1.0f;
+    PREPARED output;
+    output.gathered = float4(toHdr(color) * gain * (1.0f - disc), nearest);
+    output.spots = float4(color * disc, nearest);
+    return output;
 }
 
 // the most blur (either way) of a tile's 8 x 8 half size pixels
@@ -1948,12 +2136,103 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
         nearer += gathered.a * w;
         total += w;
     }
-    color = fromHdr(color / total);
+    float3 gathered = color / total;
+    if (bokehMode > 0.5f)
+    {
+        // the cinematic bokeh's discs, over what's gathered: none on what's sharp (its own blur is under the discs'
+        // reach), and less under a nearer blur
+        float3 discs = bokehLayer.SampleLevel(clampSampler, input.uv, 0).rgb;
+        gathered += discs * saturate((radius - 0.5f) / 2.0f) * (1.0f - saturate(nearer / total));
+    }
+    color = fromHdr(gathered);
     float3 preparedColor = fromHdr(prepared / total);
     // (a sharp pixel under a nearer blur: the gathered is its half size colour under that blur, so what the full
     // size has over the half size is put back under it; none of it as this pixel's own blur grows)
     float keep = (1.0f - saturate((radius - 0.5f) / 1.5f)) * (1.0f - nearer / total);
     return float4(color + (sharp - preparedColor) * keep, 1.0f);
+}
+// The cinematic bokeh's discs: each far light the prepare pass took out of the gather (the spots of the half size
+// pixels, in blocks of 2 x 2) is a quad of its blur's radius (a vertex shader for each, 6 to a block, off the picture
+// where the block has no spot), added into a half size picture of its own: lights overlap brighter. The disc is round,
+// or the aperture's blades, squeezed to a cat's eye by where the light is on the picture, brighter at its rim, with a
+// soft or crisp edge and colour fringes at it. Brighter as the light is, not as its disc is wide (a wide disc is
+// dimmer, but only as its square root). What is sharper than the light, so in front of it, takes it no farther than
+// twice its own blur.
+struct DISC
+{
+    float4 pos : SV_POSITION;
+    float2 local : TEXCOORD0;                  // across the quad, -1 to 1
+    nointerpolation float4 color : TEXCOORD1;  // the light's colour, as bright as its disc is
+    nointerpolation float4 info : TEXCOORD2;   // its radius (full size pixels), where it is (uv)
+};
+DISC discVs(uint id : SV_VertexID)
+{
+    DISC output;
+    output.pos = float4(2.0f, 2.0f, 2.0f, 1.0f);
+    output.local = 0.0f;
+    output.color = 0.0f;
+    output.info = 0.0f;
+    float width_, height_;
+    excessLayer.GetDimensions(width_, height_);
+    uint across = ((uint)width_ + 1u) / 2u;
+    uint block = id / 6u;
+    uint corner = id - block * 6u;
+    int2 first = int2((int)(block % across), (int)(block / across)) * 2;
+    float3 light = 0.0f;
+    float blur = 0.0f;
+    float weight = 0.0f;
+    float2 at = 0.0f;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        int2 texel = first + int2(i & 1, i >> 1);
+        float4 spot = excessLayer.Load(int3(texel, 0));
+        float w = spot.r + spot.g + spot.b;
+        light += spot.rgb;
+        blur += spot.a * w;
+        at += (float2(texel) + 0.5f) * w;
+        weight += w;
+    }
+    if (weight < 0.01f)
+        return output;
+    float radius = blur / weight;
+    if (radius < 1.0f)
+        return output;
+    float2 where_ = at / weight / float2(width_, height_);
+    float margin = 2.0f + bokehEdge * radius * 0.3f;
+    float2 extent = (radius + margin) * bokehScale * pixel;
+    float x = (corner == 1u || corner >= 4u) ? 1.0f : -1.0f;
+    float y = (corner == 2u || corner == 3u || corner == 5u) ? 1.0f : -1.0f;
+    float2 corner_uv = where_ + float2(x, y) * extent;
+    float dim = rsqrt(max(radius * pixel.y / 0.015f, 1.0f));
+    output.pos = float4(corner_uv.x * 2.0f - 1.0f, 1.0f - corner_uv.y * 2.0f, 0.0f, 1.0f);
+    output.local = float2(x, y);
+    output.color = float4(light * (0.5f * bokehIntensity * dim), 0.0f);
+    output.info = float4(radius, where_, 0.0f);
+    return output;
+}
+float4 discPs(DISC input) : SV_Target
+{
+    float radius = input.info.x;
+    float margin = 2.0f + bokehEdge * radius * 0.3f;
+    float2 p = input.local * (radius + margin);
+    float far_ = length(p);
+    float edge = max(1.5f, bokehEdge * radius * 0.5f);
+    // (Swirl's cat's eye, from where the light is: two discs, each moved half the way off along the line from the
+    // picture's middle, share the disc)
+    float2 fromMiddle = (input.info.yz - 0.5f) / pixel;
+    float eyeShift = swirl * 1.7f * saturate(length(fromMiddle) / (0.4f * length(1.0f / pixel)));
+    float2 eye = fromMiddle / max(length(fromMiddle), 0.001f) * eyeShift * radius * 0.5f;
+    float farthest = max(length(p + eye), length(p - eye));
+    // (colour fringes: red's disc a little wider than green's, blue's a little narrower)
+    float3 reach = radius * apertureShape(atan2(p.y, p.x)) * (1.0f + bokehFringe * 0.05f * float3(1.0f, 0.0f, -1.0f));
+    float3 inside = saturate((reach - farthest) / edge + 0.5f);
+    float rim = saturate(farthest / max(radius, 1.0f));
+    rim *= rim;
+    float rims = lerp(1.0f, 0.3f + 2.1f * rim * rim, ring);
+    // (the half size pixel here: sharper than the light, so nearer, it takes the disc no farther than twice its blur)
+    float own = abs(preparedHalf.Load(int3(input.pos.xy, 0)).w);
+    float seen = saturate((own * 2.0f + 1.5f - far_) * 0.5f + 0.5f);
+    return float4(input.color.rgb * inside * rims * seen, 1.0f);
 }
 // A multi-pass capture's Depth pass: white near, black at focus (the pass's distance) and beyond, black where nothing is
 float4 depthPass(VS_OUTPUT input) : SV_Target
@@ -2188,7 +2467,13 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             float ring;
             float bokehScale[2];
             float focus2;
-            float focus2Unused[3];
+            float bokehMode;
+            float bokehIntensity;
+            float bokehEdge;
+            float bokehFringe;
+            float autoFocus;
+            float autoArea;
+            float autoSize;
         };
         static_assert(sizeof(BlurConstants) % 16 == 0);
 
@@ -2418,6 +2703,129 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             return true;
         }
 
+        // the cinematic bokeh's shaders and blend, made when it's first used (the plain lens when they can't be made;
+        // tried again in a while if the compiler was refused for want of memory)
+        bool MakeCinematic()
+        {
+            if (lensPrepareCinematicShader && bokehVertexShader && bokehPixelShader && bokehBlend)
+                return true;
+            if (bokehShadersTried && !(bokehRetryAt && GetTickCount64() >= bokehRetryAt))
+                return false;
+            bokehShadersTried = true;
+            bokehRetryAt = 0;
+            const auto refusalsBefore = compileRefusals;
+            ID3DBlob* prepareCode = nullptr;
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* pixelCode = nullptr;
+            bool made = CompileBlurShader("lensPrepareCinematic", "ps_4_0", prepareCode) &&
+                        CompileBlurShader("discVs", "vs_4_0", vertexCode) &&
+                        CompileBlurShader("discPs", "ps_4_0", pixelCode);
+            made = made && SUCCEEDED(device->CreatePixelShader(prepareCode->GetBufferPointer(),
+                                                               prepareCode->GetBufferSize(), nullptr,
+                                                               &lensPrepareCinematicShader));
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &bokehVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(),
+                                                               nullptr, &bokehPixelShader));
+            // (the discs added: where they overlap they're brighter)
+            D3D11_BLEND_DESC blendDesc{};
+            blendDesc.RenderTarget[0].BlendEnable = TRUE;
+            blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+            blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+            blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+            blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+            blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+            blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+            made = made && SUCCEEDED(device->CreateBlendState(&blendDesc, &bokehBlend));
+            SafeRelease(prepareCode);
+            SafeRelease(vertexCode);
+            SafeRelease(pixelCode);
+            if (!made)
+            {
+                const bool leftAlone = compileRefusals != refusalsBefore;
+                LOG_ERROR("Couldn't make the cinematic bokeh; the lens is drawn without it{}",
+                          leftAlone ? ", and it is tried again in a moment" : "");
+                SafeRelease(lensPrepareCinematicShader);
+                SafeRelease(bokehVertexShader);
+                SafeRelease(bokehPixelShader);
+                SafeRelease(bokehBlend);
+                if (leftAlone)
+                    bokehRetryAt = GetTickCount64() + COMPILE_RETRY_MS;
+            }
+            return made;
+        }
+
+        // Auto focus's step shader, made when it's first used (Follow Pin on the pin if it can't be made; tried again in a
+        // while if the compiler was refused for want of memory)
+        bool MakeAutoFocus()
+        {
+            if (autoFocusStepShader)
+                return true;
+            if (autoFocusTried && !(autoFocusRetryAt && GetTickCount64() >= autoFocusRetryAt))
+                return false;
+            autoFocusTried = true;
+            autoFocusRetryAt = 0;
+            const auto refusalsBefore = compileRefusals;
+            ID3DBlob* code = nullptr;
+            const bool made = CompileBlurShader("autoFocusStep", "ps_4_0", code) &&
+                              SUCCEEDED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(),
+                                                                  nullptr, &autoFocusStepShader));
+            SafeRelease(code);
+            if (!made)
+            {
+                const bool leftAlone = compileRefusals != refusalsBefore;
+                LOG_ERROR("Couldn't make the auto focus; the focus stays on the pin{}",
+                          leftAlone ? ", and it is tried again in a moment" : "");
+                SafeRelease(autoFocusStepShader);
+                if (leftAlone)
+                    autoFocusRetryAt = GetTickCount64() + COMPILE_RETRY_MS;
+            }
+            return made;
+        }
+
+        // the cinematic bokeh's two half size pictures (the lens's half size, MakeLensHalfSize), made again when it changed
+        bool MakeBokehTextures()
+        {
+            if (bokehViews[0] && bokehViews[1] && bokehWidth == lensHalfWidth && bokehHeight == lensHalfHeight)
+                return true;
+            for (int i = 0; i < 2; ++i)
+            {
+                SafeRelease(bokehViews[i]);
+                SafeRelease(bokehTargets[i]);
+                SafeRelease(bokehTextures[i]);
+            }
+            bokehWidth = bokehHeight = 0;
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = lensHalfWidth;
+            desc.Height = lensHalfHeight;
+            desc.MipLevels = desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            for (int i = 0; i < 2; ++i)
+            {
+                if (FAILED(device->CreateTexture2D(&desc, nullptr, &bokehTextures[i])) ||
+                    FAILED(device->CreateRenderTargetView(bokehTextures[i], nullptr, &bokehTargets[i])) ||
+                    FAILED(device->CreateShaderResourceView(bokehTextures[i], nullptr, &bokehViews[i])))
+                {
+                    LOG_ERROR("Couldn't make the cinematic bokeh's {}x{} textures", lensHalfWidth, lensHalfHeight);
+                    for (int k = 0; k < 2; ++k)
+                    {
+                        SafeRelease(bokehViews[k]);
+                        SafeRelease(bokehTargets[k]);
+                        SafeRelease(bokehTextures[k]);
+                    }
+                    return false;
+                }
+            }
+            bokehWidth = lensHalfWidth;
+            bokehHeight = lensHalfHeight;
+            return true;
+        }
+
         // the frame's copy the blur reads, made again when the back buffer's size or format changed
         bool CopyFrameForBlur(ID3D11Texture2D* backBuffer)
         {
@@ -2481,6 +2889,8 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             ID3D11ClassInstance* geometryInstances[256]{};
             UINT pixelInstanceCount = 256, vertexInstanceCount = 256, geometryInstanceCount = 256;
             ID3D11Buffer* pixelConstants[2]{};
+            ID3D11Buffer* vertexConstants[1]{};
+            ID3D11ShaderResourceView* vertexResources[1]{};  // (slot 8: the cinematic bokeh's discs)
             D3D11_PRIMITIVE_TOPOLOGY topology{};
             ID3D11InputLayout* layout = nullptr;
 
@@ -2500,6 +2910,8 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                 context->HSGetShader(&hullShader, nullptr, nullptr);
                 context->DSGetShader(&domainShader, nullptr, nullptr);
                 context->PSGetConstantBuffers(0, 2, pixelConstants);
+                context->VSGetConstantBuffers(0, 1, vertexConstants);
+                context->VSGetShaderResources(8, 1, vertexResources);
                 context->IAGetPrimitiveTopology(&topology);
                 context->IAGetInputLayout(&layout);
             }
@@ -2520,6 +2932,8 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                 context->HSSetShader(hullShader, nullptr, 0);
                 context->DSSetShader(domainShader, nullptr, 0);
                 context->PSSetConstantBuffers(0, 2, pixelConstants);
+                context->VSSetConstantBuffers(0, 1, vertexConstants);
+                context->VSSetShaderResources(8, 1, vertexResources);
                 context->IASetPrimitiveTopology(topology);
                 context->IASetInputLayout(layout);
 
@@ -2546,6 +2960,8 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                     SafeRelease(geometryInstances[i]);
                 for (auto& buffer : pixelConstants)
                     SafeRelease(buffer);
+                SafeRelease(vertexConstants[0]);
+                SafeRelease(vertexResources[0]);
                 SafeRelease(layout);
             }
         };
@@ -4930,6 +5346,11 @@ float4 ps(VS_OUT input) : SV_Target
                 return;
             if (blur.type == ScreenBlur::LENS && !MakeLensHalfSize(blurFrameDesc.Width, blurFrameDesc.Height))
                 return;
+            // the cinematic bokeh (the plain lens when it can't be made, and under the focus tint)
+            const bool cinematic = blur.type == ScreenBlur::LENS && blur.cinematic && !blur.showFocus &&
+                                   MakeCinematic() && MakeBokehTextures();
+            // Auto focus (Follow Pin's on the pin when its shader can't be made)
+            const bool autoFocus = blur.type == ScreenBlur::LENS && blur.autoFocus && focusStepShader && MakeAutoFocus();
 
             const float width = static_cast<float>(blurFrameDesc.Width);
             const float height = static_cast<float>(blurFrameDesc.Height);
@@ -4992,6 +5413,13 @@ float4 ps(VS_OUT input) : SV_Target
                 constants.pixel[1] = 1.0f / std::max(height, 1.0f);
                 constants.depthMode = static_cast<float>(std::max(depthMode, 0));
                 constants.zNear = std::max(blur.zNear, 0.001f);
+                constants.bokehMode = cinematic ? 1.0f : 0.0f;
+                constants.bokehIntensity = std::clamp(blur.bokehIntensity, 0.0f, 4.0f);
+                constants.bokehEdge = std::clamp(blur.bokehEdge, 0.0f, 1.0f);
+                constants.bokehFringe = std::clamp(blur.bokehFringe, 0.0f, 1.0f);
+                constants.autoFocus = autoFocus ? 1.0f : 0.0f;
+                constants.autoArea = std::clamp(blur.autoArea, 0.2f, 1.0f);
+                constants.autoSize = std::clamp(blur.autoSize, 0.02f, 0.4f);
             }
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
@@ -5029,7 +5457,7 @@ float4 ps(VS_OUT input) : SV_Target
                 context->OMSetRenderTargets(1, &focusTargets[next], nullptr);
                 ID3D11ShaderResourceView* stepViews[4] = {nullptr, depthView, focusViews[focusCurrent], hardwareView};
                 context->PSSetShaderResources(0, 4, stepViews);
-                context->PSSetShader(focusStepShader, nullptr, 0);
+                context->PSSetShader(autoFocus ? autoFocusStepShader : focusStepShader, nullptr, 0);
                 context->Draw(3, 0);
                 ID3D11RenderTargetView* noTarget = nullptr;
                 context->OMSetRenderTargets(1, &noTarget, nullptr);
@@ -5064,9 +5492,9 @@ float4 ps(VS_OUT input) : SV_Target
                 context->OMSetRenderTargets(1, &backBufferView, nullptr);
             }
 
-            ID3D11ShaderResourceView* none[7] = {};
-            ID3D11ShaderResourceView* views[7] = {blurFrameView, depthView, focusView, hardwareView, nullptr, nullptr,
-                                                  nullptr};
+            ID3D11ShaderResourceView* none[8] = {};
+            ID3D11ShaderResourceView* views[8] = {blurFrameView, depthView, focusView, hardwareView, nullptr, nullptr,
+                                                  nullptr,       nullptr};
             // the lens: its colour and blur at half the size, the most blur of each tile and what reaches it, then the
             // gather (not for Show Focus's tint)
             if (blur.type == ScreenBlur::LENS && !blur.showFocus)
@@ -5077,9 +5505,19 @@ float4 ps(VS_OUT input) : SV_Target
                                             static_cast<float>(lensTileHeight), 0.0f, 1.0f};
                 ID3D11RenderTargetView* noTarget = nullptr;
                 context->RSSetViewports(1, &halfViewport);
-                context->OMSetRenderTargets(1, &lensHalfTargets[0], nullptr);
+                if (cinematic)
+                {
+                    // (the far lights' spots in the second target, out of the first)
+                    ID3D11RenderTargetView* prepared[2] = {lensHalfTargets[0], bokehTargets[0]};
+                    context->OMSetRenderTargets(2, prepared, nullptr);
+                    context->PSSetShader(lensPrepareCinematicShader, nullptr, 0);
+                }
+                else
+                {
+                    context->OMSetRenderTargets(1, &lensHalfTargets[0], nullptr);
+                    context->PSSetShader(lensPrepareShader, nullptr, 0);
+                }
                 context->PSSetShaderResources(0, 7, views);
-                context->PSSetShader(lensPrepareShader, nullptr, 0);
                 context->Draw(3, 0);
 
                 context->OMSetRenderTargets(1, &noTarget, nullptr);
@@ -5106,6 +5544,33 @@ float4 ps(VS_OUT input) : SV_Target
                 context->Draw(3, 0);
                 context->PSSetShaderResources(0, 7, none);
 
+                if (cinematic)
+                {
+                    // the discs: a quad for each block of 2 x 2 half size pixels, added into the cleared half size
+                    // picture (a block with no spot is off the picture), each from the spots and under the sharper
+                    // pixels of the prepared
+                    const float clear[4]{};
+                    context->OMSetRenderTargets(1, &noTarget, nullptr);
+                    context->ClearRenderTargetView(bokehTargets[1], clear);
+                    context->OMSetRenderTargets(1, &bokehTargets[1], nullptr);
+                    context->OMSetBlendState(bokehBlend, blendFactor, 0xFFFFFFFF);
+                    context->VSSetShader(bokehVertexShader, nullptr, 0);
+                    context->VSSetConstantBuffers(0, 1, &blurConstants);
+                    context->VSSetShaderResources(8, 1, &bokehViews[0]);
+                    ID3D11ShaderResourceView* discViews[7] = {};
+                    discViews[5] = lensHalfViews[0];
+                    context->PSSetShaderResources(0, 7, discViews);
+                    context->PSSetShader(bokehPixelShader, nullptr, 0);
+                    context->Draw(((lensHalfWidth + 1) / 2) * ((lensHalfHeight + 1) / 2) * 6, 0);
+                    ID3D11ShaderResourceView* noView = nullptr;
+                    context->VSSetShaderResources(8, 1, &noView);
+                    context->PSSetShaderResources(0, 7, none);
+                    context->OMSetRenderTargets(1, &noTarget, nullptr);
+                    context->OMSetBlendState(opaqueBlendState, blendFactor, 0xFFFFFFFF);
+                    context->VSSetShader(blurVertexShader, nullptr, 0);
+                    views[7] = bokehViews[1];
+                }
+
                 context->RSSetViewports(1, &viewport);
                 context->OMSetRenderTargets(1, &backBufferView, nullptr);
                 views[4] = lensHalfViews[1];
@@ -5114,11 +5579,11 @@ float4 ps(VS_OUT input) : SV_Target
             }
 
             context->PSSetShader(blur.type == ScreenBlur::LENS ? lensPixelShader : blurPixelShader, nullptr, 0);
-            context->PSSetShaderResources(0, 7, views);
+            context->PSSetShaderResources(0, 8, views);
             context->Draw(3, 0);
 
             // (the copy isn't left bound, which the game's next frame could otherwise find)
-            context->PSSetShaderResources(0, 7, none);
+            context->PSSetShaderResources(0, 8, none);
             state.Restore();
         }
 

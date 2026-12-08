@@ -504,8 +504,11 @@ namespace IWXMVM::KeyframeLogic
         if (const auto runtime = Components::RuntimeProperties::Find(type);
             runtime && runtime->steps == Components::RuntimeProperties::Steps::Whole)
             return std::round(value);
-        // (the blur type's three kinds)
+        // (the blur type's kinds)
         if (type == Types::KeyframeablePropertyType::DepthOfFieldBlurType)
+            return std::clamp(std::round(value), 0.0f, 4.0f);
+        // (the lens's focus: by distance, the pin, a track or the subject in frame)
+        if (type == Types::KeyframeablePropertyType::DepthOfFieldFocusMode)
             return std::clamp(std::round(value), 0.0f, 3.0f);
         // (the Blur section's none, directional and radial)
         if (type == Types::KeyframeablePropertyType::ScreenBlurType)

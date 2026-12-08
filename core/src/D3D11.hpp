@@ -106,6 +106,17 @@ namespace IWXMVM::D3D11
         // lens: the focus on what Components::Tracking's focus track follows: its distance along the view each frame,
         // the pin on it
         bool trackFocus = false;
+        // lens: the focus on the subject in frame each frame (with followPoint, smoothed as it): autoArea of the
+        // picture's middle looked at, a subject at least autoSize of it
+        bool autoFocus = false;
+        float autoArea = 0.7f;
+        float autoSize = 0.08f;
+        // lens: the cinematic bokeh, its far lights drawn as discs: how bright they are (0 to 4), how soft their edges
+        // (0 crisp to 1) and how much colour fringes them (0 to 1)
+        bool cinematic = false;
+        float bokehIntensity = 1.0f;
+        float bokehEdge = 0.2f;
+        float bokehFringe = 0.3f;
         // where the game keeps the view of its linear depth (each pixel's distance from the camera, in its units),
         // read each frame (the game makes it again with its renderer)
         ID3D11ShaderResourceView* const* depth = nullptr;
