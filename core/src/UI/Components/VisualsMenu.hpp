@@ -85,8 +85,10 @@ namespace IWXMVM::UI
         bool DrawDvarRow(std::string_view dvar, const char* label, const char* tooltip, bool removable);
         // the Lens's focus pin over the game view, and picking it there (OnRenderGameView)
         void DrawFocusPin();
-        // (Auto focus has no pin: its look area and the subject it found are drawn instead)
+        // (Auto focus has no pin: its look area and the subject it found are drawn instead, while its Smoothing, Look
+        // Area or Subject Size is hovered or dragged and a moment after)
         void DrawAutoFocusView(ImVec2 position, ImVec2 size);
+        double autoFocusTouchedAt = -100.0;  // when (ImGui's time) one of those three was last hovered or dragged
         int lensRowsShownAt = -100;  // the frame the Lens rows were drawn last
         bool pickingFocus = false;
         bool applyPickedDistance = false;

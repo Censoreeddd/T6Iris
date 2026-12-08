@@ -1820,9 +1820,21 @@ namespace IWXMVM::UI
     // what's inside the inner one, a little what's between them and hardly what's outside the outer: the lens's shader
     // weighs the picture by a gaussian 0.45 of the picture's height times the Look Area wide, one and two of its widths
     // out being the rings), and where it found the subject, a green ring with its distance and, while the focus is on
-    // its way there (Smoothing), the distance it is at
+    // its way there (Smoothing), the distance it is at. Only while Smoothing, Look Area or Subject Size is hovered or
+    // being dragged (autoFocusTouchedAt), and a moment after: held, then faded out
     void VisualsMenu::DrawAutoFocusView(ImVec2 position, ImVec2 size)
     {
+        constexpr double HOLD = 0.6;  // seconds
+        constexpr double FADE = 0.5;
+        const double age = ImGui::GetTime() - autoFocusTouchedAt;
+        const float visible = age <= HOLD ? 1.0f : static_cast<float>(std::clamp(1.0 - (age - HOLD) / FADE, 0.0, 1.0));
+        if (visible <= 0.0f)
+            return;
+        const auto faded = [visible](ImU32 color) {
+            const auto alpha = static_cast<ImU32>(static_cast<float>(color >> IM_COL32_A_SHIFT) * visible);
+            return (color & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+        };
+
         const auto& dof = visuals.dof;
         auto* drawList = ImGui::GetWindowDrawList();
         const ImVec2 corner(position.x + size.x, position.y + size.y);
@@ -1830,24 +1842,24 @@ namespace IWXMVM::UI
 
         const float width = std::max(dof.autoFocusArea, 0.1f) * 0.45f * size.y;
         const ImVec2 middle(position.x + size.x * 0.5f, position.y + size.y * 0.5f);
-        const auto inner = IM_COL32(255, 210, 60, 220);
-        const auto outer = IM_COL32(255, 210, 60, 130);
-        drawList->AddCircle(middle, width, IM_COL32(0, 0, 0, 90), 96, 3.5f);
+        const auto inner = faded(IM_COL32(255, 210, 60, 220));
+        const auto outer = faded(IM_COL32(255, 210, 60, 130));
+        drawList->AddCircle(middle, width, faded(IM_COL32(0, 0, 0, 90)), 96, 3.5f);
         drawList->AddCircle(middle, width, inner, 96, 1.75f);
-        drawList->AddCircle(middle, width * 2.0f, IM_COL32(0, 0, 0, 60), 128, 3.0f);
+        drawList->AddCircle(middle, width * 2.0f, faded(IM_COL32(0, 0, 0, 60)), 128, 3.0f);
         drawList->AddCircle(middle, width * 2.0f, outer, 128, 1.25f);
         const auto shadowed = [&](ImVec2 at, ImU32 color, const std::string& text) {
-            drawList->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 230), text.c_str());
+            drawList->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), faded(IM_COL32(0, 0, 0, 230)), text.c_str());
             drawList->AddText(at, color, text.c_str());
         };
         shadowed(ImVec2(middle.x + 6.0f, middle.y - width - 16.0f), inner, "look area");
 
         const auto found = D3D11::GetAutoFocusInfo();
-        const auto marker = IM_COL32(110, 255, 150, 255);
+        const auto marker = faded(IM_COL32(110, 255, 150, 255));
         if (found && found->subject > 0.0f)
         {
             const ImVec2 at(position.x + found->at.x * size.x, position.y + found->at.y * size.y);
-            drawList->AddCircle(at, 11.0f, IM_COL32(0, 0, 0, 170), 0, 4.0f);
+            drawList->AddCircle(at, 11.0f, faded(IM_COL32(0, 0, 0, 170)), 0, 4.0f);
             drawList->AddCircle(at, 11.0f, marker, 0, 2.25f);
             drawList->AddCircleFilled(at, 2.5f, marker);
             // (the distance the focus is at is shown while it differs from the subject's by a few percent)
@@ -2027,27 +2039,32 @@ namespace IWXMVM::UI
         }
         else if (automatic)
         {
+            // (while one of the three is hovered or dragged, the picture shows what Auto looks at and found:
+            // DrawAutoFocusView)
             modified = ImGuiEx::Keyframeable::SliderFloat("Smoothing", &dof.focusSmoothing, 0, 2,
                                                           Property::DepthOfFieldFocusSmoothing, "%.2f s",
                                                           {.resetValue = defaults.focusSmoothing}) ||
                        modified;
-            ImGui::SetItemTooltip("About how long the focus takes to move to a new subject, in the film's time (0 at "
-                                  "once). It shows when the subject's distance changes: while the focus is on its way, "
-                                  "the picture and the line below show both distances.");
+            if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+                autoFocusTouchedAt = ImGui::GetTime();
+            ImGui::SetItemTooltip("About how long the focus takes to move to a new subject, in the\nfilm's time (0 at "
+                                  "once)");
             modified = ImGuiEx::Keyframeable::SliderFloat("Look Area", &dof.autoFocusArea, 0.2f, 1,
                                                           Property::DepthOfFieldAutoFocusArea, "%.2f",
                                                           {.resetValue = defaults.autoFocusArea}) ||
                        modified;
-            ImGui::SetItemTooltip("How much of the picture's middle it looks at for the subject: less ignores what is "
-                                  "near the edges. The yellow rings on the picture are it: it counts mostly what is "
-                                  "inside the inner ring, a little what is between them and hardly what is outside.");
+            if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+                autoFocusTouchedAt = ImGui::GetTime();
+            ImGui::SetItemTooltip("How much of the picture's middle it looks at for the subject:\nless ignores what is "
+                                  "near the edges");
             modified = ImGuiEx::Keyframeable::SliderFloat("Subject Size", &dof.autoFocusSize, 0.02f, 0.4f,
                                                           Property::DepthOfFieldAutoFocusSize, "%.2f",
                                                           {.resetValue = defaults.autoFocusSize}) ||
                        modified;
-            ImGui::SetItemTooltip("How big a part of what it looks at a thing must be to be the subject: smaller "
-                                  "finds smaller and nearer things, larger only big ones. It only matters when there "
-                                  "is more than one thing in range; the green ring on the picture is what it picked.");
+            if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+                autoFocusTouchedAt = ImGui::GetTime();
+            ImGui::SetItemTooltip("How big a part of what it looks at a thing must be to be the\nsubject: smaller "
+                                  "finds smaller and nearer things, larger only big ones");
             // what it found, so the settings can be seen at work
             if (const auto found = D3D11::GetAutoFocusInfo())
             {
