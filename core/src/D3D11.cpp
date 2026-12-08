@@ -162,6 +162,15 @@ namespace IWXMVM::D3D11
         ID3D11PixelShader* autoFocusStepShader = nullptr;
         bool autoFocusTried = false;
         std::uint64_t autoFocusRetryAt = 0;
+        // what it found (its second target: 1 x 1, the subject's distance, where on the picture, the focus now), copied
+        // to a staging texture and read back a few frames late as the probe is (ReadAutoInfo)
+        ID3D11Texture2D* autoInfoTexture = nullptr;
+        ID3D11RenderTargetView* autoInfoTarget = nullptr;
+        ID3D11Texture2D* autoInfoStaging = nullptr;
+        bool autoInfoPending = false;
+        std::optional<AutoFocusInfo> autoInfo;  // (with probeMutex, and when it was read)
+        std::uint64_t autoInfoAt = 0;
+        std::uint64_t autoInfoLoggedAt = 0;
         ID3D11Texture2D* lensHalfTextures[2]{};
         ID3D11RenderTargetView* lensHalfTargets[2]{};
         ID3D11ShaderResourceView* lensHalfViews[2]{};
@@ -1107,6 +1116,13 @@ namespace IWXMVM::D3D11
             SafeRelease(autoFocusStepShader);
             autoFocusTried = false;
             autoFocusRetryAt = 0;
+            SafeRelease(autoInfoTarget);
+            SafeRelease(autoInfoTexture);
+            SafeRelease(autoInfoStaging);
+            autoInfoPending = false;
+            std::lock_guard lock(probeMutex);
+            autoInfo.reset();
+            autoInfoAt = 0;
         }
 
         void ReleaseScreenBlur()
@@ -1662,22 +1678,25 @@ float apertureShape(float angle)
     float a = fmod(angle + 6.28318531f, side) - side * 0.5f;
     return cos(side * 0.5f) / cos(a);
 }
-// Auto focus: the subject in frame. The depth at a grid of points over the picture (32 x 18), each counted by how
+)"
+                                                R"(// Auto focus: the subject in frame. The depth at a grid of points over the picture (32 x 18), each counted by how
 // near the middle it is (a gaussian as wide as autoArea) into bins of depth (each 1.18 times the one before); the sky,
 // what has no depth and the ground are left out (a point whose neighbour below is much nearer is a floor running up
 // the picture, which would otherwise be the nearest thing there is). The subject is the nearest cluster (a bin and the
 // two beside it) of at least autoSize of what's counted; the one the focus is on already needs only 0.6 of that, so the
 // focus doesn't hunt between two. Its depth: the mean of the nearer half of the cluster's, the near side of a face or a
 // gun, where its eyes or its sights are (the whole mean when the nearer half is only a few stray points). 0 when
-// there's nothing to focus on.
+// there's nothing to focus on. Where the cluster is on the picture (the middle of its points, uv) comes back too, for
+// the editor to show.
 static const int AUTO_COLUMNS = 32;
 static const int AUTO_ROWS = 18;
 static const int AUTO_SAMPLES = 576;
 static const int AUTO_BINS = 64;
 static const float AUTO_LN_FIRST = 0.6931f;  // ln 2: the first bin starts at a depth of 2
 static const float AUTO_PER_LN = 6.1555f;    // bins to a unit of ln depth: the last ends at 65500
-float autoSubject(float previous)
+float autoSubject(float previous, out float2 place)
 {
+    place = float2(0.5f, 0.5f);
     float depths[AUTO_SAMPLES];
     float weights[AUTO_SAMPLES];
     float bins[AUTO_BINS];
@@ -1739,6 +1758,7 @@ float autoSubject(float previous)
     float hi = exp((best + 2) / AUTO_PER_LN + AUTO_LN_FIRST);
     float sum = 0.0f;
     float count = 0.0f;
+    float2 sumAt = float2(0.0f, 0.0f);
     [loop] for (int j = 0; j < AUTO_SAMPLES; ++j)
     {
         float d = depths[j];
@@ -1746,9 +1766,11 @@ float autoSubject(float previous)
         {
             sum += d * weights[j];
             count += weights[j];
+            sumAt += float2((j % AUTO_COLUMNS + 0.5f) / AUTO_COLUMNS, (j / AUTO_COLUMNS + 0.5f) / AUTO_ROWS) * weights[j];
         }
     }
     float mean = sum / max(count, 0.0001f);
+    place = sumAt / max(count, 0.0001f);
     float nearSum = 0.0f;
     float nearCount = 0.0f;
     [loop] for (int m = 0; m < AUTO_SAMPLES; ++m)
@@ -1776,18 +1798,28 @@ float focusStep(VS_OUTPUT input) : SV_Target
     return 1.0f / lerp(1.0f / previous, 1.0f / target, follow);
 }
 // Auto focus's step, its own shader (Follow Pin's is as it was): the same, towards the subject in frame instead of what
-// is under the pin (a hair's change isn't followed, so the focus doesn't creep)
-float autoFocusStep(VS_OUTPUT input) : SV_Target
+// is under the pin (a hair's change isn't followed, so the focus doesn't creep). It writes a readout too, for the
+// editor: the subject's distance (0 when there's none), where it is (uv) and the focus now
+struct AUTOFOCUS
 {
+    float focus : SV_Target0;
+    float4 info : SV_Target1;
+};
+AUTOFOCUS autoFocusStep(VS_OUTPUT input)
+{
+    AUTOFOCUS output;
     float previous = smoothedFocus.Load(int3(0, 0, 0));
-    float target = autoSubject(previous);
-    if (target <= 0.0f)
-        return previous > 0.0f ? previous : 100000.0f;
-    if (previous > 0.0f && abs(target / previous - 1.0f) < 0.015f)
-        target = previous;
-    if (previous <= 0.0f || follow >= 1.0f)
-        return target;
-    return 1.0f / lerp(1.0f / previous, 1.0f / target, follow);
+    float2 place;
+    float target = autoSubject(previous, place);
+    float next = previous > 0.0f ? previous : 100000.0f;
+    if (target > 0.0f)
+    {
+        float goal = previous > 0.0f && abs(target / previous - 1.0f) < 0.015f ? previous : target;
+        next = previous <= 0.0f || follow >= 1.0f ? goal : 1.0f / lerp(1.0f / previous, 1.0f / goal, follow);
+    }
+    output.focus = next;
+    output.info = float4(max(target, 0.0f), place, next);
+    return output;
 }
 
 // The depth read at the pin (pixel 0), the centre (1) and a 4 x 4 grid (2 to 17), for the editor and the log: the
@@ -2792,6 +2824,30 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                               SUCCEEDED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(),
                                                                   nullptr, &autoFocusStepShader));
             SafeRelease(code);
+            if (made)
+            {
+                // (what it found, for the editor to show: without it Auto still focuses)
+                D3D11_TEXTURE2D_DESC infoDesc{};
+                infoDesc.Width = infoDesc.Height = 1;
+                infoDesc.MipLevels = infoDesc.ArraySize = 1;
+                infoDesc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+                infoDesc.SampleDesc.Count = 1;
+                infoDesc.Usage = D3D11_USAGE_DEFAULT;
+                infoDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                D3D11_TEXTURE2D_DESC infoStagingDesc = infoDesc;
+                infoStagingDesc.Usage = D3D11_USAGE_STAGING;
+                infoStagingDesc.BindFlags = 0;
+                infoStagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                if (FAILED(device->CreateTexture2D(&infoDesc, nullptr, &autoInfoTexture)) ||
+                    FAILED(device->CreateRenderTargetView(autoInfoTexture, nullptr, &autoInfoTarget)) ||
+                    FAILED(device->CreateTexture2D(&infoStagingDesc, nullptr, &autoInfoStaging)))
+                {
+                    LOG_ERROR("Couldn't make what the auto focus reads back; it focuses without showing what it found");
+                    SafeRelease(autoInfoTarget);
+                    SafeRelease(autoInfoTexture);
+                    SafeRelease(autoInfoStaging);
+                }
+            }
             if (!made)
             {
                 const bool leftAlone = compileRefusals != refusalsBefore;
@@ -3071,6 +3127,48 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                           "{:.1f} (linear {:.1f}, buffer {:.6f}), grid{}",
                           depthMode, pointX, pointY, samples[0][2], samples[0][0], samples[0][1], samples[1][2],
                           samples[1][0], samples[1][1], grid);
+            }
+        }
+
+        // What the auto focus found, read back (without waiting) a few frames after it was drawn: kept for the editor
+        // (GetAutoFocusInfo), and in the log every 2 seconds with the settings it found it with
+        void ReadAutoInfo(float area, float size, float smoothing)
+        {
+            if (!autoInfoPending)
+                return;
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(autoInfoStaging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped)))
+                return;  // (not there yet)
+            std::array<float, 4> values{};
+            std::memcpy(values.data(), mapped.pData, sizeof(values));
+            context->Unmap(autoInfoStaging, 0);
+            autoInfoPending = false;
+
+            const auto distance = [](float value) {
+                return std::isfinite(value) && value > 0.0f && value < 900000.0f ? value : 0.0f;
+            };
+            const auto fraction = [](float value) { return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.5f; };
+            AutoFocusInfo found;
+            found.subject = distance(values[0]);
+            found.at = glm::vec2(fraction(values[1]), fraction(values[2]));
+            found.focus = distance(values[3]);
+            {
+                std::lock_guard lock(probeMutex);
+                autoInfo = found;
+                autoInfoAt = GetTickCount64();
+            }
+
+            if (GetTickCount64() - autoInfoLoggedAt >= 2000)
+            {
+                autoInfoLoggedAt = GetTickCount64();
+                if (found.subject > 0.0f)
+                    LOG_DEBUG("Auto focus (look area {:.2f}, subject size {:.2f}, smoothing {:.2f} s): subject {:.1f} at "
+                              "({:.2f} {:.2f}), focused at {:.1f}",
+                              area, size, smoothing, found.subject, found.at.x, found.at.y, found.focus);
+                else
+                    LOG_DEBUG("Auto focus (look area {:.2f}, subject size {:.2f}, smoothing {:.2f} s): no subject in "
+                              "range, focused at {:.1f}",
+                              area, size, smoothing, found.focus);
             }
         }
 
@@ -5349,6 +5447,7 @@ float4 ps(VS_OUT input) : SV_Target
                     trackedFocus2.reset();
                 }
                 ReadProbe(depthView != nullptr, hardwareView != nullptr, blur.pointX, blur.pointY);
+                ReadAutoInfo(blur.autoArea, blur.autoSize, blur.smoothing);
                 if (depthMode == -1)
                     depthMode = hardwareView ? 1 : 0;
                 // (a recording never has the focus tint)
@@ -5474,13 +5573,21 @@ float4 ps(VS_OUT input) : SV_Target
                 const int next = 1 - focusCurrent;
                 D3D11_VIEWPORT focusViewport{0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
                 context->RSSetViewports(1, &focusViewport);
-                context->OMSetRenderTargets(1, &focusTargets[next], nullptr);
+                // (Auto's also draws what it found, into a second target, while the last of that has been read)
+                const bool readingAuto = autoFocus && autoInfoTarget && autoInfoStaging && !autoInfoPending;
+                ID3D11RenderTargetView* stepTargets[2] = {focusTargets[next], readingAuto ? autoInfoTarget : nullptr};
+                context->OMSetRenderTargets(readingAuto ? 2 : 1, stepTargets, nullptr);
                 ID3D11ShaderResourceView* stepViews[4] = {nullptr, depthView, focusViews[focusCurrent], hardwareView};
                 context->PSSetShaderResources(0, 4, stepViews);
                 context->PSSetShader(autoFocus ? autoFocusStepShader : focusStepShader, nullptr, 0);
                 context->Draw(3, 0);
                 ID3D11RenderTargetView* noTarget = nullptr;
                 context->OMSetRenderTargets(1, &noTarget, nullptr);
+                if (readingAuto)
+                {
+                    context->CopyResource(autoInfoStaging, autoInfoTexture);
+                    autoInfoPending = true;
+                }
                 focusCurrent = next;
                 focusValid = true;
                 focusView = focusViews[focusCurrent];
@@ -11776,6 +11883,14 @@ float4 main(PS_INPUT input) : SV_Target
     {
         std::lock_guard lock(probeMutex);
         return trackedFocus2;
+    }
+
+    std::optional<AutoFocusInfo> GetAutoFocusInfo()
+    {
+        std::lock_guard lock(probeMutex);
+        if (!autoInfoAt || GetTickCount64() - autoInfoAt > 1000)
+            return std::nullopt;
+        return autoInfo;
     }
 
     void RequestDepthAt(glm::vec2 uv)

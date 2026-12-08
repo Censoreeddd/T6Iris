@@ -345,6 +345,16 @@ namespace IWXMVM::D3D11
     std::optional<glm::vec2> GetTrackedFocus();
     // and where the lens's second sharp point (Components::Tracking's second focus track) is on the picture
     std::optional<glm::vec2> GetTrackedFocus2();
+    // What the lens's Auto focus found, a few frames old: the distance of the subject it picked (none while it found
+    // nothing in range) with where that is on the picture (0 to 1), and the distance the lens is focused at now
+    // (smoothed). Read back each frame while Auto is on; none otherwise or when it's older than a second.
+    struct AutoFocusInfo
+    {
+        float subject = 0.0f;
+        glm::vec2 at{0.5f, 0.5f};
+        float focus = 0.0f;
+    };
+    std::optional<AutoFocusInfo> GetAutoFocusInfo();
     // The depth (the game's units, along the view) at a spot of the picture, read from the depth buffer the lens flare
     // has (Components::LensFlare::GetDepthBuffer): asked for, then there a few frames later (none until then, or
     // where nothing is drawn). Any thread.

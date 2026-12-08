@@ -1691,19 +1691,26 @@ namespace IWXMVM::UI
         auto& dof = visuals.dof;
         const bool lensOn = dof.enabled && dof.GetDepthBlur() == Types::DoF::BLUR_LENS;
         const bool shown = ImGui::GetFrameCount() - lensRowsShownAt <= 2;
-        // (Auto focus has no pin: it finds the subject itself)
-        if (!lensOn || !shown || static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_AUTO ||
-            Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+        // (Auto focus has no pin, it finds the subject itself: what it looks at and found is drawn instead)
+        const bool automatic = static_cast<int>(dof.focusMode) == Types::DoF::FOCUS_AUTO;
+        const bool active = lensOn && shown && Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo;
+        if (!active || automatic)
         {
             pickingFocus = false;
             pickingFocus2 = false;
-            return;
         }
+        if (!active)
+            return;
         const auto gameView = UIManager::Get().GetUIComponent<GameView>(Component::Component::GameView);
         const auto position = gameView->GetViewportPosition();
         const auto size = gameView->GetViewportSize();
         if (size.x <= 0 || size.y <= 0)
             return;
+        if (automatic)
+        {
+            DrawAutoFocusView(position, size);
+            return;
+        }
         auto* drawList = ImGui::GetWindowDrawList();
 
         // the second sharp point's pick: what's clicked is followed (RenderLens takes the pick)
@@ -1807,6 +1814,53 @@ namespace IWXMVM::UI
         drawList->AddCircle(pin, 9.0f, IM_COL32(0, 0, 0, 160), 0, 3.5f);
         drawList->AddCircle(pin, 9.0f, IM_COL32(255, 210, 60, 255), 0, 2.0f);
         drawList->AddCircleFilled(pin, 2.0f, IM_COL32(255, 210, 60, 255));
+    }
+
+    // Auto focus over the game view, so its settings can be seen at work: the rings of its Look Area (it counts mostly
+    // what's inside the inner one, a little what's between them and hardly what's outside the outer: the lens's shader
+    // weighs the picture by a gaussian 0.45 of the picture's height times the Look Area wide, one and two of its widths
+    // out being the rings), and where it found the subject, a green ring with its distance and, while the focus is on
+    // its way there (Smoothing), the distance it is at
+    void VisualsMenu::DrawAutoFocusView(ImVec2 position, ImVec2 size)
+    {
+        const auto& dof = visuals.dof;
+        auto* drawList = ImGui::GetWindowDrawList();
+        const ImVec2 corner(position.x + size.x, position.y + size.y);
+        drawList->PushClipRect(position, corner, true);
+
+        const float width = std::max(dof.autoFocusArea, 0.1f) * 0.45f * size.y;
+        const ImVec2 middle(position.x + size.x * 0.5f, position.y + size.y * 0.5f);
+        const auto inner = IM_COL32(255, 210, 60, 220);
+        const auto outer = IM_COL32(255, 210, 60, 130);
+        drawList->AddCircle(middle, width, IM_COL32(0, 0, 0, 90), 96, 3.5f);
+        drawList->AddCircle(middle, width, inner, 96, 1.75f);
+        drawList->AddCircle(middle, width * 2.0f, IM_COL32(0, 0, 0, 60), 128, 3.0f);
+        drawList->AddCircle(middle, width * 2.0f, outer, 128, 1.25f);
+        const auto shadowed = [&](ImVec2 at, ImU32 color, const std::string& text) {
+            drawList->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 230), text.c_str());
+            drawList->AddText(at, color, text.c_str());
+        };
+        shadowed(ImVec2(middle.x + 6.0f, middle.y - width - 16.0f), inner, "look area");
+
+        const auto found = D3D11::GetAutoFocusInfo();
+        const auto marker = IM_COL32(110, 255, 150, 255);
+        if (found && found->subject > 0.0f)
+        {
+            const ImVec2 at(position.x + found->at.x * size.x, position.y + found->at.y * size.y);
+            drawList->AddCircle(at, 11.0f, IM_COL32(0, 0, 0, 170), 0, 4.0f);
+            drawList->AddCircle(at, 11.0f, marker, 0, 2.25f);
+            drawList->AddCircleFilled(at, 2.5f, marker);
+            // (the distance the focus is at is shown while it differs from the subject's by a few percent)
+            auto label = std::format("subject {:.0f}", found->subject);
+            if (found->focus > 0.0f && std::abs(found->focus / found->subject - 1.0f) > 0.03f)
+                label += std::format(", focus {:.0f}", found->focus);
+            shadowed(ImVec2(at.x + 16.0f, at.y - 7.0f), marker, label);
+        }
+        else if (found)
+        {
+            shadowed(ImVec2(middle.x - 64.0f, middle.y - 7.0f), marker, "no subject in range");
+        }
+        drawList->PopClipRect();
     }
 
     // The Lens blur's rows: where it's sharp (with the distance at the picture's centre to focus on), the lens, and
@@ -1978,19 +2032,33 @@ namespace IWXMVM::UI
                                                           {.resetValue = defaults.focusSmoothing}) ||
                        modified;
             ImGui::SetItemTooltip("About how long the focus takes to move to a new subject, in the film's time (0 at "
-                                  "once)");
+                                  "once). It shows when the subject's distance changes: while the focus is on its way, "
+                                  "the picture and the line below show both distances.");
             modified = ImGuiEx::Keyframeable::SliderFloat("Look Area", &dof.autoFocusArea, 0.2f, 1,
                                                           Property::DepthOfFieldAutoFocusArea, "%.2f",
                                                           {.resetValue = defaults.autoFocusArea}) ||
                        modified;
             ImGui::SetItemTooltip("How much of the picture's middle it looks at for the subject: less ignores what is "
-                                  "near the edges");
+                                  "near the edges. The yellow rings on the picture are it: it counts mostly what is "
+                                  "inside the inner ring, a little what is between them and hardly what is outside.");
             modified = ImGuiEx::Keyframeable::SliderFloat("Subject Size", &dof.autoFocusSize, 0.02f, 0.4f,
                                                           Property::DepthOfFieldAutoFocusSize, "%.2f",
                                                           {.resetValue = defaults.autoFocusSize}) ||
                        modified;
             ImGui::SetItemTooltip("How big a part of what it looks at a thing must be to be the subject: smaller "
-                                  "finds smaller and nearer things, larger only big ones");
+                                  "finds smaller and nearer things, larger only big ones. It only matters when there "
+                                  "is more than one thing in range; the green ring on the picture is what it picked.");
+            // what it found, so the settings can be seen at work
+            if (const auto found = D3D11::GetAutoFocusInfo())
+            {
+                const auto focusedAt = found->focus <= 0.0f      ? std::string("not yet")
+                                       : found->focus >= 50000.0f ? std::string("far away")
+                                                                  : std::format("{:.0f}", found->focus);
+                if (found->subject > 0.0f)
+                    ImGui::TextDisabled("Subject at %.0f, focused at %s", found->subject, focusedAt.c_str());
+                else
+                    ImGui::TextDisabled("No subject in range, focused at %s", focusedAt.c_str());
+            }
         }
         else if (followPin)
         {
