@@ -109,8 +109,8 @@ namespace IWXMVM::D3D11
         // lens: the focus on the subject in frame each frame (with followPoint, smoothed as it): autoArea of the
         // picture's middle looked at, a subject at least autoSize of it
         bool autoFocus = false;
-        float autoArea = 0.7f;
-        float autoSize = 0.08f;
+        float autoArea = 0.5f;
+        float autoSize = 0.06f;
         // lens: the cinematic bokeh, its far lights drawn as discs: how bright they are (0 to 4), how soft their edges
         // (0 crisp to 1) and how much colour fringes them (0 to 1)
         bool cinematic = false;

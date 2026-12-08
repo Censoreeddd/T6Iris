@@ -1663,11 +1663,13 @@ float apertureShape(float angle)
     return cos(side * 0.5f) / cos(a);
 }
 // Auto focus: the subject in frame. The depth at a grid of points over the picture (32 x 18), each counted by how
-// near the middle it is (a gaussian as wide as autoArea) into bins of depth (each 1.18 times the one before); the sky
-// and what has no depth are left out. The subject is the nearest cluster (a bin and the two beside it) of at least
-// autoSize of what's counted; the one the focus is on already needs only 0.6 of that, so the focus doesn't hunt between
-// two. Its depth: the mean of the nearer half of the cluster's, the near side of a face or a gun, where its eyes or its
-// sights are. 0 when there's nothing to focus on.
+// near the middle it is (a gaussian as wide as autoArea) into bins of depth (each 1.18 times the one before); the sky,
+// what has no depth and the ground are left out (a point whose neighbour below is much nearer is a floor running up
+// the picture, which would otherwise be the nearest thing there is). The subject is the nearest cluster (a bin and the
+// two beside it) of at least autoSize of what's counted; the one the focus is on already needs only 0.6 of that, so the
+// focus doesn't hunt between two. Its depth: the mean of the nearer half of the cluster's, the near side of a face or a
+// gun, where its eyes or its sights are (the whole mean when the nearer half is only a few stray points). 0 when
+// there's nothing to focus on.
 static const int AUTO_COLUMNS = 32;
 static const int AUTO_ROWS = 18;
 static const int AUTO_SAMPLES = 576;
@@ -1681,15 +1683,20 @@ float autoSubject(float previous)
     float bins[AUTO_BINS];
     [unroll] for (int b = 0; b < AUTO_BINS; ++b)
         bins[b] = 0.0f;
+    [loop] for (int s = 0; s < AUTO_SAMPLES; ++s)
+        depths[s] = sceneDepth(float2((s % AUTO_COLUMNS + 0.5f) / AUTO_COLUMNS, (s / AUTO_COLUMNS + 0.5f) / AUTO_ROWS));
     float sigma = max(autoArea, 0.1f) * 0.45f;
     float total = 0.0f;
     [loop] for (int i = 0; i < AUTO_SAMPLES; ++i)
     {
         float2 at = float2((i % AUTO_COLUMNS + 0.5f) / AUTO_COLUMNS, (i / AUTO_COLUMNS + 0.5f) / AUTO_ROWS);
         float2 away = (at - 0.5f) * float2(aspect, 1.0f);
-        float d = sceneDepth(at);
+        float d = depths[i];
+        // (the point below, read before it is itself replaced: the rows go down the picture)
+        float under = i + AUTO_COLUMNS < AUTO_SAMPLES ? depths[min(i + AUTO_COLUMNS, AUTO_SAMPLES - 1)] : d;
         float w = exp(-0.5f * dot(away, away) / (sigma * sigma));
-        bool counted = d > 0.0f && d < 900000.0f && w > 0.02f;
+        bool ground = under > 0.0f && under < d * 0.92f;
+        bool counted = d > 0.0f && d < 900000.0f && w > 0.02f && !ground;
         depths[i] = counted ? d : 0.0f;
         weights[i] = counted ? w : 0.0f;
         if (counted)
@@ -1715,18 +1722,16 @@ float autoSubject(float previous)
     }
     if (found < 0)
         return 0.0f;
-    // (the cluster's thickest bin, of it and the next)
+    // (the cluster's thickest bin, of the three: a stray few points in the bin beside it don't pull its middle, and
+    // a tie is the nearer)
     int best = found;
     float bestMass = -1.0f;
-    [unroll] for (int k = 0; k < 2; ++k)
+    [unroll] for (int k = -1; k <= 1; ++k)
     {
-        int c = min(found + k, AUTO_BINS - 1);
-        float below = c > 0 ? bins[max(c - 1, 0)] : 0.0f;
-        float above = c < AUTO_BINS - 1 ? bins[min(c + 1, AUTO_BINS - 1)] : 0.0f;
-        float mass = bins[c] + below + above;
-        if (mass > bestMass)
+        int c = clamp(found + k, 0, AUTO_BINS - 1);
+        if (bins[c] > bestMass + 0.0001f)
         {
-            bestMass = mass;
+            bestMass = bins[c];
             best = c;
         }
     }
@@ -1755,7 +1760,7 @@ float autoSubject(float previous)
             nearCount += weights[m];
         }
     }
-    return nearCount > 0.0f ? nearSum / nearCount : mean;
+    return nearCount > 0.0f && nearCount >= count * 0.3f ? nearSum / nearCount : mean;
 }
 // Follow Pin's focus, a step towards the depth under the pin each frame (in 1 / depth, as a lens's focus moves); none
 // before (0) or a step of 1 takes it at once
@@ -5347,8 +5352,9 @@ float4 ps(VS_OUT input) : SV_Target
             if (blur.type == ScreenBlur::LENS && !MakeLensHalfSize(blurFrameDesc.Width, blurFrameDesc.Height))
                 return;
             // the cinematic bokeh (the plain lens when it can't be made, and under the focus tint)
+            // (with the discs at no brightness it is the plain lens too, the lights not taken out of it)
             const bool cinematic = blur.type == ScreenBlur::LENS && blur.cinematic && !blur.showFocus &&
-                                   MakeCinematic() && MakeBokehTextures();
+                                   blur.bokehIntensity > 0.001f && MakeCinematic() && MakeBokehTextures();
             // Auto focus (Follow Pin's on the pin when its shader can't be made)
             const bool autoFocus = blur.type == ScreenBlur::LENS && blur.autoFocus && focusStepShader && MakeAutoFocus();
 

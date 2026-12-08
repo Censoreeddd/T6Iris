@@ -100,8 +100,8 @@ namespace IWXMVM::Types
         float focusSmoothing = 0.3f;
         // Auto focus: how much of the picture's middle it looks at, 0.2 (a small middle) to 1 (all of it), and how big a
         // part of that a thing must be to count as the subject, 0.02 to 0.4 (smaller finds smaller things)
-        float autoFocusArea = 0.7f;
-        float autoFocusSize = 0.08f;
+        float autoFocusArea = 0.5f;
+        float autoFocusSize = 0.06f;
         // The cinematic bokeh's: how bright its discs are (0 to 4), how soft their edges (0 crisp, 1 soft) and how much
         // colour fringes their edges (0 none, 1 much)
         float cinematicIntensity = 1.0f;
