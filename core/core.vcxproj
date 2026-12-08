@@ -252,6 +252,7 @@
     <ClCompile Include="src\UI\Components\ControlsMenu.cpp" />
     <ClCompile Include="src\UI\Components\Credits.cpp" />
     <ClCompile Include="src\UI\Components\IntroLogo.cpp" />
+    <ClCompile Include="src\UI\Components\UpdateCheck.cpp" />
     <ClCompile Include="src\UI\Components\Timeline.cpp" />
     <ClCompile Include="src\UI\Components\TimelineGraph.cpp" />
     <ClCompile Include="src\UI\Components\ReloadStrip.cpp" />
@@ -391,6 +392,7 @@
     <ClInclude Include="src\Components\ForeignAnimations.hpp" />
     <ClInclude Include="src\Components\DemoSceneLogic.hpp" />
     <ClInclude Include="src\Components\FilmSummaryLogic.hpp" />
+    <ClInclude Include="src\Components\UpdateCheckLogic.hpp" />
     <ClInclude Include="src\Components\ReloadProfiles.hpp" />
     <ClInclude Include="src\Components\TransitionLogic.hpp" />
     <ClInclude Include="src\Components\KillstreakLogic.hpp" />
@@ -459,6 +461,7 @@
     <ClInclude Include="src\UI\Components\ControlsMenu.hpp" />
     <ClInclude Include="src\UI\Components\Credits.hpp" />
     <ClInclude Include="src\UI\Components\IntroLogo.hpp" />
+    <ClInclude Include="src\UI\Components\UpdateCheck.hpp" />
     <ClInclude Include="src\UI\Components\Timeline.hpp" />
     <ClInclude Include="src\UI\Components\TimelineGraph.hpp" />
     <ClInclude Include="src\UI\Components\ReloadStrip.hpp" />

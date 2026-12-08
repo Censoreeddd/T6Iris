@@ -8,7 +8,9 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Layout.hpp"
+#include "UI/Components/UpdateCheck.hpp"
 #include "Mod.hpp"
+#include "Version.hpp"
 
 namespace IWXMVM::UI
 {
@@ -235,6 +237,26 @@ namespace IWXMVM::UI
         }
         changed |= ImGui::Checkbox("Logo animation at start", &preferences.showIntroLogo);
         ImGui::SetItemTooltip("The logo plays once as the game starts (a click or a key skips it)");
+        if (ReleaseRepository(Mod::GetGameInterface()->GetGame()))
+        {
+            constexpr std::array MODES = {"Ask me", "Check without asking", "Never"};
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+            changed |= ImGui::Combo("Check for updates at start", &preferences.updateCheck, MODES.data(),
+                                    static_cast<int>(MODES.size()));
+            ImGui::SetItemTooltip("As the game starts, the editor can look on GitHub for a newer release: one request to "
+                                  "github.com, with nothing downloaded or installed (a newer version is only told of, "
+                                  "with a link to its page). Ask me: it asks first, and nothing is sent unless you say "
+                                  "yes. Check without asking: it looks at every start. Never: it doesn't");
+            ImGui::BeginDisabled(UpdateCheck::IsLooking());
+            if (ImGui::Button("Check for updates now"))
+                UpdateCheck::CheckNow();
+            ImGui::EndDisabled();
+            if (const auto status = UpdateCheck::GetStatus(); !status.empty())
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", status.c_str());
+            }
+        }
         if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
         {
             changed |= ImGui::Checkbox("Best model detail in demos", &preferences.bestModelDetail);

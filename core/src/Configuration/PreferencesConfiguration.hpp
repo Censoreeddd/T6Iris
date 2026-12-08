@@ -82,6 +82,10 @@ namespace IWXMVM
         bool campathLoadsAtCamera = true;
         // the logo animation played once as the game starts
         bool showIntroLogo = true;
+        // the update check (see UI::UpdateCheck): nothing is sent before it is allowed. At a start of the game it
+        // asks, looks without asking, or does neither
+        static constexpr int UPDATE_CHECK_ASK = 0, UPDATE_CHECK_ALWAYS = 1, UPDATE_CHECK_NEVER = 2;
+        int updateCheck = UPDATE_CHECK_ASK;
         // models drawn at their best detail while a film plays, however far they are
         bool bestModelDetail = true;
         // Black Ops 2: the multiplayer game's other factions' characters (68 models) joining the Actors tab's list, built

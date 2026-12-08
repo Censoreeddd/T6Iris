@@ -77,6 +77,12 @@ New in 1.4.2:
   grey, each in a lane of its own, so the frags can be found without going back to the
   game's screen. The Kills tab lists them and jumps between them. Films saved in an
   online match hold no list of kills and show none (private and bot matches do).
+- Update check. At the start of the game T6Iris asks whether it may look on GitHub for a
+  newer release. Check now makes one request to github.com and tells you if a newer
+  version is out, with a link to its page; nothing is downloaded or installed, and the
+  question is only asked once if you tick Remember my answer. Preferences' Check for
+  updates at start changes the answer later (Ask me, Check without asking, Never), and
+  Check for updates now looks whenever you want.
 - Also new. Actors: an animation overlay on the upper or lower body (with a bone mask,
   and the animation browser to pick its animation from),
   a partner's clip lined up with another's, a held prop handed over to another actor,

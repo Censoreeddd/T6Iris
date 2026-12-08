@@ -7,4 +7,7 @@ namespace IWXMVM::UI::IntroLogo
 {
     // each frame, in the ImGui frame after the rest is drawn
     void Draw();
+
+    // whether it is over (or won't play: switched off, or no logo in the plugin), for what waits for it
+    bool IsDone();
 }

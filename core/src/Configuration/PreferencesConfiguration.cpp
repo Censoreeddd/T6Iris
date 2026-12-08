@@ -63,6 +63,8 @@ namespace IWXMVM
         Configuration::ReadValueInto<bool>(j, "campaignCharacters", campaignCharacters);
         Configuration::ReadValueInto<bool>(j, "movingFaces", movingFaces);
         Configuration::ReadValueInto<bool>(j, "showIntroLogo", showIntroLogo);
+        Configuration::ReadValueInto<int>(j, "updateCheck", updateCheck);
+        updateCheck = std::clamp(updateCheck, UPDATE_CHECK_ASK, UPDATE_CHECK_NEVER);
         Configuration::ReadValueInto<float>(j, "nearClip", nearClip);
         Configuration::ReadValueInto<int>(j, "compositionGuide", compositionGuide);
         Configuration::ReadValueInto<int>(j, "compositionGuideTurn", compositionGuideTurn);
@@ -167,6 +169,7 @@ namespace IWXMVM
         j["campaignCharacters"] = campaignCharacters;
         j["movingFaces"] = movingFaces;
         j["showIntroLogo"] = showIntroLogo;
+        j["updateCheck"] = updateCheck;
         j["nearClip"] = nearClip;
         j["compositionGuide"] = compositionGuide;
         j["compositionGuideTurn"] = compositionGuideTurn;

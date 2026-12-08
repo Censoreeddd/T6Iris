@@ -132,6 +132,11 @@ namespace IWXMVM::UI::IntroLogo
         }
     }
 
+    bool IsDone()
+    {
+        return state == State::Done;
+    }
+
     void Draw()
     {
         if (state == State::Done)
