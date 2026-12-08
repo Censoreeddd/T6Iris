@@ -147,7 +147,7 @@ namespace IWXMVM::Components::VisualsLogic
             MakeSetting("r_dof_iris_cinematicedge", "Cinematic Edge", Kind::Number,
                         Property::DepthOfFieldCinematicEdge,
                         [](Settings& s) -> float& { return s.dof.cinematicEdge; }),
-            MakeSetting("r_dof_iris_cinematicfringe", "Cinematic Fringe", Kind::Number,
+            MakeSetting("r_dof_iris_cinematicfringe", "Chromatic Aberration", Kind::Number,
                         Property::DepthOfFieldCinematicFringe,
                         [](Settings& s) -> float& { return s.dof.cinematicFringe; }),
 

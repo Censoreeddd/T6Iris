@@ -133,6 +133,7 @@
     <ClCompile Include="AnimationCatalogTests.cpp" />
     <ClCompile Include="AnimationPackTests.cpp" />
     <ClCompile Include="BoneCameraTests.cpp" />
+    <ClCompile Include="BokehPresetsTests.cpp" />
     <ClCompile Include="CharacterLogicTests.cpp" />
     <ClCompile Include="GripTests.cpp" />
     <ClCompile Include="CampathTests.cpp" />

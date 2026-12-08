@@ -112,11 +112,11 @@ namespace IWXMVM::D3D11
         float autoArea = 0.5f;
         float autoSize = 0.06f;
         // lens: the cinematic bokeh, its far lights drawn as discs: how bright they are (0 to 4), how soft their edges
-        // (0 crisp to 1) and how much colour fringes them (0 to 1)
+        // (0 crisp to 1) and how much chromatic aberration they have (0 to 1)
         bool cinematic = false;
         float bokehIntensity = 1.0f;
         float bokehEdge = 0.2f;
-        float bokehFringe = 0.3f;
+        float bokehFringe = 0.4f;
         // where the game keeps the view of its linear depth (each pixel's distance from the camera, in its units),
         // read each frame (the game makes it again with its renderer)
         ID3D11ShaderResourceView* const* depth = nullptr;

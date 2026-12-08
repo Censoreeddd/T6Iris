@@ -1574,7 +1574,7 @@ cbuffer Blur : register(b0)
     float bokehMode;       // lens: 1 the cinematic bokeh (its far lights drawn as discs)
     float bokehIntensity;  // cinematic: how bright the discs are, 0 to 4
     float bokehEdge;       // cinematic: 0 crisp edges to 1 soft ones
-    float bokehFringe;     // cinematic: 0 to 1, how much colour fringes the discs' edges
+    float bokehFringe;     // cinematic: 0 to 1, how much chromatic aberration the discs have
     float autoFocus;       // lens: 1 the focus on the subject in frame (its own step, autoFocusStep)
     float autoArea;        // auto focus: how much of the picture's middle it looks at, 0.2 to 1
     float autoSize;        // auto focus: how big a part of that a thing must be to be the subject, 0.02 to 0.4
@@ -2160,9 +2160,9 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
 // pixels, in blocks of 2 x 2) is a quad of its blur's radius (a vertex shader for each, 6 to a block, off the picture
 // where the block has no spot), added into a half size picture of its own: lights overlap brighter. The disc is round,
 // or the aperture's blades, squeezed to a cat's eye by where the light is on the picture, brighter at its rim, with a
-// soft or crisp edge and colour fringes at it. Brighter as the light is, not as its disc is wide (a wide disc is
-// dimmer, but only as its square root). What is sharper than the light, so in front of it, takes it no farther than
-// twice its own blur.
+// soft or crisp edge and a chromatic aberration (red's copy moved out from the picture's middle and blue's in).
+// Brighter as the light is, not as its disc is wide (a wide disc is dimmer, but only as its square root). What is
+// sharper than the light, so in front of it, takes it no farther than twice its own blur.
 struct DISC
 {
     float4 pos : SV_POSITION;
@@ -2170,6 +2170,16 @@ struct DISC
     nointerpolation float4 color : TEXCOORD1;  // the light's colour, as bright as its disc is
     nointerpolation float4 info : TEXCOORD2;   // its radius (full size pixels), where it is (uv)
 };
+// the room a disc's quad has beyond its radius: its soft edge and the chromatic aberration's shift
+float discMargin(float radius)
+{
+    return 2.0f + bokehEdge * radius * 0.3f + bokehFringe * radius * 0.12f;
+}
+// how far a point is from a disc's middle, the disc a cat's eye: the farther of two discs' (see Swirl)
+float discFar(float2 p, float2 eye)
+{
+    return max(length(p + eye), length(p - eye));
+}
 DISC discVs(uint id : SV_VertexID)
 {
     DISC output;
@@ -2203,7 +2213,7 @@ DISC discVs(uint id : SV_VertexID)
     if (radius < 1.0f)
         return output;
     float2 where_ = at / weight / float2(width_, height_);
-    float margin = 2.0f + bokehEdge * radius * 0.3f;
+    float margin = discMargin(radius);
     float2 extent = (radius + margin) * bokehScale * pixel;
     float x = (corner == 1u || corner >= 4u) ? 1.0f : -1.0f;
     float y = (corner == 2u || corner == 3u || corner == 5u) ? 1.0f : -1.0f;
@@ -2218,20 +2228,24 @@ DISC discVs(uint id : SV_VertexID)
 float4 discPs(DISC input) : SV_Target
 {
     float radius = input.info.x;
-    float margin = 2.0f + bokehEdge * radius * 0.3f;
-    float2 p = input.local * (radius + margin);
+    float2 p = input.local * (radius + discMargin(radius));
     float far_ = length(p);
     float edge = max(1.5f, bokehEdge * radius * 0.5f);
     // (Swirl's cat's eye, from where the light is: two discs, each moved half the way off along the line from the
     // picture's middle, share the disc)
     float2 fromMiddle = (input.info.yz - 0.5f) / pixel;
-    float eyeShift = swirl * 1.7f * saturate(length(fromMiddle) / (0.4f * length(1.0f / pixel)));
-    float2 eye = fromMiddle / max(length(fromMiddle), 0.001f) * eyeShift * radius * 0.5f;
-    float farthest = max(length(p + eye), length(p - eye));
-    // (colour fringes: red's disc a little wider than green's, blue's a little narrower)
-    float3 reach = radius * apertureShape(atan2(p.y, p.x)) * (1.0f + bokehFringe * 0.05f * float3(1.0f, 0.0f, -1.0f));
+    float2 outward = fromMiddle / max(length(fromMiddle), 0.001f);
+    float towardsEdge = saturate(length(fromMiddle) / (0.4f * length(1.0f / pixel)));
+    float2 eye = outward * (swirl * 1.7f * towardsEdge) * radius * 0.5f;
+    // (the chromatic aberration, a lens's: red's disc moved out from the picture's middle and blue's in, green's
+    // where it is, by a part of the disc's size that grows towards the picture's edges; a light is what its colours
+    // reach, so one side of it is edged red and the other blue)
+    float2 split = outward * (bokehFringe * radius * 0.12f * (0.3f + 0.7f * towardsEdge));
+    float3 farthest = float3(discFar(p - split, eye), discFar(p, eye), discFar(p + split, eye));
+    float3 reach = radius * float3(apertureShape(atan2(p.y - split.y, p.x - split.x)), apertureShape(atan2(p.y, p.x)),
+                                   apertureShape(atan2(p.y + split.y, p.x + split.x)));
     float3 inside = saturate((reach - farthest) / edge + 0.5f);
-    float rim = saturate(farthest / max(radius, 1.0f));
+    float rim = saturate(farthest.y / max(radius, 1.0f));
     rim *= rim;
     float rims = lerp(1.0f, 0.3f + 2.1f * rim * rim, ring);
     // (the half size pixel here: sharper than the light, so nearer, it takes the disc no farther than twice its blur)

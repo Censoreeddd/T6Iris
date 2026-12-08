@@ -113,7 +113,7 @@ namespace IWXMVM::Types
         DollyAimTarget,
 
         // the Lens blur's Auto focus (how much of the picture's middle it looks at, how big a part of it a subject must
-        // be) and the cinematic bokeh's discs (their brightness, edge softness and colour fringes)
+        // be) and the cinematic bokeh's discs (their brightness, edge softness and chromatic aberration)
         DepthOfFieldAutoFocusArea,
         DepthOfFieldAutoFocusSize,
         DepthOfFieldCinematicIntensity,

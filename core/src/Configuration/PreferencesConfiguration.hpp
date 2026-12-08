@@ -144,6 +144,8 @@ namespace IWXMVM
         // presets of actors' looks and clips by name: {"looks": {name: look}, "clips": {name: clips}}, see
         // Components::Actors
         nlohmann::json actorPresets = nlohmann::json::object();
+        // presets of the lens and its bokeh by name: {name: preset}, see Components::BokehPresets
+        nlohmann::json bokehPresets = nlohmann::json::object();
         // what the user says of reload animations, by animation (see Components::ReloadProfiles)
         nlohmann::json reloadProfiles = nlohmann::json::object();
         // this PC's values of the Look tab's Quality section, while working and while Record runs (see
@@ -194,6 +196,7 @@ namespace IWXMVM
         const std::string_view NODE_LOOK_SECTIONS_OPEN = "lookSectionsOpen";
         const std::string_view NODE_PANEL_SECTIONS_CLOSED = "panelSectionsClosed";
         const std::string_view NODE_ACTOR_PRESETS = "actorPresets";
+        const std::string_view NODE_BOKEH_PRESETS = "bokehPresets";
         const std::string_view NODE_RELOAD_PROFILES = "reloadProfiles";
         const std::string_view NODE_QUALITY = "quality";
         const std::string_view NODE_HIDDEN_MAP_EFFECTS = "hiddenMapEffects";

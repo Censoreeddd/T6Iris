@@ -103,10 +103,10 @@ namespace IWXMVM::Types
         float autoFocusArea = 0.5f;
         float autoFocusSize = 0.06f;
         // The cinematic bokeh's: how bright its discs are (0 to 4), how soft their edges (0 crisp, 1 soft) and how much
-        // colour fringes their edges (0 none, 1 much)
+        // chromatic aberration they have (0 none, 1 much: red's disc moved out from the picture's middle and blue's in)
         float cinematicIntensity = 1.0f;
         float cinematicEdge = 0.2f;
-        float cinematicFringe = 0.3f;
+        float cinematicFringe = 0.4f;
         // (not a setting: the picture shows what's in focus while the section is open with it on)
         bool showFocus = false;
     };

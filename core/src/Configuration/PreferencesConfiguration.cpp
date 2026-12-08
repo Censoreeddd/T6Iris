@@ -110,6 +110,9 @@ namespace IWXMVM
         Configuration::ReadValueInto<nlohmann::json>(j, NODE_ACTOR_PRESETS, actorPresets);
         if (!actorPresets.is_object())
             actorPresets = nlohmann::json::object();
+        Configuration::ReadValueInto<nlohmann::json>(j, NODE_BOKEH_PRESETS, bokehPresets);
+        if (!bokehPresets.is_object())
+            bokehPresets = nlohmann::json::object();
         Configuration::ReadValueInto<nlohmann::json>(j, NODE_RELOAD_PROFILES, reloadProfiles);
         if (!reloadProfiles.is_object())
             reloadProfiles = nlohmann::json::object();
@@ -202,6 +205,7 @@ namespace IWXMVM
         j[NODE_LOOK_SECTIONS_OPEN] = lookSectionsOpen;
         j[NODE_PANEL_SECTIONS_CLOSED] = panelSectionsClosed;
         j[NODE_ACTOR_PRESETS] = actorPresets;
+        j[NODE_BOKEH_PRESETS] = bokehPresets;
         j[NODE_RELOAD_PROFILES] = reloadProfiles;
         j[NODE_QUALITY] = quality;
         j[NODE_HIDDEN_MAP_EFFECTS] = hiddenMapEffects;

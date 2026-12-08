@@ -77,6 +77,8 @@ namespace IWXMVM::UI
         void RenderDOF();
         void RenderBlur();
         bool RenderLens();
+        // the Lens's bokeh presets: a combo that applies one and a button that saves the lens and bokeh as a new one
+        bool RenderBokehPresets();
         void RenderSky();
         void RenderFog();
         void RenderDvars();
@@ -176,6 +178,8 @@ namespace IWXMVM::UI
         // what the tab named the change of this frame, and its message
         std::optional<std::string> namedChange;
         std::optional<std::string> namedMessage;
+        // the name typed for a bokeh preset to save
+        std::string bokehPresetName;
 
         // the ReShade section's folds open, by their technique's id
         std::set<std::string> openReShadeFolds;

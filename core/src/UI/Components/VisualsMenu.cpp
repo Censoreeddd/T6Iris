@@ -14,6 +14,7 @@
 #include "Components/KeyframeSerializer.hpp"
 #include "Components/Tracking.hpp"
 #include "Components/Lens.hpp"
+#include "Components/BokehPresets.hpp"
 #include "Utilities/MathUtils.hpp"
 
 #include "UI/UIManager.hpp"
@@ -1810,6 +1811,98 @@ namespace IWXMVM::UI
 
     // The Lens blur's rows: where it's sharp (with the distance at the picture's centre to focus on), the lens, and
     // the bokeh. Says whether a setting changed.
+    // Bokeh presets: a combo that applies one (right-click deletes it; its name shows while the settings are as it
+    // has them) and a button that saves the lens and bokeh as they are, by a name. What a preset holds is the lens and
+    // its bokeh down to the last of them, not the focus (see Components::BokehPresets)
+    bool VisualsMenu::RenderBokehPresets()
+    {
+        namespace Presets = Components::BokehPresets;
+        auto& saved = PreferencesConfiguration::Get().bokehPresets;
+        if (!saved.is_object())
+            saved = nlohmann::json::object();
+        auto& dof = visuals.dof;
+        bool modified = false;
+
+        std::vector<std::string> names;
+        for (const auto& [name, _] : saved.items())
+            names.push_back(name);
+        std::string current;
+        for (const auto& name : names)
+            if (Presets::Matches(dof, saved[name]))
+            {
+                current = name;
+                break;
+            }
+
+        const auto& style = ImGui::GetStyle();
+        const auto saveWidth = ImGui::CalcTextSize(ICON_FA_FLOPPY_DISK " Save").x + style.FramePadding.x * 2;
+        ImGui::PushID("bokehPresets");
+
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - saveWidth - style.ItemSpacing.x);
+        const auto preview = std::format(ICON_FA_BOOKMARK " {}", current.empty() ? "Bokeh Presets" : current);
+        if (ImGui::BeginCombo("##presets", preview.c_str(), ImGuiComboFlags_HeightLarge))
+        {
+            if (names.empty())
+                ImGui::TextDisabled("No presets yet: save one with the button next to this");
+            for (const auto& name : names)
+            {
+                if (ImGui::Selectable(name.c_str(), name == current))
+                {
+                    Presets::Apply(dof, saved[name]);
+                    NameChange(std::format("apply bokeh preset {}", name), std::format("Bokeh preset {} applied", name));
+                    modified = true;
+                }
+                ImGui::SetItemTooltip("Right-click to delete it");
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+                {
+                    saved.erase(name);
+                    Configuration::Get().Write(true);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Puts a lens and bokeh saved before on this one: the lens, its shape, size and discs, "
+                              "not the focus");
+
+        ImGui::SameLine();
+        constexpr auto SAVE_POPUP = "##saveBokehPreset";
+        if (ImGui::Button(ICON_FA_FLOPPY_DISK " Save", ImVec2(saveWidth, 0)))
+        {
+            bokehPresetName = current;
+            ImGui::OpenPopup(SAVE_POPUP);
+        }
+        ImGui::SetItemTooltip("Saves the lens and its bokeh as they are now, as a preset (not the focus)");
+        if (ImGui::BeginPopup(SAVE_POPUP))
+        {
+            if (ImGui::IsWindowAppearing())
+                ImGui::SetKeyboardFocusHere();
+            char buffer[64];
+            strncpy_s(buffer, bokehPresetName.c_str(), _TRUNCATE);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+            const bool entered = ImGui::InputTextWithHint("##bokehPresetName", "Name", buffer, sizeof(buffer),
+                                                          ImGuiInputTextFlags_EnterReturnsTrue);
+            bokehPresetName = buffer;
+            // (spaces at its ends aren't a name)
+            auto name = bokehPresetName;
+            name.erase(0, name.find_first_not_of(' '));
+            name.erase(name.find_last_not_of(' ') + 1);
+            const bool exists = std::ranges::find(names, name) != names.end();
+            ImGui::BeginDisabled(name.empty());
+            if (ImGui::Button(exists ? "Replace" : "Save") || (entered && !name.empty()))
+            {
+                saved[name] = Presets::ToJson(dof);
+                Configuration::Get().Write(true);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
+            if (exists)
+                ImGui::SetItemTooltip("A preset of that name is replaced");
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+        return modified;
+    }
+
     bool VisualsMenu::RenderLens()
     {
         auto& dof = visuals.dof;
@@ -2028,6 +2121,8 @@ namespace IWXMVM::UI
         }
 
         ImGui::Dummy(ImVec2(0.0f, 5.0f));
+        modified = RenderBokehPresets() || modified;
+        ImGui::Dummy(ImVec2(0.0f, 5.0f));
         modified = ImGuiEx::Keyframeable::SliderFloat("Focal Length", &dof.focalLength, 10, 300,
                                                       Property::DepthOfFieldFocalLength, "%.0f mm",
                                                       {.resetValue = defaults.focalLength}) ||
@@ -2110,11 +2205,14 @@ namespace IWXMVM::UI
                                                           {.resetValue = defaults.cinematicEdge}) ||
                        modified;
             ImGui::SetItemTooltip("How soft the discs' edges are: 0 is crisp, 1 is soft");
-            modified = ImGuiEx::Keyframeable::SliderFloat("Colour Fringe", &dof.cinematicFringe, 0, 1,
+            modified = ImGuiEx::Keyframeable::SliderFloat("Chromatic Aberration", &dof.cinematicFringe, 0, 1,
                                                           Property::DepthOfFieldCinematicFringe, "%.2f",
                                                           {.resetValue = defaults.cinematicFringe}) ||
                        modified;
-            ImGui::SetItemTooltip("A fine colour fringe at the discs' edges, as a real lens leaves");
+            ImGui::SetItemTooltip("A lens's chromatic aberration on the discs: red's copy of each moved out from the "
+                                  "picture's middle and blue's in, so one side of a disc is edged red and the other "
+                                  "blue, more towards the picture's edges. A little is a real lens's, a lot is "
+                                  "a glitch's");
         }
 
         ImGui::Dummy(ImVec2(0.0f, 5.0f));

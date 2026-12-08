@@ -258,7 +258,7 @@ namespace IWXMVM::Components
                                                  ICON_FA_CAMERA " DOF Cinematic Edge",
                                                  Types::KeyframeValueType::FloatingPoint, 0, 1);
     Types::KeyframeableProperty dofCinematicFringe(Types::KeyframeablePropertyType::DepthOfFieldCinematicFringe,
-                                                   ICON_FA_CAMERA " DOF Cinematic Fringe",
+                                                   ICON_FA_CAMERA " DOF Chromatic Aberration",
                                                    Types::KeyframeValueType::FloatingPoint, 0, 1);
     Types::KeyframeableProperty dofBlurStrength(Types::KeyframeablePropertyType::DepthOfFieldBlurStrength,
                                                 ICON_FA_WIND " Blur Strength",
