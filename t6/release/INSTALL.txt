@@ -62,6 +62,21 @@ New in 1.4.2:
   texture is now the game's depth with its samples resolved to one, the one the lens blur
   reads (Preferences: ReShade depth with anti-aliasing, on by default; with anti-aliasing
   off it does nothing).
+- Cinematic bokeh and Auto focus. Cinematic Bokeh is a third blur beside Depth of Field
+  and Lens (Bokeh): every bright far light becomes a crisp disc of its own, with Disc
+  Brightness, Disc Edge and a Chromatic Aberration that fringes the discs the way a lens
+  does (all can be keyed). Bokeh Presets keeps a lens's bokeh under a name to set again.
+  The focus can be set to Auto: it finds the subject in the middle of the picture by
+  itself, leaving out sloped ground and things beside it, and moves the focus there
+  (Smoothing sets how fast, Look Area how much of the picture it looks at, Subject Size
+  how big a thing must be). While you drag one of those, the view shows what it looks at
+  and found.
+- Kills and deaths on the timeline. The timeline's Markers row marks the film's kills and
+  deaths, read from the film's own file: the kills of the player you follow in green
+  (gold for a multi-kill or a collateral), their deaths in red and everyone else's in
+  grey, each in a lane of its own, so the frags can be found without going back to the
+  game's screen. The Kills tab lists them and jumps between them. Films saved in an
+  online match hold no list of kills and show none (private and bot matches do).
 - Also new. Actors: an animation overlay on the upper or lower body (with a bone mask,
   and the animation browser to pick its animation from),
   a partner's clip lined up with another's, a held prop handed over to another actor,
