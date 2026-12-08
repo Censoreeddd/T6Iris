@@ -82,7 +82,8 @@ New in 1.4.2:
   a partner's clip lined up with another's, a held prop handed over to another actor,
   and external OBJ props and .semodel characters. The dolly camera's Aim at target.
   Saved layouts for the editor's windows. A sturdier film load (a pre-roll when seeking
-  back, a longer wait for the Theater to load).
+  back, a longer wait for the Theater to load). A campath node added where one already
+  is replaces it, instead of being refused.
 - Crash reports. What ends the game (the error, where it was, the game's memory) is
   written to IWXMVM.log, and a game that dies while a film plays now closes instead of
   hanging. Shader compiles, image loads, drawing and the editor's own windows are

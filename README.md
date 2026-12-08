@@ -92,7 +92,7 @@ Every key can be changed in Controls; **?** lists them all in the game.
 | **Space** | Play or pause |
 | **B / N** | Start / end of the recording range |
 | **F**, or hold right mouse | Fly the free camera |
-| **K** | Add a campath node |
+| **K** | Add a campath node (one at the playhead is replaced) |
 
 ## Building it yourself
 

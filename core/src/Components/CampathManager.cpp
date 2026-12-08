@@ -73,10 +73,25 @@ namespace IWXMVM::Components
             const auto& property = GetCampathProperty();
             auto& keyframeManager = KeyframeManager::Get();
             const auto tick = Playback::GetTimelineTick();
-            if (std::ranges::find(keyframeManager.GetKeyframes(property), tick, &Types::Keyframe::tick) !=
-                keyframeManager.GetKeyframes(property).end())
+            const auto& placed = keyframeManager.GetKeyframes(property);
+            if (const auto here = std::ranges::find(placed, tick, &Types::Keyframe::tick); here != placed.end())
             {
-                UI::Toasts::Show(std::format("There's already a node at {}", UI::Toasts::FormatTime(tick)));
+                // a node placed over another replaces it (as Update does for the one at the playhead), one step of the
+                // undo history, its ease kept; the camera where the node already is changes nothing
+                auto replaced = *here;
+                replaced.value = GetCameraData(here->value.cameraData.rotation);
+                if (KeyframeLogic::IsSameCamera(here->value.cameraData, replaced.value.cameraData))
+                {
+                    UI::Toasts::Show(
+                        std::format("The node at {} is already where the camera is", UI::Toasts::FormatTime(tick)));
+                    return;
+                }
+                const auto& camera = replaced.value.cameraData;
+                keyframeManager.ChangeKeyframes(property, {replaced}, "replace node");
+                LOG_DEBUG("Replaced the node at tick {} with (x: {}; y: {}; z: {}) and (pitch: {}; yaw: {}; roll: {})",
+                          tick, camera.position.x, camera.position.y, camera.position.z, camera.rotation.x,
+                          camera.rotation.y, camera.rotation.z);
+                UI::Toasts::Show(std::format("Node at {} replaced", UI::Toasts::FormatTime(tick)), true);
                 return;
             }
 
@@ -570,13 +585,13 @@ namespace IWXMVM::Components
 
         UI::Commands::Register({
             .id = "campath.addNode",
-            .label = "Add a campath node",
+            .label = "Add a campath node (replaces the one at the playhead)",
             .category = "Campath",
             .defaults = {ImGuiKey_K},
             .contexts = flyingOrNot,
             .unavailable = WhyCantPlaceNodes,
             .run = AddNode,
-            .keywords = "dolly path keyframe camera",
+            .keywords = "dolly path keyframe camera replace overwrite",
         });
         UI::Commands::Register({
             .id = "campath.updateNode",
