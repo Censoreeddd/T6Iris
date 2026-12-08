@@ -1,6 +1,7 @@
 #include "StdInclude.hpp"
 #include "Theater.hpp"
 #include "Components/DemoSceneLogic.hpp"
+#include "Components/FilmSummaryLogic.hpp"
 
 #include <bitset>
 #include <set>
@@ -216,10 +217,11 @@ namespace IWXMVM::T6::Theater
             return std::filesystem::path(exePath).parent_path() / "Plugins" / "OpenNetStorage" / "Cloud" / "FILM_MP";
         }
 
-        // the film's times, read once per file
+        // the film's times and summary (its players and bookmarks), read once per file
         std::mutex timesMutex;
         std::filesystem::path timesPath;
         std::optional<FilmTimes> times;
+        std::shared_ptr<const FilmSummaryLogic::Summary> summary;
 
         // the film's file, found once per film (see FindFilmFile)
         std::mutex fileMutex;
@@ -1248,7 +1250,7 @@ namespace IWXMVM::T6::Theater
     }
     }  // namespace
 
-    std::optional<FilmTimes> ReadFilmTimes(const std::filesystem::path& path)
+    std::optional<std::vector<std::uint8_t>> ReadFilmSummary(const std::filesystem::path& path)
     {
         std::ifstream file(path, std::ios::binary);
         if (!file)
@@ -1281,32 +1283,84 @@ namespace IWXMVM::T6::Theater
 
         std::uint32_t size = 0;
         std::memcpy(&size, data.data() + last->first - 4, 4);
-        const auto metadata = Inflate::Raw(std::span(data.data() + last->first, last->second), size);
+        auto metadata = Inflate::Raw(std::span(data.data() + last->first, last->second), size);
         if (!metadata || metadata->size() < 12)
             return std::nullopt;
-
-        std::int32_t start = 0, end = 0;
-        std::memcpy(&start, metadata->data() + 4, 4);
-        std::memcpy(&end, metadata->data() + 8, 4);
-        if (start < 0 || end <= start)
-            return std::nullopt;
-        return FilmTimes{start, end};
+        return metadata;
     }
+
+    namespace
+    {
+        std::optional<FilmTimes> TimesOf(const std::vector<std::uint8_t>& metadata)
+        {
+            std::int32_t start = 0, end = 0;
+            std::memcpy(&start, metadata.data() + 4, 4);
+            std::memcpy(&end, metadata.data() + 8, 4);
+            if (start < 0 || end <= start)
+                return std::nullopt;
+            return FilmTimes{start, end};
+        }
+    }  // namespace
+
+    std::optional<FilmTimes> ReadFilmTimes(const std::filesystem::path& path)
+    {
+        const auto metadata = ReadFilmSummary(path);
+        return metadata ? TimesOf(*metadata) : std::nullopt;
+    }
+
+    namespace
+    {
+        // reads the film's file when the film changed (the caller holds timesMutex)
+        void RefreshFilm(const std::filesystem::path& path)
+        {
+            if (path == timesPath)
+                return;
+            timesPath = path;
+            times = std::nullopt;
+            summary.reset();
+            if (path.empty())
+                return;
+
+            if (const auto metadata = ReadFilmSummary(path))
+            {
+                times = TimesOf(*metadata);
+                if (auto read = FilmSummaryLogic::Read(*metadata))
+                {
+                    summary = std::make_shared<const FilmSummaryLogic::Summary>(std::move(*read));
+                    std::size_t kills = 0;
+                    for (const auto& bookmark : summary->bookmarks)
+                        kills += bookmark.type == FilmSummaryLogic::BOOKMARK_KILL;
+                    LOG_INFO("T6: film {} has {} players and {} bookmarks, {} of them kills", path.filename().string(),
+                             summary->players.size(), summary->bookmarks.size(), kills);
+                }
+                else
+                {
+                    LOG_WARN("T6: couldn't read the players and bookmarks of {}, so its timeline shows no kills",
+                             path.filename().string());
+                }
+            }
+
+            if (times)
+                LOG_INFO("T6: film {} runs from {} to {} ms", path.filename().string(), times->start, times->end);
+            else
+                LOG_WARN("T6: couldn't read the start and end of {}", path.string());
+        }
+    }  // namespace
 
     std::optional<FilmTimes> GetFilmTimes()
     {
         const auto path = GetFilmPath();
         std::lock_guard lock(timesMutex);
-        if (path != timesPath)
-        {
-            timesPath = path;
-            times = path.empty() ? std::nullopt : ReadFilmTimes(path);
-            if (times)
-                LOG_INFO("T6: film {} runs from {} to {} ms", path.filename().string(), times->start, times->end);
-            else if (!path.empty())
-                LOG_WARN("T6: couldn't read the start and end of {}", path.string());
-        }
+        RefreshFilm(path);
         return times;
+    }
+
+    std::shared_ptr<const FilmSummaryLogic::Summary> GetFilmSummary()
+    {
+        const auto path = GetFilmPath();
+        std::lock_guard lock(timesMutex);
+        RefreshFilm(path);
+        return summary;
     }
 
     namespace

@@ -1804,19 +1804,24 @@ namespace IWXMVM::UI
                     tooltip.push_back(std::format("{}  Bomb planted", KillFinder::FormatTick(at)));
             }
         }
-        for (const auto& entry : KillFinder::GetEntries())
+        // (the player's kills last and tallest, so that they stand out of their deaths and the others' kills, which
+        // are there to be seen against; each on a dark edge, to read on the capture range's band and on one another)
+        for (const bool kills : {false, true})
         {
-            const auto tick = Playback::ToTimelineTick(KillFinder::GetKill(entry).tick);
-            if (!KillFinder::IsShown(entry) || !inView(tick))
-                continue;
-            const auto x = std::floor(axis.ToX(tick));
-            const bool own = entry.byPov || entry.ofPov;
-            const auto top = row.Min.y + row.GetHeight() * (own ? 0.15f : 0.55f);
-            drawList->AddRectFilled(ImVec2(x - 1, top), ImVec2(x + 1, row.Max.y),
-                                    ImGui::GetColorU32(KillFinder::GetColor(entry)));
-            if (tooltips && std::abs(mouse.x - x) <= 3.0f)
-                tooltip.push_back(std::format("{}  {}\n      {}", KillFinder::FormatTick(tick),
-                                              KillFinder::Describe(entry), KillFinder::GetDetails(entry)));
+            for (const auto& entry : KillFinder::GetEntries())
+            {
+                const auto tick = Playback::ToTimelineTick(KillFinder::GetKill(entry).tick);
+                if (entry.byPov != kills || !KillFinder::IsShown(entry) || !inView(tick))
+                    continue;
+                const auto x = std::floor(axis.ToX(tick));
+                const auto top = row.Min.y + row.GetHeight() * (entry.byPov ? 0.08f : entry.ofPov ? 0.36f : 0.62f);
+                drawList->AddRectFilled(ImVec2(x - 2, top - 1), ImVec2(x + 2, row.Max.y), IM_COL32(0, 0, 0, 110));
+                drawList->AddRectFilled(ImVec2(x - 1, top), ImVec2(x + 1, row.Max.y),
+                                        ImGui::GetColorU32(KillFinder::GetColor(entry)));
+                if (tooltips && std::abs(mouse.x - x) <= 3.0f)
+                    tooltip.push_back(std::format("{}  {}\n      {}", KillFinder::FormatTick(tick),
+                                                  KillFinder::Describe(entry), KillFinder::GetDetails(entry)));
+            }
         }
 
         // the frozen tick

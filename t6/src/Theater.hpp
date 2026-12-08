@@ -1,5 +1,6 @@
 #pragma once
 #include "StdInclude.hpp"
+#include "Components/FilmSummaryLogic.hpp"
 
 // BO2's theater as core sees a demo: whether a film plays, its name, file, time and length, and its pause kept in step
 // with the editor's. Addresses come from Signatures.hpp; what they hold is in RE-NOTES.md.
@@ -30,6 +31,9 @@ namespace IWXMVM::T6::Theater
         std::int32_t end;
     };
     std::optional<FilmTimes> GetFilmTimes();
+    // the film's players and bookmarks, with the kills among them (see FilmSummaryLogic), from its file with its times;
+    // none when it can't be read
+    std::shared_ptr<const FilmSummaryLogic::Summary> GetFilmSummary();
     // how long before its end a film is stopped, and the furthest a seek goes: in its last moment the match is over
     // (the game takes the camera for its final view and holds it), and once the film ends the theater has nothing to
     // move back in
@@ -79,4 +83,6 @@ namespace IWXMVM::T6::Theater
     // Reads a film's start and end from its file: the last chunk is the metadata, which starts u32 version,
     // u32 start, u32 end. Exposed for the probe and tests.
     std::optional<FilmTimes> ReadFilmTimes(const std::filesystem::path& path);
+    // the metadata itself, inflated (what FilmSummaryLogic::Read takes)
+    std::optional<std::vector<std::uint8_t>> ReadFilmSummary(const std::filesystem::path& path);
 }  // namespace IWXMVM::T6::Theater

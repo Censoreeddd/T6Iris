@@ -99,6 +99,32 @@ end at 50000), then the game type, map name, display name ("NUKETOWN 2025") and 
 segments (start times 6600, 7100, ... each with the end 50050). The 8-byte footer is `u32 261, u32 13`. A chunk's first
 u32 is not a time (it rises unevenly: 919, 10983, 21479, ...).
 
+## Film bookmarks (the kills on the theater's timeline; confirmed on films)
+
+The game keeps up to 2500 bookmarks (`0x30F42E8` the count, `0x30F42EC` the 16-byte entries): `dword0` type (bits 0-6),
+entity (7-16, 1023 none), client 1 (17-21), client 2 (22-26), `dword1` entity type (0-4), a byte from `0x2369B10`
+(5-12), a bool (13), priority (14-20), `dword2` the time in film ms, `dword3` the entity's birth time. `0x6A9760` adds one
+(cdecl: type, time, client 1, client 2, priority, entity, entity type, birth time, bool, arg 10); callers are the
+scripts' `adddemobookmark` (builtin `0x84D610`, table entry `0xD4EC70`; maps/mp/_demo.gsc's `bookmark`), snapshot
+handling (`0x8480CB`, type 8) and `0x423887`, `0x42395A`, `0x55F2F8` (type 25). Seen in multiplayer films: 0 a kill
+(client 1 died, client 2 killed them, the entity what did it: the player for a bullet, entity type 4 a grenade or
+rocket, 12 a helicopter; the same client twice for a suicide or the world), 7 and 8 score events (priority 4 or 5; the
+attacker's, 200 ms after a kill), 10 one near the film's end, 25 for the game's own. Films made without the other
+players (their summary lists only the recorder, 1 player) have the type 10 alone: no kills to show.
+
+The film's summary (its last chunk, inflated; see "Demo files") holds them after the players, read with the game's
+readers (`0x6D1A10` u32, `0x6D4170` u8, `0x454110` u16, `0x5BF0D0` u64, `0x6D4270` float, `0x556B90` bool, packed into
+bytes eight at a time, `0x466280` string): `u32 13, u32 start, u32 end, u32 n + n u32, 6 strings (gametype, map, 2
+empty, 2: map display name), bool, string (gametype display name), bool, u32 recorded at, u32 players of (u8 client,
+u8, u64 account, u32 start, u32 end, u8 team, u8), u32 bookmarks of (u8 type, u32 time, u8 client 1, u8 client 2, u32
+entity, u16 entity type, u8, u32 birth time, bool, u8 priority), u32 dolly markers of (u32, 3 floats, u16, bool)`.
+`FilmSummaryLogic::Read` is that, tested on a real film's.
+
+The theater's timeline draws them (`0x7B2700`..., `demo_timeline_bookmark`) through `0x58D590`, which walks the table for
+the followed client (`demo_client`) and colours by type: for a kill, red (1,0,0) when the followed client is client 1
+(they died, or killed themselves) and green (0,1,0) when they are client 2 and not client 1, nothing for the others'
+kills; types 7, 8 and 10 are drawn with alpha 0. Types 1 to 5 and above are the zombies' (blue, dark red, orange...).
+
 ## View (confirmed)
 
 | Address | What |

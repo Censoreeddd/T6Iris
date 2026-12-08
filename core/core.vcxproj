@@ -390,6 +390,7 @@
     <ClInclude Include="src\Components\DemoFile.hpp" />
     <ClInclude Include="src\Components\ForeignAnimations.hpp" />
     <ClInclude Include="src\Components\DemoSceneLogic.hpp" />
+    <ClInclude Include="src\Components\FilmSummaryLogic.hpp" />
     <ClInclude Include="src\Components\ReloadProfiles.hpp" />
     <ClInclude Include="src\Components\TransitionLogic.hpp" />
     <ClInclude Include="src\Components\KillstreakLogic.hpp" />

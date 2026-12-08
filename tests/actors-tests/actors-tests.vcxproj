@@ -185,6 +185,7 @@
     <ClCompile Include="PoseLogicTests.cpp" />
     <ClCompile Include="ReloadLogicTests.cpp" />
     <ClCompile Include="DemoSceneLogicTests.cpp" />
+    <ClCompile Include="FilmSummaryTests.cpp" />
     <ClCompile Include="TransitionTests.cpp" />
     <ClCompile Include="TimelineGroupsTests.cpp" />
     <ClCompile Include="TimelineMathTests.cpp" />

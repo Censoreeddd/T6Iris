@@ -258,7 +258,8 @@ namespace IWXMVM::T6
                                                 Types::Features_FilmtweakBrightness | Types::Features_ScreenBlur |
                                                 Types::Features_LensBlur | Types::Features_Shutter |
                                                 Types::Features_CameraShake | Types::Features_LensFlare |
-                                                Types::Features_SkyReplace | Types::Features_RenderSize);
+                                                Types::Features_SkyReplace | Types::Features_RenderSize |
+                                                Types::Features_DemoEvents);
         }
 
         // a capture's render size, whatever the screen (see RenderSize.hpp)
@@ -481,6 +482,68 @@ namespace IWXMVM::T6
                 info.gameTick = static_cast<std::uint32_t>(std::max(time, 0));
             }
             return info;
+        }
+
+        // The film's kills, from the bookmarks in its file (see FilmSummaryLogic) that the game's own timeline marks: for
+        // the player the film is seen through, as that timeline does, so the ticks follow whoever is followed (a
+        // change of them, or of the names the game has for the players, makes new events). Asked for many times a
+        // frame, so what is known is kept and looked at again every quarter of a second.
+        std::shared_ptr<const Types::DemoEvents> GetDemoEvents() override
+        {
+            static std::mutex mutex;
+            static std::shared_ptr<const Types::DemoEvents> events;
+            static std::shared_ptr<const FilmSummaryLogic::Summary> eventsFrom;
+            static std::int32_t eventsFor = -1;
+            static std::array<std::string, Bones::MAX_CLIENTS> names;
+            static std::uint64_t checkedAt = 0;
+
+            std::lock_guard lock(mutex);
+            if (!Theater::IsFilmPlaying())
+            {
+                events.reset();
+                eventsFrom.reset();
+                return nullptr;
+            }
+            const auto now = GetTickCount64();
+            if (events && now - checkedAt < 250)
+                return events;
+            checkedAt = now;
+
+            // (a film whose file can't be read has none, which the Kills tab says rather than that it is looking)
+            const auto summary = Theater::GetFilmSummary();
+            const auto followed = GetFollowedPlayer().value_or(-1);
+            bool changed = !events || summary != eventsFrom || followed != eventsFor;
+            if (summary != eventsFrom)
+            {
+                for (auto& name : names)
+                    name.clear();
+            }
+            // (a name stays as it was last seen when the player has left)
+            for (std::int32_t client = 0; client < Bones::MAX_CLIENTS; ++client)
+            {
+                if (const auto name = Bones::GetPlayerName(client); name && names[client] != *name)
+                {
+                    names[client] = *name;
+                    changed = true;
+                }
+            }
+            if (!changed)
+                return events;
+
+            eventsFrom = summary;
+            eventsFor = followed;
+            if (!summary)
+            {
+                events = std::make_shared<const Types::DemoEvents>();
+                return events;
+            }
+            events = std::make_shared<const Types::DemoEvents>(FilmSummaryLogic::ToEvents(
+                *summary, followed, [&](std::int32_t client) -> std::optional<std::string> {
+                    if (client < 0 || client >= Bones::MAX_CLIENTS || names[client].empty())
+                        return std::nullopt;
+                    return names[client];
+                }));
+            return events;
         }
 
         // core's rewinding isn't for T6: SeekDemo hands every seek to the theater
