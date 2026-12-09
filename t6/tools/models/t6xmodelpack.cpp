@@ -5,6 +5,9 @@
 // zones: see build.sh.
 //
 // Usage: t6xmodelpack out.bin donor.ff donorModel source.ff ipaks [--whole-heads] [--face-weights] sourceModel...
+//   A sourceModel is "body", or "body+head+hat=name" for a body with the models joined on that the game holds on it
+//   (the zombies' heads and hats): they are written as one model, name. The flags below hold for the models after them
+//   (--no-whole-heads and --no-face-weights end them), and "--zone other.ff" starts the models of another zone.
 //   donor: a multiplayer person (c_mul_mp_cordis_smg_fb of faction_cd_mp.ff) whose skeleton the models are put on.
 //   --whole-heads: leave each head whole, with its crown (the campaign's people have their hair painted into the
 //     head's picture); without it a head's crown is cut off as a surface of its own, drawn bald (the multiplayer people).
@@ -539,8 +542,81 @@ namespace
         }
     }
 
-    void WriteModel(const Zone& zone, const XModel& model, const Skeleton& donor)
+    // A model joined onto another's (a zombie's head or hat, which the game holds on its body as a model of its own): its
+    // bones are the body's, by name (a head's own root is the body's j_spine4, a hat's is j_head, each lying at the origin
+    // of its model), so it is the body's bone's place put on its vertices, and its weights go to the body's bones
+    struct Part
     {
+        const XModel* model = nullptr;
+        Skeleton source;
+        std::vector<int> skin;  // each of its bones' places in the joined model's skeleton
+        Quat turn;              // a vertex of it is turn * vertex + shift in the joined model's space
+        std::array<double, 3> shift{};
+    };
+
+    // A packed unit vector (a normal or a tangent: three signed 10-bit values, 1/511 a step; OpenAssetTools' pack32)
+    constexpr double UNIT_STEP = 8208.0312 / 4194304.0;
+    void UnpackUnit(std::uint32_t packed, std::array<double, 3>& out)
+    {
+        for (int k = 0; k < 3; ++k)
+        {
+            int v = static_cast<int>((packed >> (10 * k)) & 0x3FFu);
+            if (v & 0x200)
+                v -= 0x400;
+            out[k] = v * UNIT_STEP;
+        }
+    }
+    std::uint32_t PackUnit(const std::array<double, 3>& in, std::uint32_t keep)
+    {
+        const double length = std::sqrt(in[0] * in[0] + in[1] * in[1] + in[2] * in[2]);
+        std::uint32_t bits = 0;
+        for (int k = 0; k < 3; ++k)
+        {
+            const double unit = length > 1e-9 ? in[k] / length : 0.0;
+            const int v = std::clamp(static_cast<int>(std::lround(unit / UNIT_STEP)), -511, 511);
+            bits |= (static_cast<std::uint32_t>(v) & 0x3FFu) << (10 * k);
+        }
+        return bits | (keep & 0xC0000000u);
+    }
+
+    // a part's vertices (32 bytes each: position, binormal sign, colour, texture coordinates, normal, tangent) put
+    // where the joined model has them
+    std::vector<std::uint8_t> MovedVertices(const void* verts, int count, const Part& part)
+    {
+        std::vector<std::uint8_t> bytes(32u * static_cast<std::size_t>(count));
+        std::memcpy(bytes.data(), verts, bytes.size());
+        for (int i = 0; i < count; ++i)
+        {
+            auto* vertex = bytes.data() + 32u * static_cast<std::size_t>(i);
+            float position[3];
+            std::memcpy(position, vertex, 12);
+            const auto moved = Rotate(part.turn, {position[0], position[1], position[2]});
+            for (int k = 0; k < 3; ++k)
+                position[k] = static_cast<float>(moved[k] + part.shift[k]);
+            std::memcpy(vertex, position, 12);
+            for (const std::size_t at : {24u, 28u})
+            {
+                std::uint32_t packed;
+                std::memcpy(&packed, vertex + at, 4);
+                std::array<double, 3> unit;
+                UnpackUnit(packed, unit);
+                packed = PackUnit(Rotate(part.turn, unit), packed);
+                std::memcpy(vertex + at, &packed, 4);
+            }
+        }
+        return bytes;
+    }
+
+    // The level of detail of a joined part that goes with the body's level l of n (the far one with the far one)
+    int PartLevel(const XModel& part, int l, int n)
+    {
+        return l >= n - 1 ? part.numLods - 1 : std::min<int>(l, part.numLods - 1);
+    }
+
+    void WriteModel(const Zone& zone, const XModel& model, const Skeleton& donor,
+                    const std::vector<const XModel*>& extras = {}, const std::string& outName = "")
+    {
+        const std::string label = outName.empty() ? std::string(model.name) : outName;
         const auto source = ReadSkeleton(zone, model);
         std::vector<int> map;
         const auto skeleton = Rebuild(donor, source, map);
@@ -578,6 +654,72 @@ namespace
                              skeleton.bones[bone].name.c_str());
             skin[i] = bone;
         }
+        // What is joined on (see Part): its bones are the body's of the same name, or where the body has none the nearest of
+        // its parents the body has; the face's, from j_head down, follow j_head as the body's own do, but for the eyes and
+        // the lids that T6iris poses (--face-weights keeps them all)
+        std::vector<Part> parts;
+        for (const auto* extra : extras)
+        {
+            Part part;
+            part.model = extra;
+            part.source = ReadSkeleton(zone, *extra);
+            std::map<std::string, int> byName;
+            for (std::size_t i = 0; i < skeleton.bones.size(); ++i)
+                byName.emplace(skeleton.bones[i].name, static_cast<int>(i));
+            part.skin.assign(part.source.bones.size(), -1);
+            for (std::size_t i = 0; i < part.source.bones.size(); ++i)
+            {
+                int bone = -1;
+                int at = static_cast<int>(i);
+                for (int steps = 0; at >= 0 && steps < 64; at = part.source.bones[at].parent, ++steps)
+                    if (const auto found = byName.find(part.source.bones[at].name); found != byName.end())
+                    {
+                        bone = found->second;
+                        break;
+                    }
+                if (bone < 0)
+                {
+                    std::fprintf(stderr, "%s: joined %s: bone %s has none of the body's to go to\n", label.c_str(),
+                                 extra->name, part.source.bones[i].name.c_str());
+                    std::exit(2);
+                }
+                while (bone >= static_cast<int>(donor.bones.size()))
+                    bone = skeleton.bones[bone].parent;
+                if (!(faceWeights && IsFaceBone(part.source.bones[i].name)))
+                {
+                    const auto& own = skeleton.bones[bone].name;
+                    const bool posed = own == "j_eyeball_le" || own == "j_eyeball_ri" || own == "j_eye_lid_top_le" ||
+                                       own == "j_eye_lid_top_ri" || own == "j_eye_lid_bot_le" || own == "j_eye_lid_bot_ri";
+                    for (int up = bone, steps = 0; !posed && up >= 0 && steps < 64; up = skeleton.bones[up].parent, ++steps)
+                        if (up != bone && skeleton.bones[up].name == "j_head")
+                        {
+                            bone = up;
+                            break;
+                        }
+                }
+                part.skin[i] = bone;
+            }
+            // its root bone lies where the body's bone of that name does: that place, less where the root is in its model
+            const auto& root = part.source.bones[0];
+            const auto rootAt = byName.find(root.name);
+            if (rootAt == byName.end())
+            {
+                std::fprintf(stderr, "%s: joined %s: its root bone %s isn't one of the body's\n", label.c_str(),
+                             extra->name, root.name.c_str());
+                std::exit(2);
+            }
+            const auto& there = skeleton.bones[rootAt->second].base;
+            const Quat inBody = Normalized({there.quat.v[0], there.quat.v[1], there.quat.v[2], there.quat.v[3]});
+            const Quat inPart = Normalized({root.base.quat.v[0], root.base.quat.v[1], root.base.quat.v[2], root.base.quat.v[3]});
+            part.turn = Multiply(inBody, Conjugate(inPart));
+            const auto partAt = Rotate(part.turn, {root.base.trans.v[0], root.base.trans.v[1], root.base.trans.v[2]});
+            for (int k = 0; k < 3; ++k)
+                part.shift[k] = there.trans.v[k] - partAt[k];
+            std::fprintf(stderr, "%s: joined %s on its %s (%zu bones' weights go to the body's)\n", label.c_str(),
+                         extra->name, root.name.c_str(), part.source.bones.size());
+            parts.push_back(std::move(part));
+        }
+
         // The crown of a bare head: the multiplayer people's heads are bald in their picture (the hair is the black of the
         // image's margin, which the crown's triangles reach at the edges), so the skinned head's triangles above a hairline
         // (from the eyes up, lower at the back) are written as a surface of their own, of a material T6iris draws dark.
@@ -591,6 +733,7 @@ namespace
             // picture's own coordinates there are the hair painted or the black of the margin)
             std::uint32_t foreheadUv = 0;
             bool hasForehead = false;
+            int owner = 0;  // 0 the body's own, else the part (from 1) the surface is of
         };
         std::vector<Out> outs;
         std::uint16_t lodCounts[4]{}, lodStarts[4]{};
@@ -631,6 +774,26 @@ namespace
                 t = std::clamp((t - 0.30f) / 0.50f, 0.0f, 1.0f);
                 return t * t * (3.0f - 2.0f * t);
             };
+            if (!tiled && !parts.empty())
+            {
+                std::fprintf(stderr, "%s: its surfaces aren't in order of their levels of detail, so nothing is joined on\n",
+                             label.c_str());
+                std::exit(2);
+            }
+            for (const auto& part : parts)
+            {
+                int expect = 0;
+                for (int l = 0; l < part.model->numLods; ++l)
+                {
+                    if (part.model->lodInfo[l].surfIndex != expect)
+                    {
+                        std::fprintf(stderr, "%s: joined %s: its surfaces aren't in order of their levels\n", label.c_str(),
+                                     part.model->name);
+                        std::exit(2);
+                    }
+                    expect += part.model->lodInfo[l].numsurfs;
+                }
+            }
             const int levels = tiled ? model.numLods : 0;
             for (int l = 0; l < levels; ++l)
             {
@@ -727,6 +890,19 @@ namespace
                     else
                         outs.push_back({s, 0, {}});
                 }
+                // (what is joined on: its surfaces of the level that goes with this one)
+                for (std::size_t p = 0; p < parts.size(); ++p)
+                {
+                    const auto& extra = *parts[p].model;
+                    const int level = PartLevel(extra, l, model.numLods);
+                    for (int k = 0; k < extra.lodInfo[level].numsurfs; ++k)
+                    {
+                        Out joined;
+                        joined.source = extra.lodInfo[level].surfIndex + k;
+                        joined.owner = static_cast<int>(p) + 1;
+                        outs.push_back(std::move(joined));
+                    }
+                }
                 lodCounts[l] = static_cast<std::uint16_t>(outs.size() - lodStarts[l]);
             }
             if (!tiled)
@@ -740,7 +916,7 @@ namespace
         }
 
         const auto tiledLod = [&](int l) { return tiled && l < model.numLods; };
-        PutString(model.name);
+        PutString(label);
         Put(static_cast<std::uint8_t>(skeleton.bones.size()));
         Put(static_cast<std::uint8_t>(skeleton.roots));
         Put(static_cast<decltype(model.numsurfs)>(outs.size()));
@@ -782,6 +958,14 @@ namespace
                 lod = model.lodInfo[l];
             unsigned bits[5];
             RemapPartBits(lod.partBits, bits, skin);
+            if (l < model.numLods)
+                for (const auto& part : parts)
+                {
+                    unsigned more[5];
+                    RemapPartBits(part.model->lodInfo[PartLevel(*part.model, l, model.numLods)].partBits, more, part.skin);
+                    for (int w = 0; w < 5; ++w)
+                        bits[w] |= more[w];
+                }
             Put(lod.dist);
             // (the split heads make a level's surfaces more)
             Put(tiledLod(l) ? lodCounts[l] : lod.numsurfs);
@@ -793,7 +977,9 @@ namespace
         for (const auto& out : outs)
         {
             const int s = out.source;
-            const XSurface& surface = model.surfs[s];
+            const XModel& owner = out.owner ? *parts[out.owner - 1].model : model;
+            const std::vector<int>& ownerSkin = out.owner ? parts[out.owner - 1].skin : skin;
+            const XSurface& surface = owner.surfs[s];
             if (!surface.verts0)
             {
                 std::fprintf(stderr, "%s: surface %d has no vertices in the zone (flags %x)\n", model.name, s,
@@ -803,7 +989,7 @@ namespace
             // A skinned surface the game's world techsets can't draw (the face-hair cards have the character's hair
             // techset, and the multiplayer game's stand-in for it is a world one, which draws rigid surfaces only): all of
             // its vertices already follow j_head (see "skin"), so it is written as one rigid list on that bone
-            const Material* surfaceMaterial = model.materialHandles[s];
+            const Material* surfaceMaterial = owner.materialHandles[s];
             const bool asRigid = surface.vertInfo.vertsBlend != nullptr && surfaceMaterial &&
                                  surfaceMaterial->techniqueSet && surfaceMaterial->techniqueSet->name &&
                                  std::strstr(surfaceMaterial->techniqueSet->name, "hair") != nullptr;
@@ -825,7 +1011,7 @@ namespace
             Put(triTotal);
             Put(surface.baseVertIndex);
             unsigned bits[5];
-            RemapPartBits(surface.partBits, bits, skin);
+            RemapPartBits(surface.partBits, bits, ownerSkin);
             // (a surface written rigid on j_head needs that bone worked out, which its bits may not have where its
             // weights were on the face's bones: --face-weights)
             if (asRigid)
@@ -846,6 +1032,11 @@ namespace
                     std::memcpy(bald.data() + 32u * i + 20, &out.foreheadUv, 4);
                 PutBytes(bald.data(), bald.size());
             }
+            else if (out.owner)
+            {
+                const auto moved = MovedVertices(surface.verts0, surface.vertCount, parts[out.owner - 1]);
+                PutBytes(moved.data(), moved.size());
+            }
             else
                 PutBytes(surface.verts0, 32u * surface.vertCount);
             PutBytes(triList, 6u * triTotal);
@@ -861,7 +1052,7 @@ namespace
             for (int v = 0; !asRigid && v < surface.vertListCount; ++v)
             {
                 const auto& list = surface.vertList[v];
-                Put(Remap16(list.boneOffset, skin, skeleton, source));
+                Put(Remap16(list.boneOffset, ownerSkin, skeleton, source));
                 Put(list.vertCount);
                 Put(list.triOffset);
                 Put(list.triCount);
@@ -875,10 +1066,10 @@ namespace
                     // (n bones: the offsets of the first, the second and its weight, ...: 1, 3, 5, 7 values)
                     for (int vert = 0; vert < surface.vertInfo.vertCount[count]; ++vert)
                     {
-                        Put(Remap16(v[at], skin, skeleton, source));
+                        Put(Remap16(v[at], ownerSkin, skeleton, source));
                         for (int extra = 1; extra <= count; ++extra)
                         {
-                            Put(Remap16(v[at + extra * 2 - 1], skin, skeleton, source));
+                            Put(Remap16(v[at + extra * 2 - 1], ownerSkin, skeleton, source));
                             Put(v[at + extra * 2]);
                         }
                         at += 1 + count * 2;
@@ -891,11 +1082,11 @@ namespace
                                   surface.vertInfo.vertCount[2] + surface.vertInfo.vertCount[3];
                 PutBytes(surface.vertInfo.tensionData, 4u * total);
             }
-            const Material* material = model.materialHandles[s];
+            const Material* material = owner.materialHandles[s];
             const std::string writtenName =
                 material ? MaterialName(material->info.name) + (out.part == 2 ? "__crown" : "") : "";
             PutString(writtenName);
-            Put(model.himipInvSqRadii ? model.himipInvSqRadii[s] : 0.0f);
+            Put(owner.himipInvSqRadii ? owner.himipInvSqRadii[s] : 0.0f);
             if (material)
                 materials.emplace_back(material, writtenName);
             if (material && std::getenv("T6_MATDIAG2"))
@@ -929,9 +1120,9 @@ namespace
             WriteImage(*image);
             (void)before;
         }
-        std::printf("%s: %zu bones (%zu of the donor's + %zu more), %d surfaces, %zu materials\n", model.name,
-                    skeleton.bones.size(), donor.bones.size(), skeleton.bones.size() - donor.bones.size(),
-                    static_cast<int>(model.numsurfs), toWrite.size());
+        std::printf("%s: %zu bones (%zu of the donor's + %zu more), %zu surfaces, %zu materials\n", label.c_str(),
+                    skeleton.bones.size(), donor.bones.size(), skeleton.bones.size() - donor.bones.size(), outs.size(),
+                    toWrite.size());
     }
 }  // namespace
 
@@ -976,22 +1167,53 @@ int main(int argc, char** argv)
     }
 
     // (the models are in one zone or more: "source.ff" and the models of it, then "--zone other.ff" and its models, ...)
+    // A model is "body", or "body+head+hat=name": the body with the others (of its zone) joined on, written as name.
+    // --whole-heads and --face-weights hold for the models after them (--no-whole-heads, --no-face-weights end them)
+    struct Item
+    {
+        std::string body;
+        std::vector<std::string> joined;
+        std::string name;
+        bool wholeHeads = false;
+        bool faceWeights = false;
+    };
     struct Group
     {
         std::string zone;
-        std::vector<std::string> models;
+        std::vector<Item> models;
     };
     std::vector<Group> groups{{argv[4], {}}};
+    bool nowWholeHeads = false, nowFaceWeights = false;
     for (int a = 6; a < argc; ++a)
     {
-        if (std::string(argv[a]) == "--zone" && a + 1 < argc)
+        const std::string arg = argv[a];
+        if (arg == "--zone" && a + 1 < argc)
             groups.push_back({argv[++a], {}});
-        else if (std::string(argv[a]) == "--whole-heads")
-            wholeHeads = true;
-        else if (std::string(argv[a]) == "--face-weights")
-            faceWeights = true;
+        else if (arg == "--whole-heads")
+            nowWholeHeads = true;
+        else if (arg == "--face-weights")
+            nowFaceWeights = true;
+        else if (arg == "--no-whole-heads")
+            nowWholeHeads = false;
+        else if (arg == "--no-face-weights")
+            nowFaceWeights = false;
         else
-            groups.back().models.push_back(argv[a]);
+        {
+            Item item;
+            item.wholeHeads = nowWholeHeads;
+            item.faceWeights = nowFaceWeights;
+            const auto equals = arg.find('=');
+            if (equals != std::string::npos)
+                item.name = arg.substr(equals + 1);
+            const auto names = arg.substr(0, equals);
+            for (std::size_t start = 0; start <= names.size();)
+            {
+                const auto end = std::min(names.find('+', start), names.size());
+                (start == 0 ? item.body : item.joined.emplace_back()) = names.substr(start, end - start);
+                start = end + 1;
+            }
+            groups.back().models.push_back(std::move(item));
+        }
     }
     std::uint32_t total = 0;
     for (const auto& group : groups)
@@ -1006,15 +1228,28 @@ int main(int argc, char** argv)
             std::cerr << group.zone << ": " << sourceZone.error() << "\n";
             return 1;
         }
-        for (const auto& name : group.models)
+        for (const auto& item : group.models)
         {
-            const auto* model = FindModel(**sourceZone, name.c_str());
+            const auto* model = FindModel(**sourceZone, item.body.c_str());
             if (!model)
             {
-                std::fprintf(stderr, "%s isn't in %s\n", name.c_str(), group.zone.c_str());
+                std::fprintf(stderr, "%s isn't in %s\n", item.body.c_str(), group.zone.c_str());
                 return 1;
             }
-            WriteModel(**sourceZone, *model, donor);
+            std::vector<const XModel*> joined;
+            for (const auto& name : item.joined)
+            {
+                const auto* extra = FindModel(**sourceZone, name.c_str());
+                if (!extra)
+                {
+                    std::fprintf(stderr, "%s isn't in %s\n", name.c_str(), group.zone.c_str());
+                    return 1;
+                }
+                joined.push_back(extra);
+            }
+            wholeHeads = item.wholeHeads;
+            faceWeights = item.faceWeights;
+            WriteModel(**sourceZone, *model, donor, joined, item.name);
         }
     }
     std::ofstream file(argv[1], std::ios::binary);

@@ -274,6 +274,12 @@ namespace IWXMVM::UI
                                   "They are built a little after the multiplayer ones from T6iris-campaign-models.bin, "
                                   "in Plugins\\T6iris\\packs. Switched off, none are built; the ones already built stay "
                                   "until the game closes");
+            changed |= ImGui::Checkbox("Zombie characters", &preferences.zombieCharacters);
+            ImGui::SetItemTooltip("The zombies maps' people join the Actors tab's Character list under their maps "
+                                  "(Tranzit, Nuketown, Die Rise, Mob of the Dead, Buried and Origins): their survivors "
+                                  "and their zombies with heads and hats, 72 models. They are built a little after the "
+                                  "campaign's from T6iris-zombie-models.bin, in Plugins\\T6iris\\packs. Switched off, none "
+                                  "are built; the ones already built stay until the game closes");
             changed |= ImGui::Checkbox("Moving faces", &preferences.movingFaces);
             ImGui::SetItemTooltip("Actors' faces move with the game's face animations, as its players' faces do: "
                                   "idling, alert while they aim or shoot, wincing when hit, dying (the Actors tab's Look "

@@ -3279,12 +3279,13 @@ namespace IWXMVM::T6::Props
         }
 
         // The characters the multiplayer game hasn't loaded in a film: those of its other factions (their zones aren't
-        // loaded in a match) and the campaign's named people (whose zones it can't load at all). Each set is built from a
-        // pack (PackFile finds it) in a film, as models of the game, with the textures read from the game's
-        // archives. Preferences asks for them (More multiplayer characters, Campaign characters: on by default); a pack
-        // is read as a film plays, the campaign's a little after the multiplayer one so that their pauses don't add up,
-        // so switching one on builds it within a few seconds, and switched off nothing more is built (what was built
-        // stays, and is kept up with, till the game closes).
+        // loaded in a match), the campaign's named people and the zombies maps' people (whose zones it can't load at
+        // all). Each set is built from a pack (PackFile finds it) in a film, as models of the game, with the textures
+        // read from the game's archives. Preferences asks for them (More multiplayer characters, Campaign characters,
+        // Zombie characters: on by default); a pack is read as a film plays, the campaign's a little after the
+        // multiplayer one and the zombies' after that so that their pauses don't add up, so switching one on builds it
+        // within a few seconds, and switched off nothing more is built (what was built stays, and is kept up with, till
+        // the game closes).
         bool ExtraCharactersWanted()
         {
             return PreferencesConfiguration::Get().extraCharacters;
@@ -3292,6 +3293,10 @@ namespace IWXMVM::T6::Props
         bool CampaignCharactersWanted()
         {
             return PreferencesConfiguration::Get().campaignCharacters;
+        }
+        bool ZombieCharactersWanted()
+        {
+            return PreferencesConfiguration::Get().zombieCharacters;
         }
         struct CharacterPack
         {
@@ -3302,9 +3307,10 @@ namespace IWXMVM::T6::Props
             bool gaveUp = false;  // its file isn't there, or the game still had no materials to give it after five tries
             int tries = 0;
         };
-        std::array<CharacterPack, 2> characterPacks{{
+        std::array<CharacterPack, 3> characterPacks{{
             {"T6iris-mp-characters.bin", ExtraCharactersWanted, 180},
             {"T6iris-campaign-models.bin", CampaignCharactersWanted, 300},
+            {"T6iris-zombie-models.bin", ZombieCharactersWanted, 420},
         }};
         // (a pack that couldn't be built is tried again three seconds on)
         constexpr int CHARACTER_PACK_RETRY_FRAMES = 180;
@@ -5353,10 +5359,14 @@ namespace IWXMVM::T6::Props
                 character.note = entry.original   ? "The game's own model, loaded in this film"
                                  : entry.campaign ? "A campaign model, built from T6iris-campaign-models.bin "
                                                     "(Preferences: Campaign characters)"
+                                 : entry.zombie   ? "A zombies model, built from T6iris-zombie-models.bin "
+                                                    "(Preferences: Zombie characters)"
                                                   : "Built from T6iris-mp-characters.bin (Preferences: More multiplayer "
                                                     "characters)";
+                if (!entry.look.empty())
+                    character.note += "\nA zombie: " + entry.look;
                 if (!entry.also.empty())
-                    character.note += "\nThe " + entry.also + " mission has it too";
+                    character.note += "\nThe " + entry.also + (entry.zombie ? " map" : " mission") + " has it too";
                 if (entry.multiTeam)
                     character.note += "\nOf a faction that isn't one of this map's two: its models come with a "
                                       "multi-team match";

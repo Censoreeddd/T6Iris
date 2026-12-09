@@ -1526,15 +1526,17 @@ namespace IWXMVM::T6::CampaignModels
                 continue;
             }
             // (the eyes' images, as the archive has them, next to the archives' folder for a look: the eyes come out wrong)
-            if (name.find("eye") != std::string::npos || name.find("hair") != std::string::npos ||
-                name.find("snow_c") != std::string::npos || name.find("head_c") != std::string::npos ||
-                name.find("shoes_1_c") != std::string::npos || name.find("shoes_2_c") != std::string::npos ||
-                name.find("glass") != std::string::npos || name.find("visor") != std::string::npos ||
-                name.find("goggle") != std::string::npos || name.find("balaclava") != std::string::npos ||
-                name.find("hoodie") != std::string::npos || name.find("helmet") != std::string::npos ||
-                name.find("head_n") != std::string::npos || name.find("head_s") != std::string::npos ||
-                ((name.find("isa_") != std::string::npos || name.find("seal6") != std::string::npos) &&
-                 name.ends_with("_c")))
+            // (not the zombies' pictures, which have nothing to look at)
+            if (!name.starts_with("c_zom_") &&
+                (name.find("eye") != std::string::npos || name.find("hair") != std::string::npos ||
+                 name.find("snow_c") != std::string::npos || name.find("head_c") != std::string::npos ||
+                 name.find("shoes_1_c") != std::string::npos || name.find("shoes_2_c") != std::string::npos ||
+                 name.find("glass") != std::string::npos || name.find("visor") != std::string::npos ||
+                 name.find("goggle") != std::string::npos || name.find("balaclava") != std::string::npos ||
+                 name.find("hoodie") != std::string::npos || name.find("helmet") != std::string::npos ||
+                 name.find("head_n") != std::string::npos || name.find("head_s") != std::string::npos ||
+                 ((name.find("isa_") != std::string::npos || name.find("seal6") != std::string::npos) &&
+                  name.ends_with("_c"))))
             {
                 const auto folder = zoneFolder.parent_path().parent_path() / "T6iris-campaign-debug";
                 std::error_code made;

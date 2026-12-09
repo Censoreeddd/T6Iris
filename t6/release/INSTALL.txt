@@ -39,7 +39,11 @@ New in 1.4.2:
   (T6iris-campaign-models.bin), listed under their missions in the Actors tab. Their
   faces move: the game's own face clips are in the Face rows. Preferences: Campaign
   characters and Moving faces turn them off.
-- The packs come in the Plugins folder. The campaign's animations and the two packs of
+- The Zombies maps' people. The playable people of the Zombies maps and the regular
+  zombies (a body with its head and its hat), 72 models (T6iris-zombie-models.bin),
+  listed per map under "(Zombies)" in the Actors tab. Preferences: Zombie characters
+  turns them off.
+- The packs come in the Plugins folder. The campaign's animations and the packs of
   characters are in Plugins\T6iris\packs, so copying the Plugins folder is the whole
   install: no .bin files to place next to t6mp.exe. The three of an earlier version
   that are there can be deleted.
@@ -484,6 +488,7 @@ INSTALL
            T6iris-campaign-animations.bin   the campaign's animations
            T6iris-mp-characters.bin         the other factions' multiplayer characters
            T6iris-campaign-models.bin       the campaign's people
+           T6iris-zombie-models.bin         the Zombies maps' survivors and zombies
 
    If you have those three .bin files next to t6mp.exe from an earlier version, delete
    them: the ones in Plugins\T6iris\packs are read.
