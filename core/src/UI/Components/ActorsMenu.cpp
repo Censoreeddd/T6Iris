@@ -3053,6 +3053,8 @@ namespace IWXMVM::UI
             listing = list();
         }
         from = listing.from;
+        // (what the listing is of: a click on a category below changes category for the next one)
+        const std::string viewed = category;
 
         // what loading each takes: loaded, or one that loads when it is chosen, or one that can't
         struct State
@@ -3212,9 +3214,11 @@ namespace IWXMVM::UI
                         ImGui::PopStyleColor();
                         ImGui::TableSetColumnIndex(1);
                         // one that loads as it is chosen is marked (and one that can't, greyed); the campaign's people
-                        // are named for their mission, as they are all under the one heading
+                        // and the multiplayer maps' (in a view of all of them) are named for their mission or map, as
+                        // they are all under the one heading
                         const auto state = stateOf(character);
-                        const auto label = std::format("{}{}##row", Browser::GetRowName(character, catalog.levels),
+                        const auto name = Browser::GetRowName(character, catalog.levels, viewed);
+                        const auto label = std::format("{}{}##row", name,
                                                        state.loaded        ? ""
                                                        : state.unavailable ? "  " ICON_FA_TRIANGLE_EXCLAMATION
                                                                            : "  " ICON_FA_DOWNLOAD);
@@ -3266,8 +3270,9 @@ namespace IWXMVM::UI
                                    : character.kind == Types::Character::Kind::Zombie     ? "A zombie"
                                    : character.kind == Types::Character::Kind::Killstreak ? "A killstreak"
                                                                                           : "A person";
-                ImGui::TextDisabled("%s · %s", kind,
-                                    Browser::GetHeading(character, catalog.levels, catalog.mapName).c_str());
+                // (where it is from: a multiplayer map's own heading says who fights there)
+                const auto origin = Browser::GetHeading(character, catalog.levels, catalog.mapName, Browser::MAPS);
+                ImGui::TextDisabled("%s · %s", kind, origin.c_str());
                 if (current && current->id == character.id)
                     ImGui::TextDisabled("What the actor is now");
                 ImGui::SeparatorText("Made of");

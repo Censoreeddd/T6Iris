@@ -19,22 +19,26 @@ namespace IWXMVM::Components::CharacterBrowserLogic
     inline constexpr std::string_view THIS_MAP = "This map";
     inline constexpr std::string_view KILLSTREAKS = "Killstreaks";
     inline constexpr std::string_view CAMPAIGN = "Campaign";
-    inline constexpr std::string_view MAPS = "Multiplayer maps";
+    inline constexpr std::string_view MAPS = "Multiplayer";
 
-    // The heading a character is listed under: "Killstreaks"; the map's own under "This map", with the map's name where
-    // the game says it; the people of every mission of the campaign (a level whose group is "Campaign") together under
-    // "Campaign" (GetRowName names each by its mission); any other level's under its name with the sides that fight
-    // there ("Plaza (ISA vs SDC)"; Zombies' has none)
-    std::string GetHeading(const Character& character, const std::vector<Pack>& levels, std::string_view mapName);
+    // The heading a character is listed under, in a view of category (ALL, FAVORITES or one of the categories):
+    // "Killstreaks"; the map's own under "This map", with the map's name where the game says it; the people of every
+    // mission of the campaign (a level whose group is "Campaign") together under "Campaign"; the multiplayer maps'
+    // people together under "Multiplayer", except in the view of that category itself, which has a heading for each
+    // map with the sides that fight there ("Plaza (ISA vs SDC)"); any other level's under its name (Zombies'). Where
+    // a heading holds the people of several missions or maps, GetRowName names each by its own.
+    std::string GetHeading(const Character& character, const std::vector<Pack>& levels, std::string_view mapName,
+                           std::string_view category = ALL);
 
-    // What a character's row is named: its name, and with the mission it is of where the heading holds those of
-    // several ("Woods (Angola)": CharacterLogic::Describe)
-    std::string GetRowName(const Character& character, const std::vector<Pack>& levels);
+    // What a character's row is named, in a view of category: its name, and with the mission or map it is of where
+    // the heading holds those of several ("Woods (Angola)", "SEALs SMG (Cargo)": CharacterLogic::Describe)
+    std::string GetRowName(const Character& character, const std::vector<Pack>& levels,
+                           std::string_view category = ALL);
 
     // The category of the browser's list a character is in: "Killstreaks", "This map" (the map's own people and dogs),
-    // the level's group where it is the campaign's or Zombies', "Multiplayer maps" for the maps (a group that says who
+    // the level's group where it is the campaign's or Zombies', "Multiplayer" for the maps (a group that says who
     // fights there), else the level's name (T6's Zombies, which has no group). The campaign's is one category with one
-    // heading, the same name.
+    // heading, the same name; the multiplayer maps' too, but for its own view's heading for each map.
     std::string GetCategory(const Character& character, const std::vector<Pack>& levels);
 
     // the words of a search, in lower case
@@ -81,7 +85,9 @@ namespace IWXMVM::Components::CharacterBrowserLogic
     };
 
     // The listing of a catalog's characters for a query: the charred twins are left out (they are a character's Burnt
-    // look), and with peopleOnly the dogs and killstreaks. isFavorite says which characters are favourites by id.
+    // look), and with peopleOnly the dogs and killstreaks. isFavorite says which characters are favourites by id. The
+    // headings are the query's category's view of them (GetHeading), though a search finds a multiplayer map's people
+    // by their map's heading ("Plaza (ISA vs SDC)": its sides, its snow) in every view.
     Listing GetListing(const std::vector<Character>& characters, const std::vector<Pack>& levels,
                        std::string_view mapName, const Query& query,
                        const std::function<bool(std::string_view)>& isFavorite);

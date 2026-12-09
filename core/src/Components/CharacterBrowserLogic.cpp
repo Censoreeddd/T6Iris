@@ -39,6 +39,15 @@ namespace IWXMVM::Components::CharacterBrowserLogic
             }
         }
 
+        // whether a character is listed under one heading with the people of its category, named for its mission or
+        // map: the campaign's (every mission), and the multiplayer maps' in the views of everything else (the view of
+        // their own category has a heading for each map)
+        bool IsUnderOneHeading(const Character& character, const std::vector<Pack>& levels, std::string_view category)
+        {
+            const auto of = GetCategory(character, levels);
+            return of == CAMPAIGN || (of == MAPS && category != MAPS);
+        }
+
         // where a category is in the list: the map's own first, then the killstreaks, the levels of their own
         // (Zombies), the campaign and last the multiplayer maps (the many of them)
         int GetRank(std::string_view category)
@@ -55,7 +64,8 @@ namespace IWXMVM::Components::CharacterBrowserLogic
         }
     }  // namespace
 
-    std::string GetHeading(const Character& character, const std::vector<Pack>& levels, std::string_view mapName)
+    std::string GetHeading(const Character& character, const std::vector<Pack>& levels, std::string_view mapName,
+                           std::string_view category)
     {
         if (character.kind == Character::Kind::Killstreak)
             return std::string(KILLSTREAKS);
@@ -64,16 +74,17 @@ namespace IWXMVM::Components::CharacterBrowserLogic
         const auto level = FindLevel(levels, character);
         if (!level)
             return character.level;
-        // (the missions of the campaign, one section: not a heading for each)
-        if (level->group == CAMPAIGN)
-            return std::string(CAMPAIGN);
+        // (the missions of the campaign, and the multiplayer maps where all are shown: one section, not a heading for
+        // each)
+        if (IsUnderOneHeading(character, levels, category))
+            return GetCategory(character, levels);
         return level->group.empty() ? level->displayName : std::format("{} ({})", level->displayName, level->group);
     }
 
-    std::string GetRowName(const Character& character, const std::vector<Pack>& levels)
+    std::string GetRowName(const Character& character, const std::vector<Pack>& levels, std::string_view category)
     {
-        const auto level = FindLevel(levels, character);
-        return level && level->group == CAMPAIGN ? CharacterLogic::Describe(character, levels) : character.name;
+        return IsUnderOneHeading(character, levels, category) ? CharacterLogic::Describe(character, levels)
+                                                              : character.name;
     }
 
     std::string GetCategory(const Character& character, const std::vector<Pack>& levels)
@@ -141,8 +152,13 @@ namespace IWXMVM::Components::CharacterBrowserLogic
                 listing.categories.push_back(Listing::Category{category, 0});
                 listed = std::prev(listing.categories.end());
             }
-            const auto heading = GetHeading(character, levels, mapName);
-            if (!Matches(character, levels, heading, words))
+            const auto heading = GetHeading(character, levels, mapName, query.category);
+            // (What a search is made of doesn't depend on the view, so the categories' counts hold when one is
+            // chosen: the heading of the views of everything, and a multiplayer map's own, which says who fights there
+            // and in what weather.)
+            const auto ofAll = GetHeading(character, levels, mapName);
+            const auto ofMap = GetHeading(character, levels, mapName, MAPS);
+            if (!Matches(character, levels, ofAll == ofMap ? ofAll : ofAll + "\n" + ofMap, words))
                 continue;
             ++listed->count;
             ++listing.all;
