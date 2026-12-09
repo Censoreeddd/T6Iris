@@ -255,6 +255,14 @@ namespace IWXMVM::T6::Signatures
         Sig("C6 41 03 01 0F B7 4E 1C 6B C9 2C 83 3D ?? ?? ?? ?? 00 D9 81 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? D9 5E 14",
             GAType::Data, 20)
             > sunVisibilityRead;
+        // The flare itself is drawn at the end of the function that eases it towards the visibility (0x771000: the
+        // view's entry in edx, the milliseconds since the last frame in esi, the colour in eax's vec3): its size from
+        // the sun's min and max, its alpha (the eased visibility * the flare's max alpha * how near the view is to the
+        // sun's direction * the view's factor), both put on the stack for the call to 0x770F00 (the alpha at +4 as it
+        // goes in, the size at +8; the quad's colour is edi's times the alpha). The pattern is the multiplication, the
+        // two stores and the call, its address the call's displacement: where the editor has the alpha scaled
+        Sig("F3 0F 59 42 04 F3 0F 11 54 24 04 F3 0F 11 04 24 E8 ?? ?? ?? ?? 83 C4 08 5F C3", GAType::Data, 17)
+            > sunFlareDraw;
         // actors' animations (Props.cpp): XAnimCreateAnims(debugName, size, 0, Alloc) (0x5CDFE0) and XAnimBlend(anims,
         // index, name, firstChild, numChildren, flags) (0x64F3C0), named by the strings they keep; XAnimCreateTree(anims,
         // Alloc) (0x5F3530) as the client script's useanimtree (0x7C5890) calls it, and XAnimFreeTree(tree, Free(pointer,
