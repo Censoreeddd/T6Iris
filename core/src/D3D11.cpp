@@ -1976,43 +1976,142 @@ float3 fromHdr(float3 c)
 }
 
 )"
-                                                R"(// The soft edge of something sharp, 0 to 1: how much of a disc about a pixel (4% of the picture's height in radius,
-// as far as the blur reaches at most) is sharp, which is about half right at the edge of an in-focus head, less outwards,
-// and less again where it is nearly all sharp (a small gap in a fence in focus, so what's seen through that stays
-// blurred). What is beside such an edge is far, so blurred, but a hair's soft fringe and the antialiasing of an outline
-// are in the picture and not in the depth: they were blurred as the background, their dark spread out over its blur's
-// radius as a smear that ends in a hard cut at the sharp edge. Taking this much off the far blur there keeps them as
-// the game drew them, sharp at the edge and blurred more the farther out.
-// (64 taps in a spiral evenly over the disc, how sharp each is, 0 to 1: sharp up to a pixel of blur, none from 3)
-float sharpTap(int i, float2 uv, float2 reach, float s, float scale)
+                                                R"(// The fringe of something sharp. A hair's soft outer strands, the antialiasing of an outline, a haze drawn round a
+// head are in the picture and not in the depth, so beside a head in focus they are far, and were blurred as the far
+// background: their dark spread out over its blur's radius, as a smear that ends in a hard cut at the sharp edge. So
+// a far pixel near something sharp (within 6% of the picture's height) that looks like a mix of the far field and that
+// sharp thing's own colour (on the line between the two colours, a good way along it towards the thing's, and joined
+// to the thing unbroken by the same mix, which a cable across the sky isn't) is taken for part of the thing: it has
+// the thing's blur, less of its own the more it is the thing's. The fringe stays as the game drew it, and the far
+// background about it is blurred without it (a pixel with less blur counts only as far as that reaches). Sharp is
+// relative to the pixel's own blur: a tap is the thing's under a tenth of it and not from a third, which a head's rim
+// a few pixels soft is whatever the lens, its blur being the same part of the far blur
+// (48 taps in a spiral evenly over the disc; every sum the test goes by)
+struct FRINGE
 {
-    float r = sqrt((i + 0.5f) / 64.0f);
+    float sharp;           // the taps of the thing, each 0 to 1, summed; their brightness and their blur, summed
+    float sharpLuma;
+    float sharpBlur;
+    float darkSharp;       // their weights by how dark (1 - luma, squared) and how bright (luma squared), and their
+    float3 darkSharpColour; // colours by those
+    float lightSharp;
+    float3 lightSharpColour;
+    float farTaps;         // the far ones (neither the thing's nor under half the pixel's own blur), their brightness,
+    float farLuma;         // and the same weights and colours
+    float brightFar;
+    float3 brightFarColour;
+    float darkFar;
+    float3 darkFarColour;
+    float nearest;         // how far (0 to 1 of the reach) the nearest tap of the thing is, 9 with none, and which way
+    float2 direction;
+};
+// where tap i of the 48 is (r: how far out it is, 0 to 1 of the reach; way: which way)
+float2 fringeAt(int i, float2 uv, float2 reach, out float r, out float2 way)
+{
+    r = sqrt((i + 0.5f) / 48.0f);
     float a = i * 2.39996323f;
-    float c = lensCocAt(sceneDepth(uv + float2(cos(a), sin(a)) * r * reach), s, scale);
-    return 1.0f - saturate((abs(c) - 1.0f) * 0.5f);
+    way = float2(cos(a), sin(a));
+    return uv + way * r * reach;
 }
-float sharpEdge(float2 uv)
+// how much a tap with this blur is the thing's: all of it under low, none from high
+float fringeThing(float c, float low, float high)
 {
+    float t = saturate((c - low) / (high - low));
+    return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+void fringeTap(int i, float2 uv, float2 reach, float s, float scale, float own, float low, float high, inout FRINGE f)
+{
+    float r;
+    float2 way;
+    float2 at = fringeAt(i, uv, reach, r, way);
+    float c = abs(lensCocAt(sceneDepth(at), s, scale));
+    float thing = fringeThing(c, low, high);
+    float3 colour = frame.SampleLevel(pointSampler, at, 0).rgb;
+    float l = min(luma(colour), 1.0f);
+    float d = 1.0f - l;
+    if (thing > 0.5f && r < f.nearest)
+    {
+        f.nearest = r;
+        f.direction = way;
+    }
+    f.sharp += thing;
+    f.sharpLuma += thing * l;
+    f.sharpBlur += thing * c;
+    f.darkSharp += thing * d * d;
+    f.darkSharpColour += colour * (thing * d * d);
+    f.lightSharp += thing * l * l;
+    f.lightSharpColour += colour * (thing * l * l);
+    float behind = c >= 0.5f * own ? 1.0f - thing : 0.0f;
+    f.farTaps += behind;
+    f.farLuma += behind * l;
+    f.brightFar += behind * l * l;
+    f.brightFarColour += colour * (behind * l * l);
+    f.darkFar += behind * d * d;
+    f.darkFarColour += colour * (behind * d * d);
+}
+// The blur a far pixel (colour: the pixel's, own: its blur) has once its fringe is taken off: its own, or as much of
+// the nearby sharp thing's as the pixel is of that thing
+float fringeBlur(float2 uv, float own, float3 colour)
+{
+    // (a small far blur has no smear worth taking off)
+    if (own < 4.0f)
+        return own;
     float s = focusNow();
     float scale = lensScale(s);
-    float2 reach = float2(0.04f * pixel.x / pixel.y, 0.04f);
-    // (every fifth tap first: with none of those sharp it is nowhere near the edge of something sharp, which is nearly
-    // all of a picture's blur, so the rest are only taken where there is some)
-    float sharp = 0.0f;
-    [loop] for (int i = 0; i < 64; i += 5)
-        sharp += sharpTap(i, uv, reach, s, scale);
-    if (sharp < 0.5f)
-        return 0.0f;
-    [loop] for (int k = 0; k < 64; ++k)
-        if (k % 5 != 0)
-            sharp += sharpTap(k, uv, reach, s, scale);
-    float cover = sharp / 64.0f;
-    return smoothstep(0.15f, 0.55f, cover) * (1.0f - smoothstep(0.62f, 0.90f, cover));
+    float2 reach = float2(0.06f * pixel.x / pixel.y, 0.06f);
+    float low = 0.1f * own;
+    float high = max(0.3f * own, low + 1.0f);
+    FRINGE f = (FRINGE)0;
+    f.nearest = 9.0f;
+    // (the thing's taps first, by depth alone: with under a fiftieth of the disc the thing's, which is nearly all of a
+    // picture's blur, there is no fringe to look for, and the colours aren't fetched at all)
+    float cover = 0.0f;
+    [loop] for (int i = 0; i < 48; ++i)
+    {
+        float r;
+        float2 way;
+        float2 at = fringeAt(i, uv, reach, r, way);
+        cover += fringeThing(abs(lensCocAt(sceneDepth(at), s, scale)), low, high);
+    }
+    if (cover <= 0.96f)
+        return own;
+    [loop] for (int k = 0; k < 48; ++k)
+        fringeTap(k, uv, reach, s, scale, own, low, high, f);
+    float zone = smoothstep(0.02f, 0.1f, f.sharp / 48.0f);
+    if (zone <= 0.0f || f.farTaps <= 3.0f || f.nearest > 1.0f)
+        return own;
+    // (the thing's colour and the far field's: whichever is darker taken at its darkest, the other at its brightest)
+    bool darker = f.sharpLuma / max(f.sharp, 0.000001f) < f.farLuma / max(f.farTaps, 0.000001f);
+    float3 thingColour = darker ? f.darkSharpColour / max(f.darkSharp, 0.000001f)
+                                : f.lightSharpColour / max(f.lightSharp, 0.000001f);
+    float3 fieldColour = darker ? f.brightFarColour / max(f.brightFar, 0.000001f)
+                                : f.darkFarColour / max(f.darkFar, 0.000001f);
+    float3 between = thingColour - fieldColour;
+    float spread = dot(between, between);
+    if (spread <= 0.0081f)
+        return own;
+    // (how far along from the far field's colour to the thing's the pixel's is, and how far off that line)
+    float along = dot(colour - fieldColour, between) / spread;
+    float off = length(colour - (fieldColour + saturate(along) * between)) / sqrt(spread);
+    float alpha = smoothstep(0.3f, 0.8f, along) * (1.0f - smoothstep(1.0f, 1.5f, along)) *
+                  (1.0f - smoothstep(0.15f, 0.35f, off)) * zone;
+    if (alpha <= 0.0f)
+        return own;
+    // (joined: the same mix goes on, unbroken, along the way to the nearest tap of the thing)
+    float joined = 1.0f;
+    [unroll] for (int j = 0; j < 4; ++j)
+    {
+        float3 along3 = frame.SampleLevel(pointSampler, uv + f.direction * f.nearest * reach * ((j + 0.5f) / 4.0f), 0).rgb;
+        joined = min(joined, saturate(dot(along3 - fieldColour, between) / spread));
+    }
+    alpha *= smoothstep(0.35f, 0.7f, joined / max(saturate(along), 0.05f));
+    float thingBlur = min(own, f.sharpBlur / max(f.sharp, 0.000001f));
+    return own + (thingBlur - own) * alpha;
 }
 
 // The four full size pixels of a half size one: their nearest blur (a near thing's edge keeps it), and the colour of
 // those of them at that blur (a near thing's colour isn't mixed with what's behind it). The blur out is what that
-// is less the soft edge of something sharp's (sharpEdge) off a far one; raw is what it was
+// is less the fringe of something sharp's (fringeBlur) off a far one; raw is what it was
 float3 prepareTaps(float2 uv, out float nearest, out float raw)
 {
     float2 half_ = pixel * 0.5f;
@@ -2036,11 +2135,12 @@ float3 prepareTaps(float2 uv, out float nearest, out float raw)
         total += w;
     }
     raw = nearest;
+    float3 result = color / max(total, 1.0f);
     if (nearest > 1.5f)
-        nearest *= 1.0f - sharpEdge(uv);
-    return color / max(total, 1.0f);
+        nearest = fringeBlur(uv, nearest, result);
+    return result;
 }
-// the nearest blur of a half size pixel's four full size pixels, as it was before the soft edge took any off (the
+// the nearest blur of a half size pixel's four full size pixels, as it was before the fringe was taken off (the
 // cinematic bokeh's discs go by it: a light behind the edge keeps its whole disc)
 float nearestBlur(float2 uv)
 {
@@ -2075,7 +2175,7 @@ PREPARED lensPrepareCinematic(VS_OUTPUT input)
     float nearest, raw;
     float3 color = prepareTaps(input.uv, nearest, raw);
     float spot = spotOf(input.uv, color);
-    // (a light's disc is as wide as its own blur, not less the soft edge's: one behind the edge of something sharp
+    // (a light's disc is as wide as its own blur, not less the fringe's: one behind the edge of something sharp
     // keeps all of it)
     float disc = raw > 0.0f ? saturate(spot * 2.0f) * saturate((raw - 2.5f) / 3.0f) : 0.0f;
     float gain = highlights > 0.0f ? 1.0f + highlights * 2.0f * spot : 1.0f;
@@ -2245,7 +2345,7 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
     float2 at = input.uv * float2(width_, height_) - 0.5f;
     int2 base = int2(floor(at));
     float2 f = at - base;
-    // (a far pixel has the soft edge of something sharp taken off its blur, as much as the prepare pass took off the
+    // (a far pixel has the fringe of something sharp taken off its blur, as much as the prepare pass took off the
     // far half size pixels about it, bilinear: the nearer ones are no part of it, or the sharp thing would be in the
     // ramp's rim. Its own blur, rawRadius, is for the discs)
     float rawRadius = radius;
