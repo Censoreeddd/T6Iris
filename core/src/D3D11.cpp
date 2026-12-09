@@ -1912,11 +1912,11 @@ float signedCoc(float d, float s, float scale)
     return clamp(scale * (d - s) / d, -maxRadius, maxRadius);
 }
 
-// the blur at depth d: that of the focus, or of the second focus where that is less, so both stay sharp
-float lensCoc(float d)
+// the blur at depth d, the focus being s (scale: lensScale(s)): that of the focus, or of the second focus where that is
+// less, so both stay sharp
+float lensCocAt(float d, float s, float scale)
 {
-    float s = focusNow();
-    float c = signedCoc(d, s, lensScale(s));
+    float c = signedCoc(d, s, scale);
     if (focus2 > 0.0f)
     {
         float other = signedCoc(d, focus2, lensScale(focus2));
@@ -1924,6 +1924,11 @@ float lensCoc(float d)
             c = other;
     }
     return c;
+}
+float lensCoc(float d)
+{
+    float s = focusNow();
+    return lensCocAt(d, s, lensScale(s));
 }
 
 // Highlights: a small bright spot (a light, a glint: brighter than everything a few pixels round it) made brighter for
@@ -1948,12 +1953,6 @@ float spotOf(float2 uv, float3 color)
     float spot = saturate((l - around) / 0.3f);
     return spot * bright * bright;
 }
-float highlightGain(float2 uv, float3 color)
-{
-    if (highlights <= 0.0f)
-        return 1.0f;
-    return 1.0f + highlights * 2.0f * spotOf(uv, color);
-}
 
 // The blur is gathered as the scene's light was before the picture clipped it: each colour stretched out towards
 // white (its brightest channel v as v / (1 - a v), so white is many times brighter than the rest, as a light is),
@@ -1976,9 +1975,45 @@ float3 fromHdr(float3 c)
     return c * (squeezed / max(v, 0.0001f));
 }
 
+)"
+                                                R"(// The soft edge of something sharp, 0 to 1: how much of a disc about a pixel (4% of the picture's height in radius,
+// as far as the blur reaches at most) is sharp, which is about half right at the edge of an in-focus head, less outwards,
+// and less again where it is nearly all sharp (a small gap in a fence in focus, so what's seen through that stays
+// blurred). What is beside such an edge is far, so blurred, but a hair's soft fringe and the antialiasing of an outline
+// are in the picture and not in the depth: they were blurred as the background, their dark spread out over its blur's
+// radius as a smear that ends in a hard cut at the sharp edge. Taking this much off the far blur there keeps them as
+// the game drew them, sharp at the edge and blurred more the farther out.
+// (64 taps in a spiral evenly over the disc, how sharp each is, 0 to 1: sharp up to a pixel of blur, none from 3)
+float sharpTap(int i, float2 uv, float2 reach, float s, float scale)
+{
+    float r = sqrt((i + 0.5f) / 64.0f);
+    float a = i * 2.39996323f;
+    float c = lensCocAt(sceneDepth(uv + float2(cos(a), sin(a)) * r * reach), s, scale);
+    return 1.0f - saturate((abs(c) - 1.0f) * 0.5f);
+}
+float sharpEdge(float2 uv)
+{
+    float s = focusNow();
+    float scale = lensScale(s);
+    float2 reach = float2(0.04f * pixel.x / pixel.y, 0.04f);
+    // (every fifth tap first: with none of those sharp it is nowhere near the edge of something sharp, which is nearly
+    // all of a picture's blur, so the rest are only taken where there is some)
+    float sharp = 0.0f;
+    [loop] for (int i = 0; i < 64; i += 5)
+        sharp += sharpTap(i, uv, reach, s, scale);
+    if (sharp < 0.5f)
+        return 0.0f;
+    [loop] for (int k = 0; k < 64; ++k)
+        if (k % 5 != 0)
+            sharp += sharpTap(k, uv, reach, s, scale);
+    float cover = sharp / 64.0f;
+    return smoothstep(0.15f, 0.55f, cover) * (1.0f - smoothstep(0.62f, 0.90f, cover));
+}
+
 // The four full size pixels of a half size one: their nearest blur (a near thing's edge keeps it), and the colour of
-// those of them at that blur (a near thing's colour isn't mixed with what's behind it)
-float3 prepareTaps(float2 uv, out float nearest)
+// those of them at that blur (a near thing's colour isn't mixed with what's behind it). The blur out is what that
+// is less the soft edge of something sharp's (sharpEdge) off a far one; raw is what it was
+float3 prepareTaps(float2 uv, out float nearest, out float raw)
 {
     float2 half_ = pixel * 0.5f;
     float2 offsets[4] = {float2(-half_.x, -half_.y), float2(half_.x, -half_.y), float2(-half_.x, half_.y),
@@ -2000,13 +2035,32 @@ float3 prepareTaps(float2 uv, out float nearest)
         color += colors[j] * w;
         total += w;
     }
+    raw = nearest;
+    if (nearest > 1.5f)
+        nearest *= 1.0f - sharpEdge(uv);
     return color / max(total, 1.0f);
+}
+// the nearest blur of a half size pixel's four full size pixels, as it was before the soft edge took any off (the
+// cinematic bokeh's discs go by it: a light behind the edge keeps its whole disc)
+float nearestBlur(float2 uv)
+{
+    float2 half_ = pixel * 0.5f;
+    float s = focusNow();
+    float scale = lensScale(s);
+    float nearest = lensCocAt(sceneDepth(uv + float2(-half_.x, -half_.y)), s, scale);
+    nearest = min(nearest, lensCocAt(sceneDepth(uv + float2(half_.x, -half_.y)), s, scale));
+    nearest = min(nearest, lensCocAt(sceneDepth(uv + float2(-half_.x, half_.y)), s, scale));
+    return min(nearest, lensCocAt(sceneDepth(uv + float2(half_.x, half_.y)), s, scale));
 }
 float4 lensPrepare(VS_OUTPUT input) : SV_Target
 {
-    float nearest;
-    float3 color = prepareTaps(input.uv, nearest);
-    return float4(toHdr(color) * highlightGain(input.uv, color), nearest);
+    float nearest, raw;
+    float3 color = prepareTaps(input.uv, nearest, raw);
+    // (a light keeps its own blur, so it spreads over all of its disc however near the edge of something sharp it is)
+    float spot = spotOf(input.uv, color);
+    nearest = lerp(nearest, raw, saturate(spot * 2.0f));
+    float gain = highlights > 0.0f ? 1.0f + highlights * 2.0f * spot : 1.0f;
+    return float4(toHdr(color) * gain, nearest);
 }
 // The cinematic bokeh's: the same, but a far light with a wide enough blur (a spot) is taken out of what's gathered and
 // kept in the other target (its colour and blur) to be drawn as a disc. A near one stays in the gather: it covers what's
@@ -2018,14 +2072,16 @@ struct PREPARED
 };
 PREPARED lensPrepareCinematic(VS_OUTPUT input)
 {
-    float nearest;
-    float3 color = prepareTaps(input.uv, nearest);
+    float nearest, raw;
+    float3 color = prepareTaps(input.uv, nearest, raw);
     float spot = spotOf(input.uv, color);
-    float disc = nearest > 0.0f ? saturate(spot * 2.0f) * saturate((nearest - 2.5f) / 3.0f) : 0.0f;
+    // (a light's disc is as wide as its own blur, not less the soft edge's: one behind the edge of something sharp
+    // keeps all of it)
+    float disc = raw > 0.0f ? saturate(spot * 2.0f) * saturate((raw - 2.5f) / 3.0f) : 0.0f;
     float gain = highlights > 0.0f ? 1.0f + highlights * 2.0f * spot : 1.0f;
     PREPARED output;
-    output.gathered = float4(toHdr(color) * gain * (1.0f - disc), nearest);
-    output.spots = float4(color * disc, nearest);
+    output.gathered = float4(toHdr(color) * gain * (1.0f - disc), lerp(nearest, raw, saturate(spot * 2.0f)));
+    output.spots = float4(color * disc, raw);
     return output;
 }
 
@@ -2189,6 +2245,31 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
     float2 at = input.uv * float2(width_, height_) - 0.5f;
     int2 base = int2(floor(at));
     float2 f = at - base;
+    // (a far pixel has the soft edge of something sharp taken off its blur, as much as the prepare pass took off the
+    // far half size pixels about it, bilinear: the nearer ones are no part of it, or the sharp thing would be in the
+    // ramp's rim. Its own blur, rawRadius, is for the discs)
+    float rawRadius = radius;
+    if (signedRadius > 1.5f)
+    {
+        int2 last = int2(width_, height_) - 1;
+        float taken = 0.0f;
+        float shown = 0.0f;
+        [unroll] for (int k = 0; k < 4; ++k)
+        {
+            int2 o = int2(k & 1, k >> 1);
+            float own = nearestBlur((float2(base + o) + 0.5f) / float2(width_, height_));
+            if (own > 1.5f)
+            {
+                float after = max(preparedHalf.Load(int3(clamp(base + o, int2(0, 0), last), 0)).w, 0.0f);
+                float weight = (o.x == 0 ? 1.0f - f.x : f.x) * (o.y == 0 ? 1.0f - f.y : f.y);
+                taken += weight * (1.0f - saturate(after / own));
+                shown += weight;
+            }
+        }
+        if (shown > 0.0f)
+            signedRadius *= 1.0f - taken / shown;
+        radius = signedRadius;
+    }
     bool wide = radius > 3.0f;
     float3 color = 0.0f;
     float3 prepared = 0.0f;
@@ -2220,7 +2301,7 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
         // the cinematic bokeh's discs, over what's gathered: none on what's sharp (its own blur is under the discs'
         // reach), and less under a nearer blur
         float3 discs = bokehLayer.SampleLevel(clampSampler, input.uv, 0).rgb;
-        gathered += discs * saturate((radius - 0.5f) / 2.0f) * (1.0f - saturate(nearer / total));
+        gathered += discs * saturate((rawRadius - 0.5f) / 2.0f) * (1.0f - saturate(nearer / total));
     }
     color = fromHdr(gathered);
     float3 preparedColor = fromHdr(prepared / total);
@@ -2229,7 +2310,8 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
     float keep = (1.0f - saturate((radius - 0.5f) / 1.5f)) * (1.0f - nearer / total);
     return float4(color + (sharp - preparedColor) * keep, 1.0f);
 }
-// The cinematic bokeh's discs: each far light the prepare pass took out of the gather (the spots of the half size
+)"
+                                                R"(// The cinematic bokeh's discs: each far light the prepare pass took out of the gather (the spots of the half size
 // pixels, in blocks of 2 x 2) is a quad of its blur's radius (a vertex shader for each, 6 to a block, off the picture
 // where the block has no spot), added into a half size picture of its own: lights overlap brighter. The disc is round,
 // or the aperture's blades, squeezed to a cat's eye by where the light is on the picture, brighter at its rim, with a
@@ -2322,7 +2404,9 @@ float4 discPs(DISC input) : SV_Target
     rim *= rim;
     float rims = lerp(1.0f, 0.3f + 2.1f * rim * rim, ring);
     // (the half size pixel here: sharper than the light, so nearer, it takes the disc no farther than twice its blur)
-    float own = abs(preparedHalf.Load(int3(input.pos.xy, 0)).w);
+    float halfWidth, halfHeight;
+    preparedHalf.GetDimensions(halfWidth, halfHeight);
+    float own = abs(nearestBlur((input.pos.xy + 0.5f) / float2(halfWidth, halfHeight)));
     float seen = saturate((own * 2.0f + 1.5f - far_) * 0.5f + 0.5f);
     return float4(input.color.rgb * inside * rims * seen, 1.0f);
 }
@@ -5725,7 +5809,11 @@ float4 ps(VS_OUT input) : SV_Target
                     context->VSSetShader(bokehVertexShader, nullptr, 0);
                     context->VSSetConstantBuffers(0, 1, &blurConstants);
                     context->VSSetShaderResources(8, 1, &bokehViews[0]);
+                    // (each disc pixel's own blur, from the depth: the focus and both depths bound)
                     ID3D11ShaderResourceView* discViews[7] = {};
+                    discViews[1] = views[1];
+                    discViews[2] = views[2];
+                    discViews[3] = views[3];
                     discViews[5] = lensHalfViews[0];
                     context->PSSetShaderResources(0, 7, discViews);
                     context->PSSetShader(bokehPixelShader, nullptr, 0);
