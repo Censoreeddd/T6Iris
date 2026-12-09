@@ -271,6 +271,13 @@ namespace IWXMVM::T6::Signatures
         // movzx eax, word [esp + 4]; imul eax, eax, 0x2C; fld dword [eax + 0x3A25D84]; ret, and the pattern all of it,
         // its address the fld's displacement
         Sig("0F B7 44 24 04 6B C0 2C D9 80 ?? ?? ?? ?? C3", GAType::Data, 10) > pointVisibilityRead;
+        // Where that draw (0x810AF0) reads the effects' step, the milliseconds of the frame, to ease the flare's own
+        // brightness towards the visibility: mov ecx, [ebx + 0x2C8] (0x810B7C, between the movzx of the entry's number and
+        // the movss of the brightness). With the game's time stopped, as the editor's Freeze time does, the step is 0,
+        // the flare's easing (by the effect's fade times) can't move and it stays as bright as it was when the time
+        // stopped, whatever the game's own check says (0 behind a wall). The pattern is the three instructions, the
+        // address the mov's displacement (0x2C8, the system's step)
+        Sig("0F B7 B7 F4 00 00 00 8B 8B ?? ?? ?? ?? F3 0F 10 8F D8 00 00 00", GAType::Data, 9) > flareElapsedRead;
         // actors' animations (Props.cpp): XAnimCreateAnims(debugName, size, 0, Alloc) (0x5CDFE0) and XAnimBlend(anims,
         // index, name, firstChild, numChildren, flags) (0x64F3C0), named by the strings they keep; XAnimCreateTree(anims,
         // Alloc) (0x5F3530) as the client script's useanimtree (0x7C5890) calls it, and XAnimFreeTree(tree, Free(pointer,

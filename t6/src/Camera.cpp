@@ -210,6 +210,16 @@ namespace IWXMVM::T6::Camera
         std::uint32_t flareTable = 0;
         bool flareGateInstalled = false;
 
+        // The step an effect's flare is eased by (0x810AF0): the game's is the milliseconds of the frame, which is 0 with
+        // the time stopped (the editor's Freeze time), and the flare, eased by the effect's fade times, can't move then: it
+        // stays as bright as it was when the time stopped, whatever its visibility is. Where the game's step is 0 it is
+        // flareStepMs instead, the frame's real time (0 where the gate is off, which is the game's own). What the game's
+        // was the last time it was asked, and how many times it was 0, for the log
+        volatile std::uint32_t flareStepMs = 0;
+        volatile std::uint32_t flareGameStep = 0xFFFFFFFF;
+        volatile std::uint32_t flareSubstituted = 0;
+        bool flareStepInstalled = false;
+
         // the world's sun (rgp's world): on at +0x244, the direction towards it at +0x298
         constexpr std::size_t WORLD_SUN_ON = 0x244, WORLD_SUN_DIRECTION = 0x298;
         // an entry of the sun's point visibility: the place (the sun's direction) at +4, the visibility at +0x14
@@ -451,11 +461,60 @@ namespace IWXMVM::T6::Camera
                       site, flareTable);
         }
 
+        // The effects' step for an flare's easing (the mov at 0x810B7C: ecx from [ebx + 0x2C8], the effects' system's
+        // milliseconds of the frame) becomes a call to a function that keeps what it was and, where it is 0, gives
+        // flareStepMs instead (which is 0, the game's own, unless the gate is on)
+        void InstallFlareStep()
+        {
+            const std::uintptr_t field = GetGameAddresses().flareElapsedRead();
+            const auto site = field - 2;
+            const auto* instruction = reinterpret_cast<const std::uint8_t*>(site);
+            constexpr std::uint8_t expected[6] = {0x8B, 0x8B, 0xC8, 0x02, 0x00, 0x00};
+            if (IsBadReadPtr(instruction, sizeof(expected)) || std::memcmp(instruction, expected, sizeof(expected)) != 0)
+            {
+                LOG_WARN("T6: the effects' flares can't be eased in a stopped time: the code at {:#x} isn't as it was found",
+                         site);
+                return;
+            }
+
+            Stub stub(64);
+            stub.Byte(0x8B).Byte(0x8B).Word(0x2C8);                   // mov ecx, [ebx + 0x2C8]: the game's own step
+            stub.Byte(0x89).Byte(0x0D).At(&flareGameStep);            // mov [flareGameStep], ecx
+            stub.Byte(0x85).Byte(0xC9);                               // test ecx, ecx
+            stub.Byte(0x7F).Byte(0x0C);                               // jg the ret: the game has a step
+            stub.Byte(0xFF).Byte(0x05).At(&flareSubstituted);         // inc dword ptr [flareSubstituted]
+            stub.Byte(0x8B).Byte(0x0D).At(&flareStepMs);              // mov ecx, [flareStepMs]
+            stub.Byte(0xC3);                                          // ret
+            if (!stub.Ok())
+            {
+                LOG_WARN("T6: the effects' flares can't be eased in a stopped time: no memory for the function that does it");
+                return;
+            }
+            stub.Finish();
+
+            // the game's mov (6 bytes) becomes a call to it and a nop
+            const auto relative = static_cast<std::uint32_t>(stub.Address() - (site + 5));
+            const std::uint8_t patch[6] = {0xE8,
+                                           static_cast<std::uint8_t>(relative),
+                                           static_cast<std::uint8_t>(relative >> 8),
+                                           static_cast<std::uint8_t>(relative >> 16),
+                                           static_cast<std::uint8_t>(relative >> 24),
+                                           0x90};
+            if (!WriteGameCode(site, patch, sizeof(patch)))
+            {
+                LOG_WARN("T6: the effects' flares can't be eased in a stopped time: the code at {:#x} can't be written", site);
+                return;
+            }
+            flareStepInstalled = true;
+            LOG_DEBUG("T6: the effects' flares are eased by the frame's real time where the game's step is 0 ({:#x})", site);
+        }
+
         void InstallSunGate()
         {
             InstallSunVisibilityGate();
             InstallSunFlareGate();
             InstallFlareGate();
+            InstallFlareStep();
         }
 
         // the effects' flares as the game has them
@@ -473,6 +532,7 @@ namespace IWXMVM::T6::Camera
             sunGate = 1.0f;
             sunFlareGate = 1.0f;
             ResetFlareGates();
+            flareStepMs = 0;
             Components::LensFlare::SetGameSunPosition(std::nullopt);
         }
 
@@ -579,7 +639,9 @@ namespace IWXMVM::T6::Camera
             const glm::vec3 seen(sunSeen[0], sunSeen[1], sunSeen[2]);
             const auto fromCopy = copyRuns ? AsUnit(seen) : std::nullopt;
             const auto angles = Functions::GetDvarVec3("r_sun_fx_position");
-            const auto fromDvar = angles ? AsUnit(MathUtils::AnglesToAxis(*angles)[0]) : std::nullopt;
+            // (angles of 0 0 0 are the dvar as it is where the map doesn't set it: that's not where the sun is)
+            const auto fromDvar =
+                angles && glm::length(*angles) > 0.001f ? AsUnit(MathUtils::AnglesToAxis(*angles)[0]) : std::nullopt;
             const auto world = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().rgpWorld());
             const bool worldReadable =
                 world && !IsBadReadPtr(world + WORLD_SUN_ON, WORLD_SUN_DIRECTION - WORLD_SUN_ON + 3 * sizeof(float));
@@ -660,10 +722,12 @@ namespace IWXMVM::T6::Camera
                 }
                 const std::uint32_t last = flareLastOffset;
                 LOG_DEBUG("T6: the game's flares of the effects: {} entries with a place, {} of them the sky's; the game "
-                          "asked for an entry's visibility {} times{}, the last for entry {} (it gave {:.2f}){}",
+                          "asked for an entry's visibility {} times{}, the last for entry {} (it gave {:.2f}); the step they "
+                          "ease by: the game's was {} ms the last time, and 0 {} times, the frame's real {} ms stood in{}",
                           entryCount, skyCount, reads, flaresRead ? "" : " (not lately)",
                           last != 0xFFFFFFFF ? static_cast<int>(last / SUN_ENTRY_SIZE) : -1, static_cast<float>(flareRaw),
-                          listing);
+                          static_cast<int>(flareGameStep), static_cast<std::uint32_t>(flareSubstituted),
+                          static_cast<std::uint32_t>(flareStepMs), listing);
             };
 
             if (!PreferencesConfiguration::Get().hideGameSunFlare)
@@ -672,6 +736,16 @@ namespace IWXMVM::T6::Camera
                 log("hiding it is off in the Preferences");
                 return;
             }
+
+            // the effects' flares ease by the frame's real time where the game's step is 0 (the time stopped)
+            static std::chrono::steady_clock::time_point stepAt{};
+            const auto tick = std::chrono::steady_clock::now();
+            const float stepped = stepAt.time_since_epoch().count() != 0
+                                      ? std::chrono::duration<float, std::milli>(tick - stepAt).count()
+                                      : 0.0f;
+            stepAt = tick;
+            flareStepMs = static_cast<std::uint32_t>(std::clamp(std::lround(stepped), 1L, 100L));
+
             if (!(refdef.tanHalfFovX > 0.0f) || !(refdef.tanHalfFovY > 0.0f))
             {
                 ResetGameSun();
