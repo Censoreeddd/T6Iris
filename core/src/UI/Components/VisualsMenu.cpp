@@ -14,6 +14,7 @@
 #include "Components/KeyframeSerializer.hpp"
 #include "Components/Tracking.hpp"
 #include "Components/Lens.hpp"
+#include "Components/LensFlare.hpp"
 #include "Components/BokehPresets.hpp"
 #include "Utilities/MathUtils.hpp"
 
@@ -1653,6 +1654,22 @@ namespace IWXMVM::UI
                                                      std::min(visuals.sunColor.z, 1.0f) * 0.5f + 0.5f, 0.95f));
         const auto shadow = IM_COL32(0, 0, 0, 140);
         const auto projected = Components::Tracking::Project(view->position + toSun * 10000.0f, *view);
+        // (the mark's place and the lens flare's sun, now and then in the log, side by side: they're meant to be the
+        // same place)
+        static std::uint64_t sunLoggedAt = 0;
+        if (GetTickCount64() - sunLoggedAt >= 2000)
+        {
+            sunLoggedAt = GetTickCount64();
+            const auto where = [](const std::optional<glm::vec2>& uv) {
+                return uv ? std::format("({:.3f} {:.3f})", uv->x, uv->y) : std::string("none");
+            };
+            LOG_DEBUG("Sun aim: the editor's sun angles ({:.1f} {:.1f} {:.1f}), toward the sky ({:.2f} {:.2f} {:.2f}); "
+                      "its mark is at {}, the lens flare's sun at {}",
+                      visuals.sunDirection.x, visuals.sunDirection.y, visuals.sunDirection.z, toSun.x, toSun.y,
+                      toSun.z,
+                      where(projected ? std::optional<glm::vec2>(projected->uv) : std::nullopt),
+                      where(Components::LensFlare::GetSunPosition()));
+        }
         const ImVec2 middle = position + size * 0.5f;
         if (projected && projected->uv.x >= 0.0f && projected->uv.x <= 1.0f && projected->uv.y >= 0.0f &&
             projected->uv.y <= 1.0f)

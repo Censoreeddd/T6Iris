@@ -1501,6 +1501,18 @@ namespace IWXMVM::UI
         using Type = Types::KeyframeablePropertyType;
         flareRowsShownAt = ImGui::GetFrameCount();
         auto settings = LensFlare::GetSettings();
+        // (what hides the light is the game's depth buffer: where the flare can't read it, it shows over everything)
+        const auto HideBehindNote = [](const LensFlare::Settings& flare) {
+            if (!flare.hideBehind)
+                return;
+            ImGui::PushTextWrapPos(0.0f);
+            if (!LensFlare::HideBehindWorks())
+                ImGui::TextDisabled("Not working here: the game's depth isn't readable, so the flare can't tell what's "
+                                    "in front of it and shows over everything.");
+            else if (const auto open = LensFlare::LightInTheOpen())
+                ImGui::TextDisabled("Its light is %.0f%% in the open now.", *open * 100.0f);
+            ImGui::PopTextWrapPos();
+        };
 
         const auto label = [](const char* text) {
             ImGui::AlignTextToFramePadding();
@@ -1557,11 +1569,13 @@ namespace IWXMVM::UI
                 ImGui::TextDisabled("(not in view)");
             ImGui::Checkbox("Hide behind things##lensFlare", &settings.hideBehind);
             ImGui::SetItemTooltip("Fades out as walls, players and the like come in front of the spot");
+            HideBehindNote(settings);
         }
         else
         {
             ImGui::Checkbox("Hide behind things##lensFlare", &settings.hideBehind);
             ImGui::SetItemTooltip("Fades out as walls, players and the like come in front of the sun");
+            HideBehindNote(settings);
         }
 
         label("Look");

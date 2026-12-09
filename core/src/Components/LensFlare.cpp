@@ -13,6 +13,8 @@ namespace IWXMVM::Components::LensFlare
         std::optional<glm::vec2> sunPosition;
         ID3D11ShaderResourceView* const* depthBuffer = nullptr;
         float depthNear = 4.0f;
+        std::atomic<bool> hideBehindWorks{true};
+        std::atomic<float> lightInTheOpen{-1.0f};
 
         float Keyed(Types::KeyframeablePropertyType type, float value, double tick)
         {
@@ -206,6 +208,33 @@ namespace IWXMVM::Components::LensFlare
     {
         std::lock_guard lock(mutex);
         return {depthBuffer, depthNear};
+    }
+
+    std::optional<glm::vec2> GetSunPosition()
+    {
+        std::lock_guard lock(mutex);
+        return sunPosition;
+    }
+
+    void SetHideBehindWorks(bool works)
+    {
+        hideBehindWorks.store(works, std::memory_order_relaxed);
+    }
+
+    bool HideBehindWorks()
+    {
+        return hideBehindWorks.load(std::memory_order_relaxed);
+    }
+
+    void SetLightInTheOpen(std::optional<float> fraction)
+    {
+        lightInTheOpen.store(fraction.value_or(-1.0f), std::memory_order_relaxed);
+    }
+
+    std::optional<float> LightInTheOpen()
+    {
+        const float fraction = lightInTheOpen.load(std::memory_order_relaxed);
+        return fraction >= 0.0f ? std::optional<float>(fraction) : std::nullopt;
     }
 
     std::optional<Frame> GetFrame(double tick)

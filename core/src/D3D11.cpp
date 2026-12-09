@@ -376,6 +376,17 @@ namespace IWXMVM::D3D11
         bool flareTrackedValid = false;
         std::uint32_t flareTrackedTick = 0;
         std::uint64_t flareTrackedTime = 0;
+        // The hide-behind's own check, for the log: the flare shader's visibility() of its light and the depth buffer's
+        // value there, drawn into one pixel and read back a few frames later (never waited for)
+        ID3D11PixelShader* flareProbeShader = nullptr;
+        ID3D11Texture2D* flareProbeTexture = nullptr;
+        ID3D11RenderTargetView* flareProbeTarget = nullptr;
+        ID3D11Texture2D* flareProbeStaging = nullptr;
+        bool flareProbePending = false;
+        std::uint64_t flareProbeAt = 0;  // when the log last had a line
+        std::string flareProbeLine;      // what the check was drawn with
+        float flareProbeNear = 0.0f;
+        bool flareProbeReversed = true;
 
         // The shutter (CaptureManager::ShutterSettings): the frames of a recorded frame averaged in linear light into
         // the accumulation (each blended in by 1 / its number), and for a shutter longer than a frame the recorded
@@ -1382,6 +1393,12 @@ namespace IWXMVM::D3D11
                 SafeRelease(flareTrackedTargets[i]);
                 SafeRelease(flareTrackedTextures[i]);
             }
+            SafeRelease(flareProbeShader);
+            SafeRelease(flareProbeTarget);
+            SafeRelease(flareProbeTexture);
+            SafeRelease(flareProbeStaging);
+            flareProbePending = false;
+            flareProbeAt = 0;
             flareTrackedValid = false;
             flareTried = false;
         }
@@ -9623,7 +9640,8 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
                 }
             constants.hasDepth = depthView ? 1.0f : 0.0f;
             constants.zNear = std::max(Components::LensFlare::GetDepthBuffer().second, 0.001f);
-            constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
+            // (reversed, as BO2's is, until the probe has found which: as the flare reads it)
+            constants.depthMode = depthMode == 1 ? 1.0f : 2.0f;
             if (!hasGlow && constants.flareOn < 0.5f)
                 return;
 
@@ -9956,6 +9974,11 @@ float visibility()
         }
     }
     return seen / 25.0f;
+}
+// (for the log: what visibility() finds at the light, and the depth buffer's value there, in one pixel)
+float4 probeLight(VS_OUTPUT input) : SV_Target
+{
+    return float4(visibility(), depthBuffer.SampleLevel(pointSampler, saturate(light), 0), 0.0f, 0.0f);
 }
 // how far from a shape's centre, as a part of its size (round, or a polygon of so many sides)
 float shapeDistance(float2 q, float sides)
@@ -10554,6 +10577,36 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             SafeRelease(pickCode);
             SafeRelease(trackCode);
 
+            // (the log's check of the hide-behind: without it the flare is drawn all the same)
+            ID3DBlob* probeCode = nullptr;
+            if (made && compile("probeLight", "ps_4_0", probeCode))
+            {
+                D3D11_TEXTURE2D_DESC probeDesc{};
+                probeDesc.Width = probeDesc.Height = 1;
+                probeDesc.MipLevels = probeDesc.ArraySize = 1;
+                probeDesc.Format = DXGI_FORMAT_R32G32_FLOAT;
+                probeDesc.SampleDesc.Count = 1;
+                probeDesc.Usage = D3D11_USAGE_DEFAULT;
+                probeDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                auto stagingDesc = probeDesc;
+                stagingDesc.Usage = D3D11_USAGE_STAGING;
+                stagingDesc.BindFlags = 0;
+                stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                if (FAILED(device->CreatePixelShader(probeCode->GetBufferPointer(), probeCode->GetBufferSize(), nullptr,
+                                                     &flareProbeShader)) ||
+                    FAILED(device->CreateTexture2D(&probeDesc, nullptr, &flareProbeTexture)) ||
+                    FAILED(device->CreateRenderTargetView(flareProbeTexture, nullptr, &flareProbeTarget)) ||
+                    FAILED(device->CreateTexture2D(&stagingDesc, nullptr, &flareProbeStaging)))
+                {
+                    LOG_WARN("Couldn't make the lens flare's check of its hide-behind (for the log only)");
+                    SafeRelease(flareProbeShader);
+                    SafeRelease(flareProbeTarget);
+                    SafeRelease(flareProbeTexture);
+                    SafeRelease(flareProbeStaging);
+                }
+            }
+            SafeRelease(probeCode);
+
             if (!made)
             {
                 LOG_ERROR("Couldn't make the lens flare; it isn't drawn");
@@ -10564,6 +10617,63 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
         }
 
         ID3D11ShaderResourceView* UsableDepth(ID3D11ShaderResourceView* const* where, const char* kind);
+
+        // What the flare's depth is, for the log
+        const char* FlareDepthKind(ID3D11ShaderResourceView* const* where, ID3D11ShaderResourceView* view)
+        {
+            if (!where)
+                return "none: the game's depth image wasn't found";
+            if (!*where)
+                return "none: the game's depth image has no view yet";
+            if (!view)
+                return "none: the game's depth is one the flare can't read";
+            if (view == externalFrameDepth)
+                return "the game's, with the props";
+            if (view == depthResolvedView)
+                return "the game's multisampled depth, resolved to one sample";
+            return "the game's";
+        }
+
+        // The hide-behind's check read back, if it's there (the log line it was drawn for, with what the flare's own
+        // shader found of its light: how much of it is in the open, and the depth buffer's value there)
+        void ReadFlareProbe()
+        {
+            if (!flareProbePending || !flareProbeStaging)
+                return;
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(flareProbeStaging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped)))
+                return;  // (not there yet)
+            float found[2]{};
+            std::memcpy(found, mapped.pData, sizeof(found));
+            context->Unmap(flareProbeStaging, 0);
+            flareProbePending = false;
+            Components::LensFlare::SetLightInTheOpen(found[0]);
+            const float z = found[1];
+            const float distance = flareProbeReversed ? (z <= 0.0f ? 1000000.0f : flareProbeNear / z)
+                                                      : (z >= 1.0f ? 1000000.0f : flareProbeNear / (1.0f - z));
+            LOG_DEBUG("{}; its shader finds {:.0f}% of the light in the open, the depth there {:.6f} ({})", flareProbeLine,
+                      found[0] * 100.0f, z,
+                      distance >= 900000.0f ? std::string("the sky") : std::format("{:.0f} units", distance));
+        }
+
+        // The flare shader's visibility() of its light and the depth there, drawn into one pixel (with the flare's
+        // constants and its depth, as the flare itself was) for ReadFlareProbe to read a few frames later
+        void DrawFlareProbe(ID3D11ShaderResourceView* depthView)
+        {
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            const float factor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, factor, 0xFFFFFFFF);
+            context->OMSetRenderTargets(1, &flareProbeTarget, nullptr);
+            context->PSSetShader(flareProbeShader, nullptr, 0);
+            context->PSSetShaderResources(0, 1, &depthView);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[1]{};
+            context->PSSetShaderResources(0, 1, none);
+            context->CopyResource(flareProbeStaging, flareProbeTexture);
+            flareProbePending = true;
+        }
 
         // The lens flare added to the frame's back buffer, while it's on and its light is known
         void DrawLensFlare(IDXGISwapChain* swapChain)
@@ -10585,6 +10695,19 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             const float height = static_cast<float>(std::max(desc.BufferDesc.Height, 1u));
             const auto& s = frame->settings;
             ID3D11ShaderResourceView* depthView = UsableDepth(frame->depth, "depth buffer");
+            // (what hides it is the depth buffer: the Camera tab says so beside Hide behind things when there's none,
+            // and the log, once)
+            Components::LensFlare::SetHideBehindWorks(depthView != nullptr);
+            const bool hideBehindAsked = s.hideBehind && s.source != Components::LensFlare::Source::Auto;
+            if (!hideBehindAsked || !depthView)
+                Components::LensFlare::SetLightInTheOpen(std::nullopt);
+            if (hideBehindAsked && !depthView)
+            {
+                static bool warned = false;
+                if (!std::exchange(warned, true))
+                    LOG_WARN("The lens flare can't hide behind things: {}", FlareDepthKind(frame->depth, depthView));
+            }
+            ReadFlareProbe();
 
             FlareConstants constants{};
             constants.light[0] = frame->light->x;
@@ -10631,7 +10754,8 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             constants.separation = std::max(s.autoSeparation, 0.0f);
             // by distance: the one light's (the sun far), the depth buffer's for the lights found
             constants.lightDepth = frame->lightDepth;
-            constants.depthMode = depthMode == 2 ? 2.0f : 1.0f;
+            // (reversed, as BO2's is, until the probe has found which: as the lens's own reads of it)
+            constants.depthMode = depthMode == 1 ? 1.0f : 2.0f;
             constants.zNear = std::max(Components::LensFlare::GetDepthBuffer().second, 0.001f);
             // (under 10 units is no limit: the slider's low end is a drag from "No limit", not a flare that is gone past an arm's reach)
             constants.maxDistance = s.maxDistance < 10.0f ? 0.0f : s.maxDistance;
@@ -10785,6 +10909,35 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             context->PSSetShaderResources(0, 2, flareViews);
             context->Draw(3, 0);
             context->PSSetShaderResources(0, 4, unbound.data());
+            // The log, every 2 seconds, of what hides the light: where it is, whether Hide behind things is on and what
+            // the depth is, and (with the flare's own shader, one pixel of it) how much of the light that finds in the
+            // open
+            if (GetTickCount64() - flareProbeAt >= 2000 && !flareProbePending)
+            {
+                flareProbeAt = GetTickCount64();
+                using Source = Components::LensFlare::Source;
+                const bool automatic = s.source == Source::Auto;
+                const std::string where =
+                    automatic ? std::format("the brightest lights of the picture, up to {}", s.autoLights)
+                              : std::format("{} at ({:.3f} {:.3f}), {}", s.source == Source::Sun ? "the sun" : "a spot",
+                                            constants.light[0], constants.light[1],
+                                            frame->lightDepth >= 900000.0f
+                                                ? std::string("far")
+                                                : std::format("{:.0f} units away", frame->lightDepth));
+                const char* hide = automatic         ? "doesn't apply (the lights are found on the picture)"
+                                   : !s.hideBehind   ? "off"
+                                   : depthView       ? "on"
+                                                     : "on, but there's no depth to tell by";
+                flareProbeNear = constants.zNear;
+                flareProbeReversed = constants.depthMode > 1.5f;
+                flareProbeLine = std::format(
+                    "Lens flare: {}; hide behind things {}; the depth: {} (mode {}, near plane {:.2f}); the picture {:.0f}x{:.0f}",
+                    where, hide, FlareDepthKind(frame->depth, depthView), depthMode, constants.zNear, width, height);
+                if (hideBehindAsked && depthView && flareProbeShader && flareProbeStaging)
+                    DrawFlareProbe(depthView);
+                else
+                    LOG_DEBUG("{}", flareProbeLine);
+            }
             ID3D11Buffer* noBuffer = nullptr;
             context->PSSetConstantBuffers(1, 1, &noBuffer);
             state.Restore();

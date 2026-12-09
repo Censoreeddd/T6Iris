@@ -170,12 +170,31 @@ namespace IWXMVM::T6::Camera
         {
             if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare))
                 return;
-            static ID3D11ShaderResourceView* const* depth = [] {
+            // (looked for again every second until it's found: the images may not be there yet the first time, and the
+            // flare can't tell what's in front of the sun without it)
+            static ID3D11ShaderResourceView* const* depth = nullptr;
+            static std::uint64_t depthLookedAt = 0;
+            const auto now = GetTickCount64();
+            if (!depth && (depthLookedAt == 0 || now - depthLookedAt >= 1000))
+            {
+                static int misses = 0;
+                depthLookedAt = now;
                 const auto image = GetGameAddresses().renderTargetImages() + 11 * 0x50;
                 const auto name = *reinterpret_cast<const char* const*>(image + 0x48);
-                const bool found = name && !IsBadReadPtr(name, 16) && std::strcmp(name, "$scene_depth") == 0;
-                return found ? reinterpret_cast<ID3D11ShaderResourceView* const*>(image) : nullptr;
-            }();
+                if (name && !IsBadReadPtr(name, 16) && std::strcmp(name, "$scene_depth") == 0)
+                {
+                    depth = reinterpret_cast<ID3D11ShaderResourceView* const*>(image);
+                    LOG_INFO("T6: the lens flare's depth buffer is the game's $scene_depth image (found after {} "
+                             "tries)",
+                             misses + 1);
+                }
+                else if (misses++ % 10 == 0)
+                {
+                    LOG_WARN("T6: the game's $scene_depth image wasn't found (the 12th render target image is \"{}\"): "
+                             "the lens flare can't hide behind things",
+                             name && !IsBadReadPtr(name, 16) ? name : "unreadable");
+                }
+            }
             Components::LensFlare::SetDepthBuffer(depth, Functions::GetDvarNumber("r_znear").value_or(4.0f));
 
             const auto angles = Functions::GetDvarVec3("r_lightTweakSunDirection");
@@ -189,15 +208,30 @@ namespace IWXMVM::T6::Camera
                 toSun = -toSun;
             const auto axis = glm::make_mat3x3(&refdef.viewaxis[0][0]);
             const float forward = glm::dot(toSun, axis[0]);
+            // (what the flare's sun is, now and then, for the log: set it beside the editor's own mark of the sun)
+            static std::uint64_t sunLoggedAt = 0;
+            const bool logSun = now - sunLoggedAt >= 2000;
+            if (logSun)
+                sunLoggedAt = now;
             if (forward <= 0.01f)
             {
+                if (logSun)
+                    LOG_DEBUG("T6: the flare's sun: angles ({:.1f} {:.1f} {:.1f}), toward the sky ({:.2f} {:.2f} {:.2f}), "
+                              "behind the camera",
+                              angles->x, angles->y, angles->z, toSun.x, toSun.y, toSun.z);
                 Components::LensFlare::SetSunPosition(std::nullopt);
                 return;
             }
             // (the view's axes: forward, left, up)
             const float x = -glm::dot(toSun, axis[1]) / forward / refdef.tanHalfFovX;
             const float y = glm::dot(toSun, axis[2]) / forward / refdef.tanHalfFovY;
-            Components::LensFlare::SetSunPosition(glm::vec2(0.5f + 0.5f * x, 0.5f - 0.5f * y));
+            const glm::vec2 uv(0.5f + 0.5f * x, 0.5f - 0.5f * y);
+            if (logSun)
+                LOG_DEBUG("T6: the flare's sun: angles ({:.1f} {:.1f} {:.1f}), toward the sky ({:.2f} {:.2f} {:.2f}), "
+                          "at ({:.3f} {:.3f}) on the picture (the view looks ({:.2f} {:.2f} {:.2f}), tan {:.3f} {:.3f})",
+                          angles->x, angles->y, angles->z, toSun.x, toSun.y, toSun.z, uv.x, uv.y, axis[0].x, axis[0].y,
+                          axis[0].z, refdef.tanHalfFovX, refdef.tanHalfFovY);
+            Components::LensFlare::SetSunPosition(uv);
         }
 
         void WriteRefdef()

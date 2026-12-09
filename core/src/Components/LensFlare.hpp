@@ -111,6 +111,17 @@ namespace IWXMVM::Components::LensFlare
     void SetDepthBuffer(ID3D11ShaderResourceView* const* depth, float zNear);
     // the depth buffer's view and the near plane, for a pick's depth (D3D11::RequestDepthAt)
     std::pair<ID3D11ShaderResourceView* const*, float> GetDepthBuffer();
+    // where the sun was last put on the picture (none while it's behind the camera), as the editor's sun mark and
+    // the log set it beside the editor's own
+    std::optional<glm::vec2> GetSunPosition();
+    // Whether the flare can tell what's in front of its light: the frame's drawing says (no readable depth buffer:
+    // it can't, and shows over anything), for the Camera tab to say so beside Hide behind things
+    void SetHideBehindWorks(bool works);
+    bool HideBehindWorks();
+    // How much of the light the flare's own shader found in the open (not behind anything) a moment ago, 0 to 1, as
+    // the frame's check read it back (every 2 seconds); none while it hasn't, or isn't asked to hide behind things
+    void SetLightInTheOpen(std::optional<float> fraction);
+    std::optional<float> LightInTheOpen();
 
     // What the frame draws: the settings with their keys at the tick, where the light is (none: no flare) and the
     // depth buffer's view
