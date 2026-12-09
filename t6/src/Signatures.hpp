@@ -263,6 +263,14 @@ namespace IWXMVM::T6::Signatures
         // two stores and the call, its address the call's displacement: where the editor has the alpha scaled
         Sig("F3 0F 59 42 04 F3 0F 11 54 24 04 F3 0F 11 04 24 E8 ?? ?? ?? ?? 83 C4 08 5F C3", GAType::Data, 17)
             > sunFlareDraw;
+        // The same visibility for the effects' flares, which the game doesn't copy but asks for by the entry's number
+        // (0x7532B0, the only one who does so is 0x810BC7, the draw of an effect's flare: it sets the entry's place
+        // from the flare's, asks for how much of it is in view and eases the flare's own brightness towards that over
+        // the effect's fade times). The map's sun flare is drawn by the world's sun, above, only where the world has
+        // one on (+0x244): where it hasn't, it can be an effect's, and this is where it's hidden. The function is
+        // movzx eax, word [esp + 4]; imul eax, eax, 0x2C; fld dword [eax + 0x3A25D84]; ret, and the pattern all of it,
+        // its address the fld's displacement
+        Sig("0F B7 44 24 04 6B C0 2C D9 80 ?? ?? ?? ?? C3", GAType::Data, 10) > pointVisibilityRead;
         // actors' animations (Props.cpp): XAnimCreateAnims(debugName, size, 0, Alloc) (0x5CDFE0) and XAnimBlend(anims,
         // index, name, firstChild, numChildren, flags) (0x64F3C0), named by the strings they keep; XAnimCreateTree(anims,
         // Alloc) (0x5F3530) as the client script's useanimtree (0x7C5890) calls it, and XAnimFreeTree(tree, Free(pointer,

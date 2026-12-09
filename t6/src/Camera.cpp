@@ -195,6 +195,21 @@ namespace IWXMVM::T6::Camera
         bool sunGateInstalled = false;
         bool sunDrawGateInstalled = false;
 
+        // The effects' flares (a sun flare can be an effect's, where the world has no sun on): the game asks for an
+        // entry's visibility by its number, and gets it times that entry's flareGates, one for each of the 40 entries
+        // (laid out as the entries are, 0x2C bytes, 11 floats, the first the gate, so that the entry's place from the
+        // table's start is the gate's too). What the game's function was asked, for the log: the times, the last entry
+        // (by its place) and the visibility it gave before the gate
+        constexpr int FLARE_ENTRIES = 40;
+        volatile float flareGates[FLARE_ENTRIES][11];
+        float flareEased[FLARE_ENTRIES];
+        volatile std::uint32_t flareReads = 0;
+        volatile std::uint32_t flareLastOffset = 0xFFFFFFFF;
+        volatile float flareRaw = -1.0f;
+        // the first entry, where the game keeps them (0x3A25D70)
+        std::uint32_t flareTable = 0;
+        bool flareGateInstalled = false;
+
         // the world's sun (rgp's world): on at +0x244, the direction towards it at +0x298
         constexpr std::size_t WORLD_SUN_ON = 0x244, WORLD_SUN_DIRECTION = 0x298;
         // an entry of the sun's point visibility: the place (the sun's direction) at +4, the visibility at +0x14
@@ -377,10 +392,79 @@ namespace IWXMVM::T6::Camera
                       stub.Address());
         }
 
+        // The game's own answer to how much of an entry is in view, for the effects' flares (the function at 0x7532B0:
+        // the entry's number on the stack, its visibility from fld dword ptr [eax + the visibility], eax the entry's
+        // place from the table's start) has that fld made a call to a function that counts it, keeps the last entry
+        // asked for and what it gave, and multiplies it by the entry's flareGates: the number it is given is how much
+        // of the flare the game's own easing then takes it to be in view. (An entry past the table's end is as the
+        // game has it.)
+        void InstallFlareGate()
+        {
+            const std::uintptr_t field = GetGameAddresses().pointVisibilityRead();
+            const auto site = field - 2;
+            auto* instruction = reinterpret_cast<std::uint8_t*>(site);
+            if (IsBadReadPtr(instruction, 6) || instruction[0] != 0xD9 || instruction[1] != 0x80)
+            {
+                LOG_WARN("T6: the game's effects' flares can't be scaled: the function at {:#x} isn't as it was found",
+                         site);
+                return;
+            }
+            const std::uint32_t visibility = *reinterpret_cast<const std::uint32_t*>(field);
+            flareTable = visibility - static_cast<std::uint32_t>(SUN_ENTRY_VISIBILITY);
+            for (auto& entry : flareGates)
+                entry[0] = 1.0f;
+            for (auto& eased : flareEased)
+                eased = 1.0f;
+
+            Stub stub(128);
+            stub.Byte(0xFF).Byte(0x05).At(&flareReads);               // inc dword ptr [flareReads]
+            stub.Byte(0xA3).At(&flareLastOffset);                     // mov [flareLastOffset], eax
+            stub.Byte(0xD9).Byte(0x80).Word(visibility);              // fld dword ptr [eax + the visibility]
+            stub.Byte(0xD9).Byte(0x15).At(&flareRaw);                 // fst dword ptr [flareRaw]
+            stub.Byte(0x3D).Word(FLARE_ENTRIES * static_cast<std::uint32_t>(SUN_ENTRY_SIZE));  // cmp eax, the table's size
+            stub.Byte(0x73).Byte(0x06);                               // jae the ret: not an entry of the table
+            stub.Byte(0xD8).Byte(0x88).At(&flareGates[0][0]);         // fmul dword ptr [eax + flareGates]
+            stub.Byte(0xC3);                                          // ret
+            if (!stub.Ok())
+            {
+                LOG_WARN("T6: the game's effects' flares can't be scaled: no memory for the function that does it");
+                return;
+            }
+            stub.Finish();
+
+            // the game's fld (6 bytes) becomes a call to it and a nop
+            const auto relative = static_cast<std::uint32_t>(stub.Address() - (site + 5));
+            const std::uint8_t patch[6] = {0xE8,
+                                           static_cast<std::uint8_t>(relative),
+                                           static_cast<std::uint8_t>(relative >> 8),
+                                           static_cast<std::uint8_t>(relative >> 16),
+                                           static_cast<std::uint8_t>(relative >> 24),
+                                           0x90};
+            if (!WriteGameCode(site, patch, sizeof(patch)))
+            {
+                LOG_WARN("T6: the game's effects' flares can't be scaled: the code at {:#x} can't be written", site);
+                return;
+            }
+            flareGateInstalled = true;
+            LOG_DEBUG("T6: the game's effects' flares are scaled where it asks for an entry's visibility ({:#x}, the "
+                      "entries' at {:#x})",
+                      site, flareTable);
+        }
+
         void InstallSunGate()
         {
             InstallSunVisibilityGate();
             InstallSunFlareGate();
+            InstallFlareGate();
+        }
+
+        // the effects' flares as the game has them
+        void ResetFlareGates()
+        {
+            for (auto& entry : flareGates)
+                entry[0] = 1.0f;
+            for (auto& eased : flareEased)
+                eased = 1.0f;
         }
 
         // the sun as the game has it, or the gate's off
@@ -388,6 +472,7 @@ namespace IWXMVM::T6::Camera
         {
             sunGate = 1.0f;
             sunFlareGate = 1.0f;
+            ResetFlareGates();
             Components::LensFlare::SetGameSunPosition(std::nullopt);
         }
 
@@ -400,18 +485,75 @@ namespace IWXMVM::T6::Camera
             return direction / length;
         }
 
+        // An entry of the game's point visibilities: its place, which is a direction at infinity (the sun's: the game
+        // puts its quad at the far depth, so that the samples that pass are the sky's) or, where its byte at +2 is set (an
+        // effect's flare is), a point of the world (the quad at its depth, a little in front of it). The direction to it
+        // from the camera and how far it is, its size, what the game's own check made of how much of it is in view, and
+        // whether it has made its occlusion queries
+        struct PointEntry
+        {
+            int index = 0;
+            bool point = false;
+            glm::vec3 place{0.0f};
+            glm::vec3 direction{0.0f, 0.0f, 1.0f};
+            float distance = 0.0f;
+            float size = 0.0f;
+            float visibility = 0.0f;
+            bool queried = false;
+        };
+
+        // the entries in use that have a place (those the game asks the sky about each frame), in the table's order;
+        // how many there are
+        int ReadPointEntries(std::array<PointEntry, FLARE_ENTRIES>& entries, const glm::vec3& camera)
+        {
+            int count = 0;
+            if (!flareTable)
+                return count;
+            const auto* table = reinterpret_cast<const std::uint8_t*>(flareTable);
+            if (IsBadReadPtr(table, FLARE_ENTRIES * SUN_ENTRY_SIZE))
+                return count;
+            for (int i = 0; i < FLARE_ENTRIES; ++i)
+            {
+                const auto* bytes = table + i * SUN_ENTRY_SIZE;
+                if (bytes[0] == 0 || bytes[3] == 0)
+                    continue;
+                PointEntry entry;
+                entry.index = i;
+                entry.point = bytes[2] != 0;
+                entry.place = glm::make_vec3(reinterpret_cast<const float*>(bytes + SUN_ENTRY_PLACE));
+                const glm::vec3 toPlace = entry.point ? entry.place - camera : entry.place;
+                entry.distance = glm::length(toPlace);
+                if (!std::isfinite(entry.distance) || entry.distance < 0.001f)
+                    continue;
+                entry.direction = toPlace / entry.distance;
+                entry.size = *reinterpret_cast<const float*>(bytes + 0x10);
+                entry.visibility = *reinterpret_cast<const float*>(bytes + SUN_ENTRY_VISIBILITY);
+                entry.queried = *reinterpret_cast<const std::uint32_t*>(bytes + 0x24) != 0 ||
+                                *reinterpret_cast<const std::uint32_t*>(bytes + 0x28) != 0;
+                entries[count++] = entry;
+            }
+            return count;
+        }
+
+        // An effect's flare is the sky's where it is a point far off (a lamp's or a muzzle's, near the camera, is left to
+        // the game, whose check of a point at its own depth is right for it); a direction at infinity always is
+        constexpr float SKY_DISTANCE = 1500.0f;
+        constexpr int MAX_SKY_FLARES = 8;
+
         // Each frame in a film, as the view is written: where the game's sun is on the picture (for the depth buffer's
-        // look at it), and from that and the map's collision, what the game's flare is scaled by
+        // look at it), and from that and the map's collision, what the game's flares are scaled by: the world's sun
+        // (sunGate and sunFlareGate), and the effects' flares in the sky (flareGates), which is where the sun is drawn
+        // when the world has none on
         void UpdateGameSun(const Structures::refdef_t& refdef)
         {
-            if (!sunGateInstalled && !sunDrawGateInstalled)
+            if (!sunGateInstalled && !sunDrawGateInstalled && !flareGateInstalled)
                 return;
             const auto now = GetTickCount64();
 
             // whether the game's functions are running, as the counts they keep go up
-            static std::uint32_t lastCopyCalls = 0, lastDraws = 0;
-            static std::uint64_t copyCalledAt = 0, drawnAt = 0;
-            const std::uint32_t copyCalls = sunCopyCalls, draws = sunDraws;
+            static std::uint32_t lastCopyCalls = 0, lastDraws = 0, lastReads = 0;
+            static std::uint64_t copyCalledAt = 0, drawnAt = 0, readAt = 0;
+            const std::uint32_t copyCalls = sunCopyCalls, draws = sunDraws, reads = flareReads;
             if (copyCalls != lastCopyCalls)
             {
                 lastCopyCalls = copyCalls;
@@ -422,10 +564,16 @@ namespace IWXMVM::T6::Camera
                 lastDraws = draws;
                 drawnAt = now;
             }
+            if (reads != lastReads)
+            {
+                lastReads = reads;
+                readAt = now;
+            }
             const bool copyRuns = copyCalledAt != 0 && now - copyCalledAt < 1000;
             const bool flareDrawn = drawnAt != 0 && now - drawnAt < 1000;
+            const bool flaresRead = readAt != 0 && now - readAt < 1000;
 
-            // where the sun is: as the game's own copy of it has it, else by the dvar its direction is made from
+            // where the world's sun is: as the game's own copy of it has it, else by the dvar its direction is made from
             // (r_sun_fx_position's angles, as 0x761700 makes it), else as the world has it. (Not r_lightTweakSunDirection,
             // the light's: where the sun is drawn isn't always where it shines from)
             const glm::vec3 seen(sunSeen[0], sunSeen[1], sunSeen[2]);
@@ -441,6 +589,25 @@ namespace IWXMVM::T6::Camera
             const auto fromWorld = worldOn > 0 ? AsUnit(worldDirection) : std::nullopt;
             const auto toSun = fromCopy ? fromCopy : fromDvar ? fromDvar : fromWorld;
             const char* source = fromCopy ? "the game's copy" : fromDvar ? "r_sun_fx_position" : fromWorld ? "the world" : "none";
+
+            // the effects' flares: the entries with a place, and of them the sky's (not the world sun's own, which are
+            // the sun's gate's)
+            const auto origin = glm::make_vec3(refdef.vieworg);
+            std::array<PointEntry, FLARE_ENTRIES> entries;
+            const int entryCount = ReadPointEntries(entries, origin);
+            const auto worldSunUnit = fromCopy ? fromCopy : fromWorld;
+            std::array<int, MAX_SKY_FLARES> sky{};
+            int skyCount = 0;
+            for (int i = 0; i < entryCount; ++i)
+            {
+                const auto& entry = entries[i];
+                if (entry.point ? entry.distance < SKY_DISTANCE
+                                : worldSunUnit && glm::dot(entry.direction, *worldSunUnit) > 0.9999f)
+                    continue;
+                if (skyCount < MAX_SKY_FLARES)
+                    sky[skyCount++] = i;
+            }
+            static int probeEntry = -1;
 
             // the log, now and then: what each of those said and what the game's functions have been doing, with what
             // was worked out from them (the state of it, which the paths below give)
@@ -476,14 +643,29 @@ namespace IWXMVM::T6::Camera
                                  : std::string("not found"),
                           reinterpret_cast<std::uintptr_t>(world), worldOn, worldDirection.x, worldDirection.y,
                           worldDirection.z, static_cast<float>(sunGate), static_cast<float>(sunFlareGate));
+
+                // the effects' flares, the first few of the entries with a place
+                std::string listing;
+                for (int i = 0; i < entryCount && i < 6; ++i)
+                {
+                    const auto& e = entries[i];
+                    const bool isSky = std::find(sky.begin(), sky.begin() + skyCount, i) != sky.begin() + skyCount;
+                    listing += std::format("; entry {}, {} at ({:.2f} {:.2f} {:.2f}) {:.0f} away{}, size {:.1f}, its check "
+                                           "{:.2f} (queries {}), the scale {:.2f}{}",
+                                           e.index, e.point ? "a point" : "a direction", e.place.x, e.place.y, e.place.z,
+                                           e.distance, isSky ? " (the sky's)" : "", e.size, e.visibility,
+                                           e.queried ? "made" : "none",
+                                           static_cast<float>(flareGates[e.index][0]),
+                                           e.index == probeEntry ? ", looked at by the depth buffer" : "");
+                }
+                const std::uint32_t last = flareLastOffset;
+                LOG_DEBUG("T6: the game's flares of the effects: {} entries with a place, {} of them the sky's; the game "
+                          "asked for an entry's visibility {} times{}, the last for entry {} (it gave {:.2f}){}",
+                          entryCount, skyCount, reads, flaresRead ? "" : " (not lately)",
+                          last != 0xFFFFFFFF ? static_cast<int>(last / SUN_ENTRY_SIZE) : -1, static_cast<float>(flareRaw),
+                          listing);
             };
 
-            if (!toSun)
-            {
-                ResetGameSun();
-                log("no sun to be found, so the game's flare is as it is");
-                return;
-            }
             if (!PreferencesConfiguration::Get().hideGameSunFlare)
             {
                 ResetGameSun();
@@ -497,50 +679,110 @@ namespace IWXMVM::T6::Camera
                 return;
             }
 
-            // where it is on the picture (as the lens flare's sun is put), none while it's behind the camera
+            // where a direction is on the picture (as the lens flare's sun is put), none while it's behind the camera
             const auto axis = glm::make_mat3x3(&refdef.viewaxis[0][0]);
-            const float forward = glm::dot(*toSun, axis[0]);
-            std::optional<glm::vec2> uv;
-            if (forward > 0.01f)
+            const auto onPicture = [&](const glm::vec3& direction) -> std::optional<glm::vec2> {
+                const float forward = glm::dot(direction, axis[0]);
+                if (forward <= 0.01f)
+                    return std::nullopt;
+                const float x = -glm::dot(direction, axis[1]) / forward / refdef.tanHalfFovX;
+                const float y = glm::dot(direction, axis[2]) / forward / refdef.tanHalfFovY;
+                return glm::vec2(0.5f + 0.5f * x, 0.5f - 0.5f * y);
+            };
+
+            // what the depth buffer looks at: the world's sun where the game draws it so; else the effects' flare in
+            // the sky that's in front of the camera (the one it had if that still is, else the biggest); else the sun's
+            // direction by the dvar or the world
+            int probeSky = -1;
+            if (!fromCopy)
             {
-                const float x = -glm::dot(*toSun, axis[1]) / forward / refdef.tanHalfFovX;
-                const float y = glm::dot(*toSun, axis[2]) / forward / refdef.tanHalfFovY;
-                uv = glm::vec2(0.5f + 0.5f * x, 0.5f - 0.5f * y);
+                for (int s = 0; s < skyCount; ++s)
+                {
+                    const auto& entry = entries[sky[s]];
+                    if (!onPicture(entry.direction))
+                        continue;
+                    if (entry.index == probeEntry)
+                    {
+                        probeSky = s;
+                        break;
+                    }
+                    if (probeSky < 0 || entry.size > entries[sky[probeSky]].size)
+                        probeSky = s;
+                }
             }
+            probeEntry = probeSky >= 0 ? entries[sky[probeSky]].index : -1;
+            std::optional<glm::vec3> probeDirection = fromCopy;
+            if (probeSky >= 0)
+                probeDirection = entries[sky[probeSky]].direction;
+            else if (!probeDirection)
+                probeDirection = toSun;
+            const auto uv = probeDirection ? onPicture(*probeDirection) : std::nullopt;
             Components::LensFlare::SetGameSunPosition(uv);
-
-            // the map's collision between the camera and the sun: a wall, a prop or the ground the sun's ray meets
-            // within reach (not the sky's brush, which it ends on in the open)
-            constexpr float REACH = 5000.0f;
-            const auto origin = glm::make_vec3(refdef.vieworg);
-            const auto hit = Functions::TraceMapSurface(origin, origin + *toSun * REACH);
-            const bool blocked = hit && (hit->flags & SURFACE_SKY) == 0;
-
-            // the depth buffer's look is what's seen, props and all (more than half of the taps' sky is the sun in the
-            // open, as the game's own check of a part of its square is not counted twice); else the collision's
             const auto open = Components::LensFlare::GameSunInTheOpen();
-            const float gate = open ? std::clamp(*open * 2.0f, 0.0f, 1.0f) : blocked ? 0.0f : 1.0f;
+
+            // the map's collision between the camera and a direction: a wall, a prop or the ground the ray meets within
+            // reach (not the sky's brush, which it ends on in the open)
+            constexpr float REACH = 5000.0f;
+            const auto trace = [&](const glm::vec3& direction, float distance) {
+                return Functions::TraceMapSurface(origin, origin + direction * std::min(distance, REACH));
+            };
+            const auto blockedBy = [](const std::optional<Functions::MapHit>& hit) {
+                return hit && (hit->flags & SURFACE_SKY) == 0;
+            };
+
+            // the world's sun: the depth buffer's look is what's seen, props and all (more than half of the taps' sky is
+            // the sun in the open, as the game's own check of a part of its square is not counted twice); else the
+            // collision's
+            std::optional<Functions::MapHit> sunHit;
+            float gate = 1.0f;
+            if (toSun)
+            {
+                sunHit = trace(*toSun, REACH);
+                gate = (probeSky < 0 && open) ? std::clamp(*open * 2.0f, 0.0f, 1.0f) : blockedBy(sunHit) ? 0.0f : 1.0f;
+            }
             sunGate = gate;
 
             // what the flare is drawn with follows it, eased (out in about a tenth of a second, in in a few)
             static std::uint64_t easedAt = 0;
             const float elapsed = easedAt ? std::clamp(static_cast<float>(now - easedAt) / 1000.0f, 0.0f, 0.1f) : 0.0f;
             easedAt = now;
-            const float current = sunFlareGate;
-            const float rate = gate < current ? 12.0f : 4.0f;
-            float eased = std::clamp(current + (gate - current) * (1.0f - std::exp(-rate * elapsed)), 0.0f, 1.0f);
-            if (gate <= 0.0f && eased < 0.01f)
-                eased = 0.0f;
-            sunFlareGate = eased;
+            const auto ease = [&](float current, float target) {
+                const float rate = target < current ? 12.0f : 4.0f;
+                float eased = std::clamp(current + (target - current) * (1.0f - std::exp(-rate * elapsed)), 0.0f, 1.0f);
+                if (target <= 0.0f && eased < 0.01f)
+                    eased = 0.0f;
+                return eased;
+            };
+            sunFlareGate = ease(sunFlareGate, gate);
+
+            // the effects' flares in the sky, each the same: by the depth buffer for the one it looks at, by the
+            // collision for the others (all the entries are written, those that aren't a sky flare's as the game has them)
+            std::array<bool, FLARE_ENTRIES> gated{};
+            for (int s = 0; s < skyCount; ++s)
+            {
+                const auto& entry = entries[sky[s]];
+                // (a point of the world is looked for as far as itself, and a little short of it)
+                const float target = (s == probeSky && open) ? std::clamp(*open * 2.0f, 0.0f, 1.0f)
+                                     : blockedBy(trace(entry.direction, entry.point ? entry.distance - 16.0f : REACH)) ? 0.0f
+                                                                                                                      : 1.0f;
+                flareEased[entry.index] = ease(flareEased[entry.index], target);
+                gated[entry.index] = true;
+            }
+            for (int i = 0; i < FLARE_ENTRIES; ++i)
+            {
+                if (!gated[i])
+                    flareEased[i] = 1.0f;
+                flareGates[i][0] = flareEased[i];
+            }
 
             log(std::format("{}; the depth buffer finds {} of it in the open; the map's collision {}",
                             uv ? std::format("it's at ({:.3f} {:.3f}) on the picture", uv->x, uv->y)
-                               : std::string("it's behind the camera"),
+                               : std::string("it's behind the camera or not found"),
                             open ? std::format("{:.0f}%", *open * 100.0f) : std::string("nothing yet"),
-                            hit ? std::format("has something {:.0f} units away (surface flags {:#x}){}",
-                                              glm::distance(origin, hit->point), hit->flags,
-                                              blocked ? "" : ", the sky's")
-                                : std::string("is clear")));
+                            sunHit ? std::format("has something {:.0f} units away (surface flags {:#x}){}",
+                                                 glm::distance(origin, sunHit->point), sunHit->flags,
+                                                 blockedBy(sunHit) ? "" : ", the sky's")
+                                   : std::string("is clear or not looked at")));
         }
 
         // For the lens flare, as the view is written: where the sun is on the picture (its direction from
