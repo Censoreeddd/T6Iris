@@ -264,18 +264,18 @@ namespace IWXMVM::UI
                               "are. Off, the game simplifies them with distance, and some guns turn to boxes");
             changed |= ImGui::Checkbox("More multiplayer characters", &preferences.extraCharacters);
             ImGui::SetItemTooltip("The other factions' characters (PLA, PMC, SEALs, FBI, ISA and Cordis, with their snow, "
-                                  "wet and sand looks) join the Actors tab's Character list, up to 68 beside the map's "
+                                  "wet and sand looks) join the character browser, up to 68 beside the map's "
                                   "own. They are built a few seconds into a film from T6iris-mp-characters.bin, in "
                                   "Plugins\\T6iris\\packs. Switched off, none are built; the ones already built stay until "
                                   "the game closes");
             changed |= ImGui::Checkbox("Campaign characters", &preferences.campaignCharacters);
             ImGui::SetItemTooltip("The campaign's named people (Woods, Hudson, Menendez, Harper, Salazar, Briggs, Savimbi "
-                                  "and others, 26 outfits) join the Actors tab's Character list under their missions. "
-                                  "They are built a little after the multiplayer ones from T6iris-campaign-models.bin, "
-                                  "in Plugins\\T6iris\\packs. Switched off, none are built; the ones already built stay "
-                                  "until the game closes");
+                                  "and others, 26 outfits) join the character browser's Campaign section, each named for "
+                                  "its mission. They are built a little after the multiplayer ones from "
+                                  "T6iris-campaign-models.bin, in Plugins\\T6iris\\packs. Switched off, none are built; "
+                                  "the ones already built stay until the game closes");
             changed |= ImGui::Checkbox("Zombie characters", &preferences.zombieCharacters);
-            ImGui::SetItemTooltip("The zombies maps' zombies join the Actors tab's Character list under Zombies "
+            ImGui::SetItemTooltip("The zombies maps' zombies join the character browser under Zombies "
                                   "(Tranzit, Nuketown, Die Rise, Mob of the Dead, Buried and Origins): the regular "
                                   "zombies with their heads and hats and glowing eyes, 50 models. They are built a "
                                   "little after the campaign's from T6iris-zombie-models.bin, in Plugins\\T6iris\\packs. "

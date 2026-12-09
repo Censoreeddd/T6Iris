@@ -209,7 +209,7 @@ namespace IWXMVM::T6::MapCharacters
         std::string model;
         bool original = false;    // the game has loaded it itself
         bool multiTeam = false;   // a faction that isn't one of the map's two, which only a multi-team match brings
-        bool campaign = false;    // one of the campaign's named people (CampaignPeople), listed under its mission
+        bool campaign = false;    // one of the campaign's named people (CampaignPeople), of its mission's level
         bool zombie = false;      // one of the zombies maps' zombies (ZombiePeople), listed under "Zombies"
         std::string also;         // a campaign person's other mission that has the model too
         std::string look;         // what a zombie is made of (its body and what is joined on it)
@@ -239,7 +239,7 @@ namespace IWXMVM::T6::MapCharacters
     // the maps for none): its own come first as "this map's", with the game's own models among them tagged original and
     // the rest of the game's own after them; where the map isn't known, "this map's" are just the game's own. Every
     // other map follows with its two factions' models, by the maps' names, those with none left out. The campaign's named
-    // people (CampaignPeople) that are there come between: each under its mission, then the zombies maps' zombies
+    // people (CampaignPeople) that are there come between: each of its mission's map, then the zombies maps' zombies
     // (ZombiePeople), all under one heading, "Zombies". A model that isn't one of those or of a multiplayer faction's
     // is listed on the film's map (as before).
     inline Arrangement Arrange(const std::vector<std::string>& bodies,
@@ -250,7 +250,7 @@ namespace IWXMVM::T6::MapCharacters
 
         std::map<Parsed, std::string> models;
         std::vector<std::string> loose;
-        // (the campaign's named people that are there: listed under their missions, not loose on the film's map)
+        // (the campaign's named people that are there: listed with their missions, not loose on the film's map)
         std::set<std::string, std::less<>> campaignBodies, zombieBodies;
         for (const auto& body : bodies)
         {
@@ -337,8 +337,9 @@ namespace IWXMVM::T6::MapCharacters
                 result.entries.push_back(looseEntry(model));
         }
 
-        // The campaign's named people under their missions, the 1980s' first, right after the film's own map: a mission
-        // that has none of its people there is left out. A mission's heading is "Angola (Campaign)".
+        // The campaign's named people by their missions, the 1980s' first, right after the film's own map: a mission
+        // that has none of its people there is left out. A mission is a map of its own ("Angola", whose sides are
+        // "Campaign"); the character browser lists them all under one "Campaign" heading, naming each for its mission.
         for (const auto& mission : CampaignPeople::MISSIONS)
         {
             std::vector<Entry> list;

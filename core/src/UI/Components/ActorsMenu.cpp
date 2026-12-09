@@ -2982,173 +2982,12 @@ namespace IWXMVM::UI
         return bones;
     }
 
-    // (A character of a level whose models aren't loaded loads with it, its level's pack without character zones. The
-    // charred twins are its characters' Burnt look.)
-    void CharacterPicker(const char* id, const Catalog& catalog, const Types::Character* current,
-                         const std::string& preview, const char* keep, std::string& filter, const std::string& record,
-                         const std::string& rowRecord, bool peopleOnly, const char* tooltip,
-                         const std::function<void(const Types::Character*)>& choose, float reserve)
-    {
-        const auto describe = [&](const Types::Character& character) {
-            return Components::CharacterLogic::Describe(character, catalog.levels);
-        };
-        ImGui::SetNextItemWidth(reserve > 0.0f ? -reserve : -FLT_MIN);
-        // A list with sections that open and close is a fixed height: a popup is as tall as what is in it (up to the
-        // screen's) and sits where that fits, so a section opening would move the whole list from under the pointer.
-        // (A constraint, not a size: the combo places its popup by the height the constraints leave it.)
-        if (std::ranges::any_of(catalog.levels, &Catalog::Pack::collapsible))
-        {
-            const float height = std::min(ImGui::GetTextLineHeightWithSpacing() * 36.0f,
-                                          ImGui::GetMainViewport()->WorkSize.y * 0.9f);
-            ImGui::SetNextWindowSizeConstraints({0.0f, height}, {FLT_MAX, height});
-        }
-        const bool open = ImGui::BeginCombo(id, preview.c_str(), ImGuiComboFlags_HeightLargest);
-        if (!open)
-        {
-            ImGuiEx::Keyframeable::Record(record);
-            ImGui::SetItemTooltip("%s", tooltip);
-            return;
-        }
-        FilterField("##characterFilter", filter);
-        ImGuiEx::Keyframeable::Record(rowRecord + ".search");
-        if (keep)
-        {
-            if (ImGui::Selectable(keep, !current))
-            {
-                choose(nullptr);
-                ImGui::CloseCurrentPopup();
-            }
-            ImGuiEx::Keyframeable::Record(rowRecord + ".keep");
-        }
-
-        const auto matches = [&](const Types::Character& character) {
-            if (peopleOnly && character.kind != Types::Character::Kind::Human &&
-                character.kind != Types::Character::Kind::Zombie)
-                return false;
-            // (a map's heading says more than its name: "snow", "SEALs vs SDC"; and the tag "original")
-            const auto level = std::ranges::find(catalog.levels, character.level, &Catalog::Pack::name);
-            return character.burntOf.empty() &&
-                   (MatchesFilter(describe(character), filter) || MatchesFilter(character.id, filter) ||
-                    (character.original && MatchesFilter("original", filter)) ||
-                    (level != catalog.levels.end() && level->collapsible && MatchesFilter(level->group, filter)));
-        };
-        const auto row = [&](const Types::Character& character, const char* section) {
-            ImGui::PushID(section);
-            ImGui::PushID(character.id.c_str());
-            const bool favorite = Components::Actors::IsFavoriteCharacter(character.id);
-            ImGui::PushStyleColor(ImGuiCol_Text, favorite ? Theme::Favorite()
-                                                          : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            if (ImGui::SmallButton(ICON_FA_STAR))
-                Components::Actors::SetFavoriteCharacter(character.id, !favorite);
-            ImGui::PopStyleColor();
-            ImGui::SetItemTooltip(favorite ? "Takes it out of the favourites" : "Makes it a favourite");
-            ImGui::SameLine();
-            const bool loaded = catalog.HasModels(character.GetModels());
-            const bool zones = Components::Actors::HasCharacterZones();
-            // with the character zones set up, a character without one can't load (the setup was left unfinished)
-            const bool unavailable = zones && !loaded && !character.level.empty() &&
-                                     !Components::Actors::IsCharacterZoneAvailable(character.zone);
-            const auto bones = CountCharacterBones(catalog, character);
-            // (a favourite says which level it is of: the same name may be of several)
-            const auto label = std::format("{}{}", std::strcmp(section, "favorites") == 0 ? describe(character)
-                                                                                          : character.name,
-                                           loaded        ? ""
-                                           : unavailable ? "  " ICON_FA_TRIANGLE_EXCLAMATION
-                                                         : "  " ICON_FA_DOWNLOAD);
-            // (its images aren't there yet, and the game ends on an image it can't load)
-            const bool noTextures = unavailable && Components::Actors::IsCharacterZoneMissingTextures(character.zone);
-            ImGui::BeginDisabled(noTextures);
-            if (ImGui::Selectable(label.c_str(), current && current->id == character.id))
-            {
-                choose(&character);
-                ImGui::CloseCurrentPopup();
-            }
-            // "original" at the row's right edge, in the dim of a hint: what the game has loaded itself (not left off
-            // when the name is long enough to reach it)
-            if (character.original)
-            {
-                const char* tag = "original";
-                const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-                const float width = ImGui::CalcTextSize(tag).x;
-                const float x = max.x - width - ImGui::GetStyle().ItemSpacing.x;
-                if (x > min.x + ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().ItemSpacing.x * 2.0f)
-                    ImGui::GetWindowDrawList()->AddText({x, min.y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), tag);
-            }
-            ImGui::EndDisabled();
-            ImGuiEx::Keyframeable::Record(rowRecord + "." + character.id);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled))
-            {
-                std::string models;
-                for (const auto& model : character.GetModels())
-                    models += "\n  " + model;
-                const auto state = loaded        ? ""
-                                   : noTextures  ? "\nNeeds its textures: run Iris Studio's Setup"
-                                   : unavailable ? "\nIts zone wasn't built: run tools/t5-characters/setup.ps1 again"
-                                   : zones       ? "\nNot loaded: it loads when it is chosen (a second or so)"
-                                                 : "\nNot loaded: its level's characters load when it is chosen";
-                ImGui::SetTooltip("%s%s%s\n%u bones%s%s%s", describe(character).c_str(),
-                                  character.loose ? "\nA model the level's scripts use" : "", models.c_str(), bones,
-                                  state, character.note.empty() ? "" : "\n", character.note.c_str());
-            }
-            ImGui::PopID();
-            ImGui::PopID();
-        };
-
-        std::vector<const Types::Character*> favorites;
-        for (const auto& character : catalog.characters)
-            if (Components::Actors::IsFavoriteCharacter(character.id) && matches(character))
-                favorites.push_back(&character);
-        if (!favorites.empty())
-        {
-            ImGui::SeparatorText(ICON_FA_STAR " Favorites");
-            for (const auto character : favorites)
-                row(*character, "favorites");
-        }
-
-        bool any = !favorites.empty();
-        std::string section;
-        // (whether the heading's characters are shown: the heading of a game's many levels opens and closes)
-        bool sectionOpen = true;
-        for (const auto& character : catalog.characters)
-        {
-            if (!matches(character))
-                continue;
-            const auto level = std::ranges::find(catalog.levels, character.level, &Catalog::Pack::name);
-            const bool killstreak = character.kind == Types::Character::Kind::Killstreak;
-            // (the map's own under the map's name where the game says it; the browser's headings are these)
-            const auto heading =
-                Components::CharacterBrowserLogic::GetHeading(character, catalog.levels, catalog.mapName);
-            if (heading != section)
-            {
-                section = heading;
-                if (!killstreak && !character.level.empty() && level != catalog.levels.end() && level->collapsible)
-                {
-                    // closed until opened (the state kept for when the list is open again); while there is a search,
-                    // every heading with a match is open, as what is looked for is in it (and not kept)
-                    ImGui::PushID(filter.empty() ? "closed" : "searching");
-                    if (!filter.empty())
-                        ImGui::SetNextItemOpen(true, ImGuiCond_Always);
-                    sectionOpen = ImGui::CollapsingHeader(section.c_str());
-                    ImGui::PopID();
-                }
-                else
-                {
-                    ImGui::SeparatorText(section.c_str());
-                    sectionOpen = true;
-                }
-            }
-            any = true;
-            if (sectionOpen)
-                row(character, "all");
-        }
-        if (!any)
-            ImGui::TextDisabled("Nothing found");
-        ImGui::EndCombo();
-    }
-
     // A window of the characters, as the animation browser is one of the animations (see the header): the categories at
     // the left (CharacterBrowserLogic), a search and a map or mission to show alone, the list (a heading wherever they
-    // come from somewhere else), and what the one under the mouse, or else the one picked out, is made of
+    // come from somewhere else; the campaign's people all under "Campaign", each named for its mission), and what the
+    // one under the mouse, or else the one picked out, is made of.
+    // (A character of a level whose models aren't loaded loads with it, its level's pack without character zones. The
+    // charred twins are its characters' Burnt look.)
     CharacterBrowserResult CharacterBrowser(const char* popupId, const Catalog& catalog, const Types::Character* current,
                                             const char* keep, bool peopleOnly, std::string& filter,
                                             std::string& category, bool* showOnActor)
@@ -3372,9 +3211,10 @@ namespace IWXMVM::UI
                             Components::Actors::SetFavoriteCharacter(character.id, !favorite);
                         ImGui::PopStyleColor();
                         ImGui::TableSetColumnIndex(1);
-                        // one that loads as it is chosen, as the combo marks it (and one that can't, greyed)
+                        // one that loads as it is chosen is marked (and one that can't, greyed); the campaign's people
+                        // are named for their mission, as they are all under the one heading
                         const auto state = stateOf(character);
-                        const auto label = std::format("{}{}##row", character.name,
+                        const auto label = std::format("{}{}##row", Browser::GetRowName(character, catalog.levels),
                                                        state.loaded        ? ""
                                                        : state.unavailable ? "  " ICON_FA_TRIANGLE_EXCLAMATION
                                                                            : "  " ICON_FA_DOWNLOAD);
@@ -3510,22 +3350,15 @@ namespace IWXMVM::UI
                              : actor.models.empty()
                                  ? std::string("None")
                                  : Components::Actors::DescribeModel(actor.models.front()) + " (no character)";
-        // the combo for a quick pick, and at its right the browser's button
+        // who the actor is, as a button that opens the browser (as the clip's Animation does)
         constexpr auto BROWSER_POPUP = "##actorCharacterBrowser";
-        const auto gap = ImGui::GetStyle().ItemInnerSpacing.x;
-        CharacterPicker("##actorCharacter", catalog, current, preview, nullptr, characterFilter, "actors.character",
-                        "character", false, "Who the actor is: the map's characters, the campaign's and Zombies'",
-                        [&](const Types::Character* character) {
-                            Components::Actors::ApplyCharacter(actor, *character, {}, catalog);
-                        },
-                        ImGui::GetFrameHeight() + gap);
-        ImGui::SameLine(0, gap);
-        if (ImGui::Button(ICON_FA_TABLE_LIST "##actorCharacterBrowse", ImVec2(ImGui::GetFrameHeight(), 0)))
+        if (ImGui::Button(std::format(ICON_FA_TABLE_LIST "  {}##actorCharacter", preview).c_str(), ImVec2(-FLT_MIN, 0)))
             ImGui::OpenPopup(BROWSER_POPUP);
-        ImGuiEx::Keyframeable::Record("actors.character.browse");
-        ImGui::SetItemTooltip("Browse the characters in a window, as the animations are: by category (the map's own, "
-                              "Zombies, the campaign's, the multiplayer maps'), with a search, shown on the actor as "
-                              "you point at them");
+        ImGuiEx::Keyframeable::Record("actors.character");
+        ImGui::SetItemTooltip("%s\n\nClick to browse the characters in a window, as the animations are: by category "
+                              "(the map's own, Zombies, the campaign's, the multiplayer maps'), with a search, shown on "
+                              "the actor as you point at them",
+                              preview.c_str());
 
         // what the actor is without a character of the window shown on it (a charred twin as its character)
         const auto& base = characterPreviewWas ? *characterPreviewWas : actor;

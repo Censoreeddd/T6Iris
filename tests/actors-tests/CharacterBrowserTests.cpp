@@ -26,11 +26,11 @@ namespace
     std::vector<Pack> Levels()
     {
         return {
-            {.name = "mp_plaza", .displayName = "Plaza", .group = "ISA vs SDC", .collapsible = true},
-            {.name = "mp_cove", .displayName = "Cove", .group = "SEALs vs PLA", .collapsible = true},
-            {.name = "angola", .displayName = "Angola", .group = "Campaign", .collapsible = true},
-            {.name = "panama", .displayName = "Panama", .group = "Campaign", .collapsible = true},
-            {.name = "zombies", .displayName = "Zombies", .group = "", .collapsible = true},
+            {.name = "mp_plaza", .displayName = "Plaza", .group = "ISA vs SDC"},
+            {.name = "mp_cove", .displayName = "Cove", .group = "SEALs vs PLA"},
+            {.name = "angola", .displayName = "Angola", .group = "Campaign"},
+            {.name = "panama", .displayName = "Panama", .group = "Campaign"},
+            {.name = "zombies", .displayName = "Zombies", .group = ""},
         };
     }
 
@@ -43,6 +43,7 @@ namespace
             Make("map/dog", "Dog", "", Kind::Dog, true),
             Make("map/rc_xd", "RC-XD", "", Kind::Killstreak),
             Make("mp_cove/seals_assault", "SEALs Assault", "mp_cove"),
+            Make("mp_plaza/isa_assault", "ISA Assault", "mp_plaza"),
             Make("angola/woods", "Woods", "angola"),
             Make("angola/woods_burnt", "Woods", "angola"),
             Make("angola/savimbi", "Savimbi", "angola"),
@@ -55,7 +56,7 @@ namespace
     std::vector<Types::Character> WithBurnt()
     {
         auto characters = Catalog();
-        characters[6].burntOf = "angola/woods";
+        characters[7].burntOf = "angola/woods";
         return characters;
     }
 
@@ -70,7 +71,7 @@ namespace
     const auto NO_FAVORITES = [](std::string_view) { return false; };
 }  // namespace
 
-TEST("the headings: the map's own, the killstreaks, and a level's with who fights there")
+TEST("the headings: the map's own, the killstreaks, the campaign's missions as one, and a map's with who fights there")
 {
     const auto levels = Levels();
     CHECK(GetHeading(Make("a", "A"), levels, "Plaza (ISA vs SDC)") == "This map: Plaza (ISA vs SDC)");
@@ -78,11 +79,25 @@ TEST("the headings: the map's own, the killstreaks, and a level's with who fight
     CHECK(GetHeading(Make("a", "A", "", Kind::Dog), levels, "") == "This map");
     CHECK(GetHeading(Make("a", "A", "", Kind::Killstreak), levels, "Plaza") == "Killstreaks");
     CHECK(GetHeading(Make("a", "A", "mp_plaza"), levels, "x") == "Plaza (ISA vs SDC)");
-    CHECK(GetHeading(Make("a", "A", "angola"), levels, "x") == "Angola (Campaign)");
+    // every mission of the campaign is under the one heading
+    CHECK(GetHeading(Make("a", "A", "angola"), levels, "x") == "Campaign");
+    CHECK(GetHeading(Make("a", "A", "panama"), levels, "x") == "Campaign");
     // (no group, no brackets)
     CHECK(GetHeading(Make("a", "A", "zombies", Kind::Zombie), levels, "x") == "Zombies");
     // a level the catalog doesn't list: its name
     CHECK(GetHeading(Make("a", "A", "mp_unknown"), levels, "x") == "mp_unknown");
+}
+
+TEST("the rows' names: the campaign's with their mission, the rest by their own name")
+{
+    const auto levels = Levels();
+    CHECK(GetRowName(Make("a", "Woods", "angola"), levels) == "Woods (Angola)");
+    CHECK(GetRowName(Make("a", "Woods (military casual)", "panama"), levels) == "Woods (military casual) (Panama)");
+    CHECK(GetRowName(Make("a", "ISA Assault", "mp_plaza"), levels) == "ISA Assault");
+    CHECK(GetRowName(Make("a", "ISA Assault"), levels) == "ISA Assault");
+    CHECK(GetRowName(Make("a", "Dog", "", Kind::Dog), levels) == "Dog");
+    CHECK(GetRowName(Make("a", "Nuketown zombie", "zombies", Kind::Zombie), levels) == "Nuketown zombie");
+    CHECK(GetRowName(Make("a", "A", "mp_unknown"), levels) == "A");
 }
 
 TEST("the categories: the map's own, killstreaks, campaign, multiplayer maps, and a level without a group by its name")
@@ -112,11 +127,13 @@ TEST("a search: every word, in the name, its level, the model, the heading, what
     CHECK(matches(woods, "   "));
     CHECK(matches(woods, "woods"));
     CHECK(matches(woods, "WOODS"));
+    // (the mission, though the heading is the campaign's)
     CHECK(matches(woods, "angola"));
     CHECK(matches(woods, "campaign"));
     CHECK(matches(woods, "c_usa_woods"));
     CHECK(matches(woods, "woods camp"));
     CHECK(matches(woods, "  camp   woods "));
+    CHECK(matches(woods, "angola woods"));
     CHECK(!matches(woods, "woods panama"));
     CHECK(!matches(woods, "mason"));
     CHECK(!matches(woods, "original"));
@@ -140,8 +157,8 @@ TEST("the listing: the categories in order with what a search finds in each, and
         names.push_back(category.name);
     CHECK((names == std::vector<std::string>{"This map", "Killstreaks", "Zombies", "Campaign", "Multiplayer maps"}));
     // (the charred twin of Woods is not listed)
-    CHECK(listing.all == 10);
-    CHECK(listing.shown.size() == 10);
+    CHECK(listing.all == 11);
+    CHECK(listing.shown.size() == 11);
     const auto count = [&](std::string_view name) {
         const auto it = std::ranges::find(listing.categories, name, &Listing::Category::name);
         return it == listing.categories.end() ? 999 : static_cast<int>(it->count);
@@ -150,7 +167,7 @@ TEST("the listing: the categories in order with what a search finds in each, and
     CHECK(count("Killstreaks") == 1);
     CHECK(count("Zombies") == 2);
     CHECK(count("Campaign") == 3);
-    CHECK(count("Multiplayer maps") == 1);
+    CHECK(count("Multiplayer maps") == 2);
 
     // a search counts what it finds in each, and keeps the categories (with none)
     const auto searched = GetListing(characters, Levels(), "Plaza", {.filter = "zombie"}, NO_FAVORITES);
@@ -162,39 +179,60 @@ TEST("the listing: the categories in order with what a search finds in each, and
     CHECK(searched.shown.size() == 2);
 }
 
+TEST("the listing: the campaign is one section, its missions found by a search")
+{
+    const auto characters = WithBurnt();
+    const auto levels = Levels();
+    const auto campaign = GetListing(characters, levels, "Plaza", {.category = "Campaign"}, NO_FAVORITES);
+    CHECK((Names(campaign) == std::vector<std::string>{"Woods", "Savimbi", "Mason"}));
+    // one heading for all of them: no heading for each mission
+    CHECK((campaign.fromHeadings == std::vector<std::string>{"Campaign"}));
+    for (const auto& row : campaign.shown)
+        CHECK(row.heading == 0);
+
+    // (a mission by name: the search finds its people, which are under Campaign all the same)
+    const auto angola = GetListing(characters, levels, "Plaza", {.filter = "angola"}, NO_FAVORITES);
+    CHECK((Names(angola) == std::vector<std::string>{"Woods", "Savimbi"}));
+    CHECK((angola.fromHeadings == std::vector<std::string>{"Campaign"}));
+    const auto panama = GetListing(characters, levels, "Plaza", {.filter = "panama", .category = "Campaign"},
+                                   NO_FAVORITES);
+    CHECK((Names(panama) == std::vector<std::string>{"Mason"}));
+    // (and a search for "campaign" finds all of its people)
+    CHECK(GetListing(characters, levels, "Plaza", {.filter = "campaign"}, NO_FAVORITES).all == 3);
+}
+
 TEST("the listing: a category, the favourites, and a heading shown alone")
 {
     const auto characters = WithBurnt();
     const auto levels = Levels();
     const auto favorite = [](std::string_view id) { return id == "angola/savimbi" || id == "zombies/transit/miner"; };
 
-    const auto campaign = GetListing(characters, levels, "Plaza", {.category = "Campaign"}, favorite);
-    CHECK((Names(campaign) == std::vector<std::string>{"Woods", "Savimbi", "Mason"}));
+    const auto maps = GetListing(characters, levels, "Plaza", {.category = "Multiplayer maps"}, favorite);
+    CHECK((Names(maps) == std::vector<std::string>{"SEALs Assault", "ISA Assault"}));
     // the headings the list offers, and the heading each row is under
-    CHECK((campaign.fromHeadings == std::vector<std::string>{"Angola (Campaign)", "Panama (Campaign)"}));
-    CHECK(campaign.shown[0].heading == 0);
-    CHECK(campaign.shown[1].heading == 0);
-    CHECK(campaign.shown[2].heading == 1);
-    CHECK(campaign.favorites == 2);
-    CHECK(campaign.all == 10);
+    CHECK((maps.fromHeadings == std::vector<std::string>{"Cove (SEALs vs PLA)", "Plaza (ISA vs SDC)"}));
+    CHECK(maps.shown[0].heading == 0);
+    CHECK(maps.shown[1].heading == 1);
+    CHECK(maps.favorites == 2);
+    CHECK(maps.all == 11);
 
-    const auto panama = GetListing(characters, levels, "Plaza",
-                                   {.category = "Campaign", .from = "Panama (Campaign)"}, favorite);
-    CHECK((Names(panama) == std::vector<std::string>{"Mason"}));
-    CHECK(panama.from == "Panama (Campaign)");
-    // (the rows keep their heading's number)
-    CHECK(panama.shown[0].heading == 1);
+    const auto plaza = GetListing(characters, levels, "Plaza",
+                                  {.category = "Multiplayer maps", .from = "Plaza (ISA vs SDC)"}, favorite);
+    CHECK((Names(plaza) == std::vector<std::string>{"ISA Assault"}));
+    CHECK(plaza.from == "Plaza (ISA vs SDC)");
+    // (the row keeps its heading's number)
+    CHECK(plaza.shown[0].heading == 1);
 
     // a heading of another category is none
     const auto elsewhere = GetListing(characters, levels, "Plaza",
-                                      {.category = "Campaign", .from = "Zombies"}, favorite);
+                                      {.category = "Multiplayer maps", .from = "Zombies"}, favorite);
     CHECK(elsewhere.from.empty());
-    CHECK(elsewhere.shown.size() == 3);
+    CHECK(elsewhere.shown.size() == 2);
 
     const auto favorites = GetListing(characters, levels, "Plaza", {.category = "Favorites"}, favorite);
     // (Zombies' before the campaign's, as the categories go)
     CHECK((Names(favorites) == std::vector<std::string>{"Tranzit miner zombie", "Savimbi"}));
-    CHECK((favorites.fromHeadings == std::vector<std::string>{"Zombies", "Angola (Campaign)"}));
+    CHECK((favorites.fromHeadings == std::vector<std::string>{"Zombies", "Campaign"}));
 
     // a search within the favourites
     const auto found = GetListing(characters, levels, "Plaza", {.filter = "sav", .category = "Favorites"}, favorite);
@@ -213,11 +251,10 @@ TEST("the listing: All goes by the categories' order, each one's characters in t
     const auto all = GetListing(characters, Levels(), "Plaza (ISA vs SDC)", {}, NO_FAVORITES);
     CHECK((Names(all) == std::vector<std::string>{"ISA Assault", "ISA SMG", "Dog", "RC-XD", "Nuketown civilian zombie",
                                                   "Tranzit miner zombie", "Woods", "Savimbi", "Mason",
-                                                  "SEALs Assault"}));
-    // the headings go with them, in the order they come
+                                                  "SEALs Assault", "ISA Assault"}));
+    // the headings go with them, in the order they come: the campaign's missions are one
     CHECK((all.fromHeadings == std::vector<std::string>{"This map: Plaza (ISA vs SDC)", "Killstreaks", "Zombies",
-                                                        "Angola (Campaign)", "Panama (Campaign)",
-                                                        "Cove (SEALs vs PLA)"}));
+                                                        "Campaign", "Cove (SEALs vs PLA)", "Plaza (ISA vs SDC)"}));
     for (std::size_t i = 1; i < all.shown.size(); ++i)
         CHECK(all.shown[i].heading >= all.shown[i - 1].heading);
 }
@@ -226,7 +263,7 @@ TEST("the listing: for the Players tab, only people")
 {
     const auto characters = WithBurnt();
     const auto listing = GetListing(characters, Levels(), "Plaza", {.peopleOnly = true}, NO_FAVORITES);
-    CHECK(listing.all == 8);
+    CHECK(listing.all == 9);
     for (const auto& row : listing.shown)
         CHECK(row.character->kind != Kind::Dog && row.character->kind != Kind::Killstreak);
     std::vector<std::string> names;

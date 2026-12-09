@@ -21,14 +21,20 @@ namespace IWXMVM::Components::CharacterBrowserLogic
     inline constexpr std::string_view CAMPAIGN = "Campaign";
     inline constexpr std::string_view MAPS = "Multiplayer maps";
 
-    // The heading a character is listed under, in the browser and in the combo of characters: "Killstreaks"; the map's
-    // own under "This map", with the map's name where the game says it; a level's under its name with the campaign
-    // or the sides that fight there ("Angola (Campaign)", "Plaza (ISA vs SDC)"; "Zombies" has none)
+    // The heading a character is listed under: "Killstreaks"; the map's own under "This map", with the map's name where
+    // the game says it; the people of every mission of the campaign (a level whose group is "Campaign") together under
+    // "Campaign" (GetRowName names each by its mission); any other level's under its name with the sides that fight
+    // there ("Plaza (ISA vs SDC)"; Zombies' has none)
     std::string GetHeading(const Character& character, const std::vector<Pack>& levels, std::string_view mapName);
+
+    // What a character's row is named: its name, and with the mission it is of where the heading holds those of
+    // several ("Woods (Angola)": CharacterLogic::Describe)
+    std::string GetRowName(const Character& character, const std::vector<Pack>& levels);
 
     // The category of the browser's list a character is in: "Killstreaks", "This map" (the map's own people and dogs),
     // the level's group where it is the campaign's or Zombies', "Multiplayer maps" for the maps (a group that says who
-    // fights there), else the level's name (T6's Zombies, which has no group)
+    // fights there), else the level's name (T6's Zombies, which has no group). The campaign's is one category with one
+    // heading, the same name.
     std::string GetCategory(const Character& character, const std::vector<Pack>& levels);
 
     // the words of a search, in lower case

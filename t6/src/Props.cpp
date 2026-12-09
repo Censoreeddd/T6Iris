@@ -5384,8 +5384,7 @@ namespace IWXMVM::T6::Props
                 (entry.level.empty() ? ofMap : ofOthers).push_back(std::move(character));
             }
             for (const auto& map : arranged.maps)
-                catalog->levels.push_back(
-                    {.name = map.ref, .displayName = map.name, .group = map.sides, .collapsible = true});
+                catalog->levels.push_back({.name = map.ref, .displayName = map.name, .group = map.sides});
             catalog->mapName = arranged.mapName;
             LOG_INFO("T6: characters by map: the film is on {} (clipmap {}; mapname \"{}\"): {} of its own, {} of them the "
                      "game's, {} on {} other maps",

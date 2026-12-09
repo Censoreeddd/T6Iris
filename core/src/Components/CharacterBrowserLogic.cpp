@@ -64,7 +64,16 @@ namespace IWXMVM::Components::CharacterBrowserLogic
         const auto level = FindLevel(levels, character);
         if (!level)
             return character.level;
+        // (the missions of the campaign, one section: not a heading for each)
+        if (level->group == CAMPAIGN)
+            return std::string(CAMPAIGN);
         return level->group.empty() ? level->displayName : std::format("{} ({})", level->displayName, level->group);
+    }
+
+    std::string GetRowName(const Character& character, const std::vector<Pack>& levels)
+    {
+        const auto level = FindLevel(levels, character);
+        return level && level->group == CAMPAIGN ? CharacterLogic::Describe(character, levels) : character.name;
     }
 
     std::string GetCategory(const Character& character, const std::vector<Pack>& levels)

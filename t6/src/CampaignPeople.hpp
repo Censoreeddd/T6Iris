@@ -5,8 +5,9 @@
 
 // The campaign's named people that actors can be made of: full-body models of the campaign's mission zones, which the
 // model pack tool puts on the multiplayer skeleton (T6iris-campaign-models.bin, in Plugins\T6iris\packs) and T6iris
-// builds in memory, as the multiplayer factions' characters. The character picker lists each under the mission whose
-// zone it is of ("Woods (Angola)"), as it lists the multiplayer people under their maps.
+// builds in memory, as the multiplayer factions' characters. The character browser lists them together under
+// Campaign, each named for the mission whose zone it is of ("Woods (Angola)"), as it lists the multiplayer people under
+// their maps.
 //
 // Nothing here knows the game: it is a table, so a test can run it. A model of the pack that isn't in it is listed on
 // the film's map by its own name, as any other model of the game.

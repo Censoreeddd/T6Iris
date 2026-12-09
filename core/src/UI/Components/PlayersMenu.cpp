@@ -232,7 +232,7 @@ namespace IWXMVM::UI
                            : std::string(keep);
 
         Row("Character");
-        // (the one chosen, from the combo or from the browser: none is Keep)
+        // (the one chosen in the browser: none is Keep)
         const auto choose = [&](const Types::Character* chosen) {
             if (chosen)
             {
@@ -244,17 +244,14 @@ namespace IWXMVM::UI
             loadout.head.reset();
             loadout.worn.reset();
         };
+        // who they look like, as a button that opens the browser (as the actors' Character does)
         constexpr auto BROWSER_POPUP = "##playersCharacterBrowser";
-        const auto gap = ImGui::GetStyle().ItemInnerSpacing.x;
-        CharacterPicker("##playersCharacter", *catalog, character, preview, keep, characterFilter, "players.character",
-                        "players.character", true, "Who they look like: the map's characters, the campaign's and Zombies'",
-                        choose, ImGui::GetFrameHeight() + gap);
-        ImGui::SameLine(0, gap);
-        if (ImGui::Button(ICON_FA_TABLE_LIST "##playersCharacterBrowse", ImVec2(ImGui::GetFrameHeight(), 0)))
+        if (ImGui::Button(std::format(ICON_FA_TABLE_LIST "  {}##playersCharacter", preview).c_str(), ImVec2(-FLT_MIN, 0)))
             ImGui::OpenPopup(BROWSER_POPUP);
-        ImGuiEx::Keyframeable::Record("players.character.browse");
-        ImGui::SetItemTooltip("Browse the characters in a window, as the animations are: by category (the map's own, "
-                              "Zombies, the campaign's, the multiplayer maps'), with a search");
+        ImGuiEx::Keyframeable::Record("players.character");
+        ImGui::SetItemTooltip("%s\n\nClick to browse the characters in a window, as the animations are: by category "
+                              "(the map's own, Zombies, the campaign's, the multiplayer maps'), with a search",
+                              preview.c_str());
         if (const auto browsed = CharacterBrowser(BROWSER_POPUP, *catalog, character, keep, true,
                                                   characterBrowserFilter, characterBrowserCategory);
             browsed.chosen)

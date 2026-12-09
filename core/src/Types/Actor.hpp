@@ -128,9 +128,6 @@ namespace IWXMVM::Types
             std::string name;  // the zone, e.g. vorkuta
             std::string displayName;
             std::string group;  // Campaign or Zombies; for a multiplayer map who fights on it ("SEALs vs SDC")
-            // the character picker lists its characters under a heading that opens and closes, closed until opened
-            // (a game with many levels, such as BO2's maps)
-            bool collapsible = false;
         };
 
         struct Animation
