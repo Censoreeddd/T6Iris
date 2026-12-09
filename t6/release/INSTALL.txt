@@ -43,6 +43,9 @@ New in 1.4.2:
   zombies (a body with its head and its hat), 72 models (T6iris-zombie-models.bin),
   listed per map under "(Zombies)" in the Actors tab. Preferences: Zombie characters
   turns them off.
+- The Zombies' animations. The regular zombies' walks, runs, sprints, attacks, crawls,
+  climbs and deaths, and the turned player's, 814 clips (T6iris-zombie-animations.bin),
+  under their own BO2 Zombies tab in the animation browser.
 - The packs come in the Plugins folder. The campaign's animations and the packs of
   characters are in Plugins\T6iris\packs, so copying the Plugins folder is the whole
   install: no .bin files to place next to t6mp.exe. The three of an earlier version
@@ -463,7 +466,8 @@ New in 1.1: actors and props in your films.
 - Add actors (any multiplayer character, body and head) and props (the map's models);
   move and turn them with the gizmo (click one; R switches move/rotate).
 - Animations: every multiplayer full-body animation, and the campaign's (from
-  T6iris-campaign-animations.bin), with a preview as you browse; paths to walk on.
+  T6iris-campaign-animations.bin) and the Zombies' (T6iris-zombie-animations.bin, under
+  the BO2 Zombies tab), with a preview as you browse; paths to walk on.
 - Guns in the hand and on the back, with their attachments and multiplayer camos.
 - Events on the timeline: shots (muzzle flash, sound, casing), hits (blood) and
   effects on a bone; show and hide.
@@ -486,6 +490,7 @@ INSTALL
        <Black Ops II>\Plugins\T6iris\tools\iwxanimpack.exe
        <Black Ops II>\Plugins\T6iris\packs\
            T6iris-campaign-animations.bin   the campaign's animations
+           T6iris-zombie-animations.bin     the Zombies maps' animations (the BO2 Zombies tab)
            T6iris-mp-characters.bin         the other factions' multiplayer characters
            T6iris-campaign-models.bin       the campaign's people
            T6iris-zombie-models.bin         the Zombies maps' survivors and zombies

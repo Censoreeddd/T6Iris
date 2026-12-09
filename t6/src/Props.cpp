@@ -3740,19 +3740,24 @@ namespace IWXMVM::T6::Props
         // those of a pack read again since (built anew while the game ran): kept, as something may still play one
         std::vector<PackedAnimation> retiredAnimations;
 
-        // The animation packs, in the game's folder: the campaign's (t6xanimpack), and Call of Duty 4's, Modern
-        // Warfare 2's and 3's people's (iwxanimpack: their skeleton is BO2's, each animation's name
-        // after "cod4_", "mw2_" or "mw3_"), which whoever has those games builds from their zones
+        // The animation packs, in the game's folder: the campaign's (t6xanimpack), the Zombies' (the same tool's, the
+        // zombies' and the turned player's from the Zombies maps' zones, listed in the browser under a tab of their
+        // own), and Call of Duty 4's, Modern Warfare 2's and 3's people's (iwxanimpack: their skeleton is BO2's, each
+        // animation's name after "cod4_", "mw2_" or "mw3_"), which whoever has those games builds from their zones
         struct AnimationPack
         {
             const char* file;
             const char* of;
+            // the source the browser lists its animations under, if it is one of its own (none: the game's or, by
+            // their names' start, another game's)
+            const char* source = nullptr;
         };
         constexpr std::array ANIMATION_PACKS{
             AnimationPack{"T6iris-campaign-animations.bin", "campaign"},
             AnimationPack{"T6iris-cod4-animations.bin", "Call of Duty 4"},
             AnimationPack{"T6iris-mw2-animations.bin", "Modern Warfare 2"},
             AnimationPack{"T6iris-mw3-animations.bin", "Modern Warfare 3"},
+            AnimationPack{"T6iris-zombie-animations.bin", "Zombies", "BO2 Zombies"},
         };
         // each pack's file as it was read: its size and when it was written (none: not there), so one built or
         // taken away since is read again with the next film
@@ -5524,11 +5529,13 @@ namespace IWXMVM::T6::Props
         {
             if (!animationParts.emplace(packed.name, packed.parts).second)
                 continue;
+            const char* source = ANIMATION_PACKS[packed.pack].source;
             catalog->animations.push_back({.name = packed.name,
                                            .duration = GetDuration(packed.parts),
                                            .loop = *(packed.parts + PARTS_LOOP) != 0,
                                            .kind = Types::AnimationKind::FullBody,
-                                           .family = Types::AnimationFamily::SpHuman});
+                                           .family = Types::AnimationFamily::SpHuman,
+                                           .source = source ? source : ""});
         }
         std::ranges::sort(catalog->animations, {}, &Types::ActorCatalog::Animation::name);
         {

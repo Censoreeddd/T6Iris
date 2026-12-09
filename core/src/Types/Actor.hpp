@@ -147,6 +147,9 @@ namespace IWXMVM::Types
             // one the game hasn't loaded, which the animation store (T5's AnimationStore) loads from the animation
             // pack as an actor plays it (see Components::Actors::IsStoreLoaded)
             bool stored = false;
+            // where the browser lists it when it isn't the game's own, a source and a tab of its own (BO2's Zombies'
+            // animation pack); empty for the game's
+            std::string source;
         };
 
         // How an effect plays by itself, from its definition: how many of its elements loop and for how long, and how

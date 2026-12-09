@@ -3,6 +3,8 @@
 # zone/all/common.ff to T6iris-campaign-animations.bin, which goes in the game's folder next to t6mp.exe.
 #
 #   ./build.sh /path/to/bo2/zone/all/common.ff [more zones...]
+# (OUT=<file> writes it elsewhere than T6iris-campaign-animations.bin, and t6xanimpack's --only and --skip may come
+#  before the zones: zombie-animations.sh writes the Zombies' this way)
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 work="${WORK:-$here/build}"
@@ -37,4 +39,4 @@ g++ -std=c++23 -O2 -w -DARCH_x64 -I"$O/src/Common" -I"$O/src/ZoneCommon" -I"$O/s
     -L"$L" -lZoneLoading -lZoneCommon -lCryptography -lCommon -lUtils -lXMemCompress -llzx -lminilzo -lsalsa20 \
     -llibtomcrypt -llibtommath -lzlib -lpthread
 cd "$here"
-"$work/t6xanimpack" "$here/T6iris-campaign-animations.bin" "$@"
+"$work/t6xanimpack" "${OUT:-$here/T6iris-campaign-animations.bin}" "$@"

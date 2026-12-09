@@ -4,7 +4,9 @@
 // Built against OpenAssetTools (https://github.com/Laupetin/OpenAssetTools, GPL-3.0), whose zone loading reads the
 // zones: see build.sh.
 //
-// Usage: t6xanimpack out.bin zone.ff [zone.ff...]   (an animation in more than one zone is written once)
+// Usage: t6xanimpack out.bin [--only prefix,prefix...] [--skip prefix,prefix...] zone.ff [zone.ff...]
+//   (an animation in more than one zone is written once; --only keeps the animations whose names start with one of
+//   the prefixes, --skip leaves out those that do: the Zombies' animations are written this way)
 //
 // Format (little endian), "IRISXA01", then the number of animations (u32), then each:
 //   string name (u16 length, bytes)
@@ -276,15 +278,38 @@ int main(int argc, char** argv)
 {
     if (argc < 3)
     {
-        std::cerr << "usage: t6xanimpack out.bin zone.ff [zone.ff...]\n";
+        std::cerr << "usage: t6xanimpack out.bin [--only prefix,prefix...] [--skip prefix,prefix...] zone.ff [zone.ff...]\n";
         return 1;
     }
+    // (the name filters: comma separated prefixes, before the zones)
+    std::vector<std::string> only, skip;
+    int firstZone = 2;
+    for (; firstZone + 1 < argc; firstZone += 2)
+    {
+        const std::string option = argv[firstZone];
+        if (option != "--only" && option != "--skip")
+            break;
+        auto& list = option == "--only" ? only : skip;
+        const std::string_view prefixes = argv[firstZone + 1];
+        for (std::size_t start = 0; start <= prefixes.size();)
+        {
+            auto end = prefixes.find(',', start);
+            if (end == std::string_view::npos)
+                end = prefixes.size();
+            if (end > start)
+                list.emplace_back(prefixes.substr(start, end - start));
+            start = end + 1;
+        }
+    }
+    const auto startsWith = [](const std::vector<std::string>& list, std::string_view name) {
+        return std::ranges::any_of(list, [&](const std::string& prefix) { return name.starts_with(prefix); });
+    };
     std::set<std::string> written;
     std::uint32_t count = 0, streamed = 0, retargeted = 0;
     out.insert(out.end(), {'I', 'R', 'I', 'S', 'X', 'A', '0', '1'});
     Put(count);
     std::vector<std::unique_ptr<Zone>> zones;
-    for (int arg = 2; arg < argc; ++arg)
+    for (int arg = firstZone; arg < argc; ++arg)
     {
         auto zone = ZoneLoading::LoadZone(argv[arg], std::nullopt);
         if (!zone)
@@ -296,7 +321,8 @@ int main(int argc, char** argv)
         for (const auto* info : (*zone)->m_pools.PoolAssets<AssetXAnim>())
         {
             const auto& parts = *info->Asset();
-            if (!parts.name || parts.name[0] == ',' || !written.insert(parts.name).second)
+            if (!parts.name || parts.name[0] == ',' || (!only.empty() && !startsWith(only, parts.name)) ||
+                startsWith(skip, parts.name) || !written.insert(parts.name).second)
                 continue;
             // (only those a person plays on their own: not the additive layers, asset types 1 and 6, which the game
             // only adds to others (aims, fire), nor the first person's arms' or the player's camera's)

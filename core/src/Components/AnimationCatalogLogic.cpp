@@ -401,7 +401,7 @@ namespace IWXMVM::AnimationCatalogLogic
             return "Props and vehicles";
         if (has({"pain", "flinch", "react", "stumble", "flash", "shellshock", "stun"}))
             return "Pain and reactions";
-        if (has({"melee", "knife", "stab", "punch"}))
+        if (has({"melee", "knife", "stab", "punch", "attack"}))
             return "Melee";
         if (has({"cover", "corner", "pillar", "lean"}))
             return "Cover";
@@ -415,7 +415,7 @@ namespace IWXMVM::AnimationCatalogLogic
             return "Movement";
         if (has({"shoot", "fire", "aim", "reload", "grenade", "throw", "cqb", "exposed", "ads", "burst", "semi"}))
             return "Combat";
-        if (has({"idle", "stand", "casual", "twitch", "wait", "look", "crouch", "prone", "sit"}))
+        if (has({"idle", "stand", "casual", "twitch", "wait", "look", "crouch", "prone", "sit", "inert"}))
             return "Idle and poses";
         return "Other";
     }
@@ -495,6 +495,7 @@ namespace IWXMVM::AnimationCatalogLogic
         }
         // what the game has loaded that the catalog doesn't (of a game newer than the catalog, say)
         std::size_t loadedHeading = SIZE_MAX;
+        const auto firstLoaded = list.animations.size();
         for (const auto& animation : game.animations)
         {
             if (catalog.Find(animation.name) || !IsListed(animation.name, animation.family) ||
@@ -506,14 +507,19 @@ namespace IWXMVM::AnimationCatalogLogic
                  {"mw2_", "Modern Warfare 2"},
                  {"mw3_", "Modern Warfare 3"}}};
             std::size_t heading = SIZE_MAX;
-            for (const auto& [prefix, game_] : OTHER_GAMES)
-                if (std::string_view(animation.name).starts_with(prefix))
-                {
-                    const auto it = std::ranges::find(list.headings, std::string(game_));
-                    heading = static_cast<std::size_t>(it - list.headings.begin());
-                    if (it == list.headings.end())
-                        list.headings.emplace_back(game_);
-                }
+            const auto takeSource = [&](std::string_view source) {
+                const auto it = std::ranges::find(list.headings, std::string(source));
+                heading = static_cast<std::size_t>(it - list.headings.begin());
+                if (it == list.headings.end())
+                    list.headings.emplace_back(source);
+            };
+            // (a source the game says: BO2's Zombies' animation pack)
+            if (!animation.source.empty())
+                takeSource(animation.source);
+            else
+                for (const auto& [prefix, game_] : OTHER_GAMES)
+                    if (std::string_view(animation.name).starts_with(prefix))
+                        takeSource(game_);
             if (heading == SIZE_MAX)
             {
                 if (loadedHeading == SIZE_MAX)
@@ -530,6 +536,10 @@ namespace IWXMVM::AnimationCatalogLogic
             listed.lowerWhere = Lower(list.headings[heading]);
             list.animations.push_back(std::move(listed));
         }
+        // (each source's together, by name in it: the game's names come in one run, and those of a pack of its own
+        // (BO2's Zombies') or of another game's among them)
+        std::stable_sort(list.animations.begin() + static_cast<std::ptrdiff_t>(firstLoaded), list.animations.end(),
+                         [](const Listed& a, const Listed& b) { return a.heading < b.heading; });
         return list;
     }
 

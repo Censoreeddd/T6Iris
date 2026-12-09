@@ -1187,9 +1187,10 @@ namespace IWXMVM::UI
         ImGui::SetItemTooltip("Multiplayer's, the campaign's common ones and those of each level, Zombies'...");
 
         // a tab for each other game's animations that are loaded (built from its files, BO2): their names' start
-        // is the source's heading (AnimationCatalogLogic), a click on one shows them alone, on All every source
+        // is the source's heading (AnimationCatalogLogic), a click on one shows them alone, on All every source; and
+        // for BO2's Zombies' (its animation pack, a source the game says)
         std::vector<std::string> gameTabs;
-        for (const char* game_ : {"Call of Duty 4", "Modern Warfare 2", "Modern Warfare 3"})
+        for (const char* game_ : {"Call of Duty 4", "Modern Warfare 2", "Modern Warfare 3", "BO2 Zombies"})
             if (std::ranges::find(listed.headings, std::string(game_)) != listed.headings.end() &&
                 std::ranges::any_of(listed.animations, [&](const Listed& animation) {
                     return listed.headings[animation.heading] == game_;

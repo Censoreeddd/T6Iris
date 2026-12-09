@@ -494,3 +494,38 @@ TEST("animation catalog: how many of the shipped catalog's fit each model, as th
     CHECK(count({"c_usa_cia_mp_body_standard"}) == 6723);
     CHECK(count({"c_usa_cia_mp_head_1"}) == 50);
 }
+
+TEST("animation catalog: an animation pack's own source (BO2's Zombies) is a heading and a tab of its own")
+{
+    Types::ActorCatalog game;
+    game.animations = {{"ai_zombie_walk_v1", 1.4f, true, {}, Kind::FullBody, Family::SpHuman, nullptr, false, "BO2 Zombies"},
+                       {"ai_zombie_attack_v2", 1.2f, false, {}, Kind::FullBody, Family::SpHuman, nullptr, false, "BO2 Zombies"},
+                       {"pb_zombie_run_v1", 0.9f, true, {}, Kind::FullBody, Family::SpHuman, nullptr, false, "BO2 Zombies"},
+                       {"cod4_ai_walk", 1.0f, true, {}, Kind::FullBody, Family::SpHuman},
+                       {"campaign_something", 1.0f, false, {}, Kind::FullBody, Family::SpHuman},
+                       // (a source the game says wins over a prefix)
+                       {"mw2_in_the_zombies_pack", 1.0f, false, {}, Kind::FullBody, Family::SpHuman, nullptr, false, "BO2 Zombies"}};
+    std::ranges::sort(game.animations, {}, &Types::ActorCatalog::Animation::name);
+    const auto list = AnimationCatalogLogic::List(Slice(), game);
+    const auto headingOf = [&](std::string_view name) -> std::string {
+        const auto it = std::ranges::find(list.animations, name, &AnimationCatalogLogic::Listed::name);
+        return it != list.animations.end() ? list.headings[it->heading] : std::string("(not listed)");
+    };
+    CHECK(headingOf("ai_zombie_walk_v1") == "BO2 Zombies");
+    CHECK(headingOf("ai_zombie_attack_v2") == "BO2 Zombies");
+    CHECK(headingOf("pb_zombie_run_v1") == "BO2 Zombies");
+    CHECK(headingOf("mw2_in_the_zombies_pack") == "BO2 Zombies");
+    CHECK(headingOf("cod4_ai_walk") == "Call of Duty 4");
+    CHECK(headingOf("campaign_something") == "Loaded in the game");
+    // (one heading, however many animations: the browser's tab)
+    CHECK(std::ranges::count(list.headings, "BO2 Zombies") == 1);
+    CHECK(std::ranges::is_sorted(list.animations, {}, &AnimationCatalogLogic::Listed::heading));
+    // a zombie's attack is a melee, an inert one idles, its walk and its climb move
+    CHECK(AnimationCatalogLogic::GetCategory("ai_zombie_attack_v1", Kind::FullBody, nullptr) == "Melee");
+    CHECK(AnimationCatalogLogic::GetCategory("ai_zombie_walk_attack_v3", Kind::FullBody, nullptr) == "Melee");
+    CHECK(AnimationCatalogLogic::GetCategory("ai_zombie_inert_v2", Kind::FullBody, nullptr) == "Idle and poses");
+    CHECK(AnimationCatalogLogic::GetCategory("ai_zombie_walk_v1", Kind::FullBody, nullptr) == "Movement");
+    CHECK(AnimationCatalogLogic::GetCategory("ai_zombie_traverse_ground_climbout_fast", Kind::FullBody, nullptr) ==
+          "Movement");
+    CHECK(AnimationCatalogLogic::GetCategory("ai_zombie_death_v1", Kind::FullBody, nullptr) == "Deaths");
+}
