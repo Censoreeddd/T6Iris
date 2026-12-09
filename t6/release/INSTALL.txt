@@ -39,10 +39,10 @@ New in 1.4.2:
   (T6iris-campaign-models.bin), listed under their missions in the Actors tab. Their
   faces move: the game's own face clips are in the Face rows. Preferences: Campaign
   characters and Moving faces turn them off.
-- The Zombies maps' people. The playable people of the Zombies maps and the regular
-  zombies (a body with its head and its hat), 72 models (T6iris-zombie-models.bin),
-  listed per map under "(Zombies)" in the Actors tab. Preferences: Zombie characters
-  turns them off.
+- The Zombies maps' zombies. The regular zombies of the Zombies maps (a body with its
+  head and its hat, their eyes glowing), 50 models (T6iris-zombie-models.bin), listed
+  together under "Zombies" in the Actors tab, each named for its map. Preferences:
+  Zombie characters turns them off.
 - The Zombies' animations. The regular zombies' walks, runs, sprints, attacks, crawls,
   climbs and deaths, and the turned player's, 814 clips (T6iris-zombie-animations.bin),
   under their own BO2 Zombies tab in the animation browser.
@@ -493,7 +493,7 @@ INSTALL
            T6iris-zombie-animations.bin     the Zombies maps' animations (the BO2 Zombies tab)
            T6iris-mp-characters.bin         the other factions' multiplayer characters
            T6iris-campaign-models.bin       the campaign's people
-           T6iris-zombie-models.bin         the Zombies maps' survivors and zombies
+           T6iris-zombie-models.bin         the Zombies maps' zombies
 
    If you have those three .bin files next to t6mp.exe from an earlier version, delete
    them: the ones in Plugins\T6iris\packs are read.

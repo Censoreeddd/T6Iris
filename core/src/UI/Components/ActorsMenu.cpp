@@ -3120,7 +3120,8 @@ namespace IWXMVM::UI
                                      ? (catalog.mapName.empty() ? std::string("This map")
                                                                 : "This map: " + catalog.mapName)
                                  : level != catalog.levels.end()
-                                     ? std::format("{} ({})", level->displayName, level->group)
+                                     ? (level->group.empty() ? level->displayName
+                                                             : std::format("{} ({})", level->displayName, level->group))
                                      : character.level;
             if (heading != section)
             {

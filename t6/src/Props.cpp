@@ -5368,10 +5368,11 @@ namespace IWXMVM::T6::Props
                                                     "(Preferences: Zombie characters)"
                                                   : "Built from T6iris-mp-characters.bin (Preferences: More multiplayer "
                                                     "characters)";
-                if (!entry.look.empty())
-                    character.note += "\nA zombie: " + entry.look;
+                if (entry.zombie)
+                    character.note += "\nA zombie of the " + entry.zombieMap + " map" +
+                                      (entry.look.empty() ? std::string() : ": " + entry.look);
                 if (!entry.also.empty())
-                    character.note += "\nThe " + entry.also + (entry.zombie ? " map" : " mission") + " has it too";
+                    character.note += "\nThe " + entry.also + " mission has it too";
                 if (entry.multiTeam)
                     character.note += "\nOf a faction that isn't one of this map's two: its models come with a "
                                       "multi-team match";

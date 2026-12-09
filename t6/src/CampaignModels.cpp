@@ -199,6 +199,19 @@ namespace IWXMVM::T6::CampaignModels
             float himip = 0.0f;
         };
 
+        // The zombies' eyes (techsets mc_sw4_3d_model_unlit_cheap_zombie_eyes and ..._eyes2, Buried's with a blue picture and
+        // an orange one): the unlit surfaces of a head that glow. The game's unlit material whose place they take, and the
+        // one number it has: scaleRGB, the brightness of a lit lamp (8 or more) where the zombies' shader draws its picture
+        // just as it is (what the game's scripts give it, 1 with the eyes on). Buried's eyes are blue (the first of its
+        // two pictures) until a script turns them orange; its second picture has no place in the material
+        constexpr const char* UNLIT_REPLACE_TECHSET = "mc_unlit_replace_3j970129";
+        constexpr std::uint32_t UNLIT_SCALE_HASH = 0xe27483cfu;
+        constexpr float EYE_GLOW_SCALE = 1.0f;
+        bool IsGlowingEyes(std::string_view techset)
+        {
+            return techset.find("unlit") != std::string_view::npos && techset.find("zombie_eyes") != std::string_view::npos;
+        }
+
         // The game's material a surface of this techset borrows: the one with the same techset; where the game has none,
         // the closest kind (the skin with tension is the head's skin, hair is any hair), else the stand-in
         const std::uint8_t* PickDonor(const Donors& donors, const std::string& packTechset, const char** how = nullptr)
@@ -271,6 +284,23 @@ namespace IWXMVM::T6::CampaignModels
                     set("the game's plain cloth");
                     return cloth->second;
                 }
+            // the zombies' glowing eyes: an unlit "eyes" techset (the head's own picture drawn at the eye surfaces as it is,
+            // lit by nothing). The game has no such shader in a match, but its plain unlit material (the equipment's lights,
+            // the riot shield's, a vehicle's screen) is the same in everything but one number: its sort, flags, states and
+            // its one colour map are those of the eyes', and it is common_mp's, so always loaded
+            if (IsGlowingEyes(techset))
+            {
+                if (const auto unlit = donors.byTechset.find(UNLIT_REPLACE_TECHSET); unlit != donors.byTechset.end())
+                {
+                    set("the game's unlit material, as the eyes glow");
+                    return unlit->second;
+                }
+                if ((found = contains("mc_unlit_replace")))
+                {
+                    set("a variant of the game's unlit material, as the eyes glow");
+                    return found;
+                }
+            }
             set("the stand-in");
             return donors.standIn;
         }
@@ -994,6 +1024,18 @@ namespace IWXMVM::T6::CampaignModels
                         std::memcpy(&hash, constantCopy + 32u * c + 12, 4);
                         if (hash == constant.nameHash)
                             std::memcpy(constantCopy + 32u * c + 16, constant.value, 16);
+                    }
+                // (a zombie's eyes are drawn with the game's unlit material, as its picture is: not a lamp's 8 times that)
+                if (IsGlowingEyes(packed.techset))
+                    for (unsigned c = 0; c < constantCount; ++c)
+                    {
+                        std::uint32_t hash;
+                        std::memcpy(&hash, constantCopy + 32u * c + 12, 4);
+                        if (hash == UNLIT_SCALE_HASH)
+                        {
+                            const float scale[4] = {EYE_GLOW_SCALE, 0.0f, 0.0f, 1.0f};
+                            std::memcpy(constantCopy + 32u * c + 16, scale, 16);
+                        }
                     }
                 Store(clone, 0x64, constantCopy);
             }

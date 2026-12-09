@@ -95,8 +95,8 @@ namespace IWXMVM
         // Actors tab's list under their missions, built from T6iris-campaign-models.bin (in Plugins\T6iris\packs) a little
         // after the multiplayer ones
         bool campaignCharacters = true;
-        // Black Ops 2: the zombies maps' people (their survivors and zombies: 72 models) joining the Actors tab's list under
-        // their maps, built from T6iris-zombie-models.bin (in Plugins\T6iris\packs) a little after the campaign's
+        // Black Ops 2: the zombies maps' zombies (50 models) joining the Actors tab's list under "Zombies", built from
+        // T6iris-zombie-models.bin (in Plugins\T6iris\packs) a little after the campaign's
         bool zombieCharacters = true;
         // Black Ops 2: the actors' faces move with the face animations the game has (pf_*), as its players' faces do
         // (the Actors tab's Face: Auto and the Face row); off, they stay still but for the eyes turning and the lids blinking

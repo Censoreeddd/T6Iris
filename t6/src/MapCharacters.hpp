@@ -210,9 +210,10 @@ namespace IWXMVM::T6::MapCharacters
         bool original = false;    // the game has loaded it itself
         bool multiTeam = false;   // a faction that isn't one of the map's two, which only a multi-team match brings
         bool campaign = false;    // one of the campaign's named people (CampaignPeople), listed under its mission
-        bool zombie = false;      // one of the zombies maps' people (ZombiePeople), listed under its map
-        std::string also;         // a campaign person's other mission, or a zombies person's other map, that has the model too
+        bool zombie = false;      // one of the zombies maps' zombies (ZombiePeople), listed under "Zombies"
+        std::string also;         // a campaign person's other mission that has the model too
         std::string look;         // what a zombie is made of (its body and what is joined on it)
+        std::string zombieMap;    // the map a zombie is of ("Buried")
     };
 
     struct MapGroup
@@ -238,9 +239,9 @@ namespace IWXMVM::T6::MapCharacters
     // the maps for none): its own come first as "this map's", with the game's own models among them tagged original and
     // the rest of the game's own after them; where the map isn't known, "this map's" are just the game's own. Every
     // other map follows with its two factions' models, by the maps' names, those with none left out. The campaign's named
-    // people (CampaignPeople) that are there come between: each under its mission, then the zombies maps' people
-    // (ZombiePeople), each under its map. A model that isn't one of those or of a multiplayer faction's is listed on the
-    // film's map (as before).
+    // people (CampaignPeople) that are there come between: each under its mission, then the zombies maps' zombies
+    // (ZombiePeople), all under one heading, "Zombies". A model that isn't one of those or of a multiplayer faction's
+    // is listed on the film's map (as before).
     inline Arrangement Arrange(const std::vector<std::string>& bodies,
                                const std::function<bool(std::string_view)>& isOriginal, std::string_view current)
     {
@@ -362,31 +363,32 @@ namespace IWXMVM::T6::MapCharacters
                 result.entries.push_back(std::move(each));
         }
 
-        // The zombies maps' people under their maps, in the order the maps came out in: a map that has none of its people
-        // there is left out. A map's heading is "Tranzit (Zombies)".
-        for (const auto& zombieMap : ZombiePeople::MAPS)
+        // The zombies of the zombies maps under one heading, "Zombies", in the order the maps came out in (a zombie's
+        // name says its map): none of them there leaves the heading out. Its id keeps the map: "zombies/buried/<model>".
         {
             std::vector<Entry> list;
-            for (const auto& person : ZombiePeople::PEOPLE)
+            for (const auto& zombieMap : ZombiePeople::MAPS)
+                for (const auto& person : ZombiePeople::PEOPLE)
+                {
+                    if (person.map != zombieMap.ref || !zombieBodies.contains(person.model))
+                        continue;
+                    Entry made;
+                    made.model = std::string(person.model);
+                    made.id = std::format("zombies/{}/{}", zombieMap.ref, person.model);
+                    made.name = std::string(person.name);
+                    made.level = "zombies";
+                    made.original = isOriginal(person.model);
+                    made.zombie = true;
+                    made.look = std::string(person.look);
+                    made.zombieMap = std::string(zombieMap.name);
+                    list.push_back(std::move(made));
+                }
+            if (!list.empty())
             {
-                if (person.map != zombieMap.ref || !zombieBodies.contains(person.model))
-                    continue;
-                Entry made;
-                made.model = std::string(person.model);
-                made.id = std::format("zombies/{}/{}", zombieMap.ref, person.model);
-                made.name = std::string(person.name);
-                made.level = std::format("zombies/{}", zombieMap.ref);
-                made.original = isOriginal(person.model);
-                made.zombie = true;
-                made.also = std::string(person.also);
-                made.look = std::string(person.look);
-                list.push_back(std::move(made));
+                result.maps.push_back({"zombies", "Zombies", ""});
+                for (auto& each : list)
+                    result.entries.push_back(std::move(each));
             }
-            if (list.empty())
-                continue;
-            result.maps.push_back({std::format("zombies/{}", zombieMap.ref), std::string(zombieMap.name), "Zombies"});
-            for (auto& each : list)
-                result.entries.push_back(std::move(each));
         }
 
         std::vector<const Map*> others;
