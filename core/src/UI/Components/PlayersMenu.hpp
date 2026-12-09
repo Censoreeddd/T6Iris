@@ -43,6 +43,9 @@ namespace IWXMVM::UI
 
         Components::Loadouts::Target target;
         std::string characterFilter;
+        // the character browser (the Character row's button): its search and category
+        std::string characterBrowserFilter;
+        std::string characterBrowserCategory = "All";
         // a section to open and scroll to when the page is drawn next
         std::optional<Section> opening;
         std::string lookMessage;

@@ -17,6 +17,7 @@
 #include "Events.hpp"
 #include "Components/Actors.hpp"
 #include "Components/PlayerLookLogic.hpp"
+#include "Components/CharacterBrowserLogic.hpp"
 #include "Components/CameraManager.hpp"
 #include "Components/CaptureManager.hpp"
 #include "Components/KillFinder.hpp"
@@ -2986,12 +2987,12 @@ namespace IWXMVM::UI
     void CharacterPicker(const char* id, const Catalog& catalog, const Types::Character* current,
                          const std::string& preview, const char* keep, std::string& filter, const std::string& record,
                          const std::string& rowRecord, bool peopleOnly, const char* tooltip,
-                         const std::function<void(const Types::Character*)>& choose)
+                         const std::function<void(const Types::Character*)>& choose, float reserve)
     {
         const auto describe = [&](const Types::Character& character) {
             return Components::CharacterLogic::Describe(character, catalog.levels);
         };
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SetNextItemWidth(reserve > 0.0f ? -reserve : -FLT_MIN);
         // A list with sections that open and close is a fixed height: a popup is as tall as what is in it (up to the
         // screen's) and sits where that fits, so a section opening would move the whole list from under the pointer.
         // (A constraint, not a size: the combo places its popup by the height the constraints leave it.)
@@ -3114,15 +3115,9 @@ namespace IWXMVM::UI
                 continue;
             const auto level = std::ranges::find(catalog.levels, character.level, &Catalog::Pack::name);
             const bool killstreak = character.kind == Types::Character::Kind::Killstreak;
-            // (the map's own under the map's name where the game says it)
-            const auto heading = killstreak ? std::string("Killstreaks")
-                                 : character.level.empty()
-                                     ? (catalog.mapName.empty() ? std::string("This map")
-                                                                : "This map: " + catalog.mapName)
-                                 : level != catalog.levels.end()
-                                     ? (level->group.empty() ? level->displayName
-                                                             : std::format("{} ({})", level->displayName, level->group))
-                                     : character.level;
+            // (the map's own under the map's name where the game says it; the browser's headings are these)
+            const auto heading =
+                Components::CharacterBrowserLogic::GetHeading(character, catalog.levels, catalog.mapName);
             if (heading != section)
             {
                 section = heading;
@@ -3151,6 +3146,362 @@ namespace IWXMVM::UI
         ImGui::EndCombo();
     }
 
+    // A window of the characters, as the animation browser is one of the animations (see the header): the categories at
+    // the left (CharacterBrowserLogic), a search and a map or mission to show alone, the list (a heading wherever they
+    // come from somewhere else), and what the one under the mouse, or else the one picked out, is made of
+    CharacterBrowserResult CharacterBrowser(const char* popupId, const Catalog& catalog, const Types::Character* current,
+                                            const char* keep, bool peopleOnly, std::string& filter,
+                                            std::string& category, bool* showOnActor)
+    {
+        namespace Browser = Components::CharacterBrowserLogic;
+        CharacterBrowserResult result;
+        const auto fontSize = ImGui::GetFontSize();
+        // A window of its own the size and place it was left at (first, the parts' sizes, in the middle), as the
+        // animation browser's is
+        static ImVec2 browserSize{}, browserPosition{};
+        static bool browserPlaced = false;
+        {
+            const auto& style = ImGui::GetStyle();
+            const auto defaultSize = ImVec2(fontSize * (12 + 24 + 16) + style.ItemSpacing.x * 2 + style.WindowPadding.x * 2,
+                                            fontSize * 26 + ImGui::GetFrameHeightWithSpacing() +
+                                                ImGui::GetFrameHeight() + style.WindowPadding.y * 2);
+            ImGui::SetNextWindowSize(browserPlaced ? browserSize : defaultSize, ImGuiCond_Appearing);
+            ImGui::SetNextWindowSizeConstraints(ImVec2(fontSize * 40, fontSize * 14), ImVec2(FLT_MAX, FLT_MAX));
+            if (browserPlaced)
+                ImGui::SetNextWindowPos(browserPosition, ImGuiCond_Appearing);
+            else
+                ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        }
+        if (!ImGui::BeginPopupEx(ImGui::GetID(popupId), ImGuiWindowFlags_NoSavedSettings))
+            return result;
+        result.open = true;
+
+        // the one clicked on (its id; the keep row, if there is one), and the one under the mouse; the map or mission
+        // shown alone
+        static std::string highlighted, hovered, from, categoryWas;
+        static bool keepHighlighted = false;
+        // whether the list has gone to the one highlighted (on the frame after the window appears: it has its size
+        // by then)
+        static bool scrolled = true;
+        const bool appearing = ImGui::IsWindowAppearing();
+        if (appearing)
+        {
+            highlighted = current ? current->id : std::string();
+            keepHighlighted = keep && !current;
+            from.clear();
+            filter.clear();
+            scrolled = false;
+        }
+        if (category != categoryWas)
+        {
+            from.clear();
+            categoryWas = category;
+        }
+        const auto isFavorite = [](std::string_view id) { return Components::Actors::IsFavoriteCharacter(id); };
+        const auto list = [&] {
+            return Browser::GetListing(catalog.characters, catalog.levels, catalog.mapName,
+                                       {.filter = filter, .category = category, .from = from, .peopleOnly = peopleOnly},
+                                       isFavorite);
+        };
+        auto listing = list();
+        // (a category this catalog hasn't, the killstreaks for the players' list: all)
+        if (category != Browser::ALL && category != Browser::FAVORITES &&
+            std::ranges::none_of(listing.categories, [&](const auto& listed) { return listed.name == category; }))
+        {
+            category = Browser::ALL;
+            categoryWas = category;
+            from.clear();
+            listing = list();
+        }
+        from = listing.from;
+
+        // what loading each takes: loaded, or one that loads when it is chosen, or one that can't
+        struct State
+        {
+            bool loaded = false;
+            bool unavailable = false;  // its character zone wasn't built
+            bool noTextures = false;   // and its images aren't there yet: the game ends on an image it can't load
+        };
+        const bool zones = Components::Actors::HasCharacterZones();
+        const auto stateOf = [&](const Types::Character& character) {
+            State state;
+            state.loaded = catalog.HasModels(character.GetModels());
+            state.unavailable = zones && !state.loaded && !character.level.empty() &&
+                                !Components::Actors::IsCharacterZoneAvailable(character.zone);
+            state.noTextures = state.unavailable && Components::Actors::IsCharacterZoneMissingTextures(character.zone);
+            return state;
+        };
+        const auto* highlightedCharacter = keepHighlighted ? nullptr : catalog.FindCharacter(highlighted);
+
+        const auto& style = ImGui::GetStyle();
+        const auto available = ImGui::GetContentRegionAvail();
+        const auto height = std::max(fontSize * 8, available.y - ImGui::GetFrameHeightWithSpacing());
+        const auto categoryWidth = fontSize * 12;
+        const auto infoWidth = fontSize * 16;
+        const auto listWidth =
+            std::max(fontSize * 12, available.x - categoryWidth - infoWidth - style.ItemSpacing.x * 2);
+
+        // the categories
+        if (ImGui::BeginChild("##characterCategories", ImVec2(categoryWidth, height), true))
+        {
+            const auto entry = [&](std::string_view name, std::string_view label, std::size_t count) {
+                if (ImGui::Selectable(std::format("{} ({})##{}", label, count, name).c_str(), category == name))
+                    category = name;
+                ImGuiEx::Keyframeable::Record("characterBrowser.category." + Underscored(std::string(name)));
+            };
+            entry(Browser::ALL, "All", listing.all);
+            entry(Browser::FAVORITES, ICON_FA_STAR " Favorites", listing.favorites);
+            ImGui::Separator();
+            for (const auto& listed : listing.categories)
+                entry(listed.name, listed.name, listed.count);
+        }
+        ImGui::EndChild();
+
+        // the search, and where from
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        ImGui::SetNextItemWidth(listWidth);
+        {
+            char buffer[128];
+            strncpy_s(buffer, filter.c_str(), _TRUNCATE);
+            if (appearing)
+                ImGui::SetKeyboardFocusHere();
+            if (ImGui::InputTextWithHint("##characterSearch", ICON_FA_MAGNIFYING_GLASS " Search", buffer,
+                                         sizeof(buffer)))
+                filter = buffer;
+            ImGuiEx::Keyframeable::Record("characterBrowser.search");
+        }
+        ImGui::SetNextItemWidth(listWidth);
+        // (a heading kept while a search leaves one: the way back to every one)
+        ImGui::BeginDisabled(from.empty() && listing.fromHeadings.size() < 2);
+        if (ImGui::BeginCombo("##characterFrom", from.empty() ? "Anywhere" : from.c_str(), ImGuiComboFlags_HeightLarge))
+        {
+            if (ImGui::Selectable("Anywhere", from.empty()))
+                from.clear();
+            ImGuiEx::Keyframeable::Record("characterBrowser.from.anywhere");
+            for (const auto& heading : listing.fromHeadings)
+            {
+                if (ImGui::Selectable(heading.c_str(), from == heading))
+                    from = heading;
+                ImGuiEx::Keyframeable::Record("characterBrowser.from." + Underscored(heading));
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        ImGuiEx::Keyframeable::Record("characterBrowser.from");
+
+        // the rows: a heading wherever they come from somewhere else, then the characters from there
+        struct Row
+        {
+            const Types::Character* character = nullptr;
+            std::size_t heading = 0;
+        };
+        std::vector<Row> rows;
+        rows.reserve(listing.shown.size() + listing.fromHeadings.size());
+        for (const auto& shown : listing.shown)
+        {
+            if (rows.empty() || rows.back().heading != shown.heading)
+                rows.push_back({nullptr, shown.heading});
+            rows.push_back({shown.character, shown.heading});
+        }
+
+        hovered.clear();
+        if (ImGui::BeginChild("##characterList", ImVec2(listWidth, height - 2 * ImGui::GetFrameHeightWithSpacing()),
+                              true))
+        {
+            // (the row that chooses none, above all the rest)
+            if (keep)
+            {
+                if (ImGui::Selectable(std::format("{}##characterKeep", keep).c_str(), keepHighlighted,
+                                      ImGuiSelectableFlags_AllowDoubleClick))
+                {
+                    keepHighlighted = true;
+                    highlighted.clear();
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                        result.chosen = true;
+                }
+                ImGuiEx::Keyframeable::Record("characterBrowser.keep");
+            }
+            std::optional<int> scrollTo;
+            if (!scrolled && !appearing)
+            {
+                scrolled = true;
+                for (std::size_t i = 0; i < rows.size(); ++i)
+                    if (rows[i].character && rows[i].character->id == highlighted)
+                    {
+                        scrollTo = static_cast<int>(i);
+                        break;
+                    }
+            }
+            if (ImGui::BeginTable("##characterTable", 3, ImGuiTableFlags_SizingFixedFit))
+            {
+                ImGui::TableSetupColumn("##favorite", ImGuiTableColumnFlags_WidthFixed);
+                ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("##tag", ImGuiTableColumnFlags_WidthFixed, fontSize * 4.5f);
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(rows.size()));
+                if (scrollTo)
+                    clipper.IncludeRangeByIndices(*scrollTo, *scrollTo + 1);
+                while (clipper.Step())
+                {
+                    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                    {
+                        const auto& row = rows[i];
+                        ImGui::TableNextRow();
+                        if (!row.character)
+                        {
+                            // one line as tall as the characters' (the clipper takes every row to be as tall as the
+                            // first), with a line after it
+                            ImGui::TableSetColumnIndex(1);
+                            ImGui::TextDisabled("%s", listing.fromHeadings[row.heading].c_str());
+                            const auto end = ImGui::GetItemRectMax();
+                            const auto y = (ImGui::GetItemRectMin().y + end.y) / 2;
+                            ImGui::GetWindowDrawList()->AddLine(
+                                ImVec2(end.x + fontSize * 0.5f, y),
+                                ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(), y),
+                                ImGui::GetColorU32(ImGuiCol_Separator));
+                            continue;
+                        }
+                        const auto& character = *row.character;
+                        ImGui::PushID(character.id.c_str());
+                        ImGui::TableSetColumnIndex(0);
+                        const bool favorite = Components::Actors::IsFavoriteCharacter(character.id);
+                        ImGui::PushStyleColor(ImGuiCol_Text, favorite ? Theme::Favorite()
+                                                                      : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                        if (ImGui::SmallButton(ICON_FA_STAR))
+                            Components::Actors::SetFavoriteCharacter(character.id, !favorite);
+                        ImGui::PopStyleColor();
+                        ImGui::TableSetColumnIndex(1);
+                        // one that loads as it is chosen, as the combo marks it (and one that can't, greyed)
+                        const auto state = stateOf(character);
+                        const auto label = std::format("{}{}##row", character.name,
+                                                       state.loaded        ? ""
+                                                       : state.unavailable ? "  " ICON_FA_TRIANGLE_EXCLAMATION
+                                                                           : "  " ICON_FA_DOWNLOAD);
+                        ImGui::BeginDisabled(state.noTextures);
+                        if (ImGui::Selectable(label.c_str(), !keepHighlighted && highlighted == character.id,
+                                              ImGuiSelectableFlags_AllowDoubleClick))
+                        {
+                            highlighted = character.id;
+                            keepHighlighted = false;
+                            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                            {
+                                result.chosen = true;
+                                result.choice = &character;
+                            }
+                        }
+                        ImGui::EndDisabled();
+                        ImGuiEx::Keyframeable::Record("characterBrowser." + character.id);
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                            hovered = character.id;
+                        if (scrollTo && i == *scrollTo)
+                            ImGui::SetScrollHereY(0.4f);
+                        ImGui::TableSetColumnIndex(2);
+                        if (current && current->id == character.id)
+                            ImGui::TextDisabled("current");
+                        else if (character.original)
+                            ImGui::TextDisabled("original");
+                        ImGui::PopID();
+                    }
+                }
+                ImGui::EndTable();
+            }
+            if (rows.empty())
+                ImGui::TextDisabled("Nothing found");
+        }
+        ImGui::EndChild();
+        ImGui::EndGroup();
+
+        // what the character is
+        ImGui::SameLine();
+        const auto* previewed = !hovered.empty() ? catalog.FindCharacter(hovered) : highlightedCharacter;
+        if (ImGui::BeginChild("##characterInfo", ImVec2(infoWidth, height), true))
+        {
+            ImGui::PushTextWrapPos(0.0f);
+            if (previewed)
+            {
+                const auto& character = *previewed;
+                ImGui::TextUnformatted(Components::CharacterLogic::Describe(character, catalog.levels).c_str());
+                const char* kind = character.kind == Types::Character::Kind::Dog          ? "A dog"
+                                   : character.kind == Types::Character::Kind::Zombie     ? "A zombie"
+                                   : character.kind == Types::Character::Kind::Killstreak ? "A killstreak"
+                                                                                          : "A person";
+                ImGui::TextDisabled("%s · %s", kind,
+                                    Browser::GetHeading(character, catalog.levels, catalog.mapName).c_str());
+                if (current && current->id == character.id)
+                    ImGui::TextDisabled("What the actor is now");
+                ImGui::SeparatorText("Made of");
+                for (const auto& model : character.GetModels())
+                    ImGui::BulletText("%s", model.c_str());
+                ImGui::TextDisabled("%u bones", CountCharacterBones(catalog, character));
+                if (character.loose)
+                    ImGui::TextDisabled("A model the level's scripts use");
+                const auto state = stateOf(character);
+                ImGui::Spacing();
+                if (state.loaded)
+                    ImGui::TextDisabled(ICON_FA_CHECK "  Loaded");
+                else if (state.noTextures)
+                    ImGui::TextColored(Theme::Misfit(), "Needs its textures: run Iris Studio's Setup");
+                else if (state.unavailable)
+                    ImGui::TextColored(Theme::Misfit(),
+                                       "Its zone wasn't built: run tools/t5-characters/setup.ps1 again");
+                else
+                    ImGui::TextDisabled(ICON_FA_DOWNLOAD "  %s",
+                                        zones ? "Not loaded: it loads when it is chosen (a second or so)"
+                                              : "Not loaded: its level's characters load when it is chosen");
+                if (!character.note.empty())
+                {
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("%s", character.note.c_str());
+                }
+            }
+            else if (keep && keepHighlighted)
+            {
+                ImGui::TextUnformatted(keep);
+                ImGui::TextDisabled("Chooses no character: the look stays as it is");
+            }
+            else
+                ImGui::TextDisabled("Point at a character to see what it is made of");
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::EndChild();
+
+        const bool usable = (keep && keepHighlighted) || (highlightedCharacter && !stateOf(*highlightedCharacter).noTextures);
+        ImGui::BeginDisabled(!usable);
+        if (ImGui::Button("Apply", ImVec2(fontSize * 6, 0)))
+        {
+            result.chosen = true;
+            result.choice = highlightedCharacter;
+        }
+        ImGui::EndDisabled();
+        ImGuiEx::Keyframeable::Record("characterBrowser.apply");
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(fontSize * 6, 0)))
+            ImGui::CloseCurrentPopup();
+        ImGuiEx::Keyframeable::Record("characterBrowser.cancel");
+        if (showOnActor)
+        {
+            ImGui::SameLine();
+            ImGui::Checkbox("Show it on the actor##characterShow", showOnActor);
+            ImGuiEx::Keyframeable::Record("characterBrowser.show");
+            ImGui::SetItemTooltip("Shows the character under the mouse (or the one picked out) on the selected actor "
+                                  "while the window is open. Those that aren't loaded yet aren't shown: they load "
+                                  "when chosen");
+        }
+        ImGui::SameLine(0, fontSize * 1.5f);
+        ImGui::TextDisabled("%zu characters · double-click to apply", listing.shown.size());
+
+        if (showOnActor && *showOnActor)
+            result.shown = previewed;
+        if (result.chosen)
+            ImGui::CloseCurrentPopup();
+        browserSize = ImGui::GetWindowSize();
+        browserPosition = ImGui::GetWindowPos();
+        browserPlaced = true;
+        ImGui::EndPopup();
+        return result;
+    }
+
     void ActorsMenu::RenderCharacterPicker(Types::Actor& actor, const Catalog& catalog, const Types::Character* current)
     {
         const auto unloaded = Components::Actors::HasCharacterZones() ? " (loading)" : " (not loaded)";
@@ -3159,11 +3510,64 @@ namespace IWXMVM::UI
                              : actor.models.empty()
                                  ? std::string("None")
                                  : Components::Actors::DescribeModel(actor.models.front()) + " (no character)";
+        // the combo for a quick pick, and at its right the browser's button
+        constexpr auto BROWSER_POPUP = "##actorCharacterBrowser";
+        const auto gap = ImGui::GetStyle().ItemInnerSpacing.x;
         CharacterPicker("##actorCharacter", catalog, current, preview, nullptr, characterFilter, "actors.character",
                         "character", false, "Who the actor is: the map's characters, the campaign's and Zombies'",
                         [&](const Types::Character* character) {
                             Components::Actors::ApplyCharacter(actor, *character, {}, catalog);
-                        });
+                        },
+                        ImGui::GetFrameHeight() + gap);
+        ImGui::SameLine(0, gap);
+        if (ImGui::Button(ICON_FA_TABLE_LIST "##actorCharacterBrowse", ImVec2(ImGui::GetFrameHeight(), 0)))
+            ImGui::OpenPopup(BROWSER_POPUP);
+        ImGuiEx::Keyframeable::Record("actors.character.browse");
+        ImGui::SetItemTooltip("Browse the characters in a window, as the animations are: by category (the map's own, "
+                              "Zombies, the campaign's, the multiplayer maps'), with a search, shown on the actor as "
+                              "you point at them");
+
+        // what the actor is without a character of the window shown on it (a charred twin as its character)
+        const auto& base = characterPreviewWas ? *characterPreviewWas : actor;
+        auto baseCharacter = Components::Actors::GetCharacter(base, catalog);
+        if (baseCharacter && !baseCharacter->burntOf.empty())
+            if (const auto twin = catalog.FindCharacter(baseCharacter->burntOf))
+                baseCharacter = twin;
+        const auto browsed = CharacterBrowser(BROWSER_POPUP, catalog, baseCharacter, nullptr, false,
+                                              characterBrowserFilter, characterBrowserCategory, &characterShowOnActor);
+        // the actor as it was, when the window is closed or none is shown (also when the actor is another by then:
+        // what was shown on it is the one to take back)
+        const auto restore = [&] {
+            if (!characterPreviewWas)
+                return;
+            Components::Actors::Preview(*characterPreviewWas);
+            if (actor.id == characterPreviewWas->id)
+                actor = *characterPreviewWas;
+            characterPreviewWas.reset();
+        };
+        // Shown on the actor while the window is open: the one under the mouse, or else the one picked out, if it is
+        // loaded (one that isn't would load a zone or a pack by being shown) and isn't what the actor is
+        const auto showing = browsed.open && !browsed.chosen && browsed.shown &&
+                                     (!baseCharacter || browsed.shown->id != baseCharacter->id) &&
+                                     catalog.HasModels(browsed.shown->GetModels())
+                                 ? browsed.shown
+                                 : nullptr;
+        if (showing)
+        {
+            if (!characterPreviewWas)
+                characterPreviewWas = actor;
+            auto shown = *characterPreviewWas;
+            Components::Actors::ApplyCharacter(shown, *showing, {}, catalog);
+            Components::Actors::Preview(shown);
+        }
+        else
+            restore();
+        // chosen: the actor as it was is made it (its change is the one to undo, not the preview's)
+        if (browsed.chosen && browsed.choice)
+        {
+            Components::Actors::ApplyCharacter(actor, *browsed.choice, {}, catalog);
+            Components::Actors::Update(actor, false, "character of " + actor.name);
+        }
     }
 
     std::optional<std::int32_t> FacePaintRows(std::int32_t current, const char* keep,

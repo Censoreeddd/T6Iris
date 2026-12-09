@@ -33,10 +33,28 @@ namespace IWXMVM::UI
     // level, with a search. A first row keep, if any, chooses none; peopleOnly leaves out dogs and killstreaks. Calls
     // choose with what was chosen, null for keep. The combo is recorded for the harness as record and its rows as
     // <rowRecord>.<id>.
+    // (reserve: width left free at the combo's right, for the button that opens the browser below)
     void CharacterPicker(const char* id, const Types::ActorCatalog& catalog, const Types::Character* current,
                          const std::string& preview, const char* keep, std::string& filter, const std::string& record,
                          const std::string& rowRecord, bool peopleOnly, const char* tooltip,
-                         const std::function<void(const Types::Character*)>& choose);
+                         const std::function<void(const Types::Character*)>& choose, float reserve = 0.0f);
+    // A window of the characters, as the animation browser is one of the animations: the categories on its left (the
+    // favourites, the map's own, the killstreaks, Zombies, the campaign's, the multiplayer maps'; see
+    // CharacterBrowserLogic), a search, a map or mission to show alone, and what the character under the mouse is made
+    // of on its right; opened with ImGui::OpenPopup(popupId). A first row keep, if any, chooses none (as the combo's
+    // does); peopleOnly leaves out dogs and killstreaks. category is kept in the caller's string. With showOnActor
+    // (its switch is in the window), shown is the character under the mouse or else the one picked out, for the caller
+    // to show on the actor while the window is open. The rows are recorded for the harness as characterBrowser.<id>.
+    struct CharacterBrowserResult
+    {
+        bool open = false;  // the window is open (drawn this frame)
+        bool chosen = false;  // a double-click or Apply
+        const Types::Character* choice = nullptr;  // of the chosen: null for keep
+        const Types::Character* shown = nullptr;
+    };
+    CharacterBrowserResult CharacterBrowser(const char* popupId, const Types::ActorCatalog& catalog,
+                                            const Types::Character* current, const char* keep, bool peopleOnly,
+                                            std::string& filter, std::string& category, bool* showOnActor = nullptr);
     // The game's face paints as rows of a list or an open combo, the one at current selected, hovered set to the one
     // under the mouse to show it live; a first row keep, if any, is -1. Returns the one clicked. Recorded for the harness
     // as <record>.<number>.
@@ -248,6 +266,12 @@ namespace IWXMVM::UI
         std::string browsed;
         std::string modelFilter;
         std::string characterFilter;
+        // the character browser (the Character row's button): its search and category; whether it shows the character
+        // under the mouse on the actor, and the actor as it was before one was shown
+        std::string characterBrowserFilter;
+        std::string characterBrowserCategory = "All";
+        bool characterShowOnActor = true;
+        std::optional<Types::Actor> characterPreviewWas;
         std::string liveWeaponFilter;
         // the You page's gun, before Give
         Types::Actor youGun;

@@ -1,0 +1,82 @@
+#pragma once
+#include "Types/Actor.hpp"
+#include "Types/Character.hpp"
+
+namespace IWXMVM::Components::CharacterBrowserLogic
+{
+    // What the character browser (ActorsMenu's CharacterBrowser: a window of the characters, as the animation browser is
+    // one of the animations) does with a catalog's characters: where each is from (its heading), which category of the
+    // list on its left it is in, what a search finds, and what each category and each heading holds. No game state;
+    // tested in tests/actors-tests.
+
+    using Character = Types::Character;
+    using Pack = Types::ActorCatalog::Pack;
+
+    // the list's first two entries, which hold characters of any category
+    inline constexpr std::string_view ALL = "All";
+    inline constexpr std::string_view FAVORITES = "Favorites";
+    // the categories (a level that is none of the campaign's or a multiplayer map's, Zombies', is one of its own)
+    inline constexpr std::string_view THIS_MAP = "This map";
+    inline constexpr std::string_view KILLSTREAKS = "Killstreaks";
+    inline constexpr std::string_view CAMPAIGN = "Campaign";
+    inline constexpr std::string_view MAPS = "Multiplayer maps";
+
+    // The heading a character is listed under, in the browser and in the combo of characters: "Killstreaks"; the map's
+    // own under "This map", with the map's name where the game says it; a level's under its name with the campaign
+    // or the sides that fight there ("Angola (Campaign)", "Plaza (ISA vs SDC)"; "Zombies" has none)
+    std::string GetHeading(const Character& character, const std::vector<Pack>& levels, std::string_view mapName);
+
+    // The category of the browser's list a character is in: "Killstreaks", "This map" (the map's own people and dogs),
+    // the level's group where it is the campaign's or Zombies', "Multiplayer maps" for the maps (a group that says who
+    // fights there), else the level's name (T6's Zombies, which has no group)
+    std::string GetCategory(const Character& character, const std::vector<Pack>& levels);
+
+    // the words of a search, in lower case
+    std::vector<std::string> GetWords(std::string_view filter);
+
+    // Whether a search finds a character: each of its words is in the character's name with its level's (see
+    // CharacterLogic::Describe), its id (the model's name), its heading, what it is (zombie, dog, killstreak, human)
+    // or the tag "original". No words find all.
+    bool Matches(const Character& character, const std::vector<Pack>& levels, std::string_view heading,
+                 const std::vector<std::string>& words);
+
+    struct Query
+    {
+        std::string filter;
+        std::string category{ALL};  // ALL, FAVORITES or a category
+        std::string from;           // a heading to show alone; empty for every one
+        bool peopleOnly = false;    // without dogs and killstreaks (the Players tab's)
+    };
+
+    struct Listing
+    {
+        struct Category
+        {
+            std::string name;
+            std::size_t count = 0;  // the characters in it that the search finds
+        };
+        struct Row
+        {
+            const Character* character = nullptr;
+            std::size_t heading = 0;  // into fromHeadings
+        };
+
+        // The categories the catalog has characters in, in order: This map, Killstreaks, the levels of their own
+        // (Zombies), Campaign, Multiplayer maps
+        std::vector<Category> categories;
+        std::size_t all = 0;        // the characters the search finds
+        std::size_t favorites = 0;  // of those, the favourites
+        // the headings of the selected category's characters the search finds, in the list's order (the list's From)
+        std::vector<std::string> fromHeadings;
+        // the heading shown alone: Query::from, or none when the category has no such heading (it was of another)
+        std::string from;
+        // what the list shows: by the order of the categories, each one's characters in the catalog's order
+        std::vector<Row> shown;
+    };
+
+    // The listing of a catalog's characters for a query: the charred twins are left out (they are a character's Burnt
+    // look), and with peopleOnly the dogs and killstreaks. isFavorite says which characters are favourites by id.
+    Listing GetListing(const std::vector<Character>& characters, const std::vector<Pack>& levels,
+                       std::string_view mapName, const Query& query,
+                       const std::function<bool(std::string_view)>& isFavorite);
+}  // namespace IWXMVM::Components::CharacterBrowserLogic

@@ -189,6 +189,7 @@
     <ClCompile Include="src\Components\PropLogic.cpp" />
     <ClCompile Include="src\Components\Props.cpp" />
     <ClCompile Include="src\Components\CharacterLogic.cpp" />
+    <ClCompile Include="src\Components\CharacterBrowserLogic.cpp" />
     <ClCompile Include="src\Components\PlayerLookLogic.cpp" />
     <ClCompile Include="src\Components\GripLogic.cpp" />
     <ClCompile Include="src\Components\ShotLogic.cpp" />
@@ -378,6 +379,7 @@
     <ClInclude Include="src\Components\PropLogic.hpp" />
     <ClInclude Include="src\Components\Props.hpp" />
     <ClInclude Include="src\Components\CharacterLogic.hpp" />
+    <ClInclude Include="src\Components\CharacterBrowserLogic.hpp" />
     <ClInclude Include="src\Components\PlayerLookLogic.hpp" />
     <ClInclude Include="src\Components\LiveActorLogic.hpp" />
     <ClInclude Include="src\Components\LiveActors.hpp" />

@@ -77,6 +77,7 @@
     <ClCompile Include="..\..\core\src\Components\AnimationPackLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\BoneCameraLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\CharacterLogic.cpp" />
+    <ClCompile Include="..\..\core\src\Components\CharacterBrowserLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\PlayerLookLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\GripLogic.cpp" />
     <ClCompile Include="..\..\core\src\Components\ShotLogic.cpp" />
@@ -135,6 +136,7 @@
     <ClCompile Include="BoneCameraTests.cpp" />
     <ClCompile Include="BokehPresetsTests.cpp" />
     <ClCompile Include="CharacterLogicTests.cpp" />
+    <ClCompile Include="CharacterBrowserTests.cpp" />
     <ClCompile Include="GripTests.cpp" />
     <ClCompile Include="CampathTests.cpp" />
     <ClCompile Include="LeftHandTests.cpp" />
