@@ -18,6 +18,7 @@
 #include "Functions.hpp"
 #include "Components/KeyframeManager.hpp"
 #include "Components/Playback.hpp"
+#include "Configuration/PreferencesConfiguration.hpp"
 #include "Utilities/HookManager.hpp"
 #include "Utilities/MathUtils.hpp"
 
@@ -161,6 +162,179 @@ namespace IWXMVM::T6::Camera
             auto viewAngles = reinterpret_cast<float*>(cg + Structures::CG_REFDEF_VIEW_ANGLES);
             for (int i = 0; i < 3; ++i)
                 viewAngles[i] = rotation[i];
+        }
+
+        // ---- The game's own sun flare, hidden behind things ----
+        //
+        // The game draws a flare, a glare and a whiteout of its own for the map's sun (r_sunflare_*, r_sunglare_* and
+        // r_sunblind_*; the lens flare of the Camera tab is the editor's, and a different one). How much of them shows
+        // is the view's sun visibility, which the game gets from an occlusion query drawn at the sun (see
+        // Signatures.hpp' sunVisibilityRead), and in the editor's cameras that didn't hide them behind a wall or the
+        // truck in front of the sun: they showed over it. So the game's copy of that visibility into the view's state
+        // is replaced by a short function of the editor's that scales it by sunGate, 0 to 1: how much of the sun is in
+        // the open. That is the depth buffer's (D3D11's look at it round the sun, props and all, a few frames late), or
+        // where that has none (the sun is off the picture, the depth wasn't found) the map's own collision between the
+        // camera and the sun. The game eases its flare towards the visibility over its fade in and out, so a gate
+        // that closes fades it out
+        volatile float sunGate = 1.0f;
+        // what the game's check gave, and the entry it was of (from the entries' start), as the function last read
+        // them, for the log
+        volatile float sunRaw = -1.0f;
+        volatile std::uint32_t sunEntryOffset = 0xFFFFFFFF;
+        // the first entry's visibility, where the game keeps them (an entry is 0x2C bytes)
+        std::uint32_t sunEntryField = 0;
+        bool sunGateInstalled = false;
+
+        // the world's sun (rgp's world): on at +0x244, the direction towards it at +0x298
+        constexpr std::size_t WORLD_SUN_ON = 0x244, WORLD_SUN_DIRECTION = 0x298;
+        constexpr std::size_t SUN_ENTRY_SIZE = 0x2C, SUN_ENTRY_VISIBILITY = 0x14;
+        // (the trace's surface flags: the sky's, as a brush of it that the sun's ray ends on is no wall)
+        constexpr std::uint32_t SURFACE_SKY = 0x4;
+
+        void InstallSunGate()
+        {
+            const std::uintptr_t field = GetGameAddresses().sunVisibilityRead();
+            const auto site = field - 2;
+            auto* instruction = reinterpret_cast<std::uint8_t*>(site);
+            if (IsBadReadPtr(instruction, 6) || instruction[0] != 0xD9 || instruction[1] != 0x81)
+            {
+                LOG_WARN("T6: the game's sun flare can't be scaled: its copy of the sun's visibility at {:#x} isn't as "
+                         "it was found",
+                         site);
+                return;
+            }
+            sunEntryField = *reinterpret_cast<const std::uint32_t*>(field);
+
+            // the function the copy calls (fld dword ptr [ecx + the entry's visibility]; fst dword ptr [sunRaw]; mov
+            // [sunEntryOffset], ecx; fmul dword ptr [sunGate]; ret): the visibility is left on the FPU's stack for the
+            // game's fstp as it was, and the flags are the game's own
+            auto* stub = static_cast<std::uint8_t*>(
+                VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+            if (!stub)
+            {
+                LOG_WARN("T6: the game's sun flare can't be scaled: no memory for the function that does it");
+                return;
+            }
+            std::size_t size = 0;
+            const auto byte = [&](std::uint8_t value) { stub[size++] = value; };
+            const auto word = [&](std::uint32_t value) {
+                std::memcpy(stub + size, &value, sizeof(value));
+                size += sizeof(value);
+            };
+            const auto where = [](const volatile void* pointer) {
+                return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(pointer));
+            };
+            byte(0xD9), byte(0x81), word(sunEntryField);
+            byte(0xD9), byte(0x15), word(where(&sunRaw));
+            byte(0x89), byte(0x0D), word(where(&sunEntryOffset));
+            byte(0xD8), byte(0x0D), word(where(&sunGate));
+            byte(0xC3);
+            FlushInstructionCache(GetCurrentProcess(), stub, size);
+
+            // the game's fld (6 bytes) becomes a call to it and a nop
+            DWORD protection = 0;
+            if (!VirtualProtect(instruction, 6, PAGE_EXECUTE_READWRITE, &protection))
+            {
+                LOG_WARN("T6: the game's sun flare can't be scaled: the code at {:#x} can't be written", site);
+                return;
+            }
+            const auto relative = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(stub) - (site + 5));
+            instruction[0] = 0xE8;
+            std::memcpy(instruction + 1, &relative, sizeof(relative));
+            instruction[5] = 0x90;
+            VirtualProtect(instruction, 6, protection, &protection);
+            FlushInstructionCache(GetCurrentProcess(), instruction, 6);
+            sunGateInstalled = true;
+            LOG_DEBUG("T6: the game's sun flare is scaled where it copies the sun's visibility ({:#x}, the entries' at "
+                      "{:#x})",
+                      site, sunEntryField);
+        }
+
+        // the sun as the game has it, or the gate's off
+        void ResetGameSun()
+        {
+            sunGate = 1.0f;
+            Components::LensFlare::SetGameSunPosition(std::nullopt);
+        }
+
+        // Each frame in a film, as the view is written: where the game's sun is on the picture (for the depth buffer's
+        // look at it), and from that and the map's collision, what the game's flare is scaled by
+        void UpdateGameSun(const Structures::refdef_t& refdef)
+        {
+            if (!sunGateInstalled)
+                return;
+            const auto world = *reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().rgpWorld());
+            std::optional<glm::vec3> toSun;
+            if (world && !IsBadReadPtr(world + WORLD_SUN_ON, WORLD_SUN_DIRECTION - WORLD_SUN_ON + 3 * sizeof(float)) &&
+                world[WORLD_SUN_ON] != 0)
+            {
+                const auto direction = glm::make_vec3(reinterpret_cast<const float*>(world + WORLD_SUN_DIRECTION));
+                const float length = glm::length(direction);
+                if (std::isfinite(length) && length > 0.5f && length < 1.5f)
+                    toSun = direction / length;
+            }
+            if (!toSun || !PreferencesConfiguration::Get().hideGameSunFlare || !(refdef.tanHalfFovX > 0.0f) ||
+                !(refdef.tanHalfFovY > 0.0f))
+            {
+                ResetGameSun();
+                return;
+            }
+
+            // where it is on the picture (as the lens flare's sun is put), none while it's behind the camera
+            const auto axis = glm::make_mat3x3(&refdef.viewaxis[0][0]);
+            const float forward = glm::dot(*toSun, axis[0]);
+            std::optional<glm::vec2> uv;
+            if (forward > 0.01f)
+            {
+                const float x = -glm::dot(*toSun, axis[1]) / forward / refdef.tanHalfFovX;
+                const float y = glm::dot(*toSun, axis[2]) / forward / refdef.tanHalfFovY;
+                uv = glm::vec2(0.5f + 0.5f * x, 0.5f - 0.5f * y);
+            }
+            Components::LensFlare::SetGameSunPosition(uv);
+
+            // the map's collision between the camera and the sun: a wall, a prop or the ground the sun's ray meets
+            // within reach (not the sky's brush, which it ends on in the open)
+            constexpr float REACH = 5000.0f;
+            const auto origin = glm::make_vec3(refdef.vieworg);
+            const auto hit = Functions::TraceMapSurface(origin, origin + *toSun * REACH);
+            const bool blocked = hit && (hit->flags & SURFACE_SKY) == 0;
+
+            // the depth buffer's look is what's seen, props and all (more than half of the taps' sky is the sun in the
+            // open, as the game's own check of a part of its square is not counted twice); else the collision's
+            const auto open = Components::LensFlare::GameSunInTheOpen();
+            const float gate = open ? std::clamp(*open * 2.0f, 0.0f, 1.0f) : blocked ? 0.0f : 1.0f;
+            sunGate = gate;
+
+            static std::uint64_t loggedAt = 0;
+            const auto now = GetTickCount64();
+            if (now - loggedAt >= 2000)
+            {
+                loggedAt = now;
+                std::string entry = "no entry read yet";
+                const auto offset = sunEntryOffset;
+                if (offset != 0xFFFFFFFF && offset % SUN_ENTRY_SIZE == 0)
+                {
+                    const auto address = sunEntryField - SUN_ENTRY_VISIBILITY + offset;
+                    const auto* bytes = reinterpret_cast<const std::uint8_t*>(address);
+                    if (!IsBadReadPtr(bytes, SUN_ENTRY_SIZE))
+                        entry = std::format("entry {}: queries {}/{}, size {:.1f}", offset / SUN_ENTRY_SIZE,
+                                            *reinterpret_cast<const std::uint32_t*>(bytes + 0x24) ? "made" : "none",
+                                            *reinterpret_cast<const std::uint32_t*>(bytes + 0x28) ? "made" : "none",
+                                            *reinterpret_cast<const float*>(bytes + 0x10));
+                }
+                LOG_DEBUG("T6: the game's sun flare: toward the sun ({:.2f} {:.2f} {:.2f}), {}; the game's own check gave "
+                          "{:.2f} ({}); the depth buffer finds {} of it in the open; the map's collision {}; scaled by "
+                          "{:.2f}",
+                          toSun->x, toSun->y, toSun->z,
+                          uv ? std::format("at ({:.3f} {:.3f}) on the picture", uv->x, uv->y) : std::string("behind the camera"),
+                          static_cast<float>(sunRaw), entry,
+                          open ? std::format("{:.0f}%", *open * 100.0f) : std::string("nothing yet"),
+                          hit ? std::format("has something {:.0f} units away (surface flags {:#x}){}",
+                                            glm::distance(origin, hit->point), hit->flags,
+                                            blocked ? "" : ", the sky's")
+                              : std::string("is clear"),
+                          gate);
+            }
         }
 
         // For the lens flare, as the view is written: where the sun is on the picture (its direction from
@@ -329,6 +503,7 @@ namespace IWXMVM::T6::Camera
                     }
                 }
                 ReportSun(refdef);
+                UpdateGameSun(refdef);
             }
         }
 
@@ -346,6 +521,8 @@ namespace IWXMVM::T6::Camera
             {
                 frameState = {};
                 savedTheaterMode.reset();
+                // (the game's own sun flare as it is, outside a film)
+                ResetGameSun();
             }
 
             CG_CalcViewValues_Trampoline(localClientNum);
@@ -399,6 +576,7 @@ namespace IWXMVM::T6::Camera
                                 reinterpret_cast<std::uintptr_t*>(&CG_TheaterFreeCamera_Trampoline));
         HookManager::CreateHook(GetGameAddresses().CG_OtherView(), reinterpret_cast<std::uintptr_t>(CG_OtherView_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&CG_OtherView_Trampoline));
+        InstallSunGate();
         LOG_DEBUG("T6: hooked CG_CalcViewValues at {:#x}, the theater's camera at {:#x}, its free camera at {:#x} and "
                   "the other view at {:#x}",
                   GetGameAddresses().CG_CalcViewValues(), GetGameAddresses().CG_TheaterCamera(),

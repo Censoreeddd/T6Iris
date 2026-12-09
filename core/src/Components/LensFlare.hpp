@@ -114,6 +114,15 @@ namespace IWXMVM::Components::LensFlare
     // where the sun was last put on the picture (none while it's behind the camera), as the editor's sun mark and
     // the log set it beside the editor's own
     std::optional<glm::vec2> GetSunPosition();
+    // The game's own sun (Black Ops 2 draws a flare and a glare of its own for the map's sun, whatever this flare is
+    // set to): where it is on the picture (0 to 1 across and down, from the game each frame as it writes the view; none
+    // while it's behind the camera or the map has no sun), and how much of it is in the open (not behind anything) by
+    // the depth buffer a few frames ago, 0 to 1, as D3D11's look at the depth around it reads it back (none until it
+    // has, or while the sun isn't on the picture)
+    void SetGameSunPosition(std::optional<glm::vec2> position);
+    std::optional<glm::vec2> GetGameSunPosition();
+    void SetGameSunInTheOpen(std::optional<float> fraction);
+    std::optional<float> GameSunInTheOpen();
     // Whether the flare can tell what's in front of its light: the frame's drawing says (no readable depth buffer:
     // it can't, and shows over anything), for the Camera tab to say so beside Hide behind things
     void SetHideBehindWorks(bool works);

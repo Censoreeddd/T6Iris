@@ -34,6 +34,7 @@ namespace IWXMVM::T6::Functions
         glm::vec3 point;
         std::uint32_t surface = 0;
         glm::vec3 normal{0.0f, 0.0f, 1.0f};  // of the surface, out of it
+        std::uint32_t flags = 0;             // the trace's surface flags, whole (the sky's among them)
     };
     std::optional<MapHit> TraceMapSurface(glm::vec3 start, glm::vec3 end);
     // The map's ground nearest a place: looked for straight down from a little above it, and from higher while

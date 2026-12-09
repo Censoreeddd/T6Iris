@@ -242,6 +242,19 @@ namespace IWXMVM::T6::Signatures
         // CG_LocationalTrace(results, start, end, entity to skip, contents mask, 0, 0) (0x50B870): the client's trace,
         // as the client script's bullettrace (0x7CAF70) calls it; the results' fraction at +0x10
         Sig("?? ?? ?? ?? ?? 74 24 40 57 56 8D 4C 24 0C E8 ?? ?? ?? ?? 8B 44 24 4C", GAType::Code, 0) > CG_LocationalTrace;
+        // The game's own sun flare (r_sunflare_*, r_sunglare_* and r_sunblind_*, drawn for each view at 0x771000 and
+        // 0x771150): how much of it shows is the view's sun visibility. Each view has 0x20 bytes at 0x43A6638 (its
+        // number * 0x20 on): the flare's own fade at +0, the visibility it eases towards at +0x14, the dot of the sun's
+        // direction (rgp's world + 0x298, on at +0x244) and the view's forward at +0x18, the sun's point-visibility entry
+        // (a short) at +0x1C. 0x771400 makes it each frame from that entry (0x3A25D70, 0x2C bytes each: the place at +4,
+        // the size at +0x10, the visibility at +0x14, the frame's two occlusion queries at +0x24): 0x752F00 draws a quad of
+        // the sky's depth at the place between a query's begin and end, and the samples that passed make the visibility
+        // two frames later. The copy is fld [entry + 0x14], fstp [view + 0x14] (0x77146B), where the editor scales it by
+        // how much of the sun is in the open (Camera.cpp's sun gate). The pattern is the instructions round it, its
+        // address the fld's displacement (0x3A25D84, the first entry's visibility)
+        Sig("C6 41 03 01 0F B7 4E 1C 6B C9 2C 83 3D ?? ?? ?? ?? 00 D9 81 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? D9 5E 14",
+            GAType::Data, 20)
+            > sunVisibilityRead;
         // actors' animations (Props.cpp): XAnimCreateAnims(debugName, size, 0, Alloc) (0x5CDFE0) and XAnimBlend(anims,
         // index, name, firstChild, numChildren, flags) (0x64F3C0), named by the strings they keep; XAnimCreateTree(anims,
         // Alloc) (0x5F3530) as the client script's useanimtree (0x7C5890) calls it, and XAnimFreeTree(tree, Free(pointer,

@@ -235,6 +235,16 @@ namespace IWXMVM::UI
                                   "texture. Its depth settings (reversed, upside down) are as without anti-aliasing. With "
                                   "anti-aliasing off it does nothing");
         }
+        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
+        {
+            changed |= ImGui::Checkbox("Hide the game's sun flare behind things", &preferences.hideGameSunFlare);
+            ImGui::SetItemTooltip("The game draws a flare, a glare and a whiteout of its own for the map's sun, and in the "
+                                  "editor's cameras its own check of what hides the sun didn't (the flare showed through "
+                                  "walls and props). With this on the editor looks at the depth buffer (and the map's "
+                                  "walls) round the sun and fades them out while it's behind something. Off, they're "
+                                  "the game's own. Not the Lens flare of the Camera tab, which has its own Hide behind "
+                                  "things");
+        }
         changed |= ImGui::Checkbox("Logo animation at start", &preferences.showIntroLogo);
         ImGui::SetItemTooltip("The logo plays once as the game starts (a click or a key skips it)");
         if (ReleaseRepository(Mod::GetGameInterface()->GetGame()))

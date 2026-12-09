@@ -388,6 +388,17 @@ namespace IWXMVM::D3D11
         float flareProbeNear = 0.0f;
         bool flareProbeReversed = true;
 
+        // The game's own sun flare's check (Components::LensFlare::SetGameSunPosition): a square of taps of the depth
+        // buffer round the sun, how many of them are the sky, drawn into one pixel and read back a few frames later
+        // (never waited for): what the game's flare, glare and blinding are scaled by (T6's Camera.cpp)
+        ID3D11PixelShader* gameSunShader = nullptr;
+        ID3D11Buffer* gameSunConstants = nullptr;
+        ID3D11Texture2D* gameSunTexture = nullptr;
+        ID3D11RenderTargetView* gameSunTarget = nullptr;
+        ID3D11Texture2D* gameSunStaging = nullptr;
+        bool gameSunPending = false;
+        bool gameSunTried = false;
+
         // The shutter (CaptureManager::ShutterSettings): the frames of a recorded frame averaged in linear light into
         // the accumulation (each blended in by 1 / its number), and for a shutter longer than a frame the recorded
         // frames' averages kept in a ring, the last ones blended for the frame recorded; in the editor an estimate
@@ -1403,6 +1414,18 @@ namespace IWXMVM::D3D11
             flareTried = false;
         }
 
+        void ReleaseGameSun()
+        {
+            SafeRelease(gameSunShader);
+            SafeRelease(gameSunConstants);
+            SafeRelease(gameSunTarget);
+            SafeRelease(gameSunTexture);
+            SafeRelease(gameSunStaging);
+            gameSunPending = false;
+            gameSunTried = false;
+            Components::LensFlare::SetGameSunInTheOpen(std::nullopt);
+        }
+
         void HookRetro();
         void RetroForget();
 
@@ -1414,6 +1437,7 @@ namespace IWXMVM::D3D11
             ReleaseScreenBlur();
             ReleaseShutter();
             ReleaseFlare();
+            ReleaseGameSun();
             ReleaseSky();
             ReleaseShine();
             ReleaseOcclusion();
@@ -10675,6 +10699,171 @@ float4 trackLights(VS_OUTPUT input) : SV_Target
             flareProbePending = true;
         }
 
+        // How much of the game's own sun is in the open: a square of 7 by 7 taps of the depth buffer round it (about the
+        // 16 pixels of the game's own check), the part of them where it has nothing (the sky: its far value, 1, or 0
+        // when reversed); off the picture, seen
+        constexpr char GAME_SUN_SHADER[] = R"(
+cbuffer GameSun : register(b0)
+{
+    float2 sun;      // uv
+    float2 pixel;    // one pixel, in uv
+    float spacing;   // between the taps, in pixels
+    float3 padding;
+};
+Texture2D depthBuffer : register(t0);
+SamplerState pointSampler : register(s0);
+float4 gameSun(float4 position : SV_POSITION) : SV_Target
+{
+    float seen = 0.0f;
+    [unroll] for (int y = -3; y <= 3; ++y)
+    {
+        [unroll] for (int x = -3; x <= 3; ++x)
+        {
+            float2 uv = sun + float2(x, y) * pixel * spacing;
+            if (any(uv < 0.0f) || any(uv > 1.0f))
+            {
+                seen += 1.0f;
+                continue;
+            }
+            float z = depthBuffer.SampleLevel(pointSampler, uv, 0).x;
+            seen += (z >= 1.0f || z <= 0.0f) ? 1.0f : 0.0f;
+        }
+    }
+    return float4(seen / 49.0f, 0.0f, 0.0f, 0.0f);
+}
+)";
+
+        struct GameSunConstants
+        {
+            float sun[2];
+            float pixel[2];
+            float spacing;
+            float padding[3];
+        };
+
+        bool MakeGameSun()
+        {
+            if (std::exchange(gameSunTried, true))
+                return gameSunShader != nullptr;
+            ID3DBlob* code = nullptr;
+            ID3DBlob* errors = nullptr;
+            const auto compiled = GuardedCompile(GAME_SUN_SHADER, sizeof(GAME_SUN_SHADER) - 1, "GameSun", nullptr, nullptr,
+                                                 "gameSun", "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+            if (FAILED(compiled))
+                LOG_ERROR("Couldn't compile the check of the game's sun flare ({})",
+                          errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+            SafeRelease(errors);
+            bool made = SUCCEEDED(compiled) && SUCCEEDED(device->CreatePixelShader(
+                                                   code->GetBufferPointer(), code->GetBufferSize(), nullptr, &gameSunShader));
+            SafeRelease(code);
+            D3D11_BUFFER_DESC bufferDesc{};
+            bufferDesc.ByteWidth = sizeof(GameSunConstants);
+            bufferDesc.Usage = D3D11_USAGE_DYNAMIC;
+            bufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            bufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = desc.Height = 1;
+            desc.MipLevels = desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_R32_FLOAT;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+            auto stagingDesc = desc;
+            stagingDesc.Usage = D3D11_USAGE_STAGING;
+            stagingDesc.BindFlags = 0;
+            stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            made = made && SUCCEEDED(device->CreateBuffer(&bufferDesc, nullptr, &gameSunConstants)) &&
+                   SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &gameSunTexture)) &&
+                   SUCCEEDED(device->CreateRenderTargetView(gameSunTexture, nullptr, &gameSunTarget)) &&
+                   SUCCEEDED(device->CreateTexture2D(&stagingDesc, nullptr, &gameSunStaging));
+            if (!made)
+            {
+                LOG_WARN("Couldn't make the check of the game's sun flare: the editor can't tell what's in front of it by "
+                         "the depth buffer");
+                ReleaseGameSun();
+                gameSunTried = true;
+            }
+            return made;
+        }
+
+        // The game's own sun flare's check, once a frame in a film (after the props are drawn into the depth, as the
+        // flare's own is): what the depth buffer shows of the sun is drawn into one pixel and read back a few frames
+        // later, for Components::LensFlare::GameSunInTheOpen (T6's Camera.cpp scales the game's flare by it)
+        void UpdateGameSunProbe(IDXGISwapChain* swapChain)
+        {
+            const auto sun = Components::LensFlare::GetGameSunPosition();
+            // (not on the picture, with the taps' reach to spare: no depth there to look at, and the map's walls tell)
+            if (!sun || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo || sun->x < 0.0f ||
+                sun->x > 1.0f || sun->y < 0.0f || sun->y > 1.0f)
+            {
+                Components::LensFlare::SetGameSunInTheOpen(std::nullopt);
+                return;
+            }
+            // the one drawn a few frames ago, if it's there
+            if (gameSunPending && gameSunStaging)
+            {
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (SUCCEEDED(context->Map(gameSunStaging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped)))
+                {
+                    float open = 0.0f;
+                    std::memcpy(&open, mapped.pData, sizeof(open));
+                    context->Unmap(gameSunStaging, 0);
+                    gameSunPending = false;
+                    Components::LensFlare::SetGameSunInTheOpen(
+                        std::isfinite(open) ? std::optional<float>(std::clamp(open, 0.0f, 1.0f)) : std::nullopt);
+                }
+            }
+            if (gameSunPending)
+                return;
+            ID3D11ShaderResourceView* depthView = UsableDepth(Components::LensFlare::GetDepthBuffer().first, "depth buffer");
+            if (!depthView || !MakeScreenBlur() || !MakeGameSun())
+            {
+                Components::LensFlare::SetGameSunInTheOpen(std::nullopt);
+                return;
+            }
+            DXGI_SWAP_CHAIN_DESC swapDesc{};
+            if (FAILED(swapChain->GetDesc(&swapDesc)))
+                return;
+            GameSunConstants constants{};
+            constants.sun[0] = sun->x;
+            constants.sun[1] = sun->y;
+            constants.pixel[0] = 1.0f / static_cast<float>(std::max(swapDesc.BufferDesc.Width, 1u));
+            constants.pixel[1] = 1.0f / static_cast<float>(std::max(swapDesc.BufferDesc.Height, 1u));
+            constants.spacing = 2.5f;
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(gameSunConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                return;
+            std::memcpy(mapped.pData, &constants, sizeof(constants));
+            context->Unmap(gameSunConstants, 0);
+
+            ContextState state;
+            state.Save();
+            D3D11_VIEWPORT viewport{0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+            context->RSSetViewports(1, &viewport);
+            context->RSSetState(blurRasterizer);
+            const float factor[4]{};
+            SetOpaqueBlending(nullptr, nullptr);
+            context->OMSetBlendState(opaqueBlendState, factor, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(blurDepthState, 0);
+            context->OMSetRenderTargets(1, &gameSunTarget, nullptr);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(blurVertexShader, nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->PSSetSamplers(0, 1, &pointSampler);
+            context->PSSetConstantBuffers(0, 1, &gameSunConstants);
+            context->PSSetShaderResources(0, 1, &depthView);
+            context->PSSetShader(gameSunShader, nullptr, 0);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[1]{};
+            context->PSSetShaderResources(0, 1, none);
+            context->CopyResource(gameSunStaging, gameSunTexture);
+            gameSunPending = true;
+            state.Restore();
+        }
+
         // The lens flare added to the frame's back buffer, while it's on and its light is known
         void DrawLensFlare(IDXGISwapChain* swapChain)
         {
@@ -11252,6 +11441,8 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
                     ProbeRequestedDepth();
                 DrawExternalProps(swapChain);
+                // (the game's own sun flare's check, with the props in the depth)
+                UpdateGameSunProbe(swapChain);
                 // (the image planes first, as parts of the scene: the lens and the rest work on the picture with them)
                 DrawImagePlanes(swapChain);
                 DrawParticles(swapChain);

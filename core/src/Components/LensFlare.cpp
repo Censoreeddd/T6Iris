@@ -15,6 +15,9 @@ namespace IWXMVM::Components::LensFlare
         float depthNear = 4.0f;
         std::atomic<bool> hideBehindWorks{true};
         std::atomic<float> lightInTheOpen{-1.0f};
+        std::optional<glm::vec2> gameSunPosition;
+        std::atomic<float> gameSunInTheOpen{-1.0f};
+        std::atomic<std::uint64_t> gameSunInTheOpenAt{0};
 
         float Keyed(Types::KeyframeablePropertyType type, float value, double tick)
         {
@@ -214,6 +217,33 @@ namespace IWXMVM::Components::LensFlare
     {
         std::lock_guard lock(mutex);
         return sunPosition;
+    }
+
+    void SetGameSunPosition(std::optional<glm::vec2> position)
+    {
+        std::lock_guard lock(mutex);
+        gameSunPosition = position;
+    }
+
+    std::optional<glm::vec2> GetGameSunPosition()
+    {
+        std::lock_guard lock(mutex);
+        return gameSunPosition;
+    }
+
+    void SetGameSunInTheOpen(std::optional<float> fraction)
+    {
+        gameSunInTheOpen.store(fraction.value_or(-1.0f), std::memory_order_relaxed);
+        gameSunInTheOpenAt.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+
+    std::optional<float> GameSunInTheOpen()
+    {
+        // (one that isn't renewed, the frames' drawing having stopped or not got it back, is no longer what's there)
+        if (GetTickCount64() - gameSunInTheOpenAt.load(std::memory_order_relaxed) > 300)
+            return std::nullopt;
+        const float fraction = gameSunInTheOpen.load(std::memory_order_relaxed);
+        return fraction >= 0.0f ? std::optional<float>(fraction) : std::nullopt;
     }
 
     void SetHideBehindWorks(bool works)

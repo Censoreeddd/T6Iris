@@ -238,7 +238,8 @@ namespace IWXMVM::T6::Functions
         const auto normal = glm::make_vec3(reinterpret_cast<const float*>(results));
         return MapHit{start + (end - start) * fraction, (flags >> 20) & 0x1F,
                       glm::length(normal) > 0.5f && std::isfinite(normal.x) ? glm::normalize(normal)
-                                                                              : glm::vec3(0.0f, 0.0f, 1.0f)};
+                                                                              : glm::vec3(0.0f, 0.0f, 1.0f),
+                      flags};
     }
 
     std::optional<glm::vec3> TraceMap(glm::vec3 start, glm::vec3 end)

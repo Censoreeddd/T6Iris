@@ -57,6 +57,7 @@ namespace IWXMVM
         Configuration::ReadValueInto<bool>(j, NODE_SCENE_IN_FILM, sceneInFilm);
         Configuration::ReadValueInto<bool>(j, "effectsAfterReShade", effectsAfterReShade);
         Configuration::ReadValueInto<bool>(j, "reshadeAntiAliasedDepth", reshadeAntiAliasedDepth);
+        Configuration::ReadValueInto<bool>(j, "hideGameSunFlare", hideGameSunFlare);
         Configuration::ReadValueInto<bool>(j, "campathLoadsAtCamera", campathLoadsAtCamera);
         Configuration::ReadValueInto<bool>(j, "bestModelDetail", bestModelDetail);
         Configuration::ReadValueInto<bool>(j, "extraCharacters", extraCharacters);
@@ -164,6 +165,7 @@ namespace IWXMVM
         j[NODE_SCENE_IN_FILM] = sceneInFilm;
         j["effectsAfterReShade"] = effectsAfterReShade;
         j["reshadeAntiAliasedDepth"] = reshadeAntiAliasedDepth;
+        j["hideGameSunFlare"] = hideGameSunFlare;
         j["campathLoadsAtCamera"] = campathLoadsAtCamera;
         j["bestModelDetail"] = bestModelDetail;
         j["extraCharacters"] = extraCharacters;

@@ -77,6 +77,9 @@ namespace IWXMVM
         // Black Ops 2 with anti-aliasing on: ReShade can't read the game's depth buffer (multisampled), so its effects
         // are given the depth with its samples resolved to one, the lens blur's, as their DEPTH texture
         bool reshadeAntiAliasedDepth = true;
+        // Black Ops 2: the game's own sun flare, glare and blinding fade out where the sun is behind something (a wall,
+        // a prop, the map): its own check of that didn't hide them in the editor's cameras
+        bool hideGameSunFlare = true;
         // a campath loaded from a file starts at the camera (its first node where the camera is, facing the way it
         // does), so the same movement goes wherever you've flown to; off, it comes in where it was saved
         bool campathLoadsAtCamera = true;
