@@ -503,7 +503,8 @@ namespace IWXMVM::UI
                                 ImGui::TextWrapped("%s", now.c_str());
                             };
                             const auto range = [](const CaptureSettings& s) {
-                                return std::format("{}–{} ms", s.startTick, s.endTick);
+                                // ("to", not an en dash: the editor loads only Latin-1's characters, so it would show as "?")
+                                return std::format("{} to {} ms", s.startTick, s.endTick);
                             };
                             const auto format = [&](const CaptureSettings& s) {
                                 return std::string(s.outputFormat == OutputFormat::Video && s.videoCodec
