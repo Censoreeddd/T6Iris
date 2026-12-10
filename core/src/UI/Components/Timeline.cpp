@@ -45,6 +45,7 @@
 #include "UI/UIManager.hpp"
 #include "UI/ViewMenu.hpp"
 #include "UI/Layout.hpp"
+#include "UI/LookWidgets.hpp"
 #include "UI/Components/ActorsMenu.hpp"
 #include "UI/Components/TimelineGraph.hpp"
 #include "Utilities/PathUtils.hpp"
@@ -88,6 +89,18 @@ namespace IWXMVM::UI
         ImU32 WithAlpha(ImU32 color, int alpha)
         {
             return (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT);
+        }
+
+        // The back of a row: a built-in look's own (UI/LookWidgets.hpp), else Classic's sunken strip, or for a group's
+        // heading the solid grey it has always been; the plate behind a name is a look's alone
+        void PaintRowBack(ImDrawList* drawList, ImVec2 min, ImVec2 max, LookWidgets::Back back = LookWidgets::Back::Lane)
+        {
+            if (LookWidgets::DrawRowBack(drawList, min, max, back) || back == LookWidgets::Back::Name)
+                return;
+            drawList->AddRectFilled(min, max,
+                                    back == LookWidgets::Back::Heading ? IM_COL32(38, 38, 38, 255)
+                                                                       : ImGui::GetColorU32(ImGuiCol_FrameBg),
+                                    ImGui::GetStyle().FrameRounding);
         }
 
         // The playhead's line from top to bottom as the look draws it (UI::Styles::TimelineStyle): its width, on the
@@ -1138,6 +1151,11 @@ namespace IWXMVM::UI
         void DrawTracks(ImVec2 size);
         ImRect AddLane(RowKind kind, std::uint32_t owner, float top, float height, std::string name,
                        bool background = true);
+        void DrawNamePlate(float y, float height);
+        int PushNameCell(float y, float height, bool selected);
+        int PushNameColors();
+        // the color of the name on the plate drawn last (PushNameCell), none in Classic
+        std::optional<ImU32> nameText;
         void DrawLines(const ImRect& rect);
         void DrawKeys(const Types::KeyframeableProperty& property, const std::vector<Types::Keyframe>& keys,
                       const ImRect& rect, std::size_t lane);
@@ -1735,8 +1753,10 @@ namespace IWXMVM::UI
         {
             const auto from = ruler.Min.x + ruler.GetWidth() * axis.view.start / endTick;
             const auto to = ruler.Min.x + ruler.GetWidth() * axis.view.end / endTick;
+            // (in a look the accent: its buttons' hover is a faint step, or none)
             drawList->AddRectFilled(ImVec2(from, ruler.Min.y), ImVec2(std::max(to, from + 2), ruler.Min.y + 3),
-                                    ImGui::GetColorU32(ImGuiCol_ButtonHovered));
+                                    Theme::CurrentLook() ? Theme::U32(Theme::Current().accent, 0.8f)
+                                                         : ImGui::GetColorU32(ImGuiCol_ButtonHovered));
         }
 
         const auto lineColor = ImGui::GetColorU32(ImGuiCol_TextDisabled);
@@ -1773,9 +1793,9 @@ namespace IWXMVM::UI
     {
         using namespace Components;
         auto drawList = ImGui::GetWindowDrawList();
-        const auto& style = ImGui::GetStyle();
         const auto& row = markersRow;
-        drawList->AddRectFilled(row.Min, row.Max, ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
+        PaintRowBack(drawList, row.Min, row.Max);
+        PaintRowBack(drawList, ImVec2(headerX, row.Min.y), ImVec2(axis.x0 - 3, row.Max.y), LookWidgets::Back::Name);
 
         // its name on the left
         drawList->AddText(ImVec2(headerX + 4, row.Min.y + (row.GetHeight() - ImGui::GetTextLineHeight()) / 2),
@@ -1935,12 +1955,41 @@ namespace IWXMVM::UI
         timeline.rows.push_back({std::move(name), rect.Min, rect.Max});
         if (background)
         {
-            auto drawList = ImGui::GetWindowDrawList();
-            drawList->AddRectFilled(rect.Min, rect.Max, ImGui::GetColorU32(ImGuiCol_FrameBg),
-                                    ImGui::GetStyle().FrameRounding);
+            PaintRowBack(ImGui::GetWindowDrawList(), rect.Min, rect.Max);
             DrawLines(rect);
         }
         return rect;
+    }
+
+    // The plate behind a track's name, in a built-in look (Classic has none); drawn before the name, which it is under
+    void TimelineFrame::DrawNamePlate(float y, float height)
+    {
+        PaintRowBack(ImGui::GetWindowDrawList(), ImVec2(headerX, y), ImVec2(axis.x0 - 3, y + height),
+                    LookWidgets::Back::Name);
+    }
+
+    // The same, with the track lit when it is the selected one or the mouse is over its name, as the look marks a row, and
+    // ImGui's own highlight of a name (a Selectable's) put clear of it, since the plate has it. Pushes the name's color
+    // too (the pill's is dark): the number of colors pushed, for PopStyleColor once the name is drawn; none in Classic
+    int TimelineFrame::PushNameCell(float y, float height, bool selected)
+    {
+        const ImVec2 min(headerX, y), max(axis.x0 - 3, y + height);
+        const bool hovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(min, max);
+        nameText = LookWidgets::DrawNameCell(ImGui::GetWindowDrawList(), ImGui::GetID("##namecell"), min, max, hovered,
+                                             selected);
+        return PushNameColors();
+    }
+
+    // those colors again, for a second thing drawn on the same plate
+    int TimelineFrame::PushNameColors()
+    {
+        if (!nameText)
+            return 0;
+        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, *nameText);
+        return 4;
     }
 
     // the ruler's labelled lines, faintly across a lane
@@ -2047,6 +2096,7 @@ namespace IWXMVM::UI
         const bool campath = property.type == Types::KeyframeablePropertyType::CampathCamera;
         const auto rowName = campath ? std::string("campath") : KeyframeManager::GetTypeName(property.type);
         ImGui::PushID(std::format("property{}", static_cast<int>(property.type)).c_str());
+        DrawNamePlate(y, rowHeight);
 
         // the header: a button putting its values in the graph, its name, and one clearing it
         const bool inGraph = TimelineGraph::Shows(property.type);
@@ -2121,6 +2171,7 @@ namespace IWXMVM::UI
         auto& open = boneCamera ? boneCameraOpen : lookOpen;
         const std::string rowName = boneCamera ? "bonecam" : "look";
         ImGui::PushID(rowName.c_str());
+        DrawNamePlate(y, rowHeight);
 
         // the group's header, with every key of its tracks
         const auto arrowSize = ImGui::GetFontSize();
@@ -2219,8 +2270,12 @@ namespace IWXMVM::UI
         SetCursorScreenPos(ImVec2(headerX, y));
         const auto headerWidth = axis.x0 - headerX - 6;
         const bool selected = Components::Actors::GetSelected() == actor.id;
-        if (Selectable(std::format(ICON_FA_WAND_MAGIC_SPARKLES " {}##effect", actor.name).c_str(), selected, 0,
-                       ImVec2(headerWidth, rowHeight)))
+        const int cell = PushNameCell(y, rowHeight, selected);
+        const bool clicked = Selectable(std::format(ICON_FA_WAND_MAGIC_SPARKLES " {}##effect", actor.name).c_str(),
+                                        selected, 0, ImVec2(headerWidth, rowHeight));
+        if (cell)
+            PopStyleColor(cell);
+        if (clicked)
         {
             Components::Actors::Select(actor.id);
             UIManager::Get().SelectTab(Tab::Scene, Page::Actors);
@@ -2307,6 +2362,7 @@ namespace IWXMVM::UI
 
         const auto arrowSize = GetFontSize();
         SetCursorScreenPos(ImVec2(headerX, y + (rowHeight - arrowSize) / 2));
+        int cell = PushNameCell(y, rowHeight, selected);
         PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
         if (Button(open ? ICON_FA_CARET_DOWN "##open" : ICON_FA_CARET_RIGHT "##open", ImVec2(arrowSize, arrowSize)))
@@ -2318,12 +2374,19 @@ namespace IWXMVM::UI
         }
         PopStyleVar();
         PopStyleColor();
+        if (cell)
+            PopStyleColor(cell);
         AddRow(std::format("actor {} lightfold", actor.id));
         SetItemTooltip(open ? "Hide its values" : "Show a row for each of its values");
 
         SetCursorScreenPos(ImVec2(headerX + arrowSize + 2, y));
-        if (Selectable(std::format(ICON_FA_LIGHTBULB " {}##light", actor.name).c_str(), selected, 0,
-                       ImVec2(axis.x0 - headerX - arrowSize - 8, rowHeight)))
+        // (the plate is drawn once, under both: its colors again for the name)
+        cell = PushNameColors();
+        const bool clicked = Selectable(std::format(ICON_FA_LIGHTBULB " {}##light", actor.name).c_str(), selected, 0,
+                                        ImVec2(axis.x0 - headerX - arrowSize - 8, rowHeight));
+        if (cell)
+            PopStyleColor(cell);
+        if (clicked)
         {
             Components::Actors::Select(actor.id);
             UIManager::Get().SelectTab(Tab::Scene, Page::Actors);
@@ -2448,6 +2511,7 @@ namespace IWXMVM::UI
 
         const auto arrowSize = GetFontSize();
         SetCursorScreenPos(ImVec2(headerX, y + (rowHeight - arrowSize) / 2));
+        int cell = PushNameCell(y, rowHeight, selected);
         PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
         PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
         if (Button(open ? ICON_FA_CARET_DOWN "##open" : ICON_FA_CARET_RIGHT "##open", ImVec2(arrowSize, arrowSize)))
@@ -2459,12 +2523,18 @@ namespace IWXMVM::UI
         }
         PopStyleVar();
         PopStyleColor();
+        if (cell)
+            PopStyleColor(cell);
         AddRow(std::format("actor {} propfold", actor.id));
         SetItemTooltip(open ? "Hide its rows" : "Show a row for its Position and its Turn");
 
         SetCursorScreenPos(ImVec2(headerX + arrowSize + 2, y));
-        if (Selectable(std::format(ICON_FA_CUBE " {}##prop", actor.name).c_str(), selected, 0,
-                       ImVec2(axis.x0 - headerX - arrowSize - 8, rowHeight)))
+        cell = PushNameColors();
+        const bool clicked = Selectable(std::format(ICON_FA_CUBE " {}##prop", actor.name).c_str(), selected, 0,
+                                        ImVec2(axis.x0 - headerX - arrowSize - 8, rowHeight));
+        if (cell)
+            PopStyleColor(cell);
+        if (clicked)
         {
             Components::Actors::Select(actor.id);
             UIManager::Get().SelectTab(Tab::Scene, Page::Actors);
@@ -2610,10 +2680,8 @@ namespace IWXMVM::UI
         const auto index = static_cast<std::size_t>(group);
         auto drawList = ImGui::GetWindowDrawList();
         // (solid: at the top, rows scroll by behind it)
-        const auto fill = IM_COL32(38, 38, 38, 255);
-        const auto rounding = ImGui::GetStyle().FrameRounding;
-        drawList->AddRectFilled(parts.header.Min, parts.header.Max, fill, rounding);
-        drawList->AddRectFilled(parts.lane.Min, parts.lane.Max, fill, rounding);
+        PaintRowBack(drawList, parts.header.Min, parts.header.Max, LookWidgets::Back::Heading);
+        PaintRowBack(drawList, parts.lane.Min, parts.lane.Max, LookWidgets::Back::Heading);
         DrawLines(parts.lane);
 
         const auto text = ImGui::GetColorU32(ImGuiCol_Text);
@@ -2832,8 +2900,13 @@ namespace IWXMVM::UI
         // the header: its name, which selects it
         SetCursorScreenPos(ImVec2(headerX, y));
         const auto headerWidth = axis.x0 - headerX - 6;
-        if (Selectable(std::format("{} {}##actor", GetRowIcon(actor), actor.name).c_str(),
-                       Components::Actors::GetSelected() == actor.id, 0, ImVec2(headerWidth, blockHeight)))
+        const int actorCell = PushNameCell(y, blockHeight, Components::Actors::GetSelected() == actor.id);
+        const bool actorClicked = Selectable(std::format("{} {}##actor", GetRowIcon(actor), actor.name).c_str(),
+                                             Components::Actors::GetSelected() == actor.id, 0,
+                                             ImVec2(headerWidth, blockHeight));
+        if (actorCell)
+            PopStyleColor(actorCell);
+        if (actorClicked)
         {
             Components::Actors::Select(actor.id);
             UIManager::Get().SelectTab(Tab::Scene, Page::Actors);
@@ -2846,7 +2919,7 @@ namespace IWXMVM::UI
         // one block of rows: events along the top, the clips, the Face row's under them when it has its own face or
         // face clips, and its keys under those when it moves by keys
         const ImRect block(ImVec2(axis.x0, y), ImVec2(axis.x0 + axis.width, y + blockHeight));
-        drawList->AddRectFilled(block.Min, block.Max, GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
+        PaintRowBack(drawList, block.Min, block.Max);
         DrawLines(block);
         const auto eventsLane = lanes.size();
         const auto events =
@@ -3150,12 +3223,21 @@ namespace IWXMVM::UI
             const bool hovered = lanesHovered && drag.gesture == Gesture::None && rect.Contains(mouse);
             // (those Auto transitions put in are paler, marked with a link)
             const bool chained = clip.chain != Types::ActorChain::None;
-            drawList->AddRectFilled(rect.Min, rect.Max,
-                                    GetColorU32(selected  ? ImGuiCol_ButtonActive
-                                                : hovered ? ImGuiCol_ButtonHovered
-                                                          : ImGuiCol_Button,
-                                                chained && !selected && !hovered ? 0.55f : 1.0f),
-                                    style.FrameRounding);
+            // (a built-in look draws a clip as its own; Classic's are the buttons' colors)
+            const auto skin = LookWidgets::DrawClip(drawList, rect.Min, rect.Max,
+                                                    selected  ? LookWidgets::ClipState::Selected
+                                                    : hovered ? LookWidgets::ClipState::Hover
+                                                              : LookWidgets::ClipState::Rest,
+                                                    chained);
+            const auto rounding = skin ? skin->rounding : style.FrameRounding;
+            const auto textColor = skin ? skin->text : GetColorU32(ImGuiCol_Text);
+            if (!skin)
+                drawList->AddRectFilled(rect.Min, rect.Max,
+                                        GetColorU32(selected  ? ImGuiCol_ButtonActive
+                                                    : hovered ? ImGuiCol_ButtonHovered
+                                                              : ImGuiCol_Button,
+                                                    chained && !selected && !hovered ? 0.55f : 1.0f),
+                                        rounding);
             // the blend in, as a ramp in the clip's bottom pixels under its name, rising from the clip's start to where
             // it has taken over (no gradient)
             if (clip.blendIn > 0)
@@ -3167,8 +3249,8 @@ namespace IWXMVM::UI
                     drawList->AddTriangleFilled(ImVec2(rect.Min.x, rect.Max.y), ImVec2(blendX, rect.Max.y - height),
                                                 ImVec2(blendX, rect.Max.y), IM_COL32(255, 255, 255, 110));
             }
-            if (selected)
-                drawList->AddRect(rect.Min, rect.Max, GetColorU32(ImGuiCol_Text), style.FrameRounding);
+            if (selected && !skin)
+                drawList->AddRect(rect.Min, rect.Max, GetColorU32(ImGuiCol_Text), rounding);
             // put in or moved just now by planning the path again: a flash
             if (chained && kind == Kind::Clip)
                 for (const auto& flash : flashes)
@@ -3180,7 +3262,7 @@ namespace IWXMVM::UI
                             drawList->AddRect(ImVec2(rect.Min.x - 1, rect.Min.y - 1),
                                               ImVec2(rect.Max.x + 1, rect.Max.y + 1),
                                               IM_COL32(255, 255, 255, static_cast<int>(255 * (1.0f - age / 0.6f))),
-                                              style.FrameRounding, 0, 2.0f);
+                                              rounding, 0, 2.0f);
                     }
             drawList->PushClipRect(rect.Min, rect.Max, true);
             // (a killstreak's motion by its name: Fly, Hover...; a walk of a path by its look)
@@ -3193,11 +3275,10 @@ namespace IWXMVM::UI
             const auto label =
                 std::string(chained ? ICON_FA_LINK " " : "") + (anchored ? ICON_FA_ANCHOR " " : "") + shownName;
             if (compact)
-                drawList->AddText(GetFont(), GetFontSize() * 0.75f, ImVec2(rect.Min.x + 4, row.Min.y + 1),
-                                  GetColorU32(ImGuiCol_Text), label.c_str());
-            else
-                drawList->AddText(ImVec2(rect.Min.x + 4, row.Min.y + style.FramePadding.y), GetColorU32(ImGuiCol_Text),
+                drawList->AddText(GetFont(), GetFontSize() * 0.75f, ImVec2(rect.Min.x + 4, row.Min.y + 1), textColor,
                                   label.c_str());
+            else
+                drawList->AddText(ImVec2(rect.Min.x + 4, row.Min.y + style.FramePadding.y), textColor, label.c_str());
             drawList->PopClipRect();
             // (taken a little past its ends, which trim it)
             const bool trimEnd = visibleEnd == clip.End();
@@ -3259,23 +3340,32 @@ namespace IWXMVM::UI
             const ImRect rect(ImVec2(std::floor(x0) + (piece.joined ? 1.0f : 0.0f), row.Min.y + 1),
                               ImVec2(std::floor(std::max(x1, x0 + 2)), row.Max.y - 1));
             const bool hovered = lanesHovered && drag.gesture == Gesture::None && rect.Contains(mouse);
-            drawList->AddRectFilled(rect.Min, rect.Max,
-                                    GetColorU32(selected  ? ImGuiCol_ButtonActive
-                                                : hovered ? ImGuiCol_ButtonHovered
-                                                          : ImGuiCol_Button,
-                                                chained && !selected && !hovered ? 0.55f : 1.0f),
-                                    style.FrameRounding);
+            // (the piece the panel shows is the lit one of a selected walk, in a look as Classic's outline has it)
+            const bool shown = selected && (!pointIn || (*point >= piece.first && *point <= piece.last));
+            const auto skin = LookWidgets::DrawClip(drawList, rect.Min, rect.Max,
+                                                    shown      ? LookWidgets::ClipState::Selected
+                                                    : selected || hovered ? LookWidgets::ClipState::Hover
+                                                                          : LookWidgets::ClipState::Rest,
+                                                    chained);
+            const auto rounding = skin ? skin->rounding : style.FrameRounding;
+            const auto textColor = skin ? skin->text : GetColorU32(ImGuiCol_Text);
+            if (!skin)
+                drawList->AddRectFilled(rect.Min, rect.Max,
+                                        GetColorU32(selected  ? ImGuiCol_ButtonActive
+                                                    : hovered ? ImGuiCol_ButtonHovered
+                                                              : ImGuiCol_Button,
+                                                    chained && !selected && !hovered ? 0.55f : 1.0f),
+                                        rounding);
             const auto rampX = std::min(axis.ToX(ActorToTimeline(piece.start + piece.blend)), rect.Max.x);
             if (piece.blend > 0 && rampX > rect.Min.x + 1)
                 drawList->AddTriangleFilled(ImVec2(rect.Min.x, rect.Max.y), ImVec2(rampX, rect.Max.y - 5.0f),
                                             ImVec2(rampX, rect.Max.y), IM_COL32(255, 255, 255, 110));
             const ImRect ramp(rect.Min, ImVec2(std::max(rampX, rect.Min.x), rect.Max.y));
-            if (selected && (!pointIn || (*point >= piece.first && *point <= piece.last)))
-                drawList->AddRect(rect.Min, rect.Max, GetColorU32(ImGuiCol_Text), style.FrameRounding);
+            if (shown && !skin)
+                drawList->AddRect(rect.Min, rect.Max, GetColorU32(ImGuiCol_Text), rounding);
             drawList->PushClipRect(rect.Min, rect.Max, true);
             const auto label = std::string(chained ? ICON_FA_LINK " " : "") + piece.animation;
-            drawList->AddText(ImVec2(rect.Min.x + 4, row.Min.y + style.FramePadding.y), GetColorU32(ImGuiCol_Text),
-                              label.c_str());
+            drawList->AddText(ImVec2(rect.Min.x + 4, row.Min.y + style.FramePadding.y), textColor, label.c_str());
             drawList->PopClipRect();
             // (a joined piece: its point's tick, which a double-click goes to)
             std::optional<float> pointX;

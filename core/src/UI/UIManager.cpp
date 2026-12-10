@@ -650,6 +650,27 @@ namespace IWXMVM::UI
             });
         }
 
+        // the scene list a built-in look puts over the view, which the strip's list button and the View menu run too
+        Commands::Register({
+            .id = "view.sceneList",
+            .label = "Show the scene list over the view",
+            .category = "View",
+            .unavailable = []() -> std::optional<std::string> {
+                if (!Theme::CurrentLook())
+                    return "Choose Studio, Cockpit, Motion or Glass in Preferences first: Classic has no scene list";
+                if (!PreferencesConfiguration::Get().uiToolStrip)
+                    return "Turn on the tool strip in Preferences first: the scene list sits beside it";
+                return std::nullopt;
+            },
+            .run =
+                [] {
+                    auto& preferences = PreferencesConfiguration::Get();
+                    preferences.uiSceneList = !preferences.uiSceneList;
+                    Configuration::Get().Write(true);
+                },
+            .keywords = "scene list outliner actors layers effects props lights",
+        });
+
         const std::array<std::tuple<std::string_view, std::string_view, Layout::Preset, std::string_view>, 3> layouts =
             {{
                 {"view.layoutDefault", "Default layout", Layout::Preset::Default, "reset splitters panel timeline"},

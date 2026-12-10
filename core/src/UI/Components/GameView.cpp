@@ -305,12 +305,18 @@ namespace IWXMVM::UI
         return Theme::CurrentLook() && PreferencesConfiguration::Get().uiReadouts;
     }
 
+    bool GameView::UsesSceneList()
+    {
+        return UsesToolStrip() && PreferencesConfiguration::Get().uiSceneList;
+    }
+
     namespace
     {
         // the numbers of the strip's buttons and the chips, for their motion (UI/LookWidgets.hpp)
         enum WidgetId : std::uint32_t
         {
             ADD_ID = 0x5101,
+            SCENE_ID,
             FLY_ID,
             MOVE_LOCAL_ID,
             MOVE_WORLD_ID,
@@ -334,6 +340,7 @@ namespace IWXMVM::UI
         enum class Kind
         {
             Add,
+            Scene,
             Fly,
             Gizmo
         };
@@ -349,6 +356,12 @@ namespace IWXMVM::UI
         entries.push_back({Kind::Add, GFX::GizmoMode::TranslateLocal, "view.strip.add"});
         buttons.push_back({ADD_ID, "+", "Add an actor, a killstreak, an effect or a prop where the camera looks",
                            false, true, true});
+
+        // (the scene list beside the strip: lit while it is open)
+        entries.push_back({Kind::Scene, GFX::GizmoMode::TranslateLocal, "view.strip.scene"});
+        buttons.push_back({SCENE_ID, ICON_FA_LIST,
+                           "The scene list: its actors, effects, props and lights, to select, hide or fly to",
+                           PreferencesConfiguration::Get().uiSceneList, true, false});
 
         // (it flies the free and bone cameras; for the others it says why not)
         const auto flyReason = Commands::GetUnavailableReason("fly.toggle");
@@ -415,6 +428,9 @@ namespace IWXMVM::UI
                                    origin, direction);
                     break;
                 }
+                case Kind::Scene:
+                    Commands::Run("view.sceneList");
+                    break;
                 case Kind::Fly:
                     Commands::Run("fly.toggle");
                     break;
@@ -435,9 +451,142 @@ namespace IWXMVM::UI
             }
         }
 
-        // (the selected path point's buttons, beside the strip)
-        DrawPathPointRow(viewHovered, ImVec2(strip.max.x + std::floor(fontSize * 0.5f), strip.buttonMin.front().y),
+        // (the scene list's card beside the strip, if it is open; the selected path point's buttons beside that)
+        const auto beside = std::floor(fontSize * 0.5f);
+        if (UsesSceneList())
+            PlaceSceneList(ImVec2(strip.max.x + beside, strip.min.y));
+        DrawPathPointRow(viewHovered,
+                         ImVec2((sceneList ? sceneList->second.x : strip.max.x) + beside, strip.buttonMin.front().y),
                          false, subject.onPath);
+    }
+
+    // The actors of the scene as the scene list shows them: the group each is in, its icon (a light's in its color),
+    // its name and whether it is hidden; kept until the actors change, as copying them all is for a frame that does.
+    void GameView::UpdateSceneItems()
+    {
+        const auto generation = Components::Actors::GetGeneration();
+        if (sceneItemsGeneration == generation)
+            return;
+        sceneItemsGeneration = generation;
+        sceneItems.clear();
+        using SceneListMath::Group;
+        for (const auto& actor : Components::Actors::GetActors())
+        {
+            SceneList::Item item;
+            item.id = actor.id;
+            item.name = actor.name;
+            item.hidden = actor.hidden;
+            item.group = SceneListMath::GroupOf(actor.effect.has_value(), actor.light.has_value(),
+                                                actor.light && actor.light->particles.has_value(),
+                                                actor.placedProp.has_value());
+            switch (item.group)
+            {
+                case Group::Effects:
+                    item.icon = ICON_FA_WAND_MAGIC_SPARKLES;
+                    break;
+                case Group::Props:
+                    item.icon = actor.placedProp->IsImage() ? ICON_FA_IMAGE : ICON_FA_CUBE;
+                    break;
+                case Group::Lights:
+                case Group::Particles:
+                {
+                    item.icon = item.group == Group::Particles ? ICON_FA_FIRE : ICON_FA_LIGHTBULB;
+                    // (bright enough to see, however dark the light is)
+                    const auto color =
+                        actor.light->color /
+                        std::max({actor.light->color.r, actor.light->color.g, actor.light->color.b, 0.01f});
+                    item.tint = IM_COL32(static_cast<int>(color.r * 255.0f + 0.5f),
+                                         static_cast<int>(color.g * 255.0f + 0.5f),
+                                         static_cast<int>(color.b * 255.0f + 0.5f), 255);
+                    break;
+                }
+                case Group::Actors:
+                    switch (Components::Actors::GetActorKind(actor))
+                    {
+                        case Types::ActorKind::Dog:
+                            item.icon = ICON_FA_DOG;
+                            break;
+                        case Types::ActorKind::Vehicle:
+                            item.icon = ICON_FA_HELICOPTER;
+                            break;
+                        case Types::ActorKind::Mortar:
+                            item.icon = ICON_FA_BOMB;
+                            break;
+                        default:
+                            item.icon = ICON_FA_PERSON;
+                            break;
+                    }
+                    break;
+            }
+            sceneItems.push_back(std::move(item));
+        }
+    }
+
+    // Where the scene list's card goes, from topLeft: as big as its lines and the room the picture leaves it allow
+    // (clear of the mode strip and the messages along its bottom). Its pane is drawn here, in the picture's own draw
+    // list, and its rectangle is part of the overlay, so the view's picking and gizmo leave its clicks; its rows follow
+    // after the picture (DrawSceneList), where a child window can scroll and be clicked.
+    void GameView::PlaceSceneList(ImVec2 topLeft)
+    {
+        sceneList.reset();
+        UpdateSceneItems();
+        const auto fontSize = ImGui::GetFontSize();
+        const auto bottom = std::min(viewportPosition.y + viewportSize.y - std::floor(fontSize * 3.0f),
+                                     topLeft.y + viewportSize.y * 0.8f);
+        const auto right = viewportPosition.x + viewportSize.x - std::floor(fontSize * 0.85f);
+        const auto card = SceneList::Fit(fontSize, ImVec2(right - topLeft.x, bottom - topLeft.y), sceneItems);
+        if (!card.shown)
+            return;
+        const ImVec2 max(topLeft.x + card.width, topLeft.y + card.height);
+        sceneList = std::make_pair(topLeft, max);
+        LookWidgets::DrawCard(ImGui::GetWindowDrawList(), topLeft, max);
+        overlay.emplace_back(topLeft, max);
+        ImGuiEx::Keyframeable::RecordRect("view.scene.card", topLeft, max);
+    }
+
+    // The scene list's rows, in a child window over the card's pane, and what was asked of them: a click selects an
+    // actor, a double-click flies the camera to it, the eye hides it, the menu duplicates or deletes it, the cross
+    // closes the list. The actor under the mouse is lit in the view.
+    void GameView::DrawSceneList()
+    {
+        auto& graphicsManager = GFX::GraphicsManager::Get();
+        if (!sceneList)
+        {
+            graphicsManager.SetOutlinerHoveredActor(std::nullopt);
+            return;
+        }
+        const auto result = SceneList::Draw(sceneList->first, sceneList->second, sceneItems,
+                                            Components::Actors::GetSelected(), UIManager::Get().GetIconFont());
+        graphicsManager.SetOutlinerHoveredActor(result.hovered);
+        switch (result.act)
+        {
+            case SceneList::Result::Act::Select:
+                Components::Actors::Select(result.id);
+                graphicsManager.FocusActor(result.id);
+                break;
+            case SceneList::Result::Act::GoTo:
+                ActorActions::GoTo(result.id);
+                graphicsManager.FocusActor(result.id);
+                break;
+            case SceneList::Result::Act::Duplicate:
+                ActorActions::Duplicate(result.id);
+                break;
+            case SceneList::Result::Act::Delete:
+                ActorActions::Delete(result.id);
+                break;
+            case SceneList::Result::Act::ToggleHidden:
+                if (auto actor = Components::Actors::GetActor(result.id))
+                {
+                    actor->hidden = !actor->hidden;
+                    Components::Actors::Update(*actor);
+                }
+                break;
+            case SceneList::Result::Act::Close:
+                Commands::Run("view.sceneList");
+                break;
+            case SceneList::Result::Act::None:
+                break;
+        }
     }
 
     // A built-in look's chips and compass in a column down the picture's top right: REC and how long it has recorded,
@@ -1290,7 +1439,9 @@ namespace IWXMVM::UI
                 const auto at = ImGui::GetCursorPos();
                 // (clear of the gizmo's row, or of a look's strip)
                 ImGui::SetCursorPos(UsesToolStrip()
-                                        ? ImVec2(at.x + ImGui::GetFontSize() * 4.4f, ImGui::GetFontSize() * 3.4f)
+                                        ? ImVec2(at.x + std::max(ImGui::GetFontSize() * 4.4f,
+                                                                 sceneListRight + ImGui::GetFontSize() * 0.6f),
+                                                 ImGui::GetFontSize() * 3.4f)
                                         : ImVec2(at.x + ImGui::GetFontSize() * 0.6f, ImGui::GetFontSize() * 2.6f));
                 ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "%s", label.c_str());
                 ImGui::SetCursorPos(at);
@@ -1306,6 +1457,7 @@ namespace IWXMVM::UI
         // Over the image, so in its window, which takes no mouse input: the mouse over it is this window's, so what
         // can be clicked there (the gizmo's buttons, the messages' Undo, "? all shortcuts") is hit-tested by hand
         overlay.clear();
+        sceneList.reset();
         if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
         {
             if (PreferencesConfiguration::Get().showSafeFrames && !switchingRenderSize)
@@ -1321,6 +1473,7 @@ namespace IWXMVM::UI
             if (UsesReadouts())
                 DrawReadouts();
         }
+        sceneListRight = sceneList ? sceneList->second.x - viewportPosition.x : 0.0f;
 
         auto messagesBottom = viewportPosition.y + this->viewportSize.y;
         if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
@@ -1377,6 +1530,7 @@ namespace IWXMVM::UI
 
         // (padded as windows are, not as the view)
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, windowPadding);
+        DrawSceneList();
         ViewMenu::Draw();
         AreaMap::Draw();
         ImGui::PopStyleVar();

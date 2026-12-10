@@ -152,6 +152,8 @@ namespace IWXMVM::UI::ActorActions
     void DuplicateBeside(std::uint32_t id, bool left);
     void RunWith(std::uint32_t id, std::uint32_t leaderId);
     void Delete(std::uint32_t id);
+    // Go to it: the free camera a few steps in front of the actor, looking at it (and it selected)
+    void GoTo(std::uint32_t id);
     // the name of a gait for the menus and buttons, as the actor's body has it (a dog's Run may be its trot)
     std::string GetGaitName(const Types::Actor& actor, Types::ActorGait gait, bool crouched);
 

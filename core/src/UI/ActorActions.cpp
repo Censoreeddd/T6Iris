@@ -1121,6 +1121,22 @@ namespace IWXMVM::UI::ActorActions
         Change(*actor, std::format("{} runs with {}", actor->name, leader->name));
     }
 
+    void GoTo(std::uint32_t id)
+    {
+        const auto actor = Components::Actors::GetActor(id);
+        if (!actor)
+            return;
+        // the free camera a few steps in front of it, looking at it
+        Components::Actors::Select(id);
+        const auto placement = Components::Actors::EvaluatePlacement(*actor, Components::Playback::GetActorTick());
+        Commands::Run("camera.free");
+        auto& camera = Components::CameraManager::Get().GetActiveCamera();
+        const auto yaw = glm::radians(placement.yaw);
+        camera->GetPosition() =
+            placement.position + glm::vec3(std::cos(yaw), std::sin(yaw), 0.0f) * 150.0f + glm::vec3(0, 0, 60);
+        camera->GetRotation() = glm::vec3(12.0f, std::remainder(placement.yaw + 180.0f, 360.0f), 0.0f);
+    }
+
     void Delete(std::uint32_t id)
     {
         if (const auto actor = Components::Actors::GetActor(id))

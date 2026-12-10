@@ -340,6 +340,7 @@ namespace IWXMVM::UI
             ImGui::EndMenu();
         }
         CommandMenuItem("view.keyHints", "Keys in the mode strip", preferences.showKeybindHints);
+        CommandMenuItem("view.sceneList", "Scene list", preferences.uiSceneList);
         ImGui::Separator();
 
         // (saved as a slider is let go)

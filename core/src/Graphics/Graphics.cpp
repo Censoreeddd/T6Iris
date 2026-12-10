@@ -1245,9 +1245,10 @@ namespace IWXMVM::GFX
             return points;
         };
 
-        // (one whose name the mouse is over in the list, thicker)
-        const auto lit = listHoveredActor ? listHoveredActor : hoveredActor;
-        const auto weight = listHoveredActor ? 2.0f : 1.0f;
+        // (one whose name the mouse is over in the list, or in the scene list over the view, thicker)
+        const auto listed = listHoveredActor ? listHoveredActor : outlinerHoveredActor;
+        const auto lit = listed ? listed : hoveredActor;
+        const auto weight = listed ? 2.0f : 1.0f;
         if (lit && lit != selected)
             DrawLines(actorRing, {ring(*lit)}, HOVERED_COLOR, weight);
         if (selected)

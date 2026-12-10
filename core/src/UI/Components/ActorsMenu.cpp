@@ -2697,17 +2697,7 @@ namespace IWXMVM::UI
         }
         ImGuiEx::Keyframeable::Record("actors.list.hide");
         if (ImGui::MenuItem(ICON_FA_LOCATION_CROSSHAIRS " Go to it"))
-        {
-            // the free camera a few steps in front of it, looking at it
-            Components::Actors::Select(actor.id);
-            const auto placement = Components::Actors::EvaluatePlacement(actor, Components::Playback::GetActorTick());
-            Commands::Run("camera.free");
-            auto& camera = Components::CameraManager::Get().GetActiveCamera();
-            const auto yaw = glm::radians(placement.yaw);
-            camera->GetPosition() =
-                placement.position + glm::vec3(std::cos(yaw), std::sin(yaw), 0.0f) * 150.0f + glm::vec3(0, 0, 60);
-            camera->GetRotation() = glm::vec3(12.0f, std::remainder(placement.yaw + 180.0f, 360.0f), 0.0f);
-        }
+            ActorActions::GoTo(actor.id);
         ImGuiEx::Keyframeable::Record("actors.list.goto");
         if (Components::Actors::GetActorKind(actor) == Types::ActorKind::Human &&
             ImGui::BeginMenu(ICON_FA_USER_PEN " Copy look to player"))

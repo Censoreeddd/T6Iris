@@ -1,5 +1,6 @@
 #pragma once
 #include "Renderer.hpp"
+#include "UI/SceneList.hpp"
 #include "UI/UIComponent.hpp"
 
 namespace IWXMVM::UI
@@ -44,6 +45,13 @@ namespace IWXMVM::UI
         // whether the looks' strip is up, not the Classic row: a built-in look is in use, and its switch is on
         static bool UsesToolStrip();
         static bool UsesReadouts();
+        // The scene list (UI/SceneList.hpp) beside the strip, while it is open: PlaceSceneList finds its card's place
+        // for the room the picture leaves it and draws its pane with the picture, DrawSceneList draws its rows after
+        // it, as a child window of the view's, and does what they ask. It needs the strip.
+        static bool UsesSceneList();
+        void PlaceSceneList(ImVec2 topLeft);
+        void DrawSceneList();
+        void UpdateSceneItems();
         void PutGizmoAwayOnClick();
         float DrawModeStrip(ImVec2 min, ImVec2 max, bool viewHovered);
 
@@ -79,5 +87,13 @@ namespace IWXMVM::UI
 
         // where the gizmo's buttons, the strip and the messages were drawn last, as min and max
         std::vector<std::pair<ImVec2, ImVec2>> overlay;
+
+        // the scene list's card this frame, as min and max (none while it is closed or has no room), how far its right
+        // edge was from the picture's left as last drawn (for what is drawn beside it), and the actors it lists, kept
+        // until the actors change
+        std::optional<std::pair<ImVec2, ImVec2>> sceneList;
+        float sceneListRight = 0.0f;
+        std::vector<SceneList::Item> sceneItems;
+        std::optional<std::uint32_t> sceneItemsGeneration;
     };
 }  // namespace IWXMVM::UI

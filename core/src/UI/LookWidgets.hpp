@@ -4,6 +4,7 @@
 #include "UI/Styles.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -75,4 +76,75 @@ namespace IWXMVM::UI::LookWidgets
     // lines of text, with its top right corner at anchor; returns its corners
     std::pair<ImVec2, ImVec2> DrawCompassCard(ImDrawList* draw, ImVec2 anchor, float headingDegrees,
                                               const std::string& first, const std::string& second);
+
+    // What a list over the view (the scene list) is made of. The card it sits on: a shadow, then the pane as the look
+    // draws one (rounded as its cards are, a fine outline in the flat looks, frosted in glass), with min and max its
+    // own corners; the shadow spreads outside them. And the radius of its corners, for what is drawn in it.
+    void DrawCard(ImDrawList* draw, ImVec2 min, ImVec2 max);
+    float GetCardRounding();
+    // a fine line across a card, between its parts, in the look's color for one
+    void DrawDivider(ImDrawList* draw, ImVec2 from, ImVec2 to);
+
+    // the colors a row's contents are drawn in on its background (DrawRow)
+    struct RowColors
+    {
+        ImU32 text = 0;
+        ImU32 muted = 0;
+        ImU32 icon = 0;  // the icon in front, which the look may light
+    };
+
+    // A row of a list: its background as the look marks its tabs: Studio's a raised row with a bar at its edge when
+    // selected, Cockpit's an accent pill, Motion's a washed row with a line at its edge, Glass's a frosted pill with
+    // its edge lit; each lifts under the mouse and darkens as it is pressed (its motion is kept by id). Returns the
+    // colors to draw its icon and text in, which strength (0 to 1, less for a row that is out of play) fades.
+    RowColors DrawRow(ImDrawList* draw, std::uint32_t id, ImVec2 min, ImVec2 max, bool hovered, bool pressed,
+                      bool selected, float strength = 1.0f);
+
+    // a small icon button in a square (the eye of a row, the close of a card): rest in the icon's color, lit under the
+    // mouse, over the look's lift (a circle in the round looks, a rounded square in the others)
+    void DrawIconButton(ImDrawList* draw, ImFont* icons, std::uint32_t id, ImVec2 min, ImVec2 max, const char* icon,
+                        bool hovered, bool pressed, ImU32 rest, ImU32 lit);
+
+    // an icon of the font the strip's are in, centred in a box and scaled ("+" is drawn by hand: see the strip)
+    void DrawIcon(ImDrawList* draw, ImFont* font, ImVec2 min, ImVec2 max, const char* icon, ImU32 color,
+                  float scale);
+
+    // What the timeline's rows and clips are drawn with. Both give nothing back (false, no value) in Classic, where
+    // the timeline draws as it always has, its sunken strips and its buttons' colors.
+    //
+    // The back of a row: a lane (the strip a track's clips and keys are on), the plate behind the track's name, or a
+    // heading (the bar of a group, solid, as rows scroll by behind it). Studio's are flat, a step up from the panel,
+    // Cockpit's pills, Motion's no fill but a fine line under the row, Glass's frosted panes with a lit edge.
+    enum class Back
+    {
+        Lane,
+        Name,
+        Heading,
+    };
+    bool DrawRowBack(ImDrawList* draw, ImVec2 min, ImVec2 max, Back back);
+
+    // The plate behind a track's name (Back::Name), and over it the track selected, in the accent as the look marks its
+    // tabs (a bar at its edge, an accent pill, a wash with a line, a frosted pane lit), or lifted under the mouse
+    // (its motion kept by id). Returns the color to draw the name in, which the pill makes dark; none in Classic.
+    std::optional<ImU32> DrawNameCell(ImDrawList* draw, std::uint32_t id, ImVec2 min, ImVec2 max, bool hovered,
+                                      bool selected);
+
+    enum class ClipState
+    {
+        Rest,
+        Hover,
+        Selected,
+    };
+
+    // what a clip's caller needs of the clip it was drawn as: the color of its name and the corners' radius
+    struct ClipLook
+    {
+        ImU32 text = 0;
+        float rounding = 0.0f;
+    };
+
+    // A clip, as the look draws one: Studio's a block tinted with the accent and a bar of it at its start, Cockpit's a
+    // rounded pill, Motion's a fine outline over a wash of the accent, Glass's a frosted pane; the one selected is lit
+    // (solid in the accent, or its outline thicker, or glowing), and one a transition put in (chained) paler.
+    std::optional<ClipLook> DrawClip(ImDrawList* draw, ImVec2 min, ImVec2 max, ClipState state, bool chained);
 }  // namespace IWXMVM::UI::LookWidgets

@@ -85,6 +85,11 @@ namespace IWXMVM::GFX
         {
             listHoveredActor = id;
         }
+        // the same for the scene list over the view (a field of its own, as the two lists are drawn in either order)
+        void SetOutlinerHoveredActor(std::optional<std::uint32_t> id)
+        {
+            outlinerHoveredActor = id;
+        }
         // a stretch of an actor's path the timeline's path bar has the mouse over: drawn lit up, with where the actor
         // is at the tick under the mouse
         void SetHighlightedStretch(std::optional<std::pair<std::uint32_t, std::size_t>> stretch,
@@ -257,6 +262,7 @@ namespace IWXMVM::GFX
         std::optional<std::size_t> hoveredPoint;
         std::optional<std::size_t> hoveredLine;
         std::optional<std::uint32_t> listHoveredActor;
+        std::optional<std::uint32_t> outlinerHoveredActor;
         std::optional<std::pair<std::uint32_t, std::size_t>> highlightedStretch;
         std::optional<std::uint32_t> highlightedTick;
         std::optional<PlacingPreview> placingPreview;

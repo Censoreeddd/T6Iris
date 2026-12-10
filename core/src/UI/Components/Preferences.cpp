@@ -376,6 +376,14 @@ namespace IWXMVM::UI
         changed |= ImGui::Checkbox("Readouts", &preferences.uiReadouts);
         ImGui::SetItemTooltip("Chips and a compass at the picture's top right: how long a recording has run, its size "
                               "and rate, the film's time, and where the camera looks.");
+        ImGui::SameLine();
+        // (it sits beside the strip)
+        ImGui::BeginDisabled(!preferences.uiToolStrip);
+        changed |= ImGui::Checkbox("Scene list", &preferences.uiSceneList);
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("A card beside the strip with the scene's actors, effects, props and lights: click one to "
+                              "select it, double-click to fly the camera to it, and the eye hides it. It is also in the "
+                              "View menu. It needs the tool strip.");
     }
 
     void DrawMiscSection()
