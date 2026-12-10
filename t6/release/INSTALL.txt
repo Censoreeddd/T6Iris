@@ -9,6 +9,63 @@ Built on IWXMVM (https://github.com/reallyluckyy/IWXMVM) by reallyluckyy and its
 contributors, through Iris Studio; Black Ops II runs with Plutonium's files
 (https://plutonium.pw).
 
+New in 1.4.3:
+- The Zombies maps' zombies. The regular zombies of the Zombies maps (a body with its
+  head and its hat, their eyes glowing), 50 models (T6iris-zombie-models.bin), listed
+  together under "Zombies" in the Actors tab, each named for its map. Preferences:
+  Zombie characters turns them off.
+- The Zombies' animations. The regular zombies' walks, runs, sprints, attacks, crawls,
+  climbs and deaths, and the turned player's, 814 clips (T6iris-zombie-animations.bin),
+  under their own BO2 Zombies tab in the animation browser.
+- Two more packs in the Plugins folder. T6iris-zombie-models.bin and
+  T6iris-zombie-animations.bin are in Plugins\T6iris\packs with the others, so copying
+  the Plugins folder is still the whole install.
+- The character browser. The Character row of the Actors and Players tabs is a button
+  that opens a window of the characters, like the animation browser's: the categories on
+  its left (All, Favorites, This map, Killstreaks, Zombies, Campaign and Multiplayer,
+  each with how many a search finds), a search, an Anywhere list to show one map or
+  mission alone, and what the one under the mouse is made of at its right. With Show it
+  on the actor ticked, the selected actor shows the character under the mouse while the
+  window is open (only the ones already loaded show; the others load when chosen);
+  Cancel puts the actor back, and Apply or a double-click makes it that character, as
+  one change to undo. The campaign's people are under one Campaign heading, each named
+  for its mission (Woods (Angola)), and the multiplayer maps' under one Multiplayer
+  heading in the All and Favorites views, each named for its map (the Multiplayer
+  category has a section for each map).
+- The game's sun flare hides behind things. The flare, glare and whiteout the game draws
+  for the map's sun showed through walls and props in the editor's cameras, as its own
+  check of what hides the sun didn't work there. They fade out now while the sun is
+  behind something, in a stopped time too: the depth buffer round the sun tells, or the
+  map's walls where the sun is off the picture. Preferences: Hide the game's sun flare
+  behind things turns it off. The Camera tab's lens flare has its own Hide behind
+  things, which now says under it how much of its light is in the open, or that the
+  game's depth can't be read where it is.
+- The animation packs take far less of the game's memory. They were read into it within
+  seconds of a film's start (about 530 MB, 11,000 clips, with the campaign's, the
+  Zombies' and the three you build yourself), which a 32 bit game can't spare. A clip's
+  data is read from its pack's file now when something plays it (a preview, a
+  measurement, an actor's clip) and let go when nothing does. When the game is nearly
+  out of memory, the editor shows a note to save your work and restart.
+- ffmpeg's messages go to a file. They are in iris\ffmpeg-<n>.log now (one for each
+  stream of a recording; the next recording's replaces it). They went to the game's own
+  output, which nothing reads: when that was a pipe and it filled, ffmpeg waited on it
+  and the game stood still. When a stream doesn't close cleanly, the log's last lines
+  are in IWXMVM.log.
+- Fixed: A capture at a high framerate (1000 fps) ended before it wrote a frame, with
+  "Theater missed the capture start": the Theater's seek lands a few milliseconds either
+  side of the start, and the capture took only a frame within a millisecond of it. It
+  starts from the frame the seek lands on now (up to 100 ms after the start; a film up
+  to 100 ms before it plays on to it with nothing written), the start of a multi-pass
+  capture is judged once and not on each of a frame's passes, and a film further off
+  than that ends the capture as before.
+- Fixed: In the Lens (Bokeh) and Cinematic Bokeh blurs, a head in focus against a
+  blurred sky had a dark smear round it that ended in a hard cut (its hair's soft fringe
+  and its outline's antialiasing were blurred as the sky), and a dark far thing touching
+  it (a horizon, an arch, a cable) left ragged fragments along its edge. The blur grows
+  outward from the edge of what is sharp and takes a head's fringe by its own rim now,
+  so the smear is gone and the fragments are far fewer. A big dark far object touching
+  the subject can come out a little sharper close to it.
+
 New in 1.4.2:
 - Export to Blender (T6GR). The Record tab's T6GR export section records a stretch of
   the film as scene data (no footage) and builds an editable Blender scene from it: the
@@ -39,14 +96,7 @@ New in 1.4.2:
   (T6iris-campaign-models.bin), listed under their missions in the Actors tab. Their
   faces move: the game's own face clips are in the Face rows. Preferences: Campaign
   characters and Moving faces turn them off.
-- The Zombies maps' zombies. The regular zombies of the Zombies maps (a body with its
-  head and its hat, their eyes glowing), 50 models (T6iris-zombie-models.bin), listed
-  together under "Zombies" in the Actors tab, each named for its map. Preferences:
-  Zombie characters turns them off.
-- The Zombies' animations. The regular zombies' walks, runs, sprints, attacks, crawls,
-  climbs and deaths, and the turned player's, 814 clips (T6iris-zombie-animations.bin),
-  under their own BO2 Zombies tab in the animation browser.
-- The packs come in the Plugins folder. The campaign's animations and the packs of
+- The packs come in the Plugins folder. The campaign's animations and the two packs of
   characters are in Plugins\T6iris\packs, so copying the Plugins folder is the whole
   install: no .bin files to place next to t6mp.exe. The three of an earlier version
   that are there can be deleted.
@@ -480,8 +530,8 @@ INSTALL
 2. Copy the "Plugins" folder from this zip into your Black Ops II folder (the one
    with t6mp.exe / the Redacted client), and let it merge with the Plugins folder
    that's already there. That is all the copying there is: the folder holds the
-   plugin, FFmpeg, the Blender export's tools and the packs of the campaign's
-   animations and of the characters, so there are no other files to place.
+   plugin, FFmpeg, the Blender export's tools and the packs of the campaign's and the
+   Zombies' animations and of the characters, so there are no other files to place.
 
    You should end up with:
        <Black Ops II>\Plugins\T6iris.Red32n
@@ -495,7 +545,7 @@ INSTALL
            T6iris-campaign-models.bin       the campaign's people
            T6iris-zombie-models.bin         the Zombies maps' zombies
 
-   If you have those three .bin files next to t6mp.exe from an earlier version, delete
+   If you have any of these .bin files next to t6mp.exe from an earlier version, delete
    them: the ones in Plugins\T6iris\packs are read.
 
 3. Let Redacted load plugins that aren't its own: open Redacted.ini in your Black

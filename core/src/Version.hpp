@@ -4,7 +4,7 @@
 
 namespace IWXMVM
 {
-    constexpr const char* IWXMVM_VERSION = "1.4.2";
+    constexpr const char* IWXMVM_VERSION = "1.4.3";
 
     // The GitHub repository ("owner/name") whose latest release the update check looks at, for the games whose mod is
     // released there; null for the others, which have no update check (see UI::UpdateCheck)
