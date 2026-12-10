@@ -358,30 +358,58 @@ namespace IWXMVM::Components
         // with the shutter, only the last of a recorded frame's frames (the others are blended into it, see D3D11)
         if (const auto role = GetShutterRole(); role && !role->last)
             return;
+        // (a pass's settle frames are drawn, not recorded: the next frame's pass follows from the count)
+        const bool settling = MultiPassEnabled() && !reportsFrameHandOver && passSettle > 0;
+        const bool settleFrame = settling && passSlot.load() % (passSettle + 1) != passSettle;
         if (capturedFrameCount == 0 && Mod::GetGameInterface()->GetGame() == Types::Game::T6)
         {
-            const auto tick = Playback::GetTimelineTick();
-            const auto requested = captureSettings.startTick;
-            // Redacted can hand over the first frame one additional frame late after a seek.
-            // Keep rerenders strict and log the first tick for a fresh take.
-            const bool onTime = CaptureWatch::IsWithinStartFrame(tick, requested, captureSettings.framerate);
-            const auto frameDuration = static_cast<std::uint32_t>(std::max(1000 / std::max(captureSettings.framerate, 1), 1));
-            const bool smallHandoverDelay = !IsRerendering() && tick > requested && tick - requested <= 2 * frameDuration;
-            if (!onTime && !smallHandoverDelay)
+            // The frame that is written is judged against the start tick, once. The settle frames before it were judged
+            // too, and the film goes on a millisecond with each: at 1000 fps a start taken on the first was refused on
+            // the next, so every multi-pass capture ended (25 of 25 in a log). The theater's seek lands a few
+            // milliseconds either side of its target (see CaptureWatch::Start): a film before the start plays on to
+            // it, a frame a little after it is the capture's first, and only a film far from it is missed.
+            const auto framesDrawn = startFrames++;
+            if (!settleFrame)
             {
-                LOG_WARN("T6 capture: Theater reached tick {} for start tick {}", tick, captureSettings.startTick);
-                UI::Toasts::Show("Theater missed the capture start. Capture stopped before writing any frames.");
-                StopCapture();
-                return;
+                const auto tick = Playback::GetTimelineTick();
+                const auto requested = captureSettings.startTick;
+                // the film's milliseconds from one frame written to the next: a frame's time, or the frames of the
+                // passes when those are more (the game moves on a millisecond a frame at the least)
+                const auto step = static_cast<std::uint32_t>(
+                    std::max<std::int32_t>(1000 / std::max(captureSettings.framerate, 1), GetPassSetFrames()));
+                const auto firstJudged = static_cast<std::uint32_t>(settling ? passSettle : 0);
+                auto verdict = CaptureWatch::JudgeStart(tick, requested, step, IsRerendering());
+                // (the film goes on a millisecond a frame at the least: one that doesn't get there isn't moving)
+                if (verdict == CaptureWatch::Start::Wait && framesDrawn >= CaptureWatch::GetStartWaitFrames(step))
+                    verdict = CaptureWatch::Start::Missed;
+                if (verdict == CaptureWatch::Start::Wait)
+                {
+                    if (framesDrawn == firstJudged)
+                        LOG_DEBUG("T6 capture: the film is at tick {}, {} ms before the start tick {}: playing on to it", tick,
+                                  requested - tick, requested);
+                    // nothing is written, and a multi-pass capture's passes begin again at the first
+                    if (settling)
+                        passSlot = 0;
+                    return;
+                }
+                if (verdict == CaptureWatch::Start::Missed)
+                {
+                    LOG_WARN("T6 capture: Theater reached tick {} for start tick {} ({} frames after the seek)", tick,
+                             requested, framesDrawn);
+                    UI::Toasts::Show("Theater missed the capture start. Capture stopped before writing any frames.");
+                    StopCapture();
+                    return;
+                }
+                if (tick != requested || framesDrawn > firstJudged)
+                    LOG_INFO("T6 capture: first frame at tick {} (requested {}){}", tick, requested,
+                             framesDrawn > firstJudged
+                                 ? std::format(", after playing on to it for {} frames", framesDrawn - firstJudged)
+                                 : std::string());
             }
-            if (!onTime)
-                LOG_INFO("T6 capture: first frame at tick {} (requested {})", tick, requested);
         }
 
         const auto passIndex = GetCurrentPassIndex();
-        // (a pass's settle frames are drawn, not recorded: the next frame's pass follows from the count)
-        const bool settling = MultiPassEnabled() && !reportsFrameHandOver && passSettle > 0;
-        if (settling && passSlot.load() % (passSettle + 1) != passSettle)
+        if (settleFrame)
         {
             ++passSlot;
             return;
@@ -1491,6 +1519,7 @@ namespace IWXMVM::Components
         firstFrameTick = lastFrameTick = -1;
         captureBegan = std::chrono::steady_clock::now();
         passSlot = 0;
+        startFrames = 0;
         passSettle = MultiPassEnabled() ? std::max(Mod::GetGameInterface()->GetPassSettleFrames(), 0) : 0;
         if (passSettle > 0)
             LOG_INFO("Multi-pass capture: each pass drawn {} frame(s) before it's recorded", passSettle);

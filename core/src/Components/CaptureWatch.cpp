@@ -15,6 +15,27 @@ namespace IWXMVM::Components::CaptureWatch
         return delta <= static_cast<std::uint32_t>(std::max(1000 / std::max(framerate, 1), 1));
     }
 
+    Start JudgeStart(std::uint32_t tick, std::uint32_t requested, std::uint32_t step, bool strict)
+    {
+        const auto frame = std::max<std::uint32_t>(step, 1);
+        if (tick < requested)
+        {
+            const auto early = requested - tick;
+            if (early <= frame)
+                return Start::Record;
+            return early <= START_WAIT_MS ? Start::Wait : Start::Missed;
+        }
+        const auto late = tick - requested;
+        if (late <= frame)
+            return Start::Record;
+        return !strict && late <= std::max(START_LATE_MS, 2 * frame) ? Start::Record : Start::Missed;
+    }
+
+    std::uint32_t GetStartWaitFrames(std::uint32_t step)
+    {
+        return START_WAIT_MS + 2 * std::max<std::uint32_t>(step, 1) + 8;
+    }
+
     Stop Advance(Watch& watch, std::uint32_t tick, std::uint32_t timelineEnd, std::uint32_t stallFrames)
     {
         // a frozen timeline is held a tick short of the end, see Playback::CalculatePlaybackDelta

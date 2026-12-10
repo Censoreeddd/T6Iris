@@ -560,6 +560,9 @@ namespace IWXMVM::Components
         // frame drawn since the capture began, recorded or not, and how many each pass settles
         std::atomic<std::int64_t> passSlot = 0;
         std::int32_t passSettle = 0;
+        // the frames drawn since the capture's seek ended without one written yet, for a BO2 capture that plays on
+        // to its start tick (CaptureWatch::JudgeStart): a film that doesn't get there ends the capture
+        std::uint32_t startFrames = 0;
         CaptureWatch::Watch watch;
         std::atomic_bool demoEnded = false;
 
