@@ -589,9 +589,8 @@ namespace IWXMVM::UI
         }
     }
 
-    // A built-in look's chips and compass in a column down the picture's top right: REC and how long it has recorded,
-    // the output's size and rate, the film's time, and the camera's heading as a dial. They take no clicks, so they are
-    // not part of the overlay.
+    // A built-in look's chips in a column down the picture's top right: REC and how long it has recorded, the output's
+    // size and rate, and the film's time. They take no clicks, so they are not part of the overlay.
     void GameView::DrawReadouts()
     {
         namespace Widgets = LookWidgets;
@@ -625,17 +624,6 @@ namespace IWXMVM::UI
         if (end > 0)
             time += " / " + ReadoutMath::FormatClock(end / 1000.0);
         below(Widgets::DrawChip(drawList, anchor, {TIME_ID, ICON_FA_CLOCK, "", time}));
-
-        if (roomy)
-        {
-            const auto& camera = Components::CameraManager::Get().GetActiveCamera();
-            const auto heading = ReadoutMath::HeadingFromYaw(camera->GetRotation().y);
-            // (359.6 reads as 0: north)
-            const auto degrees = static_cast<int>(std::lround(heading)) % 360;
-            Widgets::DrawCompassCard(drawList, anchor, heading,
-                                     std::format("FOV {:.0f}°", camera->GetFov()),
-                                     std::format("{} {}°", ReadoutMath::Cardinal(static_cast<float>(degrees)), degrees));
-        }
     }
 
     // A click on nothing in the view (not in the panels around it, nor on the gizmo's buttons, the strip or a

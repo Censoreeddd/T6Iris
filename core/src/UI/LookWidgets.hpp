@@ -11,11 +11,11 @@
 #include <vector>
 
 // The widgets a built-in look draws over the editor's view (UI/Styles.hpp has the looks): a strip of round or square
-// tool buttons down the picture's left edge, chips and a compass card with what the camera and the recording are
-// doing. Each is drawn in the look's own style: the strip as its tabs are marked (a bar, a round button, a line or a
-// pill), the chips and cards with its corners, a frosted pane in the glass look. They take ImGui's draw list and the
-// mouse by hand, since the picture's window takes no mouse input (GameView), and keep nothing but their motion
-// (hovers and presses that ease in and out). Free of the game, so the preview of the looks builds them.
+// tool buttons down the picture's left edge, and chips with what the recording and the film are doing. Each is drawn
+// in the look's own style: the strip as its tabs are marked (a bar, a round button, a line or a pill), the chips and
+// cards with its corners, a frosted pane in the glass look. They take ImGui's draw list and the mouse by hand, since
+// the picture's window takes no mouse input (GameView), and keep nothing but their motion (hovers and presses that
+// ease in and out). Free of the game, so the preview of the looks builds them.
 namespace IWXMVM::UI::LookWidgets
 {
     // where the mouse is for what is drawn over the view
@@ -71,11 +71,6 @@ namespace IWXMVM::UI::LookWidgets
     // small rounded rectangle with a fine outline, Cockpit's a pill, Motion's a thin outlined one, Glass's a frosted
     // pill.)
     std::pair<ImVec2, ImVec2> DrawChip(ImDrawList* draw, ImVec2 anchor, const Chip& chip);
-
-    // A card with the camera's heading as a compass dial (north up; the needle where the camera looks) beside two
-    // lines of text, with its top right corner at anchor; returns its corners
-    std::pair<ImVec2, ImVec2> DrawCompassCard(ImDrawList* draw, ImVec2 anchor, float headingDegrees,
-                                              const std::string& first, const std::string& second);
 
     // What a list over the view (the scene list) is made of. The card it sits on: a shadow, then the pane as the look
     // draws one (rounded as its cards are, a fine outline in the flat looks, frosted in glass), with min and max its

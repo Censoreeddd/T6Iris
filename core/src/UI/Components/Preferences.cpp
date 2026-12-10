@@ -374,8 +374,8 @@ namespace IWXMVM::UI
                               "row is at its top left, as in Classic.");
         ImGui::SameLine();
         changed |= ImGui::Checkbox("Readouts", &preferences.uiReadouts);
-        ImGui::SetItemTooltip("Chips and a compass at the picture's top right: how long a recording has run, its size "
-                              "and rate, the film's time, and where the camera looks.");
+        ImGui::SetItemTooltip("Chips at the picture's top right: how long a recording has run, its size and rate, "
+                              "and the film's time.");
         ImGui::SameLine();
         // (it sits beside the strip)
         ImGui::BeginDisabled(!preferences.uiToolStrip);

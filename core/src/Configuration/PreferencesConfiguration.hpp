@@ -33,7 +33,7 @@ namespace IWXMVM
         // the colors the user changed in each built-in look, by its id (a look not in here has its own colors)
         UI::Styles::Tints uiTints;
         // what the built-in looks add over the view (Classic has none): the strip of tool buttons down its left
-        // edge in place of the gizmo's row, the chips and the compass at its top right, and the scene list, a card of
+        // edge in place of the gizmo's row, the chips at its top right, and the scene list, a card of
         // the scene's actors beside the strip (opened from its list button, the View menu or here)
         bool uiToolStrip = true;
         bool uiReadouts = true;
