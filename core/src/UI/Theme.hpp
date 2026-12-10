@@ -40,6 +40,10 @@ namespace IWXMVM::UI::Theme
     // accent that text stays readable on, and the accent itself goes to check marks, grabs and the playhead.
     void Apply();
 
+    // ImGui's style for a font size: the shape (rounding, spacing, borders: a built-in look's own, or Classic's from
+    // the preferences), then the colors of Apply
+    void ApplyStyle(float fontSize);
+
     ImVec4 Favorite();  // a favorite's star
     ImVec4 Misfit();    // what doesn't fit an actor, and the Actors tab's warnings
     ImVec4 Note();      // a note's mark

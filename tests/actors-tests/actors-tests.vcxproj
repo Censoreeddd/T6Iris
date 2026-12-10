@@ -178,6 +178,7 @@
     <ClCompile Include="TextureTests.cpp" />
     <ClCompile Include="PaletteTests.cpp" />
     <ClCompile Include="StylesTests.cpp" />
+    <ClCompile Include="ReadoutMathTests.cpp" />
     <ClCompile Include="PanelLogicTests.cpp" />
     <ClCompile Include="PathChainTests.cpp" />
     <ClCompile Include="WorkflowTests.cpp" />

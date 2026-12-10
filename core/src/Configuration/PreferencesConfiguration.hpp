@@ -32,6 +32,10 @@ namespace IWXMVM
         std::string uiStyle = "classic";
         // the colors the user changed in each built-in look, by its id (a look not in here has its own colors)
         UI::Styles::Tints uiTints;
+        // what the built-in looks add over the view (Classic has neither): the strip of tool buttons down its left
+        // edge in place of the gizmo's row, and the chips and the compass at its top right
+        bool uiToolStrip = true;
+        bool uiReadouts = true;
 
         // the editor's palette (UI::Palettes), as the launcher keeps it too; "custom" the user's own, of these (0xRRGGBB)
         // (a first start's: the T6Iris look, black glass with white text)

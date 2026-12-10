@@ -22,6 +22,9 @@
 #include "UI/Commands.hpp"
 #include "UI/Toasts.hpp"
 #include "UI/Layout.hpp"
+#include "UI/LookWidgets.hpp"
+#include "UI/ReadoutMath.hpp"
+#include "UI/TimelineMath.hpp"
 #include "UI/AreaMap.hpp"
 #include "UI/ViewMenu.hpp"
 #include "UI/ActorActions.hpp"
@@ -58,6 +61,74 @@ namespace IWXMVM::UI
 
     bool wasGizmoButtonClickedThisFrame = false;
 
+    namespace
+    {
+        // The outline of a button drawn by hand here, as ImGui draws its own in a built-in look that has frames
+        // outlined (Classic's are as they have always been: filled alone)
+        void DrawButtonOutline(ImDrawList* drawList, ImVec2 min, ImVec2 max, float alpha)
+        {
+            const auto& style = ImGui::GetStyle();
+            if (Theme::CurrentLook() && style.FrameBorderSize > 0.0f)
+                drawList->AddRect(min, max, ImGui::GetColorU32(ImGuiCol_Border, alpha), style.FrameRounding,
+                                  ImDrawFlags_None, style.FrameBorderSize);
+        }
+
+        // What the gizmo has hold of, which its buttons say and do differently for
+        struct GizmoSubject
+        {
+            // (an actor walking a path turns its whole path around where it stands, as on the Actors tab)
+            bool onPath = false;
+            bool isProp = false;
+            // (one that turns up and down and over too, not about up alone: an effect, a person, a dog, a killstreak)
+            bool tilts = false;
+        };
+
+        GizmoSubject GetGizmoSubject()
+        {
+            GizmoSubject subject;
+            if (GFX::GraphicsManager::Get().GetGizmoTarget() == GFX::GizmoTarget::Actor)
+            {
+                const auto selected = Components::Actors::GetSelected();
+                const auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
+                subject.onPath = actor && actor->movement == Types::ActorMovement::Path;
+                subject.isProp = actor && actor->placedProp.has_value();
+                subject.tilts = actor && !subject.isProp && Components::Actors::CanTilt(*actor);
+            }
+            return subject;
+        }
+
+        // Turn's name, which says it turns a path whole when that is what it does
+        const char* GetTurnName(const GizmoSubject& subject)
+        {
+            return subject.onPath && !Components::Actors::GetSelectedWaypoint()
+                       ? "Turn its whole path around where it stands"
+                       : "Turn";
+        }
+
+        // What a gizmo button says over it, in the row and in a look's strip alike: its name and key and, for Turn,
+        // how it snaps and what its rings do
+        std::string GetGizmoTooltip(GFX::GizmoMode mode, const char* name, bool disabled, const GizmoSubject& subject)
+        {
+            auto& graphicsManager = GFX::GraphicsManager::Get();
+            // (Turn's key, R unless changed)
+            const auto key = mode == GFX::GizmoMode::Rotate && !disabled ? Commands::GetShortcut("gizmo.rotate")
+                                                                         : std::string();
+            const bool actorRotation =
+                mode == GFX::GizmoMode::Rotate && graphicsManager.GetGizmoTarget() == GFX::GizmoTarget::Actor;
+            const auto lead = std::format("{}{}{}", name, key.empty() ? "" : "  ", key);
+            if (actorRotation && subject.isProp)
+                return std::format("{}\nHold Shift to snap by 15 degrees.\nRight-click to switch rotation space ({}).",
+                                   lead, graphicsManager.UsesWorldRotation() ? "World" : "Local");
+            if (actorRotation && subject.tilts)
+                return std::format("{}\nHold Shift to snap by 15 degrees.\nThe green ring tilts it up and down, "
+                                   "the red one leans it over.",
+                                   lead);
+            if (actorRotation)
+                return std::format("{}\nHold Shift to snap by 15 degrees.", lead);
+            return key.empty() ? std::string(name) : std::format("{} ({})", name, key);
+        }
+    }  // namespace
+
     // The gizmo's modes at the top left of the picture, for campath nodes and actors alike. Over the image, so in its
     // window, which takes no mouse input (see Render): they are drawn and hit-tested by hand, and are part of the
     // overlay, so the view's picking and gizmo leave their clicks.
@@ -65,20 +136,7 @@ namespace IWXMVM::UI
     {
         auto& graphicsManager = GFX::GraphicsManager::Get();
         const bool gizmoShown = graphicsManager.IsGizmoShown();
-
-        // (an actor walking a path turns its whole path around where it stands, as on the Actors tab)
-        bool onPath = false;
-        bool isProp = false;
-        // (one that turns up and down and over too, not about up alone: an effect, a person, a dog, a killstreak)
-        bool tilts = false;
-        if (graphicsManager.GetGizmoTarget() == GFX::GizmoTarget::Actor)
-        {
-            const auto selected = Components::Actors::GetSelected();
-            const auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
-            onPath = actor && actor->movement == Types::ActorMovement::Path;
-            isProp = actor && actor->placedProp.has_value();
-            tilts = actor && !isProp && Components::Actors::CanTilt(*actor);
-        }
+        const auto subject = GetGizmoSubject();
 
         struct Button
         {
@@ -92,10 +150,7 @@ namespace IWXMVM::UI
             {ICON_FA_MAXIMIZE, GFX::GizmoMode::TranslateLocal, "Move along its own axes", "view.gizmo.local"},
             {ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, GFX::GizmoMode::TranslateGlobal, "Move along the world's axes",
              "view.gizmo.world"},
-            {ICON_FA_ROTATE, GFX::GizmoMode::Rotate,
-             onPath && !Components::Actors::GetSelectedWaypoint() ? "Turn its whole path around where it stands"
-                                                                  : "Turn",
-             "view.gizmo.rotate"},
+            {ICON_FA_ROTATE, GFX::GizmoMode::Rotate, GetTurnName(subject), "view.gizmo.rotate"},
         }};
 
         const auto& style = ImGui::GetStyle();
@@ -118,7 +173,7 @@ namespace IWXMVM::UI
             }
             const bool actorRotation = button.mode == GFX::GizmoMode::Rotate &&
                                        graphicsManager.GetGizmoTarget() == GFX::GizmoTarget::Actor;
-            if (hovered && actorRotation && isProp && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+            if (hovered && actorRotation && subject.isProp && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
             {
                 graphicsManager.SetWorldRotation(!graphicsManager.UsesWorldRotation());
                 wasGizmoButtonClickedThisFrame = true;
@@ -132,36 +187,30 @@ namespace IWXMVM::UI
                                                                                       : ImGuiCol_Button;
             const auto alpha = button.disabled ? style.DisabledAlpha : 1.0f;
             drawList->AddRectFilled(min, max, ImGui::GetColorU32(color, alpha), style.FrameRounding);
+            DrawButtonOutline(drawList, min, max, alpha);
             const auto iconSize = ImGui::CalcTextSize(button.icon);
             drawList->AddText(ImFloor(min + (ImVec2(size, size) - iconSize) * 0.5f),
                               ImGui::GetColorU32(ImGuiCol_Text, alpha), button.icon);
             if (hovered)
-            {
-                // (Turn's key, R unless changed)
-                const auto key = button.mode == GFX::GizmoMode::Rotate && !button.disabled
-                                     ? Commands::GetShortcut("gizmo.rotate")
-                                     : std::string();
-                if (actorRotation && isProp)
-                    ImGui::SetTooltip("%s%s%s\nHold Shift to snap by 15 degrees.\nRight-click to switch rotation space (%s).",
-                                      button.tooltip, key.empty() ? "" : "  ", key.c_str(),
-                                      graphicsManager.UsesWorldRotation() ? "World" : "Local");
-                else if (actorRotation && tilts)
-                    ImGui::SetTooltip("%s%s%s\nHold Shift to snap by 15 degrees.\nThe green ring tilts it up and down, "
-                                      "the red one leans it over.",
-                                      button.tooltip, key.empty() ? "" : "  ", key.c_str());
-                else if (actorRotation)
-                    ImGui::SetTooltip("%s%s%s\nHold Shift to snap by 15 degrees.",
-                                      button.tooltip, key.empty() ? "" : "  ", key.c_str());
-                else if (key.empty())
-                    ImGui::SetTooltip("%s", button.tooltip);
-                else
-                    ImGui::SetTooltip("%s (%s)", button.tooltip, key.c_str());
-            }
+                ImGui::SetTooltip("%s", GetGizmoTooltip(button.mode, button.tooltip, button.disabled, subject).c_str());
 
             overlay.emplace_back(min, max);
             ImGuiEx::Keyframeable::RecordRect(button.name, min, max);
             min.x = max.x + spacing;
         }
+
+        DrawPathPointRow(viewHovered, min, gizmoShown, subject.onPath);
+    }
+
+    // The selected point of an actor's path, as a row of buttons from min: after the gizmo's buttons, or beside a
+    // look's strip
+    void GameView::DrawPathPointRow(bool viewHovered, ImVec2 min, bool gizmoShown, bool onPath)
+    {
+        auto& graphicsManager = GFX::GraphicsManager::Get();
+        const auto& style = ImGui::GetStyle();
+        const auto size = ImGui::GetFontSize() * 2;
+        const auto spacing = size / 10;
+        auto drawList = ImGui::GetWindowDrawList();
 
         // the selected point of its path, after them: take it out, insert one before the next, or click more after it
         if (!onPath || graphicsManager.IsPlacingPathPoints() ||
@@ -183,6 +232,7 @@ namespace IWXMVM::UI
         const auto nameSize = ImGui::CalcTextSize(name.c_str());
         const auto nameMax = min + ImVec2(nameSize.x + style.FramePadding.x * 2, size);
         drawList->AddRectFilled(min, nameMax, ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
+        DrawButtonOutline(drawList, min, nameMax, 1.0f);
         drawList->AddText(ImFloor(ImVec2(min.x + style.FramePadding.x, min.y + (size - nameSize.y) * 0.5f)),
                           ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
         overlay.emplace_back(min, nameMax);
@@ -233,6 +283,7 @@ namespace IWXMVM::UI
                                                                                       : ImGuiCol_Button;
             const auto alpha = button.disabled ? style.DisabledAlpha : 1.0f;
             drawList->AddRectFilled(min, max, ImGui::GetColorU32(color, alpha), style.FrameRounding);
+            DrawButtonOutline(drawList, min, max, alpha);
             const auto iconSize = ImGui::CalcTextSize(button.icon);
             drawList->AddText(ImFloor(min + (ImVec2(size, size) - iconSize) * 0.5f),
                               ImGui::GetColorU32(ImGuiCol_Text, alpha), button.icon);
@@ -241,6 +292,200 @@ namespace IWXMVM::UI
             overlay.emplace_back(min, max);
             ImGuiEx::Keyframeable::RecordRect(button.name, min, max);
             min.x = max.x + spacing;
+        }
+    }
+
+    bool GameView::UsesToolStrip()
+    {
+        return Theme::CurrentLook() && PreferencesConfiguration::Get().uiToolStrip;
+    }
+
+    bool GameView::UsesReadouts()
+    {
+        return Theme::CurrentLook() && PreferencesConfiguration::Get().uiReadouts;
+    }
+
+    namespace
+    {
+        // the numbers of the strip's buttons and the chips, for their motion (UI/LookWidgets.hpp)
+        enum WidgetId : std::uint32_t
+        {
+            ADD_ID = 0x5101,
+            FLY_ID,
+            MOVE_LOCAL_ID,
+            MOVE_WORLD_ID,
+            TURN_ID,
+            REC_ID,
+            FORMAT_ID,
+            TIME_ID,
+        };
+    }  // namespace
+
+    // A built-in look's strip down the picture's left edge, in the gizmo row's place: Add, which opens the view's menu
+    // for the ground where the camera looks, Fly and, while the gizmo is up, its three modes. Over the image, so drawn
+    // and hit-tested by hand as the row is, and part of the overlay, so the view's picking and gizmo leave its clicks.
+    void GameView::DrawToolStrip(bool viewHovered)
+    {
+        namespace Widgets = LookWidgets;
+        auto& graphicsManager = GFX::GraphicsManager::Get();
+        const bool gizmoShown = graphicsManager.IsGizmoShown();
+        const auto subject = GetGizmoSubject();
+
+        enum class Kind
+        {
+            Add,
+            Fly,
+            Gizmo
+        };
+        struct Entry
+        {
+            Kind kind;
+            GFX::GizmoMode mode;
+            const char* name;  // for the harness
+        };
+        std::vector<Entry> entries;
+        std::vector<Widgets::StripButton> buttons;
+
+        entries.push_back({Kind::Add, GFX::GizmoMode::TranslateLocal, "view.strip.add"});
+        buttons.push_back({ADD_ID, "+", "Add an actor, a killstreak, an effect or a prop where the camera looks",
+                           false, true, true});
+
+        // (it flies the free and bone cameras; for the others it says why not)
+        const auto flyReason = Commands::GetUnavailableReason("fly.toggle");
+        const auto flyKey = Commands::GetShortcut("fly.toggle");
+        entries.push_back({Kind::Fly, GFX::GizmoMode::TranslateLocal, "view.strip.fly"});
+        buttons.push_back({FLY_ID, ICON_FA_VIDEO,
+                           flyReason ? *flyReason
+                                     : std::format("Fly the camera: move it with the keys and the mouse{}",
+                                                   flyKey.empty() ? std::string() : std::format(" ({})", flyKey)),
+                           UIManager::Get().IsFlying(), !flyReason.has_value(), false});
+
+        if (gizmoShown)
+        {
+            buttons.back().separatorAfter = true;
+            const auto current = graphicsManager.GetGizmoMode();
+            const auto addMode = [&](std::uint32_t id, const char* icon, GFX::GizmoMode mode, const char* label,
+                                     const char* name) {
+                entries.push_back({Kind::Gizmo, mode, name});
+                buttons.push_back({id, icon, GetGizmoTooltip(mode, label, false, subject), current == mode, true, false});
+            };
+            addMode(MOVE_LOCAL_ID, ICON_FA_MAXIMIZE, GFX::GizmoMode::TranslateLocal, "Move along its own axes",
+                    "view.gizmo.local");
+            addMode(MOVE_WORLD_ID, ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, GFX::GizmoMode::TranslateGlobal,
+                    "Move along the world's axes", "view.gizmo.world");
+            addMode(TURN_ID, ICON_FA_ROTATE, GFX::GizmoMode::Rotate, GetTurnName(subject), "view.gizmo.rotate");
+        }
+
+        Widgets::Pointer pointer;
+        pointer.position = ImGui::GetIO().MousePos;
+        // (only over the picture: a button the picture is too small for is cut off, and takes no click either)
+        pointer.hovering = viewHovered && ImGui::IsMouseHoveringRect(viewportPosition, viewportPosition + viewportSize);
+        pointer.clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        pointer.down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        pointer.rightClicked = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+
+        const auto fontSize = ImGui::GetFontSize();
+        const auto offset = std::floor(fontSize * 0.85f);
+        const auto strip = Widgets::DrawStrip(ImGui::GetWindowDrawList(), UIManager::Get().GetIconFont(),
+                                              viewportPosition + ImVec2(offset, offset), buttons, pointer);
+
+        // (a panel is one piece: its clicks between the buttons are the strip's too; round buttons float apart)
+        const auto* look = Theme::CurrentLook();
+        if (!look || look->tabs != Styles::Tabs::Round)
+            overlay.emplace_back(strip.min, strip.max);
+        for (std::size_t i = 0; i < entries.size(); ++i)
+        {
+            overlay.emplace_back(strip.buttonMin[i], strip.buttonMax[i]);
+            ImGuiEx::Keyframeable::RecordRect(entries[i].name, strip.buttonMin[i], strip.buttonMax[i]);
+        }
+
+        if (strip.clicked >= 0)
+        {
+            const auto index = static_cast<std::size_t>(strip.clicked);
+            wasGizmoButtonClickedThisFrame = true;
+            switch (entries[index].kind)
+            {
+                case Kind::Add:
+                {
+                    // the right-click menu of the ground at the middle of the picture, beside the button
+                    const auto middle = viewportPosition + viewportSize * 0.5f;
+                    const auto [origin, direction] = GFX::GetViewRay({middle.x, middle.y});
+                    ViewMenu::Open(std::nullopt,
+                                   {strip.buttonMax[index].x + std::floor(fontSize * 0.4f), strip.buttonMin[index].y},
+                                   origin, direction);
+                    break;
+                }
+                case Kind::Fly:
+                    Commands::Run("fly.toggle");
+                    break;
+                case Kind::Gizmo:
+                    graphicsManager.SetGizmoMode(entries[index].mode);
+                    break;
+            }
+        }
+        // (right-clicking Turn on a prop switches its rotation space, as it does in the row)
+        if (strip.rightClicked >= 0)
+        {
+            const auto& entry = entries[static_cast<std::size_t>(strip.rightClicked)];
+            if (entry.kind == Kind::Gizmo && entry.mode == GFX::GizmoMode::Rotate && subject.isProp &&
+                graphicsManager.GetGizmoTarget() == GFX::GizmoTarget::Actor)
+            {
+                graphicsManager.SetWorldRotation(!graphicsManager.UsesWorldRotation());
+                wasGizmoButtonClickedThisFrame = true;
+            }
+        }
+
+        // (the selected path point's buttons, beside the strip)
+        DrawPathPointRow(viewHovered, ImVec2(strip.max.x + std::floor(fontSize * 0.5f), strip.buttonMin.front().y),
+                         false, subject.onPath);
+    }
+
+    // A built-in look's chips and compass in a column down the picture's top right: REC and how long it has recorded,
+    // the output's size and rate, the film's time, and the camera's heading as a dial. They take no clicks, so they are
+    // not part of the overlay.
+    void GameView::DrawReadouts()
+    {
+        namespace Widgets = LookWidgets;
+        const auto fontSize = ImGui::GetFontSize();
+        const auto margin = std::floor(fontSize * 0.85f);
+        const auto gap = std::floor(fontSize * 0.4f);
+        auto* drawList = ImGui::GetWindowDrawList();
+        auto anchor = ImVec2(std::floor(viewportPosition.x + viewportSize.x - margin),
+                             std::floor(viewportPosition.y + margin));
+        const auto below = [&](const std::pair<ImVec2, ImVec2>& drawn) { anchor.y = drawn.second.y + gap; };
+        // (a small picture has room for the chips of what matters most only)
+        const bool roomy = viewportSize.y >= fontSize * 22.0f;
+
+        auto& captureManager = Components::CaptureManager::Get();
+        const auto& settings = captureManager.GetCaptureSettings();
+        if (captureManager.IsCapturing() && !captureManager.IsRestarting())
+        {
+            const auto seconds = settings.framerate > 0 ? static_cast<double>(captureManager.GetCapturedFrameCount()) /
+                                                              static_cast<double>(settings.framerate)
+                                                        : 0.0;
+            below(Widgets::DrawChip(drawList, anchor, {REC_ID, "", "REC", ReadoutMath::FormatClock(seconds), true}));
+        }
+        if (roomy && settings.resolution.width > 0 && settings.resolution.height > 0 && settings.framerate > 0)
+            below(Widgets::DrawChip(drawList, anchor,
+                                    {FORMAT_ID, ICON_FA_FILM, settings.resolution.ToString(),
+                                     std::format("{} fps", settings.framerate)}));
+
+        const auto tick = Components::Playback::GetTimelineTick();
+        const auto end = Components::Playback::GetTimelineEnd();
+        auto time = ReadoutMath::FormatClock(tick / 1000.0);
+        if (end > 0)
+            time += " / " + ReadoutMath::FormatClock(end / 1000.0);
+        below(Widgets::DrawChip(drawList, anchor, {TIME_ID, ICON_FA_CLOCK, "", time}));
+
+        if (roomy)
+        {
+            const auto& camera = Components::CameraManager::Get().GetActiveCamera();
+            const auto heading = ReadoutMath::HeadingFromYaw(camera->GetRotation().y);
+            // (359.6 reads as 0: north)
+            const auto degrees = static_cast<int>(std::lround(heading)) % 360;
+            Widgets::DrawCompassCard(drawList, anchor, heading,
+                                     std::format("FOV {:.0f}°", camera->GetFov()),
+                                     std::format("{} {}°", ReadoutMath::Cardinal(static_cast<float>(degrees)), degrees));
         }
     }
 
@@ -1043,7 +1288,10 @@ namespace IWXMVM::UI
                 const auto label = std::format(ICON_FA_EYE " Previewing {} (stream {}): click its eye in the Record "
                                                "tab to stop", name, *pass + 1);
                 const auto at = ImGui::GetCursorPos();
-                ImGui::SetCursorPos(ImVec2(at.x + ImGui::GetFontSize() * 0.6f, ImGui::GetFontSize() * 2.6f));
+                // (clear of the gizmo's row, or of a look's strip)
+                ImGui::SetCursorPos(UsesToolStrip()
+                                        ? ImVec2(at.x + ImGui::GetFontSize() * 4.4f, ImGui::GetFontSize() * 3.4f)
+                                        : ImVec2(at.x + ImGui::GetFontSize() * 0.6f, ImGui::GetFontSize() * 2.6f));
                 ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "%s", label.c_str());
                 ImGui::SetCursorPos(at);
             }
@@ -1066,7 +1314,12 @@ namespace IWXMVM::UI
                 DrawCompositionGuide(viewportPosition, viewportPosition + this->viewportSize,
                                      PreferencesConfiguration::Get().compositionGuide,
                                      PreferencesConfiguration::Get().compositionGuideTurn);
-            DrawGizmoControls(viewHovered);
+            if (UsesToolStrip())
+                DrawToolStrip(viewHovered);
+            else
+                DrawGizmoControls(viewHovered);
+            if (UsesReadouts())
+                DrawReadouts();
         }
 
         auto messagesBottom = viewportPosition.y + this->viewportSize.y;

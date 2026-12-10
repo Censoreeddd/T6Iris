@@ -752,47 +752,8 @@ namespace IWXMVM::UI
 
     void SetImGuiStyle(float fontSize)
     {
-        const auto& preferences = PreferencesConfiguration::Get();
-        ImGuiStyle& style = ImGui::GetStyle();
-        // the shape: a built-in look's own, or Classic's from the preferences
-        const auto* look = Styles::Find(preferences.uiStyle);
-        const auto shape =
-            look ? look->shape
-                 : Styles::ClassicShape(preferences.uiRounding, preferences.uiSpacing, preferences.uiBorders);
-        // the spacing: compact, as it was, or roomy
-        constexpr std::array SPACINGS = {0.7f, 1.0f, 1.3f};
-        const float spacing = SPACINGS[static_cast<std::size_t>(std::clamp(shape.spacing, 0, 2))];
-        // a clean, compact rhythm: frames a little wider than tall, rows close but not cramped
-        style.FramePadding = {fontSize * 0.4f * spacing, fontSize * 0.17f * spacing};
-        style.WindowPadding = {fontSize * 0.7f * spacing, fontSize * 0.55f * spacing};
-        style.ItemSpacing = {fontSize * 0.4f * spacing, fontSize * 0.25f * spacing};
-        style.ItemInnerSpacing = {fontSize * 0.25f * spacing, fontSize * 0.2f * spacing};
-        style.CellPadding = {fontSize * 0.3f * spacing, fontSize * 0.15f * spacing};
-        style.IndentSpacing = fontSize * 0.9f;
-        style.ScrollbarSize = fontSize * 0.55f;
-        style.GrabMinSize = fontSize * 0.55f;
-        // section titles (SeparatorText): a thin rule, a little room above and below
-        style.SeparatorTextBorderSize = 1.0f;
-        style.SeparatorTextAlign = {0.0f, 0.5f};
-        style.SeparatorTextPadding = {0.0f, fontSize * 0.2f * spacing};
-        style.WindowTitleAlign = {0.0f, 0.5f};
-        // the corners: softly rounded at the least, to round (a modern look; Classic's preference rounds them more)
-        style.FrameRounding = shape.frame * fontSize;
-        style.GrabRounding = shape.frame * fontSize;
-        style.TabRounding = shape.frame * fontSize;
-        style.WindowRounding = shape.window * fontSize;
-        style.ChildRounding = shape.window * fontSize;
-        style.PopupRounding = shape.popup * fontSize;
-        style.ScrollbarRounding = shape.scrollbar * fontSize;
-        // borders: none on windows (the panels set apart by their colours), a fine one on popups and tooltips; frames'
-        // as the look has them
-        style.WindowBorderSize = 0.0f;
-        style.ChildBorderSize = 0.0f;
-        style.PopupBorderSize = 1.0f;
-        style.FrameBorderSize = shape.borders ? 1.0f : 0.0f;
-        style.TabBorderSize = shape.borders ? 1.0f : 0.0f;
-        // the palette of the preferences, or of the look (UI/Theme.hpp)
-        Theme::Apply();
+        // (the shape and the colours: UI::Theme::ApplyStyle)
+        Theme::ApplyStyle(fontSize);
     }
 
     INCBIN_EXTERN(RUBIK_FONT);

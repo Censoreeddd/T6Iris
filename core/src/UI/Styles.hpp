@@ -73,10 +73,24 @@ namespace IWXMVM::UI::Styles
         bool flatRuler;
     };
 
-    // Classic's: the layout the editor has always had, its tabs a pill, its playhead a triangle with a line of two pixels
+    // How the buttons, fields and sliders are drawn, apart from the corners and the colours of every look: buttons a
+    // fine outline over nothing until the mouse is over them (outlined) or filled; fields sunk into the panel they
+    // are on (sunken) or standing a step up from it; frames taller (a multiplier on their padding above and below the
+    // text) and a slider's knob a bar that many ems wide or, at 0, a circle as tall as the frame
+    struct Controls
+    {
+        bool outlined;
+        bool sunken;
+        float tall;
+        float knob;
+    };
+
+    // Classic's: the layout the editor has always had, its tabs a pill, its playhead a triangle with a line of two
+    // pixels, filled buttons, fields a step up, frames as they have always been and a knob of 0.55 ems
     inline constexpr LayoutMath::Placement CLASSIC_PLACEMENT{};
     inline constexpr Tabs CLASSIC_TABS = Tabs::Pill;
     inline constexpr TimelineStyle CLASSIC_TIMELINE{Head::Triangle, 2.0f, false, false};
+    inline constexpr Controls CLASSIC_CONTROLS{false, false, 1.0f, 0.55f};
 
     struct Look
     {
@@ -95,6 +109,7 @@ namespace IWXMVM::UI::Styles
         LayoutMath::Placement placement;  // where the tab rail, side panel, view and timeline sit
         Tabs tabs;
         TimelineStyle timeline;
+        Controls controls;
     };
 
     // The four looks of the references the editor's UI was drawn after: flat dark panels with a purple accent
@@ -116,7 +131,9 @@ namespace IWXMVM::UI::Styles
          // the rail on the left, the panel on the right, all of it side by side, flat
          {true, false, false, 0.0f, 0.0f, 0.0f},
          Tabs::Bar,
-         {Head::Flag, 2.0f, false, true}},
+         {Head::Flag, 2.0f, false, true},
+         // fields sunk into the panel, a small square knob
+         {false, true, 1.0f, 0.4f}},
         {"cockpit",
          "Cockpit",
          "Black, with big rounded cards and a yellow accent",
@@ -131,7 +148,9 @@ namespace IWXMVM::UI::Styles
          // cards: the rail on the left, the panel down the right with the timeline only under the view
          {true, false, true, 0.3f, 0.3f, 0.0f},
          Tabs::Round,
-         {Head::Dot, 1.5f, false, false}},
+         {Head::Dot, 1.5f, false, false},
+         // taller pills, a big round knob
+         {false, false, 1.35f, 0.0f}},
         {"motion",
          "Motion",
          "Charcoal panels with thin lines and a lime accent",
@@ -146,7 +165,9 @@ namespace IWXMVM::UI::Styles
          // the rail and the panel both on the left, side by side, thin lines
          {true, true, false, 0.0f, 0.0f, 0.0f},
          Tabs::Line,
-         {Head::Square, 1.0f, false, true}},
+         {Head::Square, 1.0f, false, true},
+         // buttons as fine outlines, fields sunk and outlined, a thin knob
+         {true, true, 1.0f, 0.3f}},
         {"glass",
          "Glass",
          "Frosted, see-through panels over green, with lime highlights",
@@ -161,7 +182,9 @@ namespace IWXMVM::UI::Styles
          // frosted cards floating over the gradient: the rail and the panel on the right, the timeline under them
          {false, false, false, 0.35f, 0.35f, 0.0f},
          Tabs::Pill,
-         {Head::Dot, 2.0f, true, false}},
+         {Head::Dot, 2.0f, true, false},
+         // frosted panes a little taller, a round knob
+         {false, false, 1.15f, 0.0f}},
     }};
 
     // the look of an id; none for Classic and for an id that isn't one (which the editor treats as Classic)

@@ -283,6 +283,7 @@
     <ClCompile Include="src\UI\TimelineGroups.cpp" />
     <ClCompile Include="src\UI\TimelineMath.cpp" />
     <ClCompile Include="src\UI\LayoutMath.cpp" />
+    <ClCompile Include="src\UI\LookWidgets.cpp" />
     <ClCompile Include="src\UI\Layout.cpp" />
     <ClCompile Include="src\UI\PanelLogic.cpp" />
     <ClCompile Include="src\UI\DemoLoadLogic.cpp" />
@@ -509,6 +510,8 @@
     <ClInclude Include="src\UI\TimelineGroups.hpp" />
     <ClInclude Include="src\UI\TimelineMath.hpp" />
     <ClInclude Include="src\UI\LayoutMath.hpp" />
+    <ClInclude Include="src\UI\LookWidgets.hpp" />
+    <ClInclude Include="src\UI\ReadoutMath.hpp" />
     <ClInclude Include="src\UI\Layout.hpp" />
     <ClInclude Include="src\UI\PanelLogic.hpp" />
     <ClInclude Include="src\UI\DemoLoadLogic.hpp" />

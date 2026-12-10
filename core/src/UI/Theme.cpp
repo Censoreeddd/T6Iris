@@ -163,6 +163,25 @@ namespace IWXMVM::UI::Theme
         c[ImGuiCol_NavWindowingHighlight] = Vec4(p.text, 0.7f);
         c[ImGuiCol_NavWindowingDimBg] = Vec4({0x000000}, 0.4f);
         c[ImGuiCol_ModalWindowDimBg] = Vec4({0x000000}, 0.5f);
+        // a built-in look's controls: fields sunk into the panel, buttons a fine outline over nothing (filled when the
+        // mouse is over them or they are held)
+        if (const auto* look = CurrentLook())
+        {
+            if (look->controls.sunken)
+            {
+                const auto sunk = Mix(p.surface, {0x000000}, 0.35f);
+                c[ImGuiCol_FrameBg] = Vec4(sunk);
+                c[ImGuiCol_FrameBgHovered] = Vec4(Mix(sunk, p.text, 0.06f));
+                c[ImGuiCol_FrameBgActive] = Vec4(Mix(sunk, p.text, 0.10f));
+            }
+            if (look->controls.outlined)
+            {
+                c[ImGuiCol_Button] = Vec4(p.raised, 0.0f);
+                c[ImGuiCol_ButtonHovered] = Vec4(p.raised);
+                c[ImGuiCol_ButtonActive] = Vec4(held);
+                c[ImGuiCol_Border] = Vec4(p.border);
+            }
+        }
         // glass: fields, buttons and headers frosted panes of white over the gradient, what's selected the glow's
         if (glass)
         {
@@ -186,6 +205,56 @@ namespace IWXMVM::UI::Theme
             c[ImGuiCol_ScrollbarGrabHovered] = Vec4({0xFFFFFF}, 0.22f);
             c[ImGuiCol_TabActive] = Vec4(p.accent, 0.35f);
         }
+    }
+
+    void ApplyStyle(float fontSize)
+    {
+        const auto& preferences = PreferencesConfiguration::Get();
+        ImGuiStyle& style = ImGui::GetStyle();
+        // the shape: a built-in look's own, or Classic's from the preferences
+        const auto* look = Styles::Find(preferences.uiStyle);
+        const auto shape =
+            look ? look->shape
+                 : Styles::ClassicShape(preferences.uiRounding, preferences.uiSpacing, preferences.uiBorders);
+        // the spacing: compact, as it was, or roomy
+        constexpr std::array SPACINGS = {0.7f, 1.0f, 1.3f};
+        const float spacing = SPACINGS[static_cast<std::size_t>(std::clamp(shape.spacing, 0, 2))];
+        // how a built-in look draws its buttons, fields and sliders (Classic's are as they have always been)
+        const auto controls = look ? look->controls : Styles::CLASSIC_CONTROLS;
+        // a clean, compact rhythm: frames a little wider than tall, rows close but not cramped
+        style.FramePadding = {fontSize * 0.4f * spacing, fontSize * 0.17f * spacing * controls.tall};
+        style.WindowPadding = {fontSize * 0.7f * spacing, fontSize * 0.55f * spacing};
+        style.ItemSpacing = {fontSize * 0.4f * spacing, fontSize * 0.25f * spacing};
+        style.ItemInnerSpacing = {fontSize * 0.25f * spacing, fontSize * 0.2f * spacing};
+        style.CellPadding = {fontSize * 0.3f * spacing, fontSize * 0.15f * spacing};
+        style.IndentSpacing = fontSize * 0.9f;
+        style.ScrollbarSize = fontSize * 0.55f;
+        // a slider's knob: a bar of its own width, or a circle as tall as the frame is, less the 2 pixels the knob is
+        // inset by above and below
+        style.GrabMinSize = controls.knob > 0.0f ? fontSize * controls.knob
+                                                 : fontSize + style.FramePadding.y * 2.0f - 4.0f;
+        // section titles (SeparatorText): a thin rule, a little room above and below
+        style.SeparatorTextBorderSize = 1.0f;
+        style.SeparatorTextAlign = {0.0f, 0.5f};
+        style.SeparatorTextPadding = {0.0f, fontSize * 0.2f * spacing};
+        style.WindowTitleAlign = {0.0f, 0.5f};
+        // the corners: softly rounded at the least, to round (a modern look; Classic's preference rounds them more)
+        style.FrameRounding = shape.frame * fontSize;
+        style.GrabRounding = controls.knob > 0.0f ? shape.frame * fontSize : fontSize * 4.0f;
+        style.TabRounding = shape.frame * fontSize;
+        style.WindowRounding = shape.window * fontSize;
+        style.ChildRounding = shape.window * fontSize;
+        style.PopupRounding = shape.popup * fontSize;
+        style.ScrollbarRounding = shape.scrollbar * fontSize;
+        // borders: none on windows (the panels set apart by their colours), a fine one on popups and tooltips; frames'
+        // as the look has them
+        style.WindowBorderSize = 0.0f;
+        style.ChildBorderSize = 0.0f;
+        style.PopupBorderSize = 1.0f;
+        style.FrameBorderSize = shape.borders ? 1.0f : 0.0f;
+        style.TabBorderSize = shape.borders ? 1.0f : 0.0f;
+        // the palette of the preferences, or of the look
+        Apply();
     }
 
     ImVec4 Favorite()

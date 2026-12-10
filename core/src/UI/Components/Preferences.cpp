@@ -365,6 +365,19 @@ namespace IWXMVM::UI
         }
     }
 
+    // What a built-in look puts over the view, each of which can be left off (Classic has neither)
+    void DrawLookWidgets(PreferencesConfiguration& preferences)
+    {
+        ImGui::TextDisabled("Over the view");
+        changed |= ImGui::Checkbox("Tool strip", &preferences.uiToolStrip);
+        ImGui::SetItemTooltip("Buttons down the picture's left edge: Add, Fly and the gizmo's modes. Off, the gizmo's "
+                              "row is at its top left, as in Classic.");
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Readouts", &preferences.uiReadouts);
+        ImGui::SetItemTooltip("Chips and a compass at the picture's top right: how long a recording has run, its size "
+                              "and rate, the film's time, and where the camera looks.");
+    }
+
     void DrawMiscSection()
     {
         auto& preferences = PreferencesConfiguration::Get();
@@ -389,6 +402,8 @@ namespace IWXMVM::UI
                              look->name));
             ImGui::Dummy(ImVec2(0, 4));
             DrawLookColors(preferences, *look);
+            ImGui::Dummy(ImVec2(0, 4));
+            DrawLookWidgets(preferences);
             ImGui::Dummy(ImVec2(0, 4));
         }
         else

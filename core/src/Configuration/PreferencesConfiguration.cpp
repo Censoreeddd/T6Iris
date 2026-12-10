@@ -36,6 +36,8 @@ namespace IWXMVM
             Configuration::ReadValueInto<std::uint32_t>(a, "glassBase", uiGlassBase);
             Configuration::ReadValueInto<std::string>(a, "font", uiFont);
             Configuration::ReadValueInto<std::string>(a, "style", uiStyle);
+            Configuration::ReadValueInto<bool>(a, "toolStrip", uiToolStrip);
+            Configuration::ReadValueInto<bool>(a, "readouts", uiReadouts);
             uiRounding = std::clamp(uiRounding, 0.0f, 1.0f);
             uiSpacing = std::clamp(uiSpacing, 0, 2);
             // (a look this version doesn't have, from a newer one, is Classic)
@@ -160,7 +162,9 @@ namespace IWXMVM
                               {"glassColor", uiGlassColor},
                               {"glassBase", uiGlassBase},
                               {"font", uiFont},
-                              {"style", uiStyle}};
+                              {"style", uiStyle},
+                              {"toolStrip", uiToolStrip},
+                              {"readouts", uiReadouts}};
         // (only the colors that were changed)
         if (const auto tints = UI::Styles::TintsToJson(uiTints); !tints.empty())
             j[NODE_APPEARANCE]["tints"] = tints;

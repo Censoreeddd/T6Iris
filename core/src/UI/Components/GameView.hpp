@@ -34,6 +34,16 @@ namespace IWXMVM::UI
 
         void RegisterCommands();
         void DrawGizmoControls(bool viewHovered);
+        // The row of buttons for the selected point of an actor's path (take it out, insert one, add after it), from at
+        void DrawPathPointRow(bool viewHovered, ImVec2 at, bool gizmoShown, bool onPath);
+        // What a built-in look puts in the gizmo row's place (UI/LookWidgets.hpp): a strip of buttons down the picture's
+        // left edge with Add (the view's menu for where the camera looks), Fly and the gizmo's modes, and the chips and
+        // the compass at its top right with what is being recorded, the output and the time
+        void DrawToolStrip(bool viewHovered);
+        void DrawReadouts();
+        // whether the looks' strip is up, not the Classic row: a built-in look is in use, and its switch is on
+        static bool UsesToolStrip();
+        static bool UsesReadouts();
         void PutGizmoAwayOnClick();
         float DrawModeStrip(ImVec2 min, ImVec2 max, bool viewHovered);
 

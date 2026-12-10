@@ -221,6 +221,43 @@ TEST("each look's tabs and timeline are drawn their own way, and the glass's pla
     CHECK(Styles::Find("glass")->timeline.glow);
 }
 
+TEST("Classic's controls are the ones the editor has always had, and each look draws its own")
+{
+    // filled buttons, fields a step up, frames at their usual height and a knob of 0.55 ems
+    CHECK(!Styles::CLASSIC_CONTROLS.outlined && !Styles::CLASSIC_CONTROLS.sunken);
+    CHECK_NEAR(Styles::CLASSIC_CONTROLS.tall, 1.0f, 0.0f);
+    CHECK_NEAR(Styles::CLASSIC_CONTROLS.knob, 0.55f, 0.0f);
+
+    for (const auto& look : Styles::BUILT_IN)
+    {
+        const auto& controls = look.controls;
+        // frames no shorter than usual and not twice as tall
+        CHECK(controls.tall >= 1.0f && controls.tall <= 1.6f);
+        // a knob of 0 is a circle, else a bar of 0.2 to 0.8 ems
+        CHECK(controls.knob == 0.0f || (controls.knob >= 0.2f && controls.knob <= 0.8f));
+        // an outline is what a button has when frames are bordered: without borders it would have nothing
+        CHECK(!controls.outlined || look.shape.borders);
+    }
+    // no two looks draw their controls alike
+    for (std::size_t a = 0; a < Styles::BUILT_IN.size(); ++a)
+        for (std::size_t b = a + 1; b < Styles::BUILT_IN.size(); ++b)
+        {
+            const auto& x = Styles::BUILT_IN[a].controls;
+            const auto& y = Styles::BUILT_IN[b].controls;
+            CHECK(x.outlined != y.outlined || x.sunken != y.sunken || x.tall != y.tall || x.knob != y.knob);
+        }
+    // Motion's buttons are outlines and its fields and Studio's sunk, Cockpit's and Glass's knobs circles
+    CHECK(Styles::Find("motion")->controls.outlined);
+    CHECK(Styles::Find("motion")->controls.sunken && Styles::Find("studio")->controls.sunken);
+    CHECK(Styles::Find("cockpit")->controls.knob == 0.0f && Styles::Find("glass")->controls.knob == 0.0f);
+    // a tint changes colors and leaves how the controls are drawn alone
+    Styles::Tint tint;
+    tint.accent = 0xFF3B30;
+    const auto tinted = Styles::WithTint(*Styles::Find("motion"), tint);
+    CHECK(tinted.controls.outlined == Styles::Find("motion")->controls.outlined);
+    CHECK_NEAR(tinted.controls.knob, Styles::Find("motion")->controls.knob, 0.0f);
+}
+
 namespace
 {
     bool SameColors(const Palettes::Palette& a, const Palettes::Palette& b, int tolerance = 0)
