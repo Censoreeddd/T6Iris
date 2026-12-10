@@ -38,11 +38,13 @@ namespace IWXMVM::UI::LookWidgets
             return std::abs(target - value) < 0.005f ? target : value + (target - value) * t;
         }
 
-        // a button's motion: how much the mouse is over it and how much it is pressed, 0 to 1
+        // a button's motion: how much the mouse is over it and how much it is pressed, 0 to 1 (and how far a section is
+        // open, which turns its triangle)
         struct Motion
         {
             float hover = 0.0f;
             float press = 0.0f;
+            float open = 0.0f;
         };
 
         Motion& GetMotion(std::uint32_t id)
@@ -74,12 +76,15 @@ namespace IWXMVM::UI::LookWidgets
         // a soft shadow under a panel: rounded rects spreading out, fainter the further
         void DrawShadow(ImDrawList* draw, ImVec2 min, ImVec2 max, float rounding, float fontSize, bool glass)
         {
+            // (fainter under a light look's cards, where a dark shadow stands out)
+            const auto bg = Theme::Current().bg;
+            const bool light = bg.R() * 0.299f + bg.G() * 0.587f + bg.B() * 0.114f > 140.0f;
             for (int i = 3; i >= 1; --i)
             {
                 const auto spread = fontSize * 0.12f * static_cast<float>(i);
                 draw->AddRectFilled(ImVec2(min.x - spread, min.y - spread * 0.5f),
                                     ImVec2(max.x + spread, max.y + spread * 1.5f),
-                                    Theme::U32({0x000000}, glass ? 0.07f : 0.10f), rounding + spread);
+                                    Theme::U32({0x000000}, glass ? 0.07f : light ? 0.045f : 0.10f), rounding + spread);
             }
         }
 
@@ -398,50 +403,77 @@ namespace IWXMVM::UI::LookWidgets
         return result;
     }
 
+    namespace
+    {
+        // what a chip is made of, measured: the padding, the text in front of it, and the widths of its parts
+        struct ChipMetrics
+        {
+            float padX = 0.0f, padY = 0.0f;
+            float height = 0.0f, width = 0.0f;
+            float dot = 0.0f;  // room for REC's dot
+            float leadWidth = 0.0f, labelWidth = 0.0f, between = 0.0f;
+            std::string lead;
+        };
+
+        ChipMetrics MeasureChipParts(const Chip& chip)
+        {
+            const auto fontSize = ImGui::GetFontSize();
+            ChipMetrics m;
+            m.padX = std::floor(fontSize * 0.65f);
+            m.padY = std::floor(fontSize * 0.35f);
+            m.height = std::floor(ImGui::GetTextLineHeight() + m.padY * 2.0f);
+            m.dot = chip.recording ? fontSize * 0.56f + fontSize * 0.45f : 0.0f;
+            m.lead = chip.icon;
+            if (!m.lead.empty())
+                m.lead += "  ";
+            m.leadWidth = m.lead.empty() ? 0.0f : ImGui::CalcTextSize(m.lead.c_str()).x;
+            m.labelWidth = chip.label.empty() ? 0.0f : ImGui::CalcTextSize(chip.label.c_str()).x;
+            const auto valueWidth = chip.value.empty() ? 0.0f : ImGui::CalcTextSize(chip.value.c_str()).x;
+            m.between = !chip.label.empty() && !chip.value.empty() ? std::floor(fontSize * 0.4f) : 0.0f;
+            m.width = std::floor(m.padX * 2.0f + m.dot + m.leadWidth + m.labelWidth + m.between + valueWidth);
+            return m;
+        }
+    }  // namespace
+
+    ImVec2 MeasureChip(const Chip& chip)
+    {
+        const auto m = MeasureChipParts(chip);
+        return {m.width, m.height};
+    }
+
     std::pair<ImVec2, ImVec2> DrawChip(ImDrawList* draw, ImVec2 anchor, const Chip& chip)
     {
         const auto skin = GetSkin();
         const auto& p = skin.palette;
         const auto fontSize = ImGui::GetFontSize();
-        const auto padX = std::floor(fontSize * 0.65f), padY = std::floor(fontSize * 0.35f);
-        const auto height = std::floor(ImGui::GetTextLineHeight() + padY * 2.0f);
-        const auto dot = chip.recording ? fontSize * 0.56f + fontSize * 0.45f : 0.0f;
+        const auto m = MeasureChipParts(chip);
 
-        std::string lead = chip.icon;
-        if (!lead.empty())
-            lead += "  ";
-        const auto leadWidth = lead.empty() ? 0.0f : ImGui::CalcTextSize(lead.c_str()).x;
-        const auto labelWidth = chip.label.empty() ? 0.0f : ImGui::CalcTextSize(chip.label.c_str()).x;
-        const auto valueWidth = chip.value.empty() ? 0.0f : ImGui::CalcTextSize(chip.value.c_str()).x;
-        const auto between = !chip.label.empty() && !chip.value.empty() ? std::floor(fontSize * 0.4f) : 0.0f;
-        const auto width = std::floor(padX * 2.0f + dot + leadWidth + labelWidth + between + valueWidth);
-
-        const ImVec2 min(anchor.x - width, anchor.y), max(anchor.x, anchor.y + height);
+        const ImVec2 min(anchor.x - m.width, anchor.y), max(anchor.x, anchor.y + m.height);
         const float rounding = skin.tabs == Styles::Tabs::Round || skin.tabs == Styles::Tabs::Pill
-                                   ? height * 0.5f
+                                   ? m.height * 0.5f
                                    : std::floor(fontSize * (skin.tabs == Styles::Tabs::Line ? 0.2f : 0.35f));
         DrawPane(draw, min, max, rounding, skin, 1.0f);
 
-        auto x = min.x + padX;
-        const auto textY = std::floor(min.y + padY);
+        auto x = min.x + m.padX;
+        const auto textY = std::floor(min.y + m.padY);
         if (chip.recording)
         {
             // a dot that pulses, in the color of a problem
             const auto pulse = 0.55f + 0.45f * std::sin(static_cast<float>(ImGui::GetTime()) * 5.0f);
             const auto red = Theme::Vec4(p.bad);
-            draw->AddCircleFilled(ImVec2(x + fontSize * 0.28f, min.y + height * 0.5f), fontSize * 0.28f,
+            draw->AddCircleFilled(ImVec2(x + fontSize * 0.28f, min.y + m.height * 0.5f), fontSize * 0.28f,
                                   ImGui::ColorConvertFloat4ToU32(ImVec4(red.x, red.y, red.z, pulse)), 16);
-            x += dot;
+            x += m.dot;
         }
-        if (!lead.empty())
+        if (!m.lead.empty())
         {
-            draw->AddText(ImVec2(x, textY), U32(p.muted), lead.c_str());
-            x += leadWidth;
+            draw->AddText(ImVec2(x, textY), U32(p.muted), m.lead.c_str());
+            x += m.leadWidth;
         }
         if (!chip.label.empty())
         {
             draw->AddText(ImVec2(x, textY), U32(p.muted), chip.label.c_str());
-            x += labelWidth + between;
+            x += m.labelWidth + m.between;
         }
         if (!chip.value.empty())
             draw->AddText(ImVec2(x, textY), U32(p.text), chip.value.c_str());
@@ -643,5 +675,456 @@ namespace IWXMVM::UI::LookWidgets
                 break;
         }
         return look;
+    }
+
+    namespace
+    {
+        // A chevron, a "v" turned by turn (0 pointing right, 1 pointing down), centred at a point; arm is half its width
+        void DrawChevron(ImDrawList* draw, ImVec2 centre, float arm, float turn, ImU32 color, float thickness)
+        {
+            const auto angle = std::clamp(turn, 0.0f, 1.0f) * 1.5707963f;
+            const auto c = std::cos(angle), s = std::sin(angle);
+            const auto rotate = [&](float x, float y) {
+                return ImVec2(centre.x + x * c - y * s, centre.y + x * s + y * c);
+            };
+            const ImVec2 points[3] = {rotate(-arm * 0.5f, -arm), rotate(arm * 0.5f, 0.0f), rotate(-arm * 0.5f, arm)};
+            draw->AddPolyline(points, 3, color, ImDrawFlags_None, thickness);
+        }
+
+        // A small solid triangle turned the same way, size its half height
+        void DrawTriangle(ImDrawList* draw, ImVec2 centre, float size, float turn, ImU32 color)
+        {
+            const auto angle = std::clamp(turn, 0.0f, 1.0f) * 1.5707963f;
+            const auto c = std::cos(angle), s = std::sin(angle);
+            const auto rotate = [&](float x, float y) {
+                return ImVec2(centre.x + x * c - y * s, centre.y + x * s + y * c);
+            };
+            draw->AddTriangleFilled(rotate(-size * 0.6f, -size), rotate(size * 0.9f, 0.0f), rotate(-size * 0.6f, size),
+                                    color);
+        }
+
+        // What a widget draws while ImGui's alpha is down (the page fading in as a tab changes, a disabled panel): the
+        // colours made here don't know of it, so the vertices a scope drew are given it when it ends
+        struct AlphaScope
+        {
+            ImDrawList* draw;
+            int start;
+            explicit AlphaScope(ImDrawList* list) : draw(list), start(list->VtxBuffer.Size)
+            {
+            }
+            ~AlphaScope()
+            {
+                const auto alpha = ImGui::GetStyle().Alpha;
+                if (alpha >= 1.0f)
+                    return;
+                for (int i = start; i < draw->VtxBuffer.Size; ++i)
+                    draw->VtxBuffer[i].col = Fade(draw->VtxBuffer[i].col, alpha);
+            }
+        };
+
+        // ASCII capitals, the rest of a title as it is
+        std::string Capitals(std::string_view text)
+        {
+            std::string upper(text);
+            for (auto& character : upper)
+                if (character >= 'a' && character <= 'z')
+                    character = static_cast<char>(character - 'a' + 'A');
+            return upper;
+        }
+
+        // text at a point in a font at a size, clipped to a box on the right
+        void DrawTitle(ImDrawList* draw, ImFont* font, float size, ImVec2 at, ImU32 color, const std::string& text,
+                       ImVec2 clipMin, ImVec2 clipMax)
+        {
+            const ImVec4 clip(clipMin.x, clipMin.y, clipMax.x, clipMax.y);
+            draw->AddText(font, size, at, color, text.c_str(), nullptr, 0.0f, &clip);
+        }
+    }  // namespace
+
+    float GetSectionPadding()
+    {
+        const auto* look = Theme::CurrentLook();
+        if (!look)
+            return 1.0f;
+        switch (look->sections)
+        {
+            case Styles::Sections::Caps:
+                return 0.95f;
+            case Styles::Sections::Card:
+                return 1.15f;
+            case Styles::Sections::Rule:
+                return 0.9f;
+            default:
+                return 1.0f;
+        }
+    }
+
+    void DrawSection(ImDrawList* draw, ImVec2 min, ImVec2 max, const Section& section, ImFont* bold)
+    {
+        const auto* look = Theme::CurrentLook();
+        if (!look)
+            return;
+        const AlphaScope alpha(draw);
+        const auto skin = GetSkin();
+        const auto& p = skin.palette;
+        const auto fontSize = ImGui::GetFontSize();
+        const auto height = max.y - min.y;
+        auto& motion = GetMotion(section.id);
+        motion.hover = Approach(motion.hover, section.hovered ? 1.0f : 0.0f, 20.0f);
+        motion.press = Approach(motion.press, section.held ? 1.0f : 0.0f, 30.0f);
+        motion.open = Approach(motion.open, section.open ? 1.0f : 0.0f, 14.0f);
+
+        auto* font = bold ? bold : ImGui::GetFont();
+        const auto size = font->FontSize;
+        const std::string label(section.label);
+        const auto midY = std::floor((min.y + max.y) * 0.5f);
+        const auto lift = std::max(motion.hover, motion.open);
+        // (the title's top, for a text of a size, centred between the header's edges)
+        const auto titleY = [&](float textSize) { return std::floor(min.y + (height - textSize) * 0.5f); };
+        const auto darken = [&](float rounding) {
+            if (motion.press > 0.01f)
+                draw->AddRectFilled(min, max, Theme::U32({0x000000}, 0.12f * motion.press), rounding);
+        };
+
+        switch (look->sections)
+        {
+            case Styles::Sections::Stripe:
+            {
+                const auto rounding = std::floor(fontSize * 0.3f);
+                draw->AddRectFilled(min, max, U32(Mix(Mix(p.surface, p.raised, 0.45f), p.raised, motion.hover * 0.6f)),
+                                    rounding);
+                // the stripe of the accent at its edge, paler while the section is shut
+                const auto barWidth = std::max(std::floor(fontSize * 0.2f), 2.0f);
+                const auto inset = std::floor(height * 0.18f);
+                draw->AddRectFilled(ImVec2(min.x, min.y + inset), ImVec2(min.x + barWidth, max.y - inset),
+                                    U32(Mix(Mix(p.raised, p.accent, 0.45f), p.accent, motion.open)), barWidth * 0.5f);
+                DrawTriangle(draw, ImVec2(min.x + fontSize * 1.05f, midY), fontSize * 0.26f, motion.open,
+                             U32(Mix(p.muted, p.text, lift)));
+                DrawTitle(draw, font, size, ImVec2(min.x + fontSize * 1.75f, titleY(size)), U32(p.text), label, min, max);
+                darken(rounding);
+                break;
+            }
+            case Styles::Sections::Rule:
+            {
+                if (motion.hover > 0.01f)
+                    draw->AddRectFilled(min, max, U32(p.raised, 0.35f * motion.hover), std::floor(fontSize * 0.2f));
+                DrawTriangle(draw, ImVec2(min.x + fontSize * 0.5f, midY), fontSize * 0.2f, motion.open,
+                             U32(Mix(p.muted, p.text, lift)));
+                const auto textX = min.x + fontSize * 1.15f;
+                DrawTitle(draw, font, size, ImVec2(textX, titleY(size)), U32(Mix(p.text, {0xFFFFFF}, motion.hover * 0.1f)),
+                          label, min, max);
+                // the rule along its foot, and under the title a stretch of the accent while the section is open
+                const auto y = std::floor(max.y) - 0.5f;
+                draw->AddLine(ImVec2(min.x, y), ImVec2(max.x, y), U32(Mix(p.border, p.bg, 0.3f)));
+                if (motion.open > 0.01f)
+                {
+                    const auto titleWidth = textX - min.x + font->CalcTextSizeA(size, FLT_MAX, 0.0f, label.c_str()).x;
+                    draw->AddLine(ImVec2(min.x, y), ImVec2(min.x + std::min(titleWidth, max.x - min.x) * motion.open, y),
+                                  U32(p.accent), 2.0f);
+                }
+                darken(0.0f);
+                break;
+            }
+            case Styles::Sections::Caps:
+            {
+                // a round button at the right end that turns accent when open; the title in small capitals before it
+                const auto radius = std::floor(height * 0.32f);
+                const ImVec2 centre(max.x - radius - std::floor(fontSize * 0.1f), midY);
+                const auto fill = Mix(Mix(p.raised, p.accent, motion.open), p.text, motion.hover * 0.12f);
+                draw->AddCircleFilled(centre, radius, U32(fill), 24);
+                DrawChevron(draw, ImVec2(centre.x - radius * 0.1f * (1.0f - motion.open), centre.y), radius * 0.4f,
+                            motion.open, Blend(U32(Mix(p.muted, p.text, motion.hover)), U32(p.onAccent), motion.open),
+                            std::max(1.5f, std::floor(fontSize * 0.09f)));
+                const auto capsSize = std::floor(size * 0.82f);
+                DrawTitle(draw, font, capsSize, ImVec2(min.x + std::floor(fontSize * 0.1f), titleY(capsSize)),
+                          U32(Mix(p.muted, p.text, motion.hover)), Capitals(label), min,
+                          ImVec2(centre.x - radius - fontSize * 0.3f, max.y));
+                break;
+            }
+            case Styles::Sections::Card:
+            {
+                const auto rounding = std::floor(std::min(height * 0.5f, fontSize * 0.9f));
+                if (skin.glass)
+                {
+                    draw->AddRectFilled(min, max, Theme::U32({0xFFFFFF}, 0.07f + 0.07f * motion.hover), rounding);
+                    draw->AddRect(min, max, Theme::U32({0xFFFFFF}, 0.14f + 0.10f * motion.hover), rounding);
+                }
+                else
+                {
+                    draw->AddRectFilled(min, max, U32(Mix(p.raised, p.text, 0.05f * motion.hover)), rounding);
+                    if (look->shape.borders)
+                        draw->AddRect(min, max, U32(Mix(p.border, p.bg, 0.25f)), rounding);
+                }
+                const auto radius = std::floor(height * 0.3f);
+                const ImVec2 centre(max.x - radius - std::floor(fontSize * 0.45f), midY);
+                const auto rest = skin.glass ? Theme::U32({0xFFFFFF}, 0.12f) : U32(Mix(p.raised, p.text, 0.10f));
+                draw->AddCircleFilled(centre, radius, Blend(rest, U32(p.accent), motion.open), 24);
+                DrawChevron(draw, ImVec2(centre.x - radius * 0.1f * (1.0f - motion.open), centre.y), radius * 0.4f,
+                            motion.open, Blend(U32(Mix(p.muted, p.text, motion.hover)), U32(p.onAccent), motion.open),
+                            std::max(1.5f, std::floor(fontSize * 0.09f)));
+                DrawTitle(draw, font, size, ImVec2(min.x + std::floor(fontSize * 0.8f), titleY(size)), U32(p.text), label,
+                          min, ImVec2(centre.x - radius - fontSize * 0.3f, max.y));
+                darken(rounding);
+                break;
+            }
+            case Styles::Sections::Bar:
+            {
+                // a bar a step up from the panel, with its triangle at the left and a fine outline where the look has them
+                const auto rounding = ImGui::GetStyle().FrameRounding;
+                draw->AddRectFilled(min, max, U32(Mix(Mix(p.surface, p.raised, 0.7f), p.text, motion.hover * 0.06f)),
+                                    rounding);
+                if (look->shape.borders)
+                    draw->AddRect(min, max, U32(Mix(p.border, p.bg, 0.25f)), rounding);
+                DrawTriangle(draw, ImVec2(min.x + fontSize * 0.8f, midY), fontSize * 0.24f, motion.open,
+                             U32(Mix(p.muted, p.text, lift)));
+                DrawTitle(draw, font, size, ImVec2(min.x + fontSize * 1.45f, titleY(size)), U32(p.text), label, min, max);
+                darken(rounding);
+                break;
+            }
+        }
+    }
+
+    float GetSliderPadding()
+    {
+        const auto* look = Theme::CurrentLook();
+        // (a track has the number over it, and room for both)
+        return look && look->sliders == Styles::Sliders::Track ? std::floor(ImGui::GetFontSize() * 0.2f) : 0.0f;
+    }
+
+    bool SliderDrawsNumber()
+    {
+        const auto* look = Theme::CurrentLook();
+        return look && (look->sliders == Styles::Sliders::Track || look->sliders == Styles::Sliders::Scrub);
+    }
+
+    void DrawSliderBack(ImDrawList* draw, const Slider& slider)
+    {
+        const auto* look = Theme::CurrentLook();
+        if (!look)
+            return;
+        const AlphaScope alpha(draw);
+        const auto skin = GetSkin();
+        const auto& p = skin.palette;
+        const auto fontSize = ImGui::GetFontSize();
+        const auto& style = ImGui::GetStyle();
+        const auto rounding = style.FrameRounding;
+        // (ImGui's field colours, whose alpha the scope gives at the end)
+        const auto field = ImGui::ColorConvertFloat4ToU32(
+            style.Colors[slider.active ? ImGuiCol_FrameBgActive : slider.hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg]);
+        // a number being typed has ImGui's own field, whichever the look
+        if (slider.typing)
+        {
+            draw->AddRectFilled(slider.min, slider.max, field, rounding);
+            return;
+        }
+        const auto lo = std::min(slider.fromX, slider.toX), hi = std::max(slider.fromX, slider.toX);
+        const auto width = std::max(slider.max.x - slider.min.x, 1.0f);
+        const auto numberSize = ImGui::CalcTextSize(slider.text);
+
+        switch (look->sliders)
+        {
+            case Styles::Sliders::Line:
+            {
+                // the field, and along its foot a line that runs from the origin to the value in the accent
+                draw->AddRectFilled(slider.min, slider.max, field, rounding);
+                const auto thick = std::max(std::floor(fontSize * 0.12f), 2.0f);
+                const auto y = std::floor(slider.max.y - thick * 0.5f - 1.0f);
+                const auto from = slider.min.x + std::floor(rounding * 0.5f), to = slider.max.x - std::floor(rounding * 0.5f);
+                draw->AddLine(ImVec2(from, y), ImVec2(to, y), U32(Mix(p.border, p.bg, 0.2f)), 1.0f);
+                draw->AddLine(ImVec2(std::max(lo, from), y), ImVec2(std::min(std::max(hi, lo + 2.0f), to), y),
+                              U32(slider.active ? Mix(p.accent, {0xFFFFFF}, 0.2f) : p.accent), thick);
+                break;
+            }
+            case Styles::Sliders::Track:
+            {
+                // no field: the number over a thin track, and a knob at the value
+                const auto thick = std::max(std::floor(fontSize * 0.2f), 3.0f);
+                const auto knob = std::floor(fontSize * 0.28f) + (slider.active ? 1.0f : slider.hovered ? 0.5f : 0.0f);
+                const auto y = std::floor(slider.max.y - knob - 1.5f);
+                const auto from = slider.min.x + knob, to = slider.max.x - knob;
+                // (the frame's x onto the track, which ends a knob in from the frame's)
+                const auto onTrack = [&](float x) {
+                    return from + std::clamp((x - slider.min.x) / width, 0.0f, 1.0f) * (to - from);
+                };
+                // the number centred over it, in the room the frame's padding leaves above
+                const auto padY = (slider.max.y - slider.min.y - numberSize.y) * 0.5f;
+                draw->AddText(ImVec2(std::floor((slider.min.x + slider.max.x - numberSize.x) * 0.5f),
+                                     std::floor(slider.min.y + padY * 0.45f)),
+                              U32(p.text), slider.text);
+                draw->AddRectFilled(ImVec2(from, y - thick * 0.5f), ImVec2(to, y + thick * 0.5f),
+                                    U32(Mix(p.surface, p.raised, 0.9f)), thick * 0.5f);
+                const auto start = onTrack(lo), end = onTrack(hi);
+                if (end > start)
+                    draw->AddRectFilled(ImVec2(start, y - thick * 0.5f), ImVec2(end, y + thick * 0.5f), U32(p.accent),
+                                        thick * 0.5f);
+                const ImVec2 at(onTrack(slider.toX), y);
+                draw->AddCircleFilled(at, knob + 1.5f, U32(skin.glass ? Mix(p.bg, {0x000000}, 0.3f) : p.surface), 20);
+                draw->AddCircleFilled(at, knob, U32(slider.active ? Mix(p.accent, {0xFFFFFF}, 0.25f) : p.accent), 20);
+                break;
+            }
+            case Styles::Sliders::Scrub:
+            {
+                // no field: the number at the left in the accent with a dotted line under it, and a faint wash under
+                // the mouse
+                if (slider.hovered || slider.active)
+                    draw->AddRectFilled(slider.min, slider.max, U32(p.accent, slider.active ? 0.18f : 0.09f), rounding);
+                const ImVec2 at(std::floor(slider.min.x + style.FramePadding.x),
+                                std::floor((slider.min.y + slider.max.y - numberSize.y) * 0.5f));
+                const auto color = U32(slider.active ? Mix(p.accent, {0xFFFFFF}, 0.2f) : p.accent);
+                draw->AddText(at, color, slider.text);
+                const auto y = std::floor(at.y + numberSize.y) + 1.0f;
+                const auto dots = U32(p.accent, slider.active ? 1.0f : slider.hovered ? 0.9f : 0.6f);
+                for (float x = at.x; x < at.x + numberSize.x; x += 4.0f)
+                    draw->AddLine(ImVec2(x, y), ImVec2(std::min(x + 2.0f, at.x + numberSize.x), y), dots);
+                break;
+            }
+            case Styles::Sliders::Fill:
+                break;
+        }
+    }
+
+    TopTabsResult DrawTopTabs(std::span<const TopTab> tabs, std::size_t selected, ImFont* icons,
+                              const std::function<void(std::size_t)>& afterItem)
+    {
+        TopTabsResult result;
+        const auto count = tabs.size();
+        if (count == 0)
+            return result;
+        const AlphaScope alpha(ImGui::GetWindowDrawList());
+        const auto skin = GetSkin();
+        const auto& p = skin.palette;
+        const bool filled = skin.tabs == Styles::Tabs::Pill || skin.tabs == Styles::Tabs::Round;
+        const auto fontSize = ImGui::GetFontSize();
+        const auto origin = ImGui::GetCursorScreenPos();
+        const auto width = std::floor(ImGui::GetContentRegionAvail().x);
+        const auto height = std::floor(ImGui::GetFrameHeight() + fontSize * 0.5f);
+        auto* draw = ImGui::GetWindowDrawList();
+        auto* textFont = ImGui::GetFont();
+        if (!icons)
+            icons = textFont;
+        selected = std::min(selected, count - 1);
+
+        // each tab's text (the icon, two spaces, the name), and how wide it wants to be with its name
+        std::vector<std::string> texts(count);
+        std::vector<float> wanted(count), target(count);
+        const auto padding = std::floor(fontSize * 0.7f);
+        float all = 0.0f;
+        for (std::size_t i = 0; i < count; i++)
+        {
+            texts[i] = std::format("{}  {}", tabs[i].icon, tabs[i].label);
+            wanted[i] = std::floor(ImGui::CalcTextSize(texts[i].c_str()).x) + padding * 2.0f;
+            all += wanted[i];
+        }
+        // Every tab with its name where they fit; else the shown one with its name and the others as icons if that
+        // fits; else icons alone (whose names are tooltips, and the panel's title)
+        const auto icon = std::floor(fontSize * 2.2f);
+        const bool everyName = all <= width;
+        const bool shownName = !everyName && wanted[selected] + icon * static_cast<float>(count - 1) <= width;
+        result.named = everyName || shownName;
+        for (std::size_t i = 0; i < count; i++)
+        {
+            if (everyName)
+                target[i] = wanted[i] + (width - all) / static_cast<float>(count);
+            else if (shownName)
+                target[i] = i == selected ? wanted[i] : (width - wanted[selected]) / static_cast<float>(count - 1);
+            else
+                target[i] = width / static_cast<float>(count);
+        }
+
+        // the widths ease to what they should be (so the shown tab's name opens as the mark arrives), and the row's
+        // lefts follow from them
+        static std::vector<float> widthNow, hovers, presses;
+        static float markerX = -1.0f, markerWidth = 0.0f;
+        const bool first = widthNow.size() != count;
+        widthNow.resize(count);
+        hovers.resize(count);
+        presses.resize(count);
+        std::vector<float> lefts(count);
+        float x = 0.0f;
+        for (std::size_t i = 0; i < count; i++)
+        {
+            widthNow[i] = first ? std::floor(target[i]) : Approach(widthNow[i], target[i], 16.0f);
+            lefts[i] = x;
+            x += std::floor(widthNow[i]);
+        }
+        // (whatever the rounding or the easing leaves goes to the last, which has no say in where the others are)
+        const float lastWidth = std::floor(widthNow[count - 1]) + (std::abs(width - x) < 2.0f ? width - x : 0.0f);
+        const auto widthOf = [&](std::size_t i) { return i + 1 == count ? lastWidth : std::floor(widthNow[i]); };
+        if (markerX < 0.0f)
+        {
+            markerX = lefts[selected];
+            markerWidth = widthOf(selected);
+        }
+        markerX = Approach(markerX, lefts[selected], 16.0f);
+        markerWidth = Approach(markerWidth, widthOf(selected), 16.0f);
+
+        // the line the tabs stand on, and the mark under (or behind) the shown one
+        const auto lineY = origin.y + height - 0.5f;
+        draw->AddLine(ImVec2(origin.x, lineY), ImVec2(origin.x + width, lineY), U32(Mix(p.border, p.surface, 0.3f)));
+        const auto rounding = skin.tabs == Styles::Tabs::Round ? height * 0.5f : ImGui::GetStyle().FrameRounding;
+        if (filled)
+        {
+            const auto inset = std::floor(height * 0.12f);
+            const ImVec2 min(origin.x + markerX + inset * 0.5f, origin.y + inset);
+            const ImVec2 max(origin.x + markerX + markerWidth - inset * 0.5f, origin.y + height - inset);
+            if (skin.tabs == Styles::Tabs::Round)
+                draw->AddRectFilled(min, max, U32(p.accent), (max.y - min.y) * 0.5f);
+            else
+            {
+                draw->AddRectFilled(min, max, U32(p.accent, 0.30f), (max.y - min.y) * 0.5f);
+                draw->AddRect(min, max, U32(p.accent, 0.55f), (max.y - min.y) * 0.5f);
+            }
+        }
+        else
+        {
+            if (skin.tabs == Styles::Tabs::Bar)
+                draw->AddRectFilled(ImVec2(origin.x + markerX, origin.y + std::floor(height * 0.1f)),
+                                    ImVec2(origin.x + markerX + markerWidth, origin.y + height), U32(p.raised), rounding,
+                                    ImDrawFlags_RoundCornersTop);
+            const auto line = std::max(std::floor(fontSize * 0.15f), 2.0f);
+            draw->AddRectFilled(ImVec2(origin.x + markerX, origin.y + height - line),
+                                ImVec2(origin.x + markerX + markerWidth, origin.y + height), U32(p.accent));
+        }
+
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        for (std::size_t i = 0; i < count; i++)
+        {
+            ImGui::SetCursorScreenPos(ImVec2(origin.x + lefts[i], origin.y));
+            if (ImGui::InvisibleButton(std::format("##topTab.{}", i).c_str(), ImVec2(std::max(widthOf(i), 1.0f), height)))
+                result.clicked = static_cast<int>(i);
+            if (afterItem)
+                afterItem(i);
+            const bool hovered = ImGui::IsItemHovered();
+            const bool held = ImGui::IsItemActive();
+            const bool withName = everyName || (shownName && i == selected);
+            if (!withName)
+                ImGui::SetItemTooltip("%s", tabs[i].label);
+            hovers[i] = Approach(hovers[i], hovered ? 1.0f : 0.0f, 20.0f);
+            presses[i] = Approach(presses[i], held ? 1.0f : 0.0f, 30.0f);
+            const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+            // how much of the mark is over this tab
+            const auto cover = std::clamp(1.0f - std::abs(markerX - lefts[i]) / std::max(widthOf(i), 1.0f), 0.0f, 1.0f);
+            if (hovers[i] > 0.01f && cover < 0.99f && skin.tabs != Styles::Tabs::Line)
+                draw->AddRectFilled(ImVec2(min.x, min.y + std::floor(height * 0.1f)), max,
+                                    U32(p.raised, hovers[i] * (1.0f - cover)), rounding,
+                                    filled ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersTop);
+            const auto rest = Mix(p.muted, p.text, hovers[i]);
+            const auto lit = skin.tabs == Styles::Tabs::Round ? p.onAccent : p.text;
+            const auto color = Blend(U32(rest), U32(lit), cover);
+            ImFont* font = withName ? textFont : icons;
+            const auto fontPixels = font->FontSize * (1.0f - presses[i] * 0.06f);
+            const char* text = withName ? texts[i].c_str() : tabs[i].icon;
+            const auto size = font->CalcTextSizeA(fontPixels, FLT_MAX, 0.0f, text);
+            // (clipped to the tab, whose width is still easing)
+            const ImVec4 clip(min.x, min.y, max.x, max.y);
+            draw->AddText(font, fontPixels,
+                          ImVec2(std::floor((min.x + max.x - size.x) * 0.5f),
+                                 std::floor((min.y + max.y - size.y) * 0.5f - 1.0f)),
+                          color, text, nullptr, 0.0f, &clip);
+        }
+        ImGui::PopStyleVar();
+        ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + height));
+        ImGui::Dummy(ImVec2(0, 0));
+        return result;
     }
 }  // namespace IWXMVM::UI::LookWidgets

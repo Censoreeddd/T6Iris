@@ -51,11 +51,14 @@ namespace IWXMVM::UI
             LayoutMath::Placement placement;
             Styles::Tabs tabs;
             Styles::TimelineStyle timeline;
+            Styles::Sections sections;
+            Styles::Sliders sliders;
         };
 
-        // The editor in miniature in a look's colors, corners and layout: the view, the side panel with its rows (the
-        // first selected), the icon rail with its tabs marked as the look marks them, and the timeline with two
-        // tracks and its playhead, each where the look puts it (LayoutMath::Place on a window of 1600 by 900)
+        // The editor in miniature in a look's colors, corners and layout: the view, the side panel with a section's
+        // header and three sliders as the look draws them, the icon rail with its tabs marked as the look marks them
+        // (or the tabs along the panel's top), and the timeline with two tracks and its playhead, each where the look
+        // puts it (LayoutMath::Place on a window of 1600 by 900)
         void DrawLookPicture(ImDrawList* draw, ImVec2 min, ImVec2 max, const LookChoice& look, float fontSize)
         {
             using Palettes::Mix;
@@ -132,20 +135,116 @@ namespace IWXMVM::UI
                         draw->AddRect(cardMin, cardMax, outline, cardRound);
                 }
             }
-            const float rowHeight = height * 0.075f, rowStep = height * 0.125f;
+            // the tabs along the panel's top, where the look has them there: marks for five names, the first lit as the
+            // look lights a tab (a pill, or a line under it)
+            float rowsTop = cardMin.y + height * 0.06f;
+            if (look.placement.railTop)
+            {
+                const float stripTop = cardMin.y + height * 0.02f, stripHeight = height * 0.085f;
+                const float stripLeft = cardMin.x + width * 0.02f, step = (cardMax.x - cardMin.x - width * 0.04f) / 5.0f;
+                const float stripBottom = stripTop + stripHeight, middle = stripTop + stripHeight * 0.5f;
+                const bool pill = look.tabs == Styles::Tabs::Pill || look.tabs == Styles::Tabs::Round;
+                draw->AddLine(ImVec2(cardMin.x, stripBottom), ImVec2(cardMax.x, stripBottom), outline);
+                for (int i = 0; i < 5; ++i)
+                {
+                    const float left = stripLeft + step * static_cast<float>(i), right = left + step;
+                    if (i == 0 && pill)
+                        draw->AddRectFilled(ImVec2(left + 1.0f, stripTop), ImVec2(right - 1.0f, stripBottom),
+                                            Theme::U32(p.accent, look.tabs == Styles::Tabs::Round ? 1.0f : 0.35f),
+                                            stripHeight * 0.5f);
+                    else if (i == 0)
+                        draw->AddRectFilled(ImVec2(left, stripBottom - 2.0f), ImVec2(right, stripBottom), Theme::U32(p.accent));
+                    draw->AddRectFilled(ImVec2(left + step * 0.22f, middle - 1.5f), ImVec2(right - step * 0.22f, middle + 1.5f),
+                                        i == 0 ? Theme::U32(look.tabs == Styles::Tabs::Round ? p.onAccent : p.text, 0.9f)
+                                               : Theme::U32(p.muted, 0.7f),
+                                        1.0f);
+                }
+                rowsTop = stripBottom + height * 0.04f;
+            }
+            // a section's header and three sliders, each as the look draws them
+            const float rowHeight = height * 0.07f, rowStep = height * 0.112f;
+            const float fractions[3] = {0.62f, 0.34f, 0.8f};
+            const auto field = look.glass ? Theme::U32({0xFFFFFF}, 0.14f) : Theme::U32(p.raised);
+            const auto rule = Theme::U32(Mix(p.border, p.bg, 0.3f));
             for (int i = 0; i < 4; ++i)
             {
-                const float top = cardMin.y + height * 0.06f + rowStep * static_cast<float>(i);
+                const float top = rowsTop + rowStep * static_cast<float>(i);
                 const ImVec2 rowMin(cardMin.x + width * 0.025f, top);
-                const ImVec2 rowMax(cardMax.x - width * 0.025f - (i % 2 == 1 ? width * 0.03f : 0.0f), top + rowHeight);
-                draw->AddRectFilled(rowMin, rowMax,
-                                    i == 0 ? Theme::U32(p.accent)
-                                           : look.glass ? Theme::U32({0xFFFFFF}, 0.14f) : Theme::U32(p.raised),
-                                    barRound);
+                const ImVec2 rowMax(cardMax.x - width * 0.025f, top + rowHeight);
+                const float middle = top + rowHeight * 0.5f, rowWidth = rowMax.x - rowMin.x;
+                if (i == 0)
+                {
+                    switch (look.sections)
+                    {
+                        case Styles::Sections::Bar:
+                            draw->AddRectFilled(rowMin, rowMax, field, barRound);
+                            draw->AddTriangleFilled(ImVec2(rowMin.x + rowHeight * 0.3f, middle - rowHeight * 0.18f),
+                                                    ImVec2(rowMin.x + rowHeight * 0.3f, middle + rowHeight * 0.18f),
+                                                    ImVec2(rowMin.x + rowHeight * 0.52f, middle), Theme::U32(p.muted));
+                            break;
+                        case Styles::Sections::Stripe:
+                            draw->AddRectFilled(rowMin, rowMax, Theme::U32(Mix(p.surface, p.raised, 0.45f)), barRound);
+                            draw->AddRectFilled(rowMin, ImVec2(rowMin.x + 2.0f, rowMax.y), Theme::U32(p.accent), 1.0f);
+                            draw->AddRectFilled(ImVec2(rowMin.x + rowWidth * 0.12f, middle - 1.5f),
+                                                ImVec2(rowMin.x + rowWidth * 0.45f, middle + 1.5f), Theme::U32(p.text, 0.9f), 1.0f);
+                            break;
+                        case Styles::Sections::Rule:
+                            draw->AddRectFilled(ImVec2(rowMin.x + rowWidth * 0.1f, middle - 1.5f),
+                                                ImVec2(rowMin.x + rowWidth * 0.45f, middle + 1.5f), Theme::U32(p.text, 0.9f), 1.0f);
+                            draw->AddLine(ImVec2(rowMin.x, rowMax.y), ImVec2(rowMax.x, rowMax.y), rule);
+                            draw->AddLine(ImVec2(rowMin.x, rowMax.y), ImVec2(rowMin.x + rowWidth * 0.5f, rowMax.y),
+                                          Theme::U32(p.accent), 2.0f);
+                            break;
+                        case Styles::Sections::Caps:
+                            draw->AddRectFilled(ImVec2(rowMin.x, middle - 1.0f), ImVec2(rowMin.x + rowWidth * 0.32f, middle + 1.0f),
+                                                Theme::U32(p.muted, 0.9f), 1.0f);
+                            draw->AddCircleFilled(ImVec2(rowMax.x - rowHeight * 0.4f, middle), rowHeight * 0.38f, field, 12);
+                            break;
+                        case Styles::Sections::Card:
+                            draw->AddRectFilled(rowMin, rowMax, field, rowHeight * 0.5f);
+                            draw->AddCircleFilled(ImVec2(rowMax.x - rowHeight * 0.5f, middle), rowHeight * 0.3f,
+                                                  Theme::U32(p.accent), 12);
+                            break;
+                    }
+                    continue;
+                }
+                const float fraction = fractions[i - 1];
+                switch (look.sliders)
+                {
+                    case Styles::Sliders::Fill:
+                        draw->AddRectFilled(rowMin, rowMax, field, barRound);
+                        draw->AddRectFilled(rowMin, ImVec2(rowMin.x + rowWidth * fraction, rowMax.y),
+                                            Theme::U32(p.accent, look.glass ? 0.7f : 0.55f), barRound);
+                        break;
+                    case Styles::Sliders::Line:
+                        draw->AddRectFilled(rowMin, rowMax, field, barRound);
+                        draw->AddLine(ImVec2(rowMin.x, rowMax.y - 1.0f), ImVec2(rowMax.x, rowMax.y - 1.0f), rule);
+                        draw->AddLine(ImVec2(rowMin.x, rowMax.y - 1.0f), ImVec2(rowMin.x + rowWidth * fraction, rowMax.y - 1.0f),
+                                      Theme::U32(p.accent), 2.0f);
+                        break;
+                    case Styles::Sliders::Track:
+                        draw->AddRectFilled(ImVec2(rowMin.x, middle - 1.0f), ImVec2(rowMax.x, middle + 1.0f),
+                                            Theme::U32(Mix(p.surface, p.raised, 0.9f)), 1.0f);
+                        draw->AddRectFilled(ImVec2(rowMin.x, middle - 1.0f), ImVec2(rowMin.x + rowWidth * fraction, middle + 1.0f),
+                                            Theme::U32(p.accent), 1.0f);
+                        draw->AddCircleFilled(ImVec2(rowMin.x + rowWidth * fraction, middle), rowHeight * 0.36f,
+                                              Theme::U32(p.accent), 12);
+                        break;
+                    case Styles::Sliders::Scrub:
+                        draw->AddRectFilled(ImVec2(rowMax.x - rowWidth * 0.34f, middle - 1.5f),
+                                            ImVec2(rowMax.x - rowWidth * 0.08f, middle + 1.5f), Theme::U32(p.accent), 1.0f);
+                        for (float x = rowMax.x - rowWidth * 0.34f; x < rowMax.x - rowWidth * 0.08f; x += 3.0f)
+                            draw->AddLine(ImVec2(x, middle + 3.0f), ImVec2(x + 1.5f, middle + 3.0f), Theme::U32(p.accent, 0.7f));
+                        draw->AddRectFilled(ImVec2(rowMin.x, middle - 1.0f), ImVec2(rowMin.x + rowWidth * 0.38f, middle + 1.0f),
+                                            Theme::U32(p.muted, 0.6f), 1.0f);
+                        break;
+                }
             }
             // the icon rail (a card of its own where the look has cards), the first tab marked as the look marks it
             const auto [railMin, railMax] = part(places.rail);
-            if (cards || look.glass)
+            // (none where the tabs are along the panel's top)
+            const bool hasRail = !look.placement.railTop;
+            if (hasRail && (cards || look.glass))
             {
                 draw->AddRectFilled(railMin, railMax, look.glass ? Theme::U32(p.surface, 0.5f) : Theme::U32(p.surface),
                                     card * 0.7f);
@@ -154,7 +253,7 @@ namespace IWXMVM::UI
             }
             const float iconX = (railMin.x + railMax.x) * 0.5f, iconRadius = width * 0.02f;
             const float railTop = at(0, places.view.top).y, railSpan = at(0, places.view.bottom).y - railTop;
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; hasRail && i < 4; ++i)
             {
                 const ImVec2 center(iconX, railTop + railSpan * (0.14f + 0.2f * static_cast<float>(i)));
                 if (i != 0)
@@ -243,14 +342,15 @@ namespace IWXMVM::UI
             choices.push_back({Styles::CLASSIC_ID, "Classic",
                                "The editor as it has been, in the colors, corners and glass you set below",
                                Theme::Classic(), classicShape, preferences.uiGlass, Theme::ClassicGradient(),
-                               Styles::CLASSIC_PLACEMENT, Styles::CLASSIC_TABS, Styles::CLASSIC_TIMELINE});
+                               Styles::CLASSIC_PLACEMENT, Styles::CLASSIC_TABS, Styles::CLASSIC_TIMELINE,
+                               Styles::Sections::Bar, Styles::Sliders::Fill});
             for (const auto& builtIn : Styles::BUILT_IN)
             {
                 // (in the colors the user gave it, if any)
                 const auto look = Theme::Tinted(builtIn);
                 choices.push_back({look.id, look.name, look.description, look.palette, look.shape, look.glass,
                                    {look.glassDeep, look.glassGlow, look.glassTintA, look.glassTintB}, look.placement,
-                                   look.tabs, look.timeline});
+                                   look.tabs, look.timeline, look.sections, look.sliders});
             }
 
             const float fontSize = ImGui::GetFontSize();

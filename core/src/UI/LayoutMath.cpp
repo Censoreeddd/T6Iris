@@ -72,7 +72,7 @@ namespace IWXMVM::UI::LayoutMath
     Room GetRoom(const Placement& placement, float width, float height, float fontSize)
     {
         const auto edge = Pixels(placement.edge, fontSize);
-        const auto rail = RailWidth(fontSize) + Pixels(placement.inset, fontSize) * 2.0f;
+        const auto rail = placement.railTop ? 0.0f : RailWidth(fontSize) + Pixels(placement.inset, fontSize) * 2.0f;
         return {std::max(width - edge * 2.0f - rail, 0.0f), std::max(height - edge * 2.0f, 0.0f)};
     }
 
@@ -94,7 +94,8 @@ namespace IWXMVM::UI::LayoutMath
     {
         const auto edge = Pixels(placement.edge, fontSize);
         const auto inset = Pixels(placement.inset, fontSize);
-        const auto railWidth = RailWidth(fontSize) + inset * 2.0f;
+        // (no room for a rail whose tabs are along the panel's top)
+        const auto railWidth = placement.railTop ? 0.0f : RailWidth(fontSize) + inset * 2.0f;
         const auto left = edge;
         const auto upper = top + edge;
         const auto lower = std::max(top + height - edge, upper);
@@ -138,7 +139,7 @@ namespace IWXMVM::UI::LayoutMath
         // (the panel's card is also set in by its margin, half of it on the side of the rail if that is next to it)
         const auto margin = Pixels(placement.panelMargin, fontSize);
         const auto railSide = std::floor(margin * 0.5f);
-        const bool railBeside = placement.railLeft == placement.panelLeft;
+        const bool railBeside = !placement.railTop && placement.railLeft == placement.panelLeft;
         places.panel = SetIn(places.panelArea, inset + (railBeside && placement.railLeft ? railSide : margin),
                              inset + margin, inset + (railBeside && !placement.railLeft ? railSide : margin),
                              inset + margin);

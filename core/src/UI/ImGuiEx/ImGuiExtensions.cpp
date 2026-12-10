@@ -13,6 +13,9 @@
 #include "Components/Playback.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Components/CameraManager.hpp"
+#include "UI/LookWidgets.hpp"
+#include "UI/Theme.hpp"
+#include "UI/UIManager.hpp"
 
 namespace ImGuiEx
 {
@@ -174,12 +177,28 @@ namespace ImGuiEx
                     const DragSliderOptions& options)
     {
         using namespace ImGui;
+        namespace Styles = IWXMVM::UI::Styles;
 
         ImGuiWindow* window = GetCurrentWindow();
         if (window->SkipItems)
             return false;
 
+        // how a built-in look draws a value (Classic's, and the looks of fields filled to the value, are drawn below as
+        // they always were; the others by LookWidgets, which has the number alone, a line or a track)
+        const auto* look = IWXMVM::UI::Theme::CurrentLook();
+        const auto sliders = look ? look->sliders : Styles::Sliders::Fill;
+        const bool filled = sliders == Styles::Sliders::Fill;
+        const auto& palette = IWXMVM::UI::Theme::Current();
+
         const ImGuiStyle& style = GetStyle();
+        // (a track needs room under the number for itself)
+        const float room = filled ? 0.0f : IWXMVM::UI::LookWidgets::GetSliderPadding();
+        if (room > 0.0f)
+            PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, style.FramePadding.y + room));
+        // (a track and a number to scrub have no field to outline)
+        const bool fieldless = sliders == Styles::Sliders::Track || sliders == Styles::Sliders::Scrub;
+        if (fieldless)
+            PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
         const ImRect frame(window->DC.CursorPos, window->DC.CursorPos + ImVec2(CalcItemWidth(), GetFrameHeight()));
         const float speed = (v_max - v_min) / ImMax(frame.GetWidth(), 1.0f);
 
@@ -192,17 +211,32 @@ namespace ImGuiEx
         PushStyleColor(ImGuiCol_FrameBg, IM_COL32_BLACK_TRANS);
         PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32_BLACK_TRANS);
         PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32_BLACK_TRANS);
+        // (the look draws the number itself, where it has it: a track's over its track, a scrub's at the left, in the
+        // accent. Until it is typed, when ImGui's field takes over.)
+        const bool hideNumber = IWXMVM::UI::LookWidgets::SliderDrawsNumber() && !TempInputIsActive(window->GetID(label));
+        if (hideNumber)
+            PushStyleColor(ImGuiCol_Text, IM_COL32_BLACK_TRANS);
         const bool changed = DragFloat(label, v, speed, v_min, v_max, format, options.flags);
-        PopStyleColor(3);
+        PopStyleColor(hideNumber ? 4 : 3);
+        if (fieldless)
+            PopStyleVar();
+        if (room > 0.0f)
+            PopStyleVar();
 
         const bool active = IsItemActive();
+        const bool hovered = IsItemHovered();
         splitter.SetCurrentChannel(window->DrawList, 0);
-        window->DrawList->AddRectFilled(
-            frame.Min, frame.Max,
-            GetColorU32(active ? ImGuiCol_FrameBgActive : IsItemHovered() ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg),
-            style.FrameRounding);
+        if (filled)
+        {
+            window->DrawList->AddRectFilled(frame.Min, frame.Max,
+                                            GetColorU32(active    ? ImGuiCol_FrameBgActive
+                                                        : hovered ? ImGuiCol_FrameBgHovered
+                                                                  : ImGuiCol_FrameBg),
+                                            style.FrameRounding);
+        }
 
-        if (!TempInputIsActive(GetItemID()) && v_max > v_min)
+        const bool typing = TempInputIsActive(GetItemID());
+        if (!typing && v_max > v_min)
         {
             const auto ToX = [&](float value) {
                 return frame.Min.x + (ImClamp(value, v_min, v_max) - v_min) / (v_max - v_min) * frame.GetWidth();
@@ -213,12 +247,30 @@ namespace ImGuiEx
             const float valueX = ToX(*v);
             const ImU32 color = GetColorU32(active ? ImGuiCol_SliderGrabActive : ImGuiCol_SliderGrab);
 
-            window->DrawList->AddRectFilled(ImVec2(ImMin(originX, valueX), frame.Min.y),
-                                            ImVec2(ImMax(originX, valueX), frame.Max.y),
-                                            (color & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 90));
-            // the edge at the value stays visible when the value is at the origin
-            const float edgeX = ImClamp(valueX, frame.Min.x + 1.0f, frame.Max.x - 1.0f);
-            window->DrawList->AddLine(ImVec2(edgeX, frame.Min.y), ImVec2(edgeX, frame.Max.y), color, 2.0f);
+            if (filled)
+            {
+                window->DrawList->AddRectFilled(ImVec2(ImMin(originX, valueX), frame.Min.y),
+                                                ImVec2(ImMax(originX, valueX), frame.Max.y),
+                                                (color & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 90));
+                // the edge at the value stays visible when the value is at the origin
+                const float edgeX = ImClamp(valueX, frame.Min.x + 1.0f, frame.Max.x - 1.0f);
+                window->DrawList->AddLine(ImVec2(edgeX, frame.Min.y), ImVec2(edgeX, frame.Max.y), color, 2.0f);
+            }
+            else
+            {
+                char numberText[64];
+                ImFormatString(numberText, IM_ARRAYSIZE(numberText), format, *v);
+                IWXMVM::UI::LookWidgets::DrawSliderBack(
+                    window->DrawList, {frame.Min, frame.Max, originX, valueX, numberText, hovered, active, false});
+                if (sliders == Styles::Sliders::Scrub && hovered)
+                    SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            }
+        }
+        else if (!filled)
+        {
+            // (a number being typed, or a range with nothing in it, has the plain field)
+            IWXMVM::UI::LookWidgets::DrawSliderBack(
+                window->DrawList, {frame.Min, frame.Max, frame.Min.x, frame.Min.x, "", hovered, active, true});
         }
 
         splitter.Merge(window->DrawList);
@@ -278,9 +330,39 @@ namespace ImGuiEx
 
     bool CollapsingHeader(const char* label, ImGuiTreeNodeFlags flags)
     {
+        namespace Styles = IWXMVM::UI::Styles;
         auto* window = ImGui::GetCurrentWindow();
         CloseReveals(window);
-        const bool open = ImGui::CollapsingHeader(label, flags);
+        // a built-in look may draw its headers its own way: ImGui keeps what a header does (whether it is open, the
+        // click, the keys) and is left to draw nothing, the look drawing over the item's corners what it is for
+        const auto* look = IWXMVM::UI::Theme::CurrentLook();
+        const bool own = look != nullptr;
+        bool open;
+        if (own)
+        {
+            const auto& style = ImGui::GetStyle();
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                ImVec2(style.FramePadding.x,
+                                       style.FramePadding.y * IWXMVM::UI::LookWidgets::GetSectionPadding()));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+            ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32_BLACK_TRANS);
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32_BLACK_TRANS);
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive, IM_COL32_BLACK_TRANS);
+            ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_BLACK_TRANS);
+            open = ImGui::CollapsingHeader(label, flags);
+            ImGui::PopStyleColor(4);
+            ImGui::PopStyleVar(2);
+            const auto* labelEnd = ImGui::FindRenderedTextEnd(label);
+            IWXMVM::UI::LookWidgets::DrawSection(
+                window->DrawList, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                {ImGui::GetItemID(), std::string_view(label, static_cast<std::size_t>(labelEnd - label)), open,
+                 ImGui::IsItemHovered(), ImGui::IsItemActive()},
+                IWXMVM::UI::UIManager::Get().GetBoldFont());
+        }
+        else
+        {
+            open = ImGui::CollapsingHeader(label, flags);
+        }
         const auto id = ImGui::GetItemID();
         if (ImGui::IsItemToggledOpen() && open)
             openedAt[id] = ImGui::GetTime();

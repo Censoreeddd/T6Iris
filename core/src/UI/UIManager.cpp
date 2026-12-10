@@ -657,7 +657,7 @@ namespace IWXMVM::UI
             .category = "View",
             .unavailable = []() -> std::optional<std::string> {
                 if (!Theme::CurrentLook())
-                    return "Choose Studio, Cockpit, Motion or Glass in Preferences first: Classic has no scene list";
+                    return "Choose one of the looks (not Classic) in Preferences first: Classic has no scene list";
                 if (!PreferencesConfiguration::Get().uiToolStrip)
                     return "Turn on the tool strip in Preferences first: the scene list sits beside it";
                 return std::nullopt;

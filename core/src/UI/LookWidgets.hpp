@@ -4,6 +4,7 @@
 #include "UI/Styles.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -71,6 +72,67 @@ namespace IWXMVM::UI::LookWidgets
     // small rounded rectangle with a fine outline, Cockpit's a pill, Motion's a thin outlined one, Glass's a frosted
     // pill.)
     std::pair<ImVec2, ImVec2> DrawChip(ImDrawList* draw, ImVec2 anchor, const Chip& chip);
+    // how wide and tall DrawChip makes a chip, so a row of them can be set out before it is drawn
+    ImVec2 MeasureChip(const Chip& chip);
+
+    // A section of a panel, as ImGuiEx::CollapsingHeader draws its header in a look that has its own (Sections::Bar,
+    // ImGui's, is drawn by ImGui itself and not here)
+    struct Section
+    {
+        std::uint32_t id = 0;     // its own number, for its motion
+        std::string_view label;   // what it is called, without the ImGui id after "##"
+        bool open = false;
+        bool hovered = false;
+        bool held = false;
+    };
+    // The header over the corners ImGui gave it, which it leaves bare: Studio's a soft bar with a stripe of the accent
+    // at its edge, Motion's and Composite's the title over a thin rule with a small triangle (and a stretch of the accent
+    // under the title while it is open), Cockpit's small capitals with a round button at the right end, Glass's and
+    // Paper's a rounded card with that button. The triangle or chevron turns as the section opens and closes, and a
+    // header lifts under the mouse. bold is the font of a title (or none for the text's own).
+    void DrawSection(ImDrawList* draw, ImVec2 min, ImVec2 max, const Section& section, ImFont* bold);
+    // how much taller than ImGui's frames the look's headers stand: a multiplier on the frame's padding above and below
+    float GetSectionPadding();
+
+    // One tab of the row along the side panel's top (the placement's railTop): its icon and its name
+    struct TopTab
+    {
+        const char* icon = "";
+        const char* label = "";
+    };
+    struct TopTabsResult
+    {
+        int clicked = -1;     // the index of the tab pressed this frame, or -1
+        bool named = false;   // the names are shown (they fit); else the icons alone
+    };
+    // The tabs as a row at ImGui's cursor, across the window's content width, the one shown (selected) marked as the
+    // look marks its tabs: an underline (Bar's on a raised block), or an accent pill (Pill's tinted, Round's solid),
+    // which slides to the tab clicked. Each tab has its icon and its name where they all fit, else its icon alone (in
+    // the icons font, with the name as its tooltip). afterItem is called with each tab's index once its button is the
+    // last item (to record it). Leaves the cursor under the row.
+    TopTabsResult DrawTopTabs(std::span<const TopTab> tabs, std::size_t selected, ImFont* icons,
+                              const std::function<void(std::size_t)>& afterItem = {});
+
+    // A slider or drag (ImGuiEx::DragSlider) in a look that has its own way (Sliders::Fill is drawn by ImGuiEx itself):
+    // its frame, the x range from where the value starts (its origin) to the value, and its number
+    struct Slider
+    {
+        ImVec2 min, max;       // the frame
+        float fromX = 0.0f;    // the origin of the bar, and the value's own place, as x in the frame
+        float toX = 0.0f;
+        const char* text = ""; // the number as it is shown (drawn here by a track and a scrub, which ImGui leaves bare)
+        bool hovered = false;
+        bool active = false;   // held
+        bool typing = false;   // its number is being typed (the field is ImGui's, drawn plainly)
+    };
+    // What goes behind the number: a field with a line along its foot that runs to the value (Motion); a thin track
+    // under the number with a knob on it (Cockpit, Paper); or the number alone at the left in the accent with a dotted
+    // line under it (Composite). The caller leaves the number to ImGui for a line, and hides it for the others.
+    void DrawSliderBack(ImDrawList* draw, const Slider& slider);
+    // whether DrawSliderBack draws the number itself
+    bool SliderDrawsNumber();
+    // the room a look's sliders need over what ImGui's frame has, in pixels added to the padding above and below
+    float GetSliderPadding();
 
     // What a list over the view (the scene list) is made of. The card it sits on: a shadow, then the pane as the look
     // draws one (rounded as its cards are, a fine outline in the flat looks, frosted in glass), with min and max its

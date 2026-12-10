@@ -27,11 +27,26 @@ namespace
         const double la = Luminance(a), lb = Luminance(b);
         return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
     }
+
+    // How far along from the palette's background to its text a color is, by luminance: 0 at the background and 1 at the
+    // text, whichever of them is the lighter (below 0 on the other side of the background, as Motion's surface is, and
+    // the outlines of Workbench and Composite)
+    double Along(const Palettes::Palette& p, Palettes::Color c)
+    {
+        const double span = Luminance(p.text) - Luminance(p.bg);
+        return std::abs(span) < 1e-6 ? 0.0 : (Luminance(c) - Luminance(p.bg)) / span;
+    }
+
+    // a border that lies below the buttons (an outline), not above them as the other looks' do
+    bool HasOutline(const Palettes::Palette& p)
+    {
+        return Along(p, p.border) < Along(p, p.raised);
+    }
 }  // namespace
 
-TEST("four built-in looks, each with a name, a description and an id of its own, and none of them Classic's")
+TEST("seven built-in looks, each with a name, a description and an id of its own, and none of them Classic's")
 {
-    CHECK(Styles::BUILT_IN.size() == 4);
+    CHECK(Styles::BUILT_IN.size() == 7);
     CHECK(Styles::CLASSIC_ID == "classic");
     std::set<std::string_view> ids, names;
     for (const auto& look : Styles::BUILT_IN)
@@ -48,6 +63,9 @@ TEST("four built-in looks, each with a name, a description and an id of its own,
     CHECK(names.size() == Styles::BUILT_IN.size());
     CHECK(Styles::Find("studio") && Styles::Find("studio")->name == "Studio");
     CHECK(Styles::Find("cockpit") && Styles::Find("motion") && Styles::Find("glass"));
+    CHECK(Styles::Find("workbench") && Styles::Find("workbench")->name == "Workbench");
+    CHECK(Styles::Find("composite") && Styles::Find("composite")->name == "Composite");
+    CHECK(Styles::Find("paper") && Styles::Find("paper")->name == "Paper");
 }
 
 TEST("Classic and an id that isn't a look's find no look, which the editor shows as Classic")
@@ -59,6 +77,7 @@ TEST("Classic and an id that isn't a look's find no look, which the editor shows
     CHECK(Styles::IsKnown("classic"));
     CHECK(Styles::IsKnown("studio") && Styles::IsKnown("cockpit") && Styles::IsKnown("motion") &&
           Styles::IsKnown("glass"));
+    CHECK(Styles::IsKnown("workbench") && Styles::IsKnown("composite") && Styles::IsKnown("paper"));
     CHECK(!Styles::IsKnown(""));
     CHECK(!Styles::IsKnown("neon"));
     // (a palette's id isn't a look's: the two settings don't mix)
@@ -101,7 +120,7 @@ TEST("each look's shape is sane, and its cards are at least as round as its butt
         CHECK(shape.scrollbar > 0.0f && shape.scrollbar <= 1.0f);
         CHECK(shape.spacing >= 0 && shape.spacing <= 2);
     }
-    // the four are told apart by their corners and spacing, as the pictures they follow are
+    // the first four are told apart by their corners and spacing, as the pictures they follow are
     const auto& studio = Styles::Find("studio")->shape;
     const auto& cockpit = Styles::Find("cockpit")->shape;
     const auto& motion = Styles::Find("motion")->shape;
@@ -111,6 +130,14 @@ TEST("each look's shape is sane, and its cards are at least as round as its butt
     CHECK(motion.frame < studio.frame);
     CHECK(studio.spacing == 0 && motion.spacing == 0 && glass.spacing == 2);
     CHECK(motion.borders && glass.borders && !studio.borders && !cockpit.borders);
+    // and the three after them: a 3D package's neutral and square-ish, a compositor's squarer still, and paper's
+    // rounded, all outlined (a light look has fields nothing else would show)
+    const auto& workbench = Styles::Find("workbench")->shape;
+    const auto& composite = Styles::Find("composite")->shape;
+    const auto& paper = Styles::Find("paper")->shape;
+    CHECK(composite.frame <= workbench.frame && workbench.frame <= studio.frame);
+    CHECK(paper.window > studio.window && paper.popup > studio.popup);
+    CHECK(workbench.borders && composite.borders && paper.borders);
 }
 
 TEST("the looks' colors are told apart, and text, hints and the accent's own text stay readable on them")
@@ -164,11 +191,13 @@ TEST("the glass look has a gradient to glow in, and the flat ones have none")
     // (Glass is the only one that is)
     CHECK(Styles::Find("glass")->glass);
     CHECK(!Styles::Find("studio")->glass && !Styles::Find("cockpit")->glass && !Styles::Find("motion")->glass);
+    CHECK(!Styles::Find("workbench")->glass && !Styles::Find("composite")->glass && !Styles::Find("paper")->glass);
 }
 
 TEST("each look places the parts its own way, which Classic's layout is none of")
 {
     CHECK(Styles::CLASSIC_PLACEMENT == LayoutMath::Placement{});
+    CHECK(!Styles::CLASSIC_PLACEMENT.railTop);
     // what Classic has always had: the panel's card 0.45 ems in, the rest side by side, the rail on the right
     CHECK(!Styles::CLASSIC_PLACEMENT.railLeft && !Styles::CLASSIC_PLACEMENT.panelLeft &&
           !Styles::CLASSIC_PLACEMENT.timelineBeside);
@@ -198,6 +227,10 @@ TEST("each look places the parts its own way, which Classic's layout is none of"
     CHECK(Styles::Find("cockpit")->placement.timelineBeside);
     CHECK(Styles::Find("motion")->placement.panelLeft);
     CHECK(Styles::Find("studio")->placement.railLeft && !Styles::Find("studio")->placement.panelLeft);
+    // Composite alone has its tabs as a row along the panel's top (and so no rail), Paper has cards like Glass's
+    for (const auto& look : Styles::BUILT_IN)
+        CHECK(look.placement.railTop == (look.id == "composite"));
+    CHECK(Styles::Find("paper")->placement.inset > 0.0f);
 }
 
 TEST("each look's tabs and timeline are drawn their own way, and the glass's playhead glows")
@@ -215,10 +248,46 @@ TEST("each look's tabs and timeline are drawn their own way, and the glass's pla
         // (a glow is for glass)
         CHECK(!look.timeline.glow || look.glass);
     }
-    // four tab styles over four looks (Glass keeps the pill, which glows there), and a handle of three kinds at least
+    // every tab style is some look's (Glass keeps the pill, which glows there), and a handle of three kinds at least
     CHECK(tabs.size() == 4);
     CHECK(heads.size() >= 3);
     CHECK(Styles::Find("glass")->timeline.glow);
+}
+
+TEST("each look draws its section headers, sliders and readouts in a style, and every style is some look's")
+{
+    std::set<int> sections, sliders, readouts;
+    for (const auto& look : Styles::BUILT_IN)
+    {
+        sections.insert(static_cast<int>(look.sections));
+        sliders.insert(static_cast<int>(look.sliders));
+        readouts.insert(static_cast<int>(look.readouts));
+    }
+    // (five ways to draw a header, four a slider, three places for the readouts at the bottom of the view)
+    CHECK(sections.size() == 5);
+    CHECK(sliders.size() == 4);
+    CHECK(readouts.size() == 3);
+    // no two looks have the same three: that is half of what tells them apart (the rest are the corners, the placement,
+    // the tabs, the timeline and the colors)
+    for (std::size_t a = 0; a < Styles::BUILT_IN.size(); ++a)
+        for (std::size_t b = a + 1; b < Styles::BUILT_IN.size(); ++b)
+        {
+            const auto& x = Styles::BUILT_IN[a];
+            const auto& y = Styles::BUILT_IN[b];
+            CHECK(x.sections != y.sections || x.sliders != y.sliders || x.readouts != y.readouts);
+        }
+    // a tint, which only changes colors, leaves them as they are
+    Styles::Tint tint;
+    tint.accent = 0xFF3B30;
+    for (const auto& look : Styles::BUILT_IN)
+    {
+        const auto tinted = Styles::WithTint(look, tint);
+        CHECK(tinted.sections == look.sections && tinted.sliders == look.sliders && tinted.readouts == look.readouts);
+    }
+    // Composite's values are numbers to scrub, Cockpit's and Paper's sliders have tracks, which have no field to outline
+    CHECK(Styles::Find("composite")->sliders == Styles::Sliders::Scrub);
+    CHECK(Styles::Find("cockpit")->sliders == Styles::Sliders::Track);
+    CHECK(Styles::Find("paper")->sliders == Styles::Sliders::Track);
 }
 
 TEST("Classic's controls are the ones the editor has always had, and each look draws its own")
@@ -231,8 +300,8 @@ TEST("Classic's controls are the ones the editor has always had, and each look d
     for (const auto& look : Styles::BUILT_IN)
     {
         const auto& controls = look.controls;
-        // frames no shorter than usual and not twice as tall
-        CHECK(controls.tall >= 1.0f && controls.tall <= 1.6f);
+        // frames a touch shorter than usual (the compact looks') or taller, and not twice as tall
+        CHECK(controls.tall >= 0.85f && controls.tall <= 1.6f);
         // a knob of 0 is a circle, else a bar of 0.2 to 0.8 ems
         CHECK(controls.knob == 0.0f || (controls.knob >= 0.2f && controls.knob <= 0.8f));
         // an outline is what a button has when frames are bordered: without borders it would have nothing
@@ -328,17 +397,21 @@ TEST("a new background or text brings the surfaces, buttons, borders and muted t
         own.text = look.palette.text.rgb;
         CHECK(SameColors(Styles::WithTint(look, own).palette, look.palette));
 
-        // a purple background: the surfaces lie on the side of it that the look's did (Motion's are a step under its
-        // background), the buttons above them, the borders above those, and the text and the muted text stay readable
+        // a purple background (with light text, for a look whose own is dark: that is a look of the other kind): the
+        // surfaces lie on the side of it that the look's did (Motion's are a step under its background), the buttons
+        // above them, the borders above those (but for an outline, which lies below the buttons), and the text and the
+        // muted text stay readable
         Styles::Tint purple;
         purple.background = 0x1A0A2E;
+        if (Luminance(look.palette.text) < Luminance(look.palette.bg))
+            purple.text = 0xECE6F5;
         const auto p = Styles::WithTint(look, purple).palette;
         CHECK(p.bg == Palettes::Color{0x1A0A2E});
-        const bool surfaceAbove = Luminance(look.palette.surface) >= Luminance(look.palette.bg);
-        CHECK((Luminance(p.surface) >= Luminance(p.bg)) == surfaceAbove);
-        CHECK(Luminance(p.raised) >= Luminance(p.surface));
-        CHECK(Luminance(p.border) >= Luminance(p.raised) * 0.99);
-        CHECK(Luminance(p.text) > Luminance(p.muted));
+        CHECK((Along(p, p.surface) >= 0.0) == (Along(look.palette, look.palette.surface) >= 0.0));
+        CHECK(Along(p, p.raised) >= Along(p, p.surface));
+        if (!HasOutline(look.palette))
+            CHECK(Along(p, p.border) >= Along(p, p.raised) - 0.01);
+        CHECK(Along(p, p.muted) > 0.0 && Along(p, p.muted) < 1.0);
         CHECK(Contrast(p.text, p.surface) >= 7.0);
         CHECK(Contrast(p.muted, p.surface) >= 3.0);
         // the accent and the status colors are as they were
@@ -355,11 +428,12 @@ TEST("a light background with dark text makes a light look whose surfaces step t
     {
         const auto p = Styles::WithTint(look, light).palette;
         // each step goes from the background toward the text, so the buttons are a little darker, the borders darker still
-        // (and the surface too, but for Motion's, which is a step under its background, so over a light one)
-        const bool surfaceAbove = Luminance(look.palette.surface) >= Luminance(look.palette.bg);
-        CHECK((Luminance(p.surface) <= Luminance(p.bg)) == surfaceAbove);
-        CHECK(Luminance(p.raised) <= Luminance(p.surface));
-        CHECK(Luminance(p.border) <= Luminance(p.raised) * 1.01);
+        // (and the surface too, but for Motion's, which is a step under its background, so over a light one, and for
+        // Paper's, which stands over its background)
+        CHECK((Along(p, p.surface) >= 0.0) == (Along(look.palette, look.palette.surface) >= 0.0));
+        CHECK(Along(p, p.raised) >= Along(p, p.surface));
+        if (!HasOutline(look.palette))
+            CHECK(Along(p, p.border) >= Along(p, p.raised) - 0.01);
         CHECK(Luminance(p.muted) < Luminance(p.bg) && Luminance(p.muted) > Luminance(p.text));
         CHECK(Contrast(p.text, p.surface) >= 7.0);
     }

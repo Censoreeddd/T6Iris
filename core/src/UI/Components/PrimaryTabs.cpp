@@ -5,6 +5,7 @@
 #include "Resources.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Layout.hpp"
+#include "UI/LookWidgets.hpp"
 #include "UI/Theme.hpp"
 #include "UI/TimelineSelection.hpp"
 #include "UI/Toasts.hpp"
@@ -585,6 +586,28 @@ namespace IWXMVM::UI
         ImGui::PopStyleVar(2);
     }
 
+    // The tabs as a row along the top of the side panel, in the looks that put them there (the placement's railTop) in
+    // place of the rail and of the tab's name (LookWidgets::DrawTopTabs draws them): each with its icon and name where
+    // they all fit in the panel's width, else the icons alone (and the name as the panel's title again). Returns
+    // whether the names are shown.
+    bool PrimaryTabs::DrawTopTabs()
+    {
+        std::array<LookWidgets::TopTab, TABS.size()> row;
+        std::size_t selected = 0;
+        for (std::size_t i = 0; i < TABS.size(); i++)
+        {
+            row[i] = {TABS[i].icon, TABS[i].label};
+            if (UIManager::Get().GetSelectedTab() == TABS[i].tab)
+                selected = i;
+        }
+        const auto result = LookWidgets::DrawTopTabs(row, selected, UIManager::Get().GetIconFont(), [](std::size_t i) {
+            ImGuiEx::Keyframeable::Record(std::format("tab.{}", TABS[i].name));
+        });
+        if (result.clicked >= 0)
+            UIManager::Get().SelectTab(TABS[static_cast<std::size_t>(result.clicked)].tab);
+        return result.named;
+    }
+
     // what the tab shows, as a path ("Reznov > Clip > ai_walk_f")
     void PrimaryTabs::DrawPath()
     {
@@ -650,11 +673,13 @@ namespace IWXMVM::UI
         {
             ImGui::BeginDisabled(Components::CaptureManager::Get().IsCapturing());
 
-            // the shown tab's name as the card's title (the tabs themselves are the rail's)
+            // the shown tab's name as the card's title (the tabs themselves are the rail's, or in some looks a row along
+            // the card's top, which names them itself if it has the room)
             const auto& style = ImGui::GetStyle();
+            const bool named = Layout::GetPlacement().railTop && DrawTopTabs();
             for (const auto& button : TABS)
             {
-                if (UIManager::Get().GetSelectedTab() != button.tab)
+                if (named || UIManager::Get().GetSelectedTab() != button.tab)
                     continue;
                 ImGui::PushFont(UIManager::Get().GetBoldFont());
                 ImGui::TextUnformatted(button.label);

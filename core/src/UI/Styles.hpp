@@ -85,6 +85,39 @@ namespace IWXMVM::UI::Styles
         float knob;
     };
 
+    // How a panel's section headers (ImGuiEx::CollapsingHeader) are drawn: a plain bar with a small triangle (Bar); a
+    // soft bar with a stripe of the accent at its edge (Stripe); a line of text over a thin rule, with a small
+    // triangle (Rule); small capitals in the muted colour with a round button at the right end (Caps); or a rounded
+    // card with that button (Card). Classic's are ImGui's own.
+    enum class Sections
+    {
+        Bar,
+        Stripe,
+        Rule,
+        Caps,
+        Card,
+    };
+
+    // How the sliders and drags (ImGuiEx::DragSlider) show their value: a field filled to it, with an edge (Fill); a
+    // field with a line under it that runs to it (Line); a thin track with a knob on it (Track); or the number alone,
+    // in the accent with a dotted line under it, as a compositor's values are to scrub (Scrub)
+    enum class Sliders
+    {
+        Fill,
+        Line,
+        Track,
+        Scrub,
+    };
+
+    // Where the readouts along the bottom of the picture (the output's size and rate, the film's time, REC), which sit
+    // just over its bar of shortcuts, are: at its left, in its middle or at its right
+    enum class Readouts
+    {
+        Left,
+        Centre,
+        Right,
+    };
+
     // Classic's: the layout the editor has always had, its tabs a pill, its playhead a triangle with a line of two
     // pixels, filled buttons, fields a step up, frames as they have always been and a knob of 0.55 ems
     inline constexpr LayoutMath::Placement CLASSIC_PLACEMENT{};
@@ -110,13 +143,20 @@ namespace IWXMVM::UI::Styles
         Tabs tabs;
         TimelineStyle timeline;
         Controls controls;
+        Sections sections;
+        Sliders sliders;
+        Readouts readouts;
     };
 
-    // The four looks of the references the editor's UI was drawn after: flat dark panels with a purple accent
-    // (Studio), a black screen of big rounded cards (Cockpit), thin lines on charcoal with a lime accent (Motion) and
-    // frosted glass over green (Glass). Their palettes: bg is the side panel's area, the rail and the timeline,
-    // surface the card on it, raised the buttons and tabs (fields sit between surface and raised).
-    inline constexpr std::array<Look, 4> BUILT_IN = {{
+    // The looks: the four of the references the editor's UI was drawn after (flat dark panels with a purple accent:
+    // Studio; a black screen of big rounded cards: Cockpit; thin lines on charcoal with a lime accent: Motion; frosted
+    // glass over green: Glass), and three in the manner of the editors that artists work in (neutral grey with
+    // blue highlights, as a 3D package has it: Workbench; near-black with tabs along the top and cyan values to
+    // scrub, as a compositor has them: Composite; and a light one of soft cards: Paper). Their palettes: bg is the
+    // side panel's area, the rail and the timeline, surface the card on it, raised the buttons and tabs (fields sit
+    // between surface and raised). Besides colours, each has its own corners, spacing, layout, tabs, section
+    // headers, sliders, readouts and timeline, so they differ in more than their paint.
+    inline constexpr std::array<Look, 7> BUILT_IN = {{
         {"studio",
          "Studio",
          "Flat, dark and compact: a purple accent",
@@ -133,7 +173,11 @@ namespace IWXMVM::UI::Styles
          Tabs::Bar,
          {Head::Flag, 2.0f, false, true},
          // fields sunk into the panel, a small square knob
-         {false, true, 1.0f, 0.4f}},
+         {false, true, 1.0f, 0.4f},
+         // headers with a stripe of the accent, fields filled to their value, readouts at the right
+         Sections::Stripe,
+         Sliders::Fill,
+         Readouts::Right},
         {"cockpit",
          "Cockpit",
          "Black, with big rounded cards and a yellow accent",
@@ -150,7 +194,11 @@ namespace IWXMVM::UI::Styles
          Tabs::Round,
          {Head::Dot, 1.5f, false, false},
          // taller pills, a big round knob
-         {false, false, 1.35f, 0.0f}},
+         {false, false, 1.35f, 0.0f},
+         // headers in small capitals, thin tracks with a knob, readouts at the left like a flight's
+         Sections::Caps,
+         Sliders::Track,
+         Readouts::Left},
         {"motion",
          "Motion",
          "Charcoal panels with thin lines and a lime accent",
@@ -167,7 +215,11 @@ namespace IWXMVM::UI::Styles
          Tabs::Line,
          {Head::Square, 1.0f, false, true},
          // buttons as fine outlines, fields sunk and outlined, a thin knob
-         {true, true, 1.0f, 0.3f}},
+         {true, true, 1.0f, 0.3f},
+         // headers over a rule, a line under a value that runs to it, readouts in the middle
+         Sections::Rule,
+         Sliders::Line,
+         Readouts::Centre},
         {"glass",
          "Glass",
          "Frosted, see-through panels over green, with lime highlights",
@@ -184,7 +236,74 @@ namespace IWXMVM::UI::Styles
          Tabs::Pill,
          {Head::Dot, 2.0f, true, false},
          // frosted panes a little taller, a round knob
-         {false, false, 1.15f, 0.0f}},
+         {false, false, 1.15f, 0.0f},
+         // headers as frosted cards, fields filled round to their value, readouts in the middle like pills
+         Sections::Card,
+         Sliders::Fill,
+         Readouts::Centre},
+        {"workbench",
+         "Workbench",
+         "Neutral grey and compact, with outlines and a blue accent, in the manner of a 3D package",
+         {"workbench", "Workbench", {0x232323}, {0x2E2E2E}, {0x474747}, {0x181818}, {0xDADADA}, {0x9C9C9C}, {0x4B7BD1},
+          {0xFFFFFF}, {0x6BAF6B}, {0xE8A33D}, {0xD9534F}},
+         false,
+         {0},
+         {0},
+         {0},
+         {0},
+         {0.22f, 0.22f, 0.25f, 0.2f, 0, true},
+         // the rail on the left, the panel down the right, the timeline only under the view, all flat
+         {true, false, true, 0.0f, 0.0f, 0.0f},
+         Tabs::Bar,
+         {Head::Triangle, 1.5f, false, true},
+         // fields as filled as the buttons, a small knob
+         {false, false, 0.9f, 0.4f},
+         // headers as ImGui's own bars, fields filled to their value, readouts at the right
+         Sections::Bar,
+         Sliders::Fill,
+         Readouts::Right},
+        {"composite",
+         "Composite",
+         "Near-black, with tabs along the top and cyan values to scrub, in the manner of a compositor",
+         {"composite", "Composite", {0x1A1A1A}, {0x232323}, {0x383838}, {0x0E0E0E}, {0xCDCDCD}, {0x8C8C8C}, {0x3DB8F5},
+          {0x08141C}, {0x5CC28A}, {0xE5B54A}, {0xE5575F}},
+         false,
+         {0},
+         {0},
+         {0},
+         {0},
+         {0.12f, 0.12f, 0.15f, 0.15f, 0, true},
+         // the panel at the left with its tabs along its top, the view beside it, the timeline under both
+         {false, true, false, 0.0f, 0.0f, 0.0f, true},
+         Tabs::Line,
+         {Head::Flag, 1.0f, false, true},
+         // buttons as fine outlines, fields sunk into the panel
+         {true, true, 0.9f, 0.3f},
+         // headers over a rule, values as numbers to scrub, readouts at the left
+         Sections::Rule,
+         Sliders::Scrub,
+         Readouts::Left},
+        {"paper",
+         "Paper",
+         "Light and airy, with soft rounded cards and a teal accent",
+         {"paper", "Paper", {0xDCE0E7}, {0xF7F8FA}, {0xE3E7EE}, {0xC3C9D4}, {0x1B2028}, {0x667085}, {0x0B8A7B},
+          {0xFFFFFF}, {0x2E9E5B}, {0xB7791F}, {0xD64545}},
+         false,
+         {0},
+         {0},
+         {0},
+         {0},
+         {0.5f, 0.8f, 0.7f, 0.8f, 1, true},
+         // cards: the rail and the panel at the left, the timeline only under the view
+         {true, true, true, 0.3f, 0.3f, 0.0f},
+         Tabs::Round,
+         {Head::Dot, 2.0f, false, false},
+         // taller buttons and fields, a round knob
+         {false, false, 1.2f, 0.0f},
+         // headers as cards, thin tracks with a knob, readouts in the middle
+         Sections::Card,
+         Sliders::Track,
+         Readouts::Centre},
     }};
 
     // the look of an id; none for Classic and for an id that isn't one (which the editor treats as Classic)

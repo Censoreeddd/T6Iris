@@ -64,6 +64,9 @@ namespace IWXMVM::UI::LayoutMath
         // the side panel's card is set in from its place by this much too (Classic's 0.45; the rail's side, if the
         // rail is next to the panel, by half of it)
         float panelMargin = 0.45f;
+        // the tabs not as a rail of their own but as a row along the top of the side panel, which draws it (so the rail
+        // has no room: a column of no width at its edge)
+        bool railTop = false;
 
         bool operator==(const Placement&) const = default;
     };

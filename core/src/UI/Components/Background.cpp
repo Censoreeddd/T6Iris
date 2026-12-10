@@ -224,7 +224,9 @@ namespace IWXMVM::UI
             // timeline (which is nothing outside a demo)
             DrawViewFrame(draw, Layout::GetView(), fontSize, palette, glass);
             DrawCard(draw, Layout::GetPanel(), rounding, fontSize, display, palette, glass, texture, pictureSize);
-            DrawCard(draw, Layout::GetRail(), rounding, fontSize, display, palette, glass, texture, pictureSize);
+            // (not for tabs along the panel's top, which leave the rail no room)
+            if (Layout::GetRail().GetWidth() > 0.0f)
+                DrawCard(draw, Layout::GetRail(), rounding, fontSize, display, palette, glass, texture, pictureSize);
             DrawCard(draw, Layout::GetTimeline(), rounding, fontSize, display, palette, glass, texture, pictureSize);
         }
         else if (look)

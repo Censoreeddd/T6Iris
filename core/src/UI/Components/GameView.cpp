@@ -589,41 +589,83 @@ namespace IWXMVM::UI
         }
     }
 
-    // A built-in look's chips in a column down the picture's top right: REC and how long it has recorded, the output's
-    // size and rate, and the film's time. They take no clicks, so they are not part of the overlay.
-    void GameView::DrawReadouts()
+    // A built-in look's chips in a row along the picture's foot, just over its bar of shortcuts (bottom is that bar's
+    // top): REC and how long it has recorded, the output's size and rate, and the film's time, at the left, in the
+    // middle or at the right as the look has them. They take no clicks, so they are not part of the overlay. Returns
+    // the top of the row, or bottom if none is drawn, which the messages stand over.
+    float GameView::DrawReadouts(float bottom)
     {
         namespace Widgets = LookWidgets;
+        const auto* look = Theme::CurrentLook();
+        if (!look)
+            return bottom;
         const auto fontSize = ImGui::GetFontSize();
         const auto margin = std::floor(fontSize * 0.85f);
         const auto gap = std::floor(fontSize * 0.4f);
-        auto* drawList = ImGui::GetWindowDrawList();
-        auto anchor = ImVec2(std::floor(viewportPosition.x + viewportSize.x - margin),
-                             std::floor(viewportPosition.y + margin));
-        const auto below = [&](const std::pair<ImVec2, ImVec2>& drawn) { anchor.y = drawn.second.y + gap; };
-        // (a small picture has room for the chips of what matters most only)
-        const bool roomy = viewportSize.y >= fontSize * 22.0f;
 
         auto& captureManager = Components::CaptureManager::Get();
         const auto& settings = captureManager.GetCaptureSettings();
+        std::vector<Widgets::Chip> chips;
         if (captureManager.IsCapturing() && !captureManager.IsRestarting())
         {
             const auto seconds = settings.framerate > 0 ? static_cast<double>(captureManager.GetCapturedFrameCount()) /
                                                               static_cast<double>(settings.framerate)
                                                         : 0.0;
-            below(Widgets::DrawChip(drawList, anchor, {REC_ID, "", "REC", ReadoutMath::FormatClock(seconds), true}));
+            chips.push_back({REC_ID, "", "REC", ReadoutMath::FormatClock(seconds), true});
         }
-        if (roomy && settings.resolution.width > 0 && settings.resolution.height > 0 && settings.framerate > 0)
-            below(Widgets::DrawChip(drawList, anchor,
-                                    {FORMAT_ID, ICON_FA_FILM, settings.resolution.ToString(),
-                                     std::format("{} fps", settings.framerate)}));
-
+        if (settings.resolution.width > 0 && settings.resolution.height > 0 && settings.framerate > 0)
+            chips.push_back({FORMAT_ID, ICON_FA_FILM, settings.resolution.ToString(),
+                             std::format("{} fps", settings.framerate)});
         const auto tick = Components::Playback::GetTimelineTick();
         const auto end = Components::Playback::GetTimelineEnd();
         auto time = ReadoutMath::FormatClock(tick / 1000.0);
         if (end > 0)
             time += " / " + ReadoutMath::FormatClock(end / 1000.0);
-        below(Widgets::DrawChip(drawList, anchor, {TIME_ID, ICON_FA_CLOCK, "", time}));
+        chips.push_back({TIME_ID, ICON_FA_CLOCK, "", time});
+
+        // (a narrow picture has room for the chips of what matters most only: the output's go first, then REC's)
+        const auto available = viewportSize.x - margin * 2.0f;
+        const auto widthOf = [&] {
+            auto total = gap * static_cast<float>(chips.size() - 1);
+            for (const auto& chip : chips)
+                total += Widgets::MeasureChip(chip).x;
+            return total;
+        };
+        for (const auto id : {FORMAT_ID, REC_ID})
+            if (widthOf() > available)
+                std::erase_if(chips, [&](const Widgets::Chip& chip) { return chip.id == id && chips.size() > 1; });
+        const auto total = std::floor(widthOf());
+        const auto height = Widgets::MeasureChip(chips.back()).y;
+        // a picture too short for the row and its bar has none
+        if (total > available ||
+            viewportSize.y < height + (viewportPosition.y + viewportSize.y - bottom) + margin * 2.0f)
+            return bottom;
+
+        const auto rowBottom = std::floor(bottom - std::floor(fontSize * 0.5f));
+        const auto rowTop = rowBottom - height;
+        float x = viewportPosition.x + margin;
+        switch (look->readouts)
+        {
+            case Styles::Readouts::Centre:
+                x = viewportPosition.x + std::floor((viewportSize.x - total) * 0.5f);
+                break;
+            case Styles::Readouts::Right:
+                x = viewportPosition.x + viewportSize.x - margin - total;
+                break;
+            case Styles::Readouts::Left:
+                // (not under the strip or the scene list, which a short picture lets reach down to its foot)
+                for (const auto& [from, to] : overlay)
+                    if (to.y > rowTop && from.y < rowBottom && from.x < x + total && to.x > x)
+                        x = std::max(x, to.x + gap);
+                break;
+        }
+        auto* drawList = ImGui::GetWindowDrawList();
+        for (const auto& chip : chips)
+        {
+            const auto drawn = Widgets::DrawChip(drawList, ImVec2(x + Widgets::MeasureChip(chip).x, rowTop), chip);
+            x = drawn.second.x + gap;
+        }
+        return rowTop;
     }
 
     // A click on nothing in the view (not in the panels around it, nor on the gizmo's buttons, the strip or a
@@ -1458,16 +1500,17 @@ namespace IWXMVM::UI
                 DrawToolStrip(viewHovered);
             else
                 DrawGizmoControls(viewHovered);
-            if (UsesReadouts())
-                DrawReadouts();
         }
         sceneListRight = sceneList ? sceneList->second.x - viewportPosition.x : 0.0f;
 
         auto messagesBottom = viewportPosition.y + this->viewportSize.y;
+        // (the messages stand over the readouts, which stand over the bar of shortcuts)
+        auto toastsBottom = messagesBottom;
         if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
         {
             messagesBottom = DrawModeStrip(viewportPosition, viewportPosition + this->viewportSize, viewHovered);
             overlay.emplace_back(ImVec2(viewportPosition.x, messagesBottom), viewportPosition + this->viewportSize);
+            toastsBottom = UsesReadouts() ? DrawReadouts(messagesBottom) : messagesBottom;
         }
         // the note when the game's effects run out: some of what plays didn't spawn
         static Components::QualityLogic::EffectsNote effectsNote;
@@ -1483,7 +1526,7 @@ namespace IWXMVM::UI
             Toasts::Show(Components::AddressSpaceLogic::DescribeNearlyOut(*largestBlock));
         const auto messages = Toasts::Draw(
             viewportPosition,
-            ImVec2(viewportPosition.x + this->viewportSize.x, messagesBottom - ImGui::GetFontSize() * 0.5f),
+            ImVec2(viewportPosition.x + this->viewportSize.x, toastsBottom - ImGui::GetFontSize() * 0.5f),
             viewHovered);
         overlay.insert(overlay.end(), messages.begin(), messages.end());
         if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)

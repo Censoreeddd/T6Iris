@@ -201,17 +201,19 @@ namespace
                inner.bottom <= outer.bottom;
     }
 
-    // every placement the layout can be given: the rail and the panel on either side, the timeline wide or beside
+    // every placement the layout can be given: the rail and the panel on either side, the timeline wide or beside, the
+    // tabs as a rail or along the panel's top
     std::vector<LayoutMath::Placement> AllPlacements()
     {
         std::vector<LayoutMath::Placement> placements;
         for (const bool railLeft : {false, true})
             for (const bool panelLeft : {false, true})
                 for (const bool beside : {false, true})
-                    for (const auto [edge, inset, margin] :
-                         {std::array{0.0f, 0.0f, 0.45f}, std::array{0.0f, 0.0f, 0.0f}, std::array{0.3f, 0.3f, 0.0f},
-                          std::array{0.5f, 0.2f, 0.0f}})
-                        placements.push_back({railLeft, panelLeft, beside, edge, inset, margin});
+                    for (const bool railTop : {false, true})
+                        for (const auto [edge, inset, margin] :
+                             {std::array{0.0f, 0.0f, 0.45f}, std::array{0.0f, 0.0f, 0.0f},
+                              std::array{0.3f, 0.3f, 0.0f}, std::array{0.5f, 0.2f, 0.0f}})
+                            placements.push_back({railLeft, panelLeft, beside, edge, inset, margin, railTop});
         return placements;
     }
 }  // namespace
@@ -395,6 +397,35 @@ TEST("cards have twice the inset between them, and the margin from the window's 
     CHECK_NEAR(places.timeline.bottom, top + 880.0f - 12.0f, 0.0f);
     // the rail's card keeps its 3 ems
     CHECK_NEAR(places.rail.Width(), 60.0f, 0.0f);
+}
+
+TEST("tabs along the panel's top leave the rail no room, and the panel and the view all of it")
+{
+    constexpr float top = 19.0f;
+    const auto font = 15.0f;
+    const auto height = 900.0f - top;
+    for (const bool panelLeft : {false, true})
+        for (const auto [edge, inset] : {std::array{0.0f, 0.0f}, std::array{0.3f, 0.3f}})
+        {
+            LayoutMath::Placement placement;
+            placement.railTop = true;
+            placement.panelLeft = panelLeft;
+            placement.edge = edge;
+            placement.inset = inset;
+            const auto fixed = std::floor(edge * font);
+            const auto room = LayoutMath::GetRoom(placement, 1600.0f, height, font);
+            // (no column taken from the width)
+            CHECK_NEAR(room.width, 1600.0f - fixed * 2.0f, 0.0f);
+            const auto layout = LayoutMath::Fit(room.width, room.height, font, {}, true, false);
+            const auto places = LayoutMath::Place(placement, 1600.0f, top, height, font, layout);
+            CHECK_NEAR(places.railArea.Width(), 0.0f, 0.0f);
+            CHECK_NEAR(places.rail.Width(), 0.0f, 0.0f);
+            CHECK_NEAR(places.panelArea.Width() + places.viewArea.Width(), 1600.0f - fixed * 2.0f, 0.0f);
+            // the panel's margin is the same on both its sides (no rail beside it)
+            const auto margin = std::floor(placement.panelMargin * font);
+            CHECK_NEAR(places.panel.left - places.panelArea.left, std::floor(inset * font) + margin, 0.0f);
+            CHECK_NEAR(places.panelArea.right - places.panel.right, std::floor(inset * font) + margin, 0.0f);
+        }
 }
 
 TEST("no placement gives a part a negative size, in a tiny window or none")

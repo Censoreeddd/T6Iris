@@ -27,6 +27,8 @@ namespace IWXMVM::UI
         void RenderSelectedTab();
         void FollowPicks();
         void DrawRail();
+        // the tabs as a row along the panel's top, in the looks that have them there; whether it shows their names
+        bool DrawTopTabs();
         // how far the tab under the header is still below its place, as it rises in
         float rise = 0.0f;
         void DrawPages();
