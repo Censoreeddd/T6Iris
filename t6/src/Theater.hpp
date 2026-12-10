@@ -80,6 +80,11 @@ namespace IWXMVM::T6::Theater
     // logs the first few crashing exceptions for this long (where, and the game's and plugins' addresses on the stack)
     void WatchForCrashes(std::uint32_t milliseconds);
 
+    // The largest free block of the game's address space (bytes) as the watchdog last measured it, which it does every few
+    // seconds once frames run; none before then. Safe from any thread: the editor's note that the game is nearly out of
+    // memory reads it.
+    std::optional<std::uint64_t> GetLargestFreeBlock();
+
     // Reads a film's start and end from its file: the last chunk is the metadata, which starts u32 version,
     // u32 start, u32 end. Exposed for the probe and tests.
     std::optional<FilmTimes> ReadFilmTimes(const std::filesystem::path& path);

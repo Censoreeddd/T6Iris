@@ -29,6 +29,7 @@
 #include "Components/Actors.hpp"
 #include "Components/LiveActors.hpp"
 #include "Components/QualityLogic.hpp"
+#include "Components/AddressSpaceLogic.hpp"
 
 #include "imgui_internal.h"
 
@@ -1075,6 +1076,11 @@ namespace IWXMVM::UI
                 effectsNote, Mod::GetGameInterface()->CountRefusedEffects(), GetTickCount64()))
             Toasts::Show(std::format("Some effects didn't play at {}: the game's 1,024 are all in use",
                                      Toasts::FormatTime(Components::Playback::GetTimelineTick())));
+        // the note when the game's address space runs low: what wants a big piece of it fails, and the game may crash
+        static Components::AddressSpaceLogic::NearlyOutNote nearlyOutNote;
+        if (const auto largestBlock = Mod::GetGameInterface()->GetLargestFreeBlock();
+            Components::AddressSpaceLogic::ShouldNoteNearlyOut(nearlyOutNote, largestBlock, GetTickCount64()))
+            Toasts::Show(Components::AddressSpaceLogic::DescribeNearlyOut(*largestBlock));
         const auto messages = Toasts::Draw(
             viewportPosition,
             ImVec2(viewportPosition.x + this->viewportSize.x, messagesBottom - ImGui::GetFontSize() * 0.5f),

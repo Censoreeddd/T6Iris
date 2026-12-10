@@ -321,6 +321,11 @@ namespace IWXMVM::T6
             return Theater::IsSeeking();
         }
 
+        std::optional<std::uint64_t> GetLargestFreeBlock() override
+        {
+            return Theater::GetLargestFreeBlock();
+        }
+
         bool DoesEscapeOpenDemoMenu() override
         {
             return true;

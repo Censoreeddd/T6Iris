@@ -13,6 +13,32 @@ namespace IWXMVM::Components::AddressSpaceLogic
         return std::format("{} MB free, the largest block {} MB", space.free >> 20, space.largest >> 20);
     }
 
+    bool ShouldNoteNearlyOut(NearlyOutNote& note, std::optional<std::uint64_t> largestBlock, std::uint64_t now)
+    {
+        if (!largestBlock)
+            return false;
+        if (*largestBlock >= RECOVERED_BLOCK)
+        {
+            note = {};
+            return false;
+        }
+        // (between the two lines nothing changes: low stays low, and what isn't low yet isn't)
+        if (*largestBlock >= NEARLY_OUT_BLOCK)
+            return false;
+        if (note.low && note.shownAt && now - *note.shownAt < NEARLY_OUT_REPEAT_MS)
+            return false;
+        note.low = true;
+        note.shownAt = now;
+        return true;
+    }
+
+    std::string DescribeNearlyOut(std::uint64_t largestBlock)
+    {
+        return std::format("The game is nearly out of memory (its largest free piece is {} MB). Save your work and "
+                           "restart the game: it may crash",
+                           largestBlock >> 20);
+    }
+
     RenderNeed GetRenderNeed(std::int32_t width, std::int32_t height, std::uint32_t effects)
     {
         if (effects < HEAVY_EFFECTS || width <= 0 || height <= 0)

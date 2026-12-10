@@ -32,6 +32,49 @@ TEST("address space: described in whole MB")
     CHECK(AddressSpaceLogic::Describe({425 * MB + 7, 325 * MB}) == "425 MB free, the largest block 325 MB");
 }
 
+// The note that the game is nearly out of memory: its largest free block below 40 MB
+
+TEST("nearly out of memory: noted as the largest block falls below 40 MB, again only after a minute while it stays")
+{
+    AddressSpaceLogic::NearlyOutNote note;
+    // nothing measured yet, a fresh game's block, and the line itself (not below it)
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, std::nullopt, 1000));
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, 1019 * MB, 2000));
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, 40 * MB, 3000));
+    // below it: noted once
+    CHECK(AddressSpaceLogic::ShouldNoteNearlyOut(note, 12 * MB, 4000));
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, 12 * MB, 9000));
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, 30 * MB, 63999));
+    // still there a minute after the note: again, and then a minute again
+    CHECK(AddressSpaceLogic::ShouldNoteNearlyOut(note, 12 * MB, 64000));
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, 12 * MB, 70000));
+    CHECK(AddressSpaceLogic::ShouldNoteNearlyOut(note, 12 * MB, 124000));
+}
+
+TEST("nearly out of memory: a block that hovers at the line isn't noted again, one that has recovered is")
+{
+    AddressSpaceLogic::NearlyOutNote note;
+    CHECK(AddressSpaceLogic::ShouldNoteNearlyOut(note, 30 * MB, 1000));
+    // up past the line but not over the recovered one, and down again: the same fall
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, 41 * MB, 2000));
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, 39 * MB, 3000));
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, 63 * MB, 4000));
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, 20 * MB, 5000));
+    // over the recovered line: the next fall is a new one, noted at once
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, 64 * MB, 6000));
+    CHECK(AddressSpaceLogic::ShouldNoteNearlyOut(note, 10 * MB, 7000));
+    // a moment with nothing measured changes nothing
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, std::nullopt, 8000));
+    CHECK(!AddressSpaceLogic::ShouldNoteNearlyOut(note, 10 * MB, 9000));
+}
+
+TEST("nearly out of memory: the note gives the largest piece in whole MB and says to restart")
+{
+    const auto text = AddressSpaceLogic::DescribeNearlyOut(12 * MB + 700000);
+    CHECK(text.find("12 MB") != std::string::npos);
+    CHECK(text.find("restart") != std::string::npos);
+}
+
 // A capture at another size has ReShade make its effects again (see AddressSpaceLogic::GetRenderNeed)
 
 namespace

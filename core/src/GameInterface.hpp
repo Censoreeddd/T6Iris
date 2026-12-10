@@ -236,6 +236,13 @@ namespace IWXMVM
         {
             return 0;
         }
+        // The largest free block of the game's address space in bytes, as last measured (every few seconds, off the
+        // frame's thread); none before it has been, and in a game that doesn't. The view notes when it falls low (see
+        // AddressSpaceLogic::ShouldNoteNearlyOut).
+        virtual std::optional<std::uint64_t> GetLargestFreeBlock()
+        {
+            return std::nullopt;
+        }
         // The map's ambient effects that the mod plays (a campaign level's), none on a map
         // whose own scripts play its effects; and those of a level to hide, by definition, the rest shown
         virtual std::optional<Types::MapEffects> GetMapEffects()

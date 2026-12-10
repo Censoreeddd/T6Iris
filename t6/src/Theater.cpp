@@ -2,6 +2,7 @@
 #include "Theater.hpp"
 #include "Components/DemoSceneLogic.hpp"
 #include "Components/FilmSummaryLogic.hpp"
+#include "Components/AddressSpaceLogic.hpp"
 
 #include <bitset>
 #include <set>
@@ -681,6 +682,9 @@ namespace IWXMVM::T6::Theater
         constexpr std::uint64_t FREEZE_MS = 8000, FREEZE_AGAIN_MS = 20000;
         std::atomic<std::uint64_t> lastFrameAt = 0;
         std::atomic<DWORD> mainThreadId = 0;
+        // the largest free block of the address space as the watchdog last measured it (GetLargestFreeBlock)
+        constexpr std::uint64_t NOT_MEASURED = ~0ull;
+        std::atomic<std::uint64_t> largestFreeBlock = NOT_MEASURED;
 
         // a thread's line for the log (empty for one with nothing of the game's), and whether it runs the game's code
         std::pair<std::string, bool> DescribeThread(DWORD id, bool main)
@@ -754,12 +758,14 @@ namespace IWXMVM::T6::Theater
                     IsGameCode(eip)};
         }
 
-        // The memory left, as a line in the log every so often: how a game that ran out of it got there (a 32-bit game
-        // fails what it allocates, and goes on or ends as that falls out). A warning when it is nearly gone.
-        constexpr std::uint64_t MEMORY_LOG_MS = 30000;
-        void LogMemory()
+        // The memory left, measured every MEMORY_READ_MS (the editor's note that the game is nearly out of memory is made
+        // from it, see GetLargestFreeBlock) and as a line in the log every MEMORY_LOG_MS: how a game that ran out of it
+        // got there (a 32-bit game fails what it allocates, and goes on or ends as that falls out). A warning when it is
+        // nearly gone, and a line as soon as its largest block falls below the editor's note's line: the next one may
+        // come after the crash.
+        constexpr std::uint64_t MEMORY_READ_MS = 5000, MEMORY_LOG_MS = 30000;
+        void LogMemory(const Faults::MemoryStats& stats)
         {
-            const auto stats = Faults::ReadMemory();
             // (what the address space is made of, and its largest pieces and whose: where it went is the question)
             if (stats.freeAddressSpace < (384ull << 20) || stats.largestFreeBlock < (96ull << 20))
                 LOG_WARN("T6: the game is nearly out of memory: {}; {}; its largest pieces: {}",
@@ -775,14 +781,28 @@ namespace IWXMVM::T6::Theater
             std::call_once(started, []() {
                 std::thread([]() {
                     std::uint64_t reportedAt = 0;
+                    std::uint64_t lastMemoryReadAt = 0;
                     std::uint64_t lastMemoryLogAt = 0;
+                    bool nearlyOut = false;
                     for (;;)
                     {
                         Sleep(1000);
-                        if (const auto tick = GetTickCount64(); tick - lastMemoryLogAt >= MEMORY_LOG_MS)
+                        if (const auto tick = GetTickCount64(); tick - lastMemoryReadAt >= MEMORY_READ_MS)
                         {
-                            lastMemoryLogAt = tick;
-                            LogMemory();
+                            lastMemoryReadAt = tick;
+                            const auto stats = Faults::ReadMemory();
+                            largestFreeBlock = stats.largestFreeBlock;
+                            // (the lines of the note: below the first, and not again until it has been over the second)
+                            const bool wasNearlyOut = nearlyOut;
+                            if (stats.largestFreeBlock < Components::AddressSpaceLogic::NEARLY_OUT_BLOCK)
+                                nearlyOut = true;
+                            else if (stats.largestFreeBlock >= Components::AddressSpaceLogic::RECOVERED_BLOCK)
+                                nearlyOut = false;
+                            if (tick - lastMemoryLogAt >= MEMORY_LOG_MS || (nearlyOut && !wasNearlyOut))
+                            {
+                                lastMemoryLogAt = tick;
+                                LogMemory(stats);
+                            }
                         }
                         const auto last = lastFrameAt.load();
                         const auto now = GetTickCount64();
@@ -1104,6 +1124,14 @@ namespace IWXMVM::T6::Theater
     void WatchForCrashes(std::uint32_t milliseconds)
     {
         WatchForCrash(milliseconds);
+    }
+
+    std::optional<std::uint64_t> GetLargestFreeBlock()
+    {
+        const auto block = largestFreeBlock.load();
+        if (block == NOT_MEASURED)
+            return std::nullopt;
+        return block;
     }
 
     void InstallHooks()

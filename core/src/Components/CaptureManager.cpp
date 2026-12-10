@@ -3,6 +3,7 @@
 #include "CaptureManager.hpp"
 #include "ExrSequence.hpp"
 #include "CaptureOutputDirectory.hpp"
+#include "FFmpegLog.hpp"
 #include "TakeRecipe.hpp"
 #include "Components/Actors.hpp"
 #include "Components/CameraManager.hpp"
@@ -38,6 +39,8 @@ namespace IWXMVM::Components
 {
     namespace
     {
+        // where the messages of each encoder of the capture going on go (see FFmpegLog), by pass
+        std::vector<std::filesystem::path> ffmpegLogs;
         std::map<std::filesystem::path, RecordedSEModel> recordingAssets;
         std::map<std::uint32_t, std::string> skippedPlacements;
         std::size_t recordedBoneBytes = 0;
@@ -1160,9 +1163,12 @@ namespace IWXMVM::Components
     }
 
     std::string GetFFmpegCommand(const Components::CaptureSettings& captureSettings, const std::filesystem::path& outputDirectory, const Resolution screenDimensions, std::size_t passIndex,
-                                 std::size_t streamOrdinal, std::filesystem::path& videoFile)
+                                 std::size_t streamOrdinal, std::filesystem::path& videoFile,
+                                 const std::filesystem::path& logFile)
     {
         const auto executable = GetFFmpegPath().string();
+        // (its messages to a file of their own: see FFmpegLog)
+        const auto redirect = FFmpegLog::Redirect(logFile);
         const auto [width, height] = captureSettings.resolution;
         auto filter = std::format("scale={}:{}", width, height);
         if (captureSettings.customOutputSize)
@@ -1177,11 +1183,11 @@ namespace IWXMVM::Components
                 const bool png = captureSettings.outputFormat == OutputFormat::PngSequence;
                 return std::format(
                     "\"\"{}\" -f rawvideo -pix_fmt {} -s {}x{} -r {} -i - -q:v 0 "
-                    "-vf \"{}\" -fps_mode passthrough -n \"{}\\{}_%06d.{}\" 2>&1\"",
+                    "-vf \"{}\" -fps_mode passthrough -n \"{}\\{}_%06d.{}\" {}\"",
                     executable, GetInputPixelFormat(),
                     screenDimensions.width, screenDimensions.height, captureSettings.framerate,
                     filter, outputDirectory.string(),
-                    PassFileStem(captureSettings, passIndex, "_", streamOrdinal), png ? "png" : "tga");
+                    PassFileStem(captureSettings, passIndex, "_", streamOrdinal), png ? "png" : "tga", redirect);
             }
             case OutputFormat::Video:
             {
@@ -1229,9 +1235,9 @@ namespace IWXMVM::Components
                 videoFile = outputDirectory / filename;
                 return std::format(
                     "\"\"{}\" -f rawvideo -pix_fmt {} -s {}x{} -r {} -i - -c:v prores -profile:v {} -q:v 1 "
-                    "-pix_fmt {} -vf \"{}\" -n \"{}\\{}\" 2>&1\"",
+                    "-pix_fmt {} -vf \"{}\" -n \"{}\\{}\" {}\"",
                     executable, GetInputPixelFormat(), screenDimensions.width, screenDimensions.height, captureSettings.framerate, profile,
-                    pixelFormat, filter, outputDirectory.string(), filename);
+                    pixelFormat, filter, outputDirectory.string(), filename, redirect);
             }
             default:
                 LOG_ERROR("Output format not supported");
@@ -1654,7 +1660,9 @@ namespace IWXMVM::Components
         }
         else if (captureSettings.passes.empty())
         {
-            std::string ffmpegCommand = GetFFmpegCommand(captureSettings, pixelDirectory, screenDimensions, 0, 0, firstVideo);
+            ffmpegLogs.assign(1, FFmpegLog::File(PathUtils::GetModPath(), 0));
+            std::string ffmpegCommand =
+                GetFFmpegCommand(captureSettings, pixelDirectory, screenDimensions, 0, 0, firstVideo, ffmpegLogs[0]);
             LOG_DEBUG("ffmpeg command: {}", ffmpegCommand);
             // (in quotes as a whole: cmd /c takes off the first and last, keeping the program's and the file's own)
             pipe = _popen(ffmpegCommand.c_str(), "wb");
@@ -1667,13 +1675,16 @@ namespace IWXMVM::Components
         }
         else
         {
+            ffmpegLogs.clear();
             for (std::size_t i = 0; i < captureSettings.passes.size(); i++)
             {
                 auto& pass = captureSettings.passes[i];
 
                 std::filesystem::path video;
+                const auto stream = IsRerendering() ? replayStreamIndex : i;
+                ffmpegLogs.push_back(FFmpegLog::File(PathUtils::GetModPath(), stream));
                 std::string ffmpegCommand = GetFFmpegCommand(captureSettings, pixelDirectory, screenDimensions, i,
-                                                            IsRerendering() ? replayStreamIndex : i, video);
+                                                            stream, video, ffmpegLogs.back());
                 if (i == 0)
                     firstVideo = std::move(video);
                 LOG_DEBUG("ffmpeg command: {}", ffmpegCommand);
@@ -1795,7 +1806,7 @@ namespace IWXMVM::Components
 
         // _popen pairs with _pclose. Wait for each encoder to finalize its movie and report failures.
         bool encoded = true;
-        const auto closePipe = [&](FILE*& encoder) {
+        const auto closePipe = [&](FILE*& encoder, std::size_t index) {
             if (!encoder)
                 return;
             const bool flushed = std::fflush(encoder) == 0 && !std::ferror(encoder);
@@ -1805,11 +1816,18 @@ namespace IWXMVM::Components
             {
                 encoded = false;
                 LOG_ERROR("FFmpeg could not finish the recording (exit {})", status);
+                // (what it said last, from the file its messages went to)
+                if (index < ffmpegLogs.size())
+                {
+                    const auto tail = FFmpegLog::Tail(ffmpegLogs[index]);
+                    LOG_ERROR("FFmpeg's last messages, from {}:\n{}", ffmpegLogs[index].string(),
+                              tail.empty() ? "(none)" : tail);
+                }
             }
         };
-        closePipe(pipe);
-        for (auto& pass : captureSettings.passes)
-            closePipe(pass.pipe);
+        closePipe(pipe, 0);
+        for (std::size_t i = 0; i < captureSettings.passes.size(); ++i)
+            closePipe(captureSettings.passes[i].pipe, i);
         if (!cameraRecordingFile.empty())
         {
             if (!encoded)

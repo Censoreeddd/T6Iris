@@ -24,6 +24,29 @@ namespace IWXMVM::Components::AddressSpaceLogic
     // "425 MB free, the largest block 325 MB"
     std::string Describe(const AddressSpace& space);
 
+    // ---- the note that the game is nearly out of memory ----
+    // With the largest free block of the address space this small, what wants a piece of that size fails: a big image,
+    // a heap's growth, a capture's frame. The game then ends or goes on without what it couldn't make (one crash was a
+    // Map that wanted 12 MB, with 132 MB free in pieces). The note says so as the block falls below NEARLY_OUT_BLOCK,
+    // again every NEARLY_OUT_REPEAT_MS while it stays there, and anew once it has been over RECOVERED_BLOCK (a good deal
+    // above, so a block that hovers at the line doesn't note it again and again).
+    inline constexpr std::uint64_t NEARLY_OUT_BLOCK = 40ull << 20;
+    inline constexpr std::uint64_t RECOVERED_BLOCK = 64ull << 20;
+    inline constexpr std::uint64_t NEARLY_OUT_REPEAT_MS = 60000;
+
+    struct NearlyOutNote
+    {
+        bool low = false;  // the block fell below NEARLY_OUT_BLOCK and hasn't been over RECOVERED_BLOCK since
+        std::optional<std::uint64_t> shownAt;
+    };
+
+    // Whether to show the note now: the largest free block as the game last measured it (none before it has, or in a
+    // game that doesn't) and now in milliseconds
+    bool ShouldNoteNearlyOut(NearlyOutNote& note, std::optional<std::uint64_t> largestBlock, std::uint64_t now);
+
+    // What the note says
+    std::string DescribeNearlyOut(std::uint64_t largestBlock);
+
     // ---- a capture's render size ----
     // A capture that renders at another size than the window's (2K, 4K) has ReShade make all its effects again at that
     // size: each is compiled at it (none is in ReShade's cache at a size it hasn't had), on a thread for each core of the
