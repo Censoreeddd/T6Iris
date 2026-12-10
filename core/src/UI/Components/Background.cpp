@@ -113,6 +113,64 @@ namespace IWXMVM::UI
                 Theme::DrawGlow(draw, center, size * light.radius * spread, light.color, light.alpha, 0.8f);
             }
         }
+
+        // a soft shadow under a card: three rounded rects spreading out, fainter the further
+        void DrawShadow(ImDrawList* draw, ImVec2 min, ImVec2 max, float rounding, float fontSize, bool glass)
+        {
+            for (int i = 3; i >= 1; --i)
+            {
+                const auto spread = fontSize * 0.12f * static_cast<float>(i);
+                draw->AddRectFilled(ImVec2(min.x - spread, min.y - spread * 0.5f),
+                                    ImVec2(max.x + spread, max.y + spread * 1.5f),
+                                    Theme::U32({0x000000}, glass ? 0.05f : 0.07f), rounding + spread);
+            }
+        }
+
+        // A glass card: the backdrop again inside it, blurred (the frost), the palette's background over it, a sheen
+        // down from the top, and the edge lit, brighter along the top, as light catches glass
+        void DrawGlassCard(ImDrawList* draw, ImVec2 min, ImVec2 max, float rounding, float fontSize, ImVec2 display,
+                           const Palettes::Palette& palette, ImTextureID texture, ImVec2 pictureSize)
+        {
+            draw->PushClipRect(min, max, true);
+            DrawBackdrop(draw, display, palette, texture, pictureSize, texture ? fontSize * 1.1f : 60.0f);
+            draw->PopClipRect();
+            draw->AddRectFilled(min, max, Theme::U32(palette.bg, 0.40f), rounding);
+            draw->AddRectFilledMultiColor(min, ImVec2(max.x, min.y + fontSize * 4.0f), Theme::U32({0xFFFFFF}, 0.06f),
+                                          Theme::U32({0xFFFFFF}, 0.06f), Theme::U32({0xFFFFFF}, 0.0f),
+                                          Theme::U32({0xFFFFFF}, 0.0f));
+            draw->AddRect(min, max, Theme::U32({0xFFFFFF}, 0.10f), rounding);
+            draw->PushClipRect(min, ImVec2(max.x, min.y + fontSize * 2.0f), true);
+            draw->AddRect(min, max, Theme::U32({0xFFFFFF}, 0.16f), rounding);
+            draw->PopClipRect();
+        }
+
+        // a card of a look of floating cards: with its shadow, frosted glass or the palette's surface with a fine outline
+        void DrawCard(ImDrawList* draw, const ImRect& card, float rounding, float fontSize, ImVec2 display,
+                      const Palettes::Palette& palette, bool glass, ImTextureID texture, ImVec2 pictureSize)
+        {
+            if (card.GetWidth() <= 0 || card.GetHeight() <= 0)
+                return;
+            DrawShadow(draw, card.Min, card.Max, rounding, fontSize, glass);
+            if (glass)
+            {
+                DrawGlassCard(draw, card.Min, card.Max, rounding, fontSize, display, palette, texture, pictureSize);
+                return;
+            }
+            draw->AddRectFilled(card.Min, card.Max, Theme::U32(palette.surface), rounding);
+            draw->AddRect(card.Min, card.Max, Theme::U32(Palettes::Mix(palette.surface, palette.text, 0.06f)), rounding);
+        }
+
+        // The view under the cards' look: its picture's frame, a fine line round it (lit, in glass)
+        void DrawViewFrame(ImDrawList* draw, const ImRect& view, float fontSize, const Palettes::Palette& palette,
+                           bool glass)
+        {
+            if (view.GetWidth() <= 0 || view.GetHeight() <= 0)
+                return;
+            DrawShadow(draw, view.Min, view.Max, 0.0f, fontSize, glass);
+            draw->AddRect(ImVec2(view.Min.x - 1.0f, view.Min.y - 1.0f), ImVec2(view.Max.x + 1.0f, view.Max.y + 1.0f),
+                          glass ? Theme::U32({0xFFFFFF}, 0.16f)
+                                : Theme::U32(Palettes::Mix(palette.surface, palette.text, 0.10f)));
+        }
     }  // namespace
 
     void Background::Initialize()
@@ -140,6 +198,10 @@ namespace IWXMVM::UI
         const auto& preferences = PreferencesConfiguration::Get();
         const bool glass = Theme::IsGlass();
         const auto fontSize = ImGui::GetFontSize();
+        const auto& placement = Layout::GetPlacement();
+        // a built-in look: of cards with gaps between them, or of flat panels side by side (Classic's own is below)
+        const bool look = Theme::CurrentLook() != nullptr;
+        const bool cards = look && placement.inset > 0.0f;
 
         ImTextureID texture = nullptr;
         ImVec2 pictureSize{};
@@ -151,53 +213,80 @@ namespace IWXMVM::UI
         }
         else
         {
-            draw->AddRectFilled(ImVec2(0, 0), display, ImGui::GetColorU32(ImVec4(0, 0, 0, 1)));
+            // (a look's cards lie on its background's color, the rest on black)
+            draw->AddRectFilled(ImVec2(0, 0), display, cards ? Theme::U32(palette.bg) : ImGui::GetColorU32(ImVec4(0, 0, 0, 1)));
         }
 
-        // the side panel: its area and the icon rail in the background's colour, and the card the tabs show on,
-        // raised a little with a soft shadow under it (glass: the wallpaper frosted under a see-through card, its
-        // edge lit)
-        const auto area = Layout::GetPanelArea();
-        const auto rail = Layout::GetRail();
-        const auto card = Layout::GetPanel();
-        if (area.GetWidth() > 0 && area.GetHeight() > 0)
+        const auto rounding = ImGui::GetStyle().WindowRounding;
+        if (cards)
         {
-            const auto rounding = ImGui::GetStyle().WindowRounding;
-            if (!glass)
-                draw->AddRectFilled(area.Min, ImVec2(rail.Max.x, area.Max.y), Theme::U32(palette.bg));
-            for (int i = 3; i >= 1; --i)
+            // each part a card of its own over the ground: the view's frame, the side panel, the rail and the
+            // timeline (which is nothing outside a demo)
+            DrawViewFrame(draw, Layout::GetView(), fontSize, palette, glass);
+            DrawCard(draw, Layout::GetPanel(), rounding, fontSize, display, palette, glass, texture, pictureSize);
+            DrawCard(draw, Layout::GetRail(), rounding, fontSize, display, palette, glass, texture, pictureSize);
+            DrawCard(draw, Layout::GetTimeline(), rounding, fontSize, display, palette, glass, texture, pictureSize);
+        }
+        else if (look)
+        {
+            // flat panels side by side: the rail on the background's color, the panel and the timeline on the
+            // surface's, a fine line on each edge between them
+            const auto fill = [&](const ImRect& area, Palettes::Color color) {
+                if (area.GetWidth() > 0 && area.GetHeight() > 0)
+                    draw->AddRectFilled(area.Min, area.Max, Theme::U32(color, glass ? 0.55f : 1.0f));
+            };
+            const auto rail = Layout::GetRailArea();
+            const auto area = Layout::GetPanelArea();
+            const auto timeline = Layout::GetTimelineArea();
+            fill(rail, palette.bg);
+            fill(area, palette.surface);
+            fill(timeline, palette.surface);
+            const auto line = Theme::U32(Palettes::Mix(palette.border, palette.bg, 0.25f));
+            if (rail.GetWidth() > 0 && rail.GetHeight() > 0)
             {
-                const auto spread = fontSize * 0.12f * static_cast<float>(i);
-                draw->AddRectFilled(ImVec2(card.Min.x - spread, card.Min.y - spread * 0.5f),
-                                    ImVec2(card.Max.x + spread, card.Max.y + spread * 1.5f),
-                                    Theme::U32({0x000000}, glass ? 0.05f : 0.07f), rounding + spread);
+                const auto x = std::floor(placement.railLeft ? rail.Max.x : rail.Min.x) + 0.5f;
+                draw->AddLine(ImVec2(x, rail.Min.y), ImVec2(x, rail.Max.y), line);
             }
-            if (glass)
+            if (area.GetWidth() > 0 && area.GetHeight() > 0)
             {
-                // the frost: the backdrop again, blurred, inside the card
-                draw->PushClipRect(card.Min, card.Max, true);
-                DrawBackdrop(draw, display, palette, texture, pictureSize, texture ? fontSize * 1.1f : 60.0f);
-                draw->PopClipRect();
-                draw->AddRectFilled(card.Min, card.Max, Theme::U32(palette.bg, 0.40f), rounding);
-                // a sheen down from the top, and the lit edge: brighter along the top, as light catches glass
-                draw->AddRectFilledMultiColor(card.Min, ImVec2(card.Max.x, card.Min.y + fontSize * 4.0f),
-                                              Theme::U32({0xFFFFFF}, 0.06f), Theme::U32({0xFFFFFF}, 0.06f),
-                                              Theme::U32({0xFFFFFF}, 0.0f), Theme::U32({0xFFFFFF}, 0.0f));
-                draw->AddRect(card.Min, card.Max, Theme::U32({0xFFFFFF}, 0.10f), rounding);
-                draw->PushClipRect(card.Min, ImVec2(card.Max.x, card.Min.y + fontSize * 2.0f), true);
-                draw->AddRect(card.Min, card.Max, Theme::U32({0xFFFFFF}, 0.16f), rounding);
-                draw->PopClipRect();
-                // the rail a glass strip of its own
-                const ImRect strip(ImVec2(rail.Min.x + fontSize * 0.2f, card.Min.y),
-                                   ImVec2(rail.Max.x - fontSize * 0.25f, card.Max.y));
-                draw->AddRectFilled(strip.Min, strip.Max, Theme::U32(palette.surface, 0.4f), rounding);
-                draw->AddRect(strip.Min, strip.Max, Theme::U32({0xFFFFFF}, 0.10f), rounding);
+                const auto x = std::floor(placement.panelLeft ? area.Max.x : area.Min.x) + 0.5f;
+                draw->AddLine(ImVec2(x, area.Min.y), ImVec2(x, area.Max.y), line);
             }
-            else
+            if (timeline.GetWidth() > 0 && timeline.GetHeight() > 0)
             {
-                draw->AddRectFilled(card.Min, card.Max, Theme::U32(palette.surface), rounding);
-                draw->AddRect(card.Min, card.Max, Theme::U32(Palettes::Mix(palette.surface, palette.text, 0.06f)),
-                              rounding);
+                const auto y = std::floor(timeline.Min.y) + 0.5f;
+                draw->AddLine(ImVec2(timeline.Min.x, y), ImVec2(timeline.Max.x, y), line);
+            }
+        }
+        else
+        {
+            // the side panel: its area and the icon rail in the background's colour, and the card the tabs show on,
+            // raised a little with a soft shadow under it (glass: the wallpaper frosted under a see-through card, its
+            // edge lit)
+            const auto area = Layout::GetPanelArea();
+            const auto rail = Layout::GetRail();
+            const auto card = Layout::GetPanel();
+            if (area.GetWidth() > 0 && area.GetHeight() > 0)
+            {
+                if (!glass)
+                    draw->AddRectFilled(area.Min, ImVec2(rail.Max.x, area.Max.y), Theme::U32(palette.bg));
+                DrawShadow(draw, card.Min, card.Max, rounding, fontSize, glass);
+                if (glass)
+                {
+                    // the frost, the sheen and the lit edge
+                    DrawGlassCard(draw, card.Min, card.Max, rounding, fontSize, display, palette, texture, pictureSize);
+                    // the rail a glass strip of its own
+                    const ImRect strip(ImVec2(rail.Min.x + fontSize * 0.2f, card.Min.y),
+                                       ImVec2(rail.Max.x - fontSize * 0.25f, card.Max.y));
+                    draw->AddRectFilled(strip.Min, strip.Max, Theme::U32(palette.surface, 0.4f), rounding);
+                    draw->AddRect(strip.Min, strip.Max, Theme::U32({0xFFFFFF}, 0.10f), rounding);
+                }
+                else
+                {
+                    draw->AddRectFilled(card.Min, card.Max, Theme::U32(palette.surface), rounding);
+                    draw->AddRect(card.Min, card.Max, Theme::U32(Palettes::Mix(palette.surface, palette.text, 0.06f)),
+                                  rounding);
+                }
             }
         }
 

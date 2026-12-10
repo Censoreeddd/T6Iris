@@ -90,6 +90,49 @@ namespace IWXMVM::UI
             return (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT);
         }
 
+        // The playhead's line from top to bottom as the look draws it (UI::Styles::TimelineStyle): its width, on the
+        // pixels it fills, with a soft wider line behind it in a glass look
+        void DrawPlayheadLine(ImDrawList* drawList, float x, float top, float bottom)
+        {
+            const auto look = Theme::CurrentTimeline();
+            // (a line of odd width is centred on a pixel, an even one between two)
+            x = std::floor(x) + (std::fmod(look.line, 2.0f) >= 0.5f ? 0.5f : 0.0f);
+            if (look.glow)
+                drawList->AddLine(ImVec2(x, top), ImVec2(x, bottom), WithAlpha(Theme::Playhead(), 60), look.line + 5.0f);
+            drawList->AddLine(ImVec2(x, top), ImVec2(x, bottom), Theme::Playhead(), look.line);
+        }
+
+        // The playhead's handle on the ruler as the look draws it, its top at y and its size from the font's
+        void DrawPlayheadHead(ImDrawList* drawList, float x, float y, float fontSize)
+        {
+            const auto handle = fontSize * 0.4f;
+            const auto color = Theme::Playhead();
+            switch (Theme::CurrentTimeline().head)
+            {
+                case Styles::Head::Triangle:
+                    drawList->AddTriangleFilled(ImVec2(x - handle, y), ImVec2(x + handle, y),
+                                                ImVec2(x, y + handle * 1.5f), color);
+                    break;
+                case Styles::Head::Flag:
+                {
+                    // a square with a point under it
+                    const std::array<ImVec2, 5> points = {{ImVec2(x - handle, y), ImVec2(x + handle, y),
+                                                           ImVec2(x + handle, y + handle * 1.1f),
+                                                           ImVec2(x, y + handle * 1.9f),
+                                                           ImVec2(x - handle, y + handle * 1.1f)}};
+                    drawList->AddConvexPolyFilled(points.data(), static_cast<int>(points.size()), color);
+                    break;
+                }
+                case Styles::Head::Dot:
+                    drawList->AddCircleFilled(ImVec2(x, y + handle * 1.0f), handle * 1.0f, color, 16);
+                    break;
+                case Styles::Head::Square:
+                    drawList->AddRectFilled(ImVec2(x - handle * 0.8f, y), ImVec2(x + handle * 0.8f, y + handle * 1.5f),
+                                            color, handle * 0.3f);
+                    break;
+            }
+        }
+
         std::optional<Types::Dvar> timescale;
 
         // The tracks' rows drawn this frame, in screen coordinates
@@ -1679,7 +1722,12 @@ namespace IWXMVM::UI
     {
         auto drawList = ImGui::GetWindowDrawList();
         const auto& style = ImGui::GetStyle();
-        drawList->AddRectFilled(ruler.Min, ruler.Max, ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
+        if (Theme::CurrentTimeline().flatRuler)
+            // (flat: no strip of its own, a line under it)
+            drawList->AddLine(ImVec2(ruler.Min.x, ruler.Max.y - 0.5f), ImVec2(ruler.Max.x, ruler.Max.y - 0.5f),
+                              ImGui::GetColorU32(ImGuiCol_Border));
+        else
+            drawList->AddRectFilled(ruler.Min, ruler.Max, ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
         drawList->PushClipRect(ruler.Min, ruler.Max, true);
 
         // which part of the demo shows, along the top, when it isn't all of it
@@ -1709,10 +1757,8 @@ namespace IWXMVM::UI
 
         // the playhead's handle
         const auto playheadX = std::floor(axis.ToX(currentTick));
-        const auto handle = ImGui::GetFontSize() * 0.4f;
-        drawList->AddTriangleFilled(ImVec2(playheadX - handle, ruler.Min.y), ImVec2(playheadX + handle, ruler.Min.y),
-                                    ImVec2(playheadX, ruler.Min.y + handle * 1.5f), Theme::Playhead());
-        drawList->AddLine(ImVec2(playheadX, ruler.Min.y), ImVec2(playheadX, ruler.Max.y), Theme::Playhead(), 2.0f);
+        DrawPlayheadHead(drawList, playheadX, ruler.Min.y, ImGui::GetFontSize());
+        DrawPlayheadLine(drawList, playheadX, ruler.Min.y, ruler.Max.y);
         if (snappedTick &&
             (drag.gesture == Gesture::Move || drag.gesture == Gesture::Scrub || drag.gesture == Gesture::Trim ||
              drag.gesture == Gesture::Range || drag.gesture == Gesture::SpanEnd || drag.gesture == Gesture::SlidePath))
@@ -1870,7 +1916,7 @@ namespace IWXMVM::UI
             drawList->AddLine(ImVec2(x, row.Min.y), ImVec2(x, row.Max.y), SNAP_COLOR);
         }
         const auto playheadX = std::floor(axis.ToX(currentTick));
-        drawList->AddLine(ImVec2(playheadX, row.Min.y), ImVec2(playheadX, row.Max.y), Theme::Playhead(), 2.0f);
+        DrawPlayheadLine(drawList, playheadX, row.Min.y, row.Max.y);
         drawList->PopClipRect();
 
         if (!tooltip.empty() && ImGui::BeginTooltip())
@@ -3487,7 +3533,7 @@ namespace IWXMVM::UI
                                         WithAlpha(SPAN_COLOR, 24));
             }
         }
-        line(currentTick, Theme::Playhead(), 2.0f);
+        DrawPlayheadLine(drawList, std::floor(axis.ToX(currentTick)), lanesView.Min.y, lanesView.Max.y);
         if (snappedTick &&
             (drag.gesture == Gesture::Move || drag.gesture == Gesture::Scrub || drag.gesture == Gesture::Trim ||
              drag.gesture == Gesture::Range || drag.gesture == Gesture::SpanEnd || drag.gesture == Gesture::SlidePath))
@@ -5405,8 +5451,18 @@ namespace IWXMVM::UI
                                  ImGuiWindowFlags_NoScrollWithMouse;
         // stays behind the tool windows (Preferences, Player Loadouts...) when clicked
         flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 6));
+        // (a built-in look has UI::Background draw the timeline's card, or its flat panel, so its window has no
+        // background; a card has room round what is in it)
+        const bool look = Theme::CurrentLook() != nullptr;
+        const bool card = Layout::GetPlacement().inset > 0.0f;
+        const auto fontSize = ImGui::GetFontSize();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                            card ? ImVec2(std::floor(fontSize * 0.7f), std::floor(fontSize * 0.5f)) : ImVec2(8, 6));
+        if (look)
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
         const bool shown = ImGui::Begin("Timeline", nullptr, flags);
+        if (look)
+            ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         if (shown)
         {

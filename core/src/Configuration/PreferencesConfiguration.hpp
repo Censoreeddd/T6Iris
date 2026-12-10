@@ -2,6 +2,10 @@
 #include "Configuration.hpp"
 #include "Types/Keyframe.hpp"
 #include "UI/SavedLayouts.hpp"
+#include "UI/Styles.hpp"
+#include "UI/StylesJson.hpp"
+
+#include <map>
 
 namespace IWXMVM
 {
@@ -26,6 +30,8 @@ namespace IWXMVM
         // the editor's look (UI::Styles): "classic" is the editor as it has been, which the colors, shape and glass
         // below are for; or one of the built-in looks (studio, cockpit, motion, glass), which have their own of those
         std::string uiStyle = "classic";
+        // the colors the user changed in each built-in look, by its id (a look not in here has its own colors)
+        UI::Styles::Tints uiTints;
 
         // the editor's palette (UI::Palettes), as the launcher keeps it too; "custom" the user's own, of these (0xRRGGBB)
         // (a first start's: the T6Iris look, black glass with white text)

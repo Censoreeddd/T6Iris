@@ -3,23 +3,34 @@
 
 #include <imgui_internal.h>
 
-// Where the editor's windows go: the view at the top left, the side panel (the tabs) to its right and the timeline
-// under both, sized by the splitters between them, which config.json keeps (see LayoutMath)
+// Where the editor's windows go: by default the view at the top left, the side panel (the tabs) to its right and the
+// timeline under both, sized by the splitters between them, which config.json keeps (see LayoutMath); the built-in
+// looks (UI/Styles.hpp) put them elsewhere: the tab rail on the left, the panel left of the view, the parts as cards
+// with gaps between them, the timeline only under the view
 namespace IWXMVM::UI::Layout
 {
     // Once a frame, before the layout's windows: where they go this frame, from the window, the font and the
     // splitters
     void Update();
 
-    // where they go, in the window's coordinates (the timeline's is empty outside demos)
+    // Where they go, in the window's coordinates (the timeline's is empty outside demos). Each part has a card, which is
+    // what it is drawn on and its window fills, and a place, which its card is set in from (the room the splitters share
+    // out, with the cards of a look that floats them a gap between). A look that sets the parts side by side
+    // (Classic's) has the card of the view, the rail and the timeline be their place, and the panel's card its place with
+    // a margin round it.
     ImRect GetView();
-    // the card the panel's tabs show on (inside the panel's area, with a margin)
+    ImRect GetViewArea();
+    // the card the panel's tabs show on (inside the panel's place, with a margin)
     ImRect GetPanel();
-    // the panel's whole area, right of the view, and the icon rail of the tabs at the window's right edge
     ImRect GetPanelArea();
+    // the icon rail of the tabs, at the window's left or right edge as the look has it
     ImRect GetRail();
+    ImRect GetRailArea();
     float GetRailWidth();
     ImRect GetTimeline();
+    ImRect GetTimelineArea();
+    // where the look in use puts them this frame (UI::Theme::CurrentPlacement)
+    const LayoutMath::Placement& GetPlacement();
 
     // After the layout's windows: the splitters on the edges between them (a drag sizes the panel or the timeline, a
     // double-click puts it back), and the layout's windows put behind all the others, which ImGui would otherwise

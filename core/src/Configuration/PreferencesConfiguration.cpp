@@ -2,6 +2,7 @@
 #include "PreferencesConfiguration.hpp"
 
 #include "UI/Styles.hpp"
+#include "UI/StylesJson.hpp"
 
 namespace IWXMVM
 {
@@ -40,6 +41,8 @@ namespace IWXMVM
             // (a look this version doesn't have, from a newer one, is Classic)
             if (!UI::Styles::IsKnown(uiStyle))
                 uiStyle = UI::Styles::CLASSIC_ID;
+            // the colors changed in each built-in look: a number for each that was, none for the look's own
+            uiTints = a.contains("tints") ? UI::Styles::TintsFromJson(a["tints"]) : UI::Styles::Tints{};
         }
         if (j.contains(NODE_GAME_MOD) && j[NODE_GAME_MOD].is_string())
             gameMod = j[NODE_GAME_MOD].get<std::string>();
@@ -158,6 +161,9 @@ namespace IWXMVM
                               {"glassBase", uiGlassBase},
                               {"font", uiFont},
                               {"style", uiStyle}};
+        // (only the colors that were changed)
+        if (const auto tints = UI::Styles::TintsToJson(uiTints); !tints.empty())
+            j[NODE_APPEARANCE]["tints"] = tints;
         if (gameMod)
             j[NODE_GAME_MOD] = *gameMod;
         j[NODE_UI_SCALE] = uiScale;

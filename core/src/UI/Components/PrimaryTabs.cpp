@@ -380,7 +380,9 @@ namespace IWXMVM::UI
         }
     }
 
-    // the two pages of the Demo and Scene tabs, as a segmented control: a sunken track, the shown page a raised pill
+    // The two pages of the Demo and Scene tabs, as a segmented control: a sunken track, the shown page a raised pill
+    // (a round one in a look of round tabs); in a look of bars and lines, as tabs along a line, the shown page's
+    // underlined in the accent
     void PrimaryTabs::DrawPages()
     {
         const auto tab = UIManager::Get().GetSelectedTab();
@@ -390,12 +392,30 @@ namespace IWXMVM::UI
 
         const auto& style = ImGui::GetStyle();
         const auto& palette = Theme::Current();
-        const auto inset = std::floor(ImGui::GetFontSize() * 0.2f);
+        const auto tabs = Theme::CurrentTabs();
+        const bool underline = tabs == Styles::Tabs::Bar || tabs == Styles::Tabs::Line;
+        const bool round = tabs == Styles::Tabs::Round;
+        const auto inset = underline ? 0.0f : std::floor(ImGui::GetFontSize() * 0.2f);
+        // (the underline under the buttons: a line of its own, and room for it)
+        const auto lineHeight = underline ? std::max(std::floor(ImGui::GetFontSize() * 0.15f), 2.0f) : 0.0f;
         const auto trackMin = ImGui::GetCursorScreenPos();
         const auto trackWidth = ImGui::GetContentRegionAvail().x;
-        const auto trackHeight = ImGui::GetFrameHeight() + inset * 2;
-        ImGui::GetWindowDrawList()->AddRectFilled(trackMin, ImVec2(trackMin.x + trackWidth, trackMin.y + trackHeight),
-                                                  Theme::U32(palette.bg), style.FrameRounding + inset);
+        const auto trackHeight = ImGui::GetFrameHeight() + inset * 2 + lineHeight;
+        const auto trackRounding = round ? ImGui::GetFrameHeight() * 0.5f + inset : style.FrameRounding + inset;
+        const auto pillRounding = round ? ImGui::GetFrameHeight() * 0.5f : style.FrameRounding;
+        auto* draw = ImGui::GetWindowDrawList();
+        if (underline)
+        {
+            // the line the tabs stand on
+            const auto y = trackMin.y + trackHeight - 0.5f;
+            draw->AddLine(ImVec2(trackMin.x, y), ImVec2(trackMin.x + trackWidth, y),
+                          Theme::U32(Palettes::Mix(palette.border, palette.surface, 0.3f)));
+        }
+        else
+        {
+            draw->AddRectFilled(trackMin, ImVec2(trackMin.x + trackWidth, trackMin.y + trackHeight),
+                                Theme::U32(palette.bg), trackRounding);
+        }
         const auto width = (trackWidth - inset * 2) / static_cast<float>(pages.size());
         const auto current = PanelLogic::GetShownPage(UIManager::Get().GetPage(tab), IsLive());
         // the shown page's pill slides to it (at once when the tab changes)
@@ -412,11 +432,17 @@ namespace IWXMVM::UI
             pillX = targetX;
         pillTab = static_cast<int>(tab);
         pillX = Approach(pillX, targetX, 16.0f);
-        ImGui::GetWindowDrawList()->AddRectFilled(
-            ImVec2(trackMin.x + pillX, trackMin.y + inset),
-            ImVec2(trackMin.x + pillX + std::floor(width), trackMin.y + inset + ImGui::GetFrameHeight()),
-            Theme::U32(palette.raised), style.FrameRounding);
+        if (underline)
+            draw->AddRectFilled(ImVec2(trackMin.x + pillX, trackMin.y + trackHeight - lineHeight),
+                                ImVec2(trackMin.x + pillX + std::floor(width), trackMin.y + trackHeight),
+                                Theme::U32(palette.accent));
+        else
+            draw->AddRectFilled(
+                ImVec2(trackMin.x + pillX, trackMin.y + inset),
+                ImVec2(trackMin.x + pillX + std::floor(width), trackMin.y + inset + ImGui::GetFrameHeight()),
+                Theme::U32(palette.raised), pillRounding);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, style.ItemSpacing.y));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, pillRounding);
         for (std::size_t i = 0; i < pages.size(); i++)
         {
             const auto& page = pages[i];
@@ -437,19 +463,25 @@ namespace IWXMVM::UI
             ImGuiEx::Keyframeable::Record(std::format("page.{}", page.name));
             ImGui::SetItemTooltip("%s", disabled ? "Load a demo first" : page.tooltip);
         }
-        ImGui::PopStyleVar();
+        ImGui::PopStyleVar(2);
         ImGui::SetCursorScreenPos(ImVec2(trackMin.x, trackMin.y + trackHeight + style.ItemSpacing.y));
         ImGui::Dummy(ImVec2(0, 0));
     }
 
-    // The tabs as a column of icons on the window's right edge: the shown one a filled pill in the accent, one under
-    // the mouse a soft one, each's name as its tooltip
+    // The tabs as a column of icons on the window's edge (the right, or the left in a look that has it there): the
+    // shown one marked as the look has it, and one under the mouse softly; each's name is its tooltip. A filled pill in
+    // the accent (a round one, in Round's look) slides to the tab clicked, with a little stretch as it moves; a bar at
+    // the rail's outer edge slides as well in the looks of bars and lines, with a lit square behind the icon (bars) or
+    // none (lines), and the icon in the accent.
     void PrimaryTabs::DrawRail()
     {
         const auto rail = Layout::GetRail();
         if (rail.GetWidth() <= 0 || rail.GetHeight() <= 0)
             return;
         const auto& palette = Theme::Current();
+        const auto tabs = Theme::CurrentTabs();
+        // (the shown tab is a filled shape the icon's color goes onto, or the accent's color on the rail itself)
+        const bool filled = tabs == Styles::Tabs::Pill || tabs == Styles::Tabs::Round;
         const auto fontSize = ImGui::GetFontSize();
         ImGui::SetNextWindowPos(rail.Min);
         ImGui::SetNextWindowSize(rail.GetSize());
@@ -464,7 +496,8 @@ namespace IWXMVM::UI
             ImGui::BeginDisabled(Components::CaptureManager::Get().IsCapturing());
             const auto size = std::floor(rail.GetWidth() - fontSize * 0.7f);
             const auto left = std::floor((rail.GetWidth() - size) * 0.5f);
-            const auto rounding = ImGui::GetStyle().FrameRounding + fontSize * 0.1f;
+            const auto rounding = tabs == Styles::Tabs::Round ? size * 0.5f
+                                                              : ImGui::GetStyle().FrameRounding + fontSize * 0.1f;
             // the icons spread down the rail, each in an even share of its height (the icon at the share's middle)
             const auto padding = ImGui::GetStyle().WindowPadding.y;
             const auto share =
@@ -491,14 +524,29 @@ namespace IWXMVM::UI
             auto* draw = ImGui::GetWindowDrawList();
             const auto origin = ImGui::GetWindowPos();
             {
-                // (glass: the pill glows)
-                if (Theme::IsGlass())
-                    Theme::DrawGlow(draw, ImVec2(origin.x + left + size * 0.5f, origin.y + pillY + size * 0.5f),
-                                    size * 1.2f, palette.accent, 0.45f);
                 const auto up = pillY > target;  // moving up: stretched below, as if pulled
-                draw->AddRectFilled(ImVec2(origin.x + left, origin.y + pillY - (up ? 0.0f : stretch)),
-                                    ImVec2(origin.x + left + size, origin.y + pillY + size + (up ? stretch : 0.0f)),
-                                    Theme::U32(palette.accent), rounding);
+                const ImVec2 pillMin(origin.x + left, origin.y + pillY - (up ? 0.0f : stretch));
+                const ImVec2 pillMax(origin.x + left + size, origin.y + pillY + size + (up ? stretch : 0.0f));
+                if (filled)
+                {
+                    // (glass: the pill glows)
+                    if (Theme::IsGlass())
+                        Theme::DrawGlow(draw, ImVec2(origin.x + left + size * 0.5f, origin.y + pillY + size * 0.5f),
+                                        size * 1.2f, palette.accent, 0.45f);
+                    draw->AddRectFilled(pillMin, pillMax, Theme::U32(palette.accent), rounding);
+                }
+                else
+                {
+                    // a lit square behind the icon (bars), and the bar at the rail's outer edge, which the icon's
+                    // color follows (lines have only that)
+                    if (tabs == Styles::Tabs::Bar)
+                        draw->AddRectFilled(pillMin, pillMax, Theme::U32(palette.raised), rounding);
+                    const auto barWidth = std::max(std::floor(fontSize * 0.18f), 2.0f);
+                    const auto x = Layout::GetPlacement().railLeft ? origin.x : origin.x + rail.GetWidth() - barWidth;
+                    const auto inset = std::floor(size * 0.12f);
+                    draw->AddRectFilled(ImVec2(x, pillMin.y + inset), ImVec2(x + barWidth, pillMax.y - inset),
+                                        Theme::U32(palette.accent));
+                }
             }
             auto* font = UIManager::Get().GetIconFont();
             for (std::size_t i = 0; i < TABS.size(); i++)
@@ -518,10 +566,11 @@ namespace IWXMVM::UI
                 const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
                 // how much of the sliding pill is over this icon
                 const auto cover = std::clamp(1.0f - std::abs(pillY - top(i)) / size, 0.0f, 1.0f);
-                if (hovers[i] > 0.01f && cover < 0.99f)
+                // (a look of lines has no soft pill: the icon's color alone says it)
+                if (hovers[i] > 0.01f && cover < 0.99f && tabs != Styles::Tabs::Line)
                     draw->AddRectFilled(min, max, Theme::U32(palette.raised, hovers[i] * (1.0f - cover)), rounding);
                 const auto rest = Palettes::Mix(palette.muted, palette.text, hovers[i]);
-                const auto color = Blend(rest, palette.onAccent, cover);
+                const auto color = Blend(rest, filled ? palette.onAccent : palette.accent, cover);
                 const auto iconFont = font->FontSize * (1.0f - presses[i] * 0.12f + hovers[i] * (1.0f - cover) * 0.06f);
                 const auto iconSize = font->CalcTextSizeA(iconFont, FLT_MAX, 0.0f, button.icon);
                 draw->AddText(font, iconFont,

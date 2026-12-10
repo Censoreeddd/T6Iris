@@ -39,6 +39,113 @@ namespace IWXMVM::UI::LayoutMath
         return layout;
     }
 
+    namespace
+    {
+        // a box set in from its four sides; one too small for that is a line along its middle
+        Box SetIn(Box box, float left, float top, float right, float bottom)
+        {
+            const auto fit = [](float& low, float& high, float lowIn, float highIn) {
+                if (high - highIn < low + lowIn)
+                    low = high = (low + high) * 0.5f;
+                else
+                {
+                    low += lowIn;
+                    high -= highIn;
+                }
+            };
+            fit(box.left, box.right, left, right);
+            fit(box.top, box.bottom, top, bottom);
+            return box;
+        }
+    }  // namespace
+
+    float Pixels(float ems, float fontSize)
+    {
+        return std::floor(std::max(ems, 0.0f) * fontSize);
+    }
+
+    float RailWidth(float fontSize)
+    {
+        return std::floor(fontSize * RAIL);
+    }
+
+    Room GetRoom(const Placement& placement, float width, float height, float fontSize)
+    {
+        const auto edge = Pixels(placement.edge, fontSize);
+        const auto rail = RailWidth(fontSize) + Pixels(placement.inset, fontSize) * 2.0f;
+        return {std::max(width - edge * 2.0f - rail, 0.0f), std::max(height - edge * 2.0f, 0.0f)};
+    }
+
+    Layout FitPicture(Layout layout, float aspect, float bar, float margin)
+    {
+        const auto pictureHeight = layout.viewHeight - margin * 2.0f - bar;
+        if (aspect > 0.0f && layout.viewWidth > 0.0f && pictureHeight > 0.0f &&
+            (layout.viewWidth - margin * 2.0f) / pictureHeight >= aspect)
+        {
+            const auto width = std::floor(pictureHeight * aspect) + margin * 2.0f;
+            layout.panelWidth += layout.viewWidth - width;
+            layout.viewWidth = width;
+        }
+        return layout;
+    }
+
+    Places Place(const Placement& placement, float width, float top, float height, float fontSize,
+                 const Layout& layout)
+    {
+        const auto edge = Pixels(placement.edge, fontSize);
+        const auto inset = Pixels(placement.inset, fontSize);
+        const auto railWidth = RailWidth(fontSize) + inset * 2.0f;
+        const auto left = edge;
+        const auto upper = top + edge;
+        const auto lower = std::max(top + height - edge, upper);
+        const auto viewBottom = std::min(upper + layout.viewHeight, lower);
+        // (the panel and the rail as tall as the view, or as the window if the timeline is only under the view)
+        const auto columnsBottom = placement.timelineBeside ? lower : viewBottom;
+
+        Places places;
+        // across the window: the rail if it is on the left, the panel and the view (the panel first if it is on the
+        // left), and the rail if it is not
+        auto x = left;
+        const auto column = [&](float columnWidth, float bottom) {
+            const Box box{x, upper, x + columnWidth, bottom};
+            x += columnWidth;
+            return box;
+        };
+        if (placement.railLeft)
+            places.railArea = column(railWidth, columnsBottom);
+        if (placement.panelLeft)
+        {
+            places.panelArea = column(layout.panelWidth, columnsBottom);
+            places.viewArea = column(layout.viewWidth, viewBottom);
+        }
+        else
+        {
+            places.viewArea = column(layout.viewWidth, viewBottom);
+            places.panelArea = column(layout.panelWidth, columnsBottom);
+        }
+        if (!placement.railLeft)
+            places.railArea = column(railWidth, columnsBottom);
+        // under the view, and under the panel and the rail too unless it is only under the view
+        const auto timelineBottom = viewBottom + layout.timelineHeight;
+        places.timelineArea = placement.timelineBeside
+                                  ? Box{places.viewArea.left, viewBottom, places.viewArea.right, timelineBottom}
+                                  : Box{left, viewBottom, std::max(width - edge, left), timelineBottom};
+
+        // the cards
+        places.view = SetIn(places.viewArea, inset, inset, inset, inset);
+        places.rail = SetIn(places.railArea, inset, inset, inset, inset);
+        places.timeline = SetIn(places.timelineArea, inset, inset, inset, inset);
+        // (the panel's card is also set in by its margin, half of it on the side of the rail if that is next to it)
+        const auto margin = Pixels(placement.panelMargin, fontSize);
+        const auto railSide = std::floor(margin * 0.5f);
+        const bool railBeside = placement.railLeft == placement.panelLeft;
+        places.panel = SetIn(places.panelArea, inset + (railBeside && placement.railLeft ? railSide : margin),
+                             inset + margin, inset + (railBeside && !placement.railLeft ? railSide : margin),
+                             inset + margin);
+        places.panel.bottom = std::max(places.panel.bottom, places.panel.top + 1.0f);
+        return places;
+    }
+
     Sizes SetPanel(Sizes sizes, float pixels, float width, float fontSize)
     {
         if (fontSize > 0.0f)

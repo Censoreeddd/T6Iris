@@ -901,7 +901,13 @@ namespace IWXMVM::UI
                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize;
         // stays behind the tool windows (Preferences, Player Loadouts...) when clicked
         flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
+        // (the view of a look of cards is a square frame: the picture fills it to its corners)
+        const bool square = Theme::CurrentLook() && Layout::GetPlacement().inset > 0.0f;
+        if (square)
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
         ImGui::Begin("GameView", NULL, flags);
+        if (square)
+            ImGui::PopStyleVar();
 
         // F and Escape (the fly commands) give the free camera the keyboard and mouse and take them back; holding the
         // right mouse button in the view flies until it is let go. The other cameras have them while the view has

@@ -1,6 +1,8 @@
 #pragma once
 
+#include "UI/LayoutMath.hpp"
 #include "UI/Palettes.hpp"
+#include "UI/Styles.hpp"
 
 // The editor's colors from the palette of the preferences (preferences.palette, Mono by default), or from the palette
 // of the built-in look that preferences.uiStyle chooses (UI/Styles.hpp): ImGui's style, and the editor's own colors
@@ -9,8 +11,21 @@
 // which no grey could replace.
 namespace IWXMVM::UI::Theme
 {
+    // The built-in look in use, with the colors the user changed in it; none for Classic. What the look is for the
+    // editor: its palette and glass here, and how it places the parts and draws the tabs and the timeline below.
+    const Styles::Look* CurrentLook();
+
+    // a built-in look with the colors the user changed in it (the look itself, if none)
+    Styles::Look Tinted(const Styles::Look& look);
+
     // the palette in use: a built-in look's, or Classic's
     const Palettes::Palette& Current();
+
+    // where the tab rail, the side panel and the timeline sit, how the tabs are marked and how the timeline is drawn:
+    // the built-in look's, or the layout the editor has always had
+    LayoutMath::Placement CurrentPlacement();
+    Styles::Tabs CurrentTabs();
+    Styles::TimelineStyle CurrentTimeline();
 
     // Classic's: the glass's from its gradient, the user's own for "custom" (preferences.customBackground and the
     // others), else the shared palette of preferences.palette, the default for one that isn't one. What the editor

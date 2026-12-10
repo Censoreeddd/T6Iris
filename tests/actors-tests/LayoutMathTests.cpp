@@ -171,3 +171,249 @@ TEST("two readouts don't run together in a small picture, and sit where they did
     const LayoutMath::Rect large{92.0f, 122.0f, 635.0f, 357.0f};
     CHECK_NEAR(LayoutMath::PlaceReadout(large, 49.0f, 30.0f, 30.0f, false).first, 92.0f + 150.0f, 0.0f);
 }
+
+namespace
+{
+    using LayoutMath::Box;
+
+    // (a function, since a macro takes the commas of a Box{...} for more arguments)
+    bool Same(const Box& a, const Box& b)
+    {
+        return a == b;
+    }
+
+    float AreaOf(const Box& box)
+    {
+        return box.Width() * box.Height();
+    }
+
+    // how much of two boxes lies in both
+    float Shared(const Box& a, const Box& b)
+    {
+        const auto width = std::min(a.right, b.right) - std::max(a.left, b.left);
+        const auto height = std::min(a.bottom, b.bottom) - std::max(a.top, b.top);
+        return width > 0.0f && height > 0.0f ? width * height : 0.0f;
+    }
+
+    bool Inside(const Box& inner, const Box& outer)
+    {
+        return inner.left >= outer.left && inner.top >= outer.top && inner.right <= outer.right &&
+               inner.bottom <= outer.bottom;
+    }
+
+    // every placement the layout can be given: the rail and the panel on either side, the timeline wide or beside
+    std::vector<LayoutMath::Placement> AllPlacements()
+    {
+        std::vector<LayoutMath::Placement> placements;
+        for (const bool railLeft : {false, true})
+            for (const bool panelLeft : {false, true})
+                for (const bool beside : {false, true})
+                    for (const auto [edge, inset, margin] :
+                         {std::array{0.0f, 0.0f, 0.45f}, std::array{0.0f, 0.0f, 0.0f}, std::array{0.3f, 0.3f, 0.0f},
+                          std::array{0.5f, 0.2f, 0.0f}})
+                        placements.push_back({railLeft, panelLeft, beside, edge, inset, margin});
+        return placements;
+    }
+}  // namespace
+
+TEST("Classic's placement puts the parts where the layout always put them")
+{
+    constexpr float top = 19.0f;
+    for (const auto [width, windowHeight, font] :
+         {std::array{1600.0f, 900.0f, 15.0f}, std::array{1280.0f, 720.0f, 12.0f}, std::array{1920.0f, 1080.0f, 18.0f},
+          std::array{2560.0f, 1440.0f, 24.0f}, std::array{800.0f, 600.0f, 8.0f}})
+    {
+        const auto height = windowHeight - top;
+        for (const bool timeline : {false, true})
+            for (const bool graph : {false, true})
+                for (const auto& sizes : {LayoutMath::Sizes{}, LayoutMath::Sizes{32.0f, 22.0f, 30.0f},
+                                          LayoutMath::Sizes{24.0f, 8.0f, 25.0f}, LayoutMath::Sizes{60.0f, 40.0f, 40.0f}})
+                {
+                    // the layout as it was made: the width less the rail, the height less the menu bar
+                    const auto railWidth = std::floor(font * 3.0f);
+                    const auto room = LayoutMath::GetRoom({}, width, height, font);
+                    CHECK_NEAR(room.width, width - railWidth, 0.0f);
+                    CHECK_NEAR(room.height, height, 0.0f);
+                    const auto layout = LayoutMath::Fit(room.width, room.height, font, sizes, timeline, graph);
+                    const auto places = LayoutMath::Place({}, width, top, height, font, layout);
+
+                    const auto gap = std::floor(font * 0.45f);
+                    CHECK(Same(places.view, Box{0.0f, top, layout.viewWidth, top + layout.viewHeight}));
+                    CHECK(Same(places.viewArea, places.view));
+                    CHECK(Same(places.panelArea, Box{layout.viewWidth, top, width - railWidth, top + layout.viewHeight}));
+                    CHECK(Same(places.rail, Box{width - railWidth, top, width, top + layout.viewHeight}));
+                    CHECK(Same(places.railArea, places.rail));
+                    CHECK(Same(places.panel,
+                               Box{places.panelArea.left + gap, places.panelArea.top + gap,
+                                   places.panelArea.right - std::floor(gap * 0.5f),
+                                   std::max(places.panelArea.bottom - gap, places.panelArea.top + gap + 1.0f)}));
+                    CHECK(Same(places.timeline,
+                               Box{0.0f, places.view.bottom, width, places.view.bottom + layout.timelineHeight}));
+                    CHECK(places.timelineArea == places.timeline);
+                }
+    }
+}
+
+TEST("the picture fits as it did when the card is the view's whole place")
+{
+    // what Layout::Update did: a view too wide gives its excess to the panel, a taller one keeps its height
+    for (const float aspect : {0.0f, 1.0f, 4.0f / 3.0f, 16.0f / 9.0f, 21.0f / 9.0f})
+        for (const float viewWidth : {120.0f, 640.0f, 1210.0f})
+            for (const float viewHeight : {200.0f, 500.0f, 671.0f})
+            {
+                const LayoutMath::Layout layout{viewWidth, viewHeight, 390.0f, 210.0f};
+                const auto bar = 40.0f;
+                auto expected = layout;
+                const auto pictureHeight = layout.viewHeight - bar;
+                if (aspect > 0 && layout.viewWidth > 0 && pictureHeight > 0 &&
+                    layout.viewWidth / pictureHeight >= aspect)
+                {
+                    const auto width = std::floor(pictureHeight * aspect);
+                    expected.panelWidth += layout.viewWidth - width;
+                    expected.viewWidth = width;
+                }
+                CHECK(LayoutMath::FitPicture(layout, aspect, bar, 0.0f) == expected);
+            }
+}
+
+TEST("with cards, the picture fills the view's card to the pixel, and the panel gets what is over")
+{
+    const LayoutMath::Layout layout{1210.0f, 671.0f, 390.0f, 210.0f};
+    const auto margin = 5.0f, bar = 40.0f;
+    const auto fitted = LayoutMath::FitPicture(layout, 16.0f / 9.0f, bar, margin);
+    // the picture is 16:9 in the card, under the bar
+    const auto cardWidth = fitted.viewWidth - margin * 2.0f;
+    const auto pictureHeight = fitted.viewHeight - margin * 2.0f - bar;
+    CHECK(std::abs(cardWidth / pictureHeight - 16.0f / 9.0f) < 0.01f);
+    CHECK_NEAR(fitted.viewWidth + fitted.panelWidth, layout.viewWidth + layout.panelWidth, 0.0f);
+    CHECK_NEAR(fitted.viewHeight, layout.viewHeight, 0.0f);
+    // a view too tall for the picture's shape keeps all it has
+    const LayoutMath::Layout narrow{500.0f, 900.0f, 390.0f, 210.0f};
+    CHECK(LayoutMath::FitPicture(narrow, 16.0f / 9.0f, bar, margin) == narrow);
+    // one with no room for a picture is left alone
+    const LayoutMath::Layout flat{500.0f, 30.0f, 390.0f, 210.0f};
+    CHECK(LayoutMath::FitPicture(flat, 16.0f / 9.0f, bar, margin) == flat);
+}
+
+TEST("the places fill the window less its edge, and don't overlap, whichever side the parts are on")
+{
+    constexpr float top = 19.0f;
+    for (const auto& placement : AllPlacements())
+        for (const bool timeline : {false, true})
+        {
+            const auto font = 15.0f;
+            const auto height = 900.0f - top;
+            const auto room = LayoutMath::GetRoom(placement, 1600.0f, height, font);
+            const auto layout = LayoutMath::Fit(room.width, room.height, font, {}, timeline, false);
+            const auto places = LayoutMath::Place(placement, 1600.0f, top, height, font, layout);
+
+            const auto edge = std::floor(placement.edge * font);
+            const Box window{edge, top + edge, 1600.0f - edge, 900.0f - edge};
+            const std::array areas = {places.viewArea, places.panelArea, places.railArea, places.timelineArea};
+            float total = 0.0f;
+            for (std::size_t i = 0; i < areas.size(); ++i)
+            {
+                CHECK(Inside(areas[i], window));
+                total += AreaOf(areas[i]);
+                for (std::size_t j = i + 1; j < areas.size(); ++j)
+                    CHECK_NEAR(Shared(areas[i], areas[j]), 0.0f, 0.0f);
+            }
+            CHECK_NEAR(total, AreaOf(window), 0.0f);
+
+            // each card inside its place
+            CHECK(Inside(places.view, places.viewArea));
+            CHECK(Inside(places.panel, places.panelArea));
+            CHECK(Inside(places.rail, places.railArea));
+            CHECK(Inside(places.timeline, places.timelineArea));
+        }
+}
+
+TEST("the rail, panel and timeline sit on the sides the placement says")
+{
+    constexpr float top = 19.0f;
+    const auto font = 15.0f;
+    const auto height = 900.0f - top;
+    for (const auto& placement : AllPlacements())
+    {
+        const auto room = LayoutMath::GetRoom(placement, 1600.0f, height, font);
+        const auto layout = LayoutMath::Fit(room.width, room.height, font, {}, true, false);
+        const auto places = LayoutMath::Place(placement, 1600.0f, top, height, font, layout);
+        const auto edge = std::floor(placement.edge * font);
+
+        // the rail is at the window's edge, on its side
+        if (placement.railLeft)
+            CHECK_NEAR(places.railArea.left, edge, 0.0f);
+        else
+            CHECK_NEAR(places.railArea.right, 1600.0f - edge, 0.0f);
+        // the panel and the view are side by side, each way round, and next to the rail as the placement has it
+        if (placement.panelLeft)
+            CHECK_NEAR(places.panelArea.right, places.viewArea.left, 0.0f);
+        else
+            CHECK_NEAR(places.viewArea.right, places.panelArea.left, 0.0f);
+        // the timeline is under the view; as wide as the window, or only as wide as the view
+        CHECK_NEAR(places.timelineArea.top, places.viewArea.bottom, 0.0f);
+        if (placement.timelineBeside)
+        {
+            CHECK_NEAR(places.timelineArea.left, places.viewArea.left, 0.0f);
+            CHECK_NEAR(places.timelineArea.right, places.viewArea.right, 0.0f);
+            // and the panel and the rail go down beside it, to the window's foot
+            CHECK_NEAR(places.panelArea.bottom, places.timelineArea.bottom, 0.0f);
+            CHECK_NEAR(places.railArea.bottom, places.timelineArea.bottom, 0.0f);
+        }
+        else
+        {
+            CHECK_NEAR(places.timelineArea.left, edge, 0.0f);
+            CHECK_NEAR(places.timelineArea.right, 1600.0f - edge, 0.0f);
+            CHECK_NEAR(places.panelArea.bottom, places.viewArea.bottom, 0.0f);
+            CHECK_NEAR(places.railArea.bottom, places.viewArea.bottom, 0.0f);
+        }
+        // the panel keeps the width the splitter gave it, the view its own
+        CHECK_NEAR(places.panelArea.Width(), layout.panelWidth, 0.0f);
+        CHECK_NEAR(places.viewArea.Width(), layout.viewWidth, 0.0f);
+    }
+}
+
+TEST("cards have twice the inset between them, and the margin from the window's edge is edge plus inset")
+{
+    LayoutMath::Placement placement;
+    placement.edge = 0.3f;
+    placement.inset = 0.3f;
+    placement.panelMargin = 0.0f;
+    placement.railLeft = true;
+    const auto font = 20.0f;
+    const auto top = 20.0f;
+    const auto room = LayoutMath::GetRoom(placement, 1600.0f, 880.0f, font);
+    const auto layout = LayoutMath::Fit(room.width, room.height, font, {}, true, false);
+    const auto places = LayoutMath::Place(placement, 1600.0f, top, 880.0f, font, layout);
+    // 0.3 ems of 20 px is 6 px: 12 between two cards, 12 from the window's edge
+    CHECK_NEAR(places.rail.left, 12.0f, 0.0f);
+    CHECK_NEAR(places.view.left - places.rail.right, 12.0f, 0.0f);
+    CHECK_NEAR(places.panel.left - places.view.right, 12.0f, 0.0f);
+    CHECK_NEAR(places.timeline.top - places.view.bottom, 12.0f, 0.0f);
+    CHECK_NEAR(places.panel.right, 1600.0f - 12.0f, 0.0f);
+    CHECK_NEAR(places.view.top, top + 12.0f, 0.0f);
+    CHECK_NEAR(places.timeline.bottom, top + 880.0f - 12.0f, 0.0f);
+    // the rail's card keeps its 3 ems
+    CHECK_NEAR(places.rail.Width(), 60.0f, 0.0f);
+}
+
+TEST("no placement gives a part a negative size, in a tiny window or none")
+{
+    for (const auto& placement : AllPlacements())
+        for (const float size : {0.0f, 1.0f, 40.0f, 150.0f, 300.0f})
+            for (const bool timeline : {false, true})
+            {
+                const auto room = LayoutMath::GetRoom(placement, size, size, 15.0f);
+                CHECK(room.width >= 0.0f && room.height >= 0.0f);
+                const auto layout = LayoutMath::Fit(room.width, room.height, 15.0f, {}, timeline, true);
+                const auto places = LayoutMath::Place(placement, size, 19.0f, size, 15.0f, layout);
+                for (const auto& box : {places.view, places.panel, places.rail, places.timeline, places.viewArea,
+                                        places.panelArea, places.railArea, places.timelineArea})
+                {
+                    CHECK(box.Width() >= 0.0f);
+                    CHECK(box.Height() >= 0.0f);
+                    CHECK(std::isfinite(box.left) && std::isfinite(box.top) && std::isfinite(box.right) &&
+                          std::isfinite(box.bottom));
+                }
+            }
+}

@@ -13,12 +13,52 @@ namespace IWXMVM::UI::Theme
         using Palettes::Mix;
     }  // namespace
 
+    Styles::Look Tinted(const Styles::Look& look)
+    {
+        const auto& tints = PreferencesConfiguration::Get().uiTints;
+        const auto it = tints.find(look.id);
+        return it == tints.end() || !it->second.Any() ? look : Styles::WithTint(look, it->second);
+    }
+
+    const Styles::Look* CurrentLook()
+    {
+        const auto* look = Styles::Find(PreferencesConfiguration::Get().uiStyle);
+        if (!look)
+            return nullptr;
+        // (with the colors the user changed in it, made once a call as the custom palette is: the same look's each time)
+        const auto& tints = PreferencesConfiguration::Get().uiTints;
+        const auto it = tints.find(look->id);
+        if (it == tints.end() || !it->second.Any())
+            return look;
+        static Styles::Look tinted;
+        tinted = Styles::WithTint(*look, it->second);
+        return &tinted;
+    }
+
     const Palettes::Palette& Current()
     {
         // a built-in look's own colours (Classic, and an id that isn't a look's, is the user's own settings)
-        if (const auto* look = Styles::Find(PreferencesConfiguration::Get().uiStyle))
+        if (const auto* look = CurrentLook())
             return look->palette;
         return Classic();
+    }
+
+    LayoutMath::Placement CurrentPlacement()
+    {
+        const auto* look = CurrentLook();
+        return look ? look->placement : Styles::CLASSIC_PLACEMENT;
+    }
+
+    Styles::Tabs CurrentTabs()
+    {
+        const auto* look = CurrentLook();
+        return look ? look->tabs : Styles::CLASSIC_TABS;
+    }
+
+    Styles::TimelineStyle CurrentTimeline()
+    {
+        const auto* look = CurrentLook();
+        return look ? look->timeline : Styles::CLASSIC_TIMELINE;
     }
 
     const Palettes::Palette& Classic()
@@ -210,15 +250,14 @@ namespace IWXMVM::UI::Theme
 
     bool IsGlass()
     {
-        const auto& preferences = PreferencesConfiguration::Get();
-        if (const auto* look = Styles::Find(preferences.uiStyle))
+        if (const auto* look = CurrentLook())
             return look->glass;
-        return preferences.uiGlass;
+        return PreferencesConfiguration::Get().uiGlass;
     }
 
     Gradient GlassGradient()
     {
-        if (const auto* look = Styles::Find(PreferencesConfiguration::Get().uiStyle))
+        if (const auto* look = CurrentLook())
             return {look->glassDeep, look->glassGlow, look->glassTintA, look->glassTintB};
         return ClassicGradient();
     }

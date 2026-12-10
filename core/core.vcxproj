@@ -524,6 +524,7 @@
     <ClInclude Include="src\UI\Commands.hpp" />
     <ClInclude Include="src\UI\Palettes.hpp" />
     <ClInclude Include="src\UI\Styles.hpp" />
+    <ClInclude Include="src\UI\StylesJson.hpp" />
     <ClInclude Include="src\UI\Theme.hpp" />
     <ClInclude Include="src\UI\Toasts.hpp" />
     <ClInclude Include="src\Components\UndoHistory.hpp" />

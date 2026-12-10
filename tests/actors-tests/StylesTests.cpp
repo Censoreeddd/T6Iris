@@ -2,6 +2,7 @@
 #include "Test.hpp"
 
 #include "UI/Styles.hpp"
+#include "UI/StylesJson.hpp"
 
 #include <set>
 
@@ -163,4 +164,223 @@ TEST("the glass look has a gradient to glow in, and the flat ones have none")
     // (Glass is the only one that is)
     CHECK(Styles::Find("glass")->glass);
     CHECK(!Styles::Find("studio")->glass && !Styles::Find("cockpit")->glass && !Styles::Find("motion")->glass);
+}
+
+TEST("each look places the parts its own way, which Classic's layout is none of")
+{
+    CHECK(Styles::CLASSIC_PLACEMENT == LayoutMath::Placement{});
+    // what Classic has always had: the panel's card 0.45 ems in, the rest side by side, the rail on the right
+    CHECK(!Styles::CLASSIC_PLACEMENT.railLeft && !Styles::CLASSIC_PLACEMENT.panelLeft &&
+          !Styles::CLASSIC_PLACEMENT.timelineBeside);
+    CHECK_NEAR(Styles::CLASSIC_PLACEMENT.edge, 0.0f, 0.0f);
+    CHECK_NEAR(Styles::CLASSIC_PLACEMENT.inset, 0.0f, 0.0f);
+    CHECK_NEAR(Styles::CLASSIC_PLACEMENT.panelMargin, 0.45f, 0.0f);
+    for (std::size_t i = 0; i < Styles::BUILT_IN.size(); ++i)
+    {
+        const auto& look = Styles::BUILT_IN[i];
+        CHECK(!(look.placement == Styles::CLASSIC_PLACEMENT));
+        for (std::size_t j = i + 1; j < Styles::BUILT_IN.size(); ++j)
+            CHECK(!(look.placement == Styles::BUILT_IN[j].placement));
+        // (cards need both a gap and a margin; side by side parts neither)
+        CHECK(look.placement.edge >= 0.0f && look.placement.inset >= 0.0f && look.placement.panelMargin >= 0.0f);
+        CHECK(look.placement.edge <= 1.0f && look.placement.inset <= 1.0f && look.placement.panelMargin <= 1.0f);
+        const bool cards = look.placement.inset > 0.0f;
+        if (cards)
+            CHECK(look.placement.edge > 0.0f);
+        else
+            CHECK_NEAR(look.placement.edge, 0.0f, 0.0f);
+        // (a look of cards has the cards' own inset; the panel's own margin is Classic's)
+        if (cards)
+            CHECK_NEAR(look.placement.panelMargin, 0.0f, 0.0f);
+    }
+    // the glass is of floating cards, and the rest differ in which side the parts are on
+    CHECK(Styles::Find("glass")->placement.inset > 0.0f);
+    CHECK(Styles::Find("cockpit")->placement.timelineBeside);
+    CHECK(Styles::Find("motion")->placement.panelLeft);
+    CHECK(Styles::Find("studio")->placement.railLeft && !Styles::Find("studio")->placement.panelLeft);
+}
+
+TEST("each look's tabs and timeline are drawn their own way, and the glass's playhead glows")
+{
+    CHECK(Styles::CLASSIC_TABS == Styles::Tabs::Pill);
+    CHECK(Styles::CLASSIC_TIMELINE.head == Styles::Head::Triangle);
+    CHECK_NEAR(Styles::CLASSIC_TIMELINE.line, 2.0f, 0.0f);
+    CHECK(!Styles::CLASSIC_TIMELINE.glow && !Styles::CLASSIC_TIMELINE.flatRuler);
+    std::set<int> tabs, heads;
+    for (const auto& look : Styles::BUILT_IN)
+    {
+        tabs.insert(static_cast<int>(look.tabs));
+        heads.insert(static_cast<int>(look.timeline.head));
+        CHECK(look.timeline.line >= 1.0f && look.timeline.line <= 3.0f);
+        // (a glow is for glass)
+        CHECK(!look.timeline.glow || look.glass);
+    }
+    // four tab styles over four looks (Glass keeps the pill, which glows there), and a handle of three kinds at least
+    CHECK(tabs.size() == 4);
+    CHECK(heads.size() >= 3);
+    CHECK(Styles::Find("glass")->timeline.glow);
+}
+
+namespace
+{
+    bool SameColors(const Palettes::Palette& a, const Palettes::Palette& b, int tolerance = 0)
+    {
+        const auto close = [&](Palettes::Color x, Palettes::Color y) {
+            return std::abs(static_cast<int>(x.R()) - y.R()) <= tolerance &&
+                   std::abs(static_cast<int>(x.G()) - y.G()) <= tolerance &&
+                   std::abs(static_cast<int>(x.B()) - y.B()) <= tolerance;
+        };
+        return close(a.bg, b.bg) && close(a.surface, b.surface) && close(a.raised, b.raised) && close(a.border, b.border) &&
+               close(a.text, b.text) && close(a.muted, b.muted) && close(a.accent, b.accent) &&
+               close(a.onAccent, b.onAccent) && close(a.ok, b.ok) && close(a.warn, b.warn) && close(a.bad, b.bad);
+    }
+}  // namespace
+
+TEST("a look without a tint is as it was, and a tint says whether it has any")
+{
+    CHECK(!Styles::Tint{}.Any());
+    Styles::Tint tint;
+    tint.deep = 0x102030;
+    CHECK(tint.Any());
+    for (const auto& look : Styles::BUILT_IN)
+    {
+        const auto same = Styles::WithTint(look, {});
+        CHECK(SameColors(same.palette, look.palette));
+        CHECK(same.glassDeep == look.glassDeep && same.glassGlow == look.glassGlow &&
+              same.glassTintA == look.glassTintA && same.glassTintB == look.glassTintB);
+        CHECK(same.id == look.id && same.glass == look.glass);
+    }
+}
+
+TEST("a new accent changes the accent and the text on it and nothing else of the palette")
+{
+    for (const auto& look : Styles::BUILT_IN)
+    {
+        Styles::Tint tint;
+        tint.accent = 0xFF3B30;  // a red that white text reads best on
+        const auto tinted = Styles::WithTint(look, tint);
+        CHECK(tinted.palette.accent == Palettes::Color{0xFF3B30});
+        CHECK(tinted.palette.onAccent == Palettes::Color{0xFFFFFF});
+        CHECK(Contrast(tinted.palette.onAccent, tinted.palette.accent) >= 3.0);
+        auto restored = tinted.palette;
+        restored.accent = look.palette.accent;
+        restored.onAccent = look.palette.onAccent;
+        CHECK(SameColors(restored, look.palette));
+        // the corners, placement and tab style are the look's
+        CHECK(tinted.shape.frame == look.shape.frame && tinted.placement == look.placement &&
+              tinted.tabs == look.tabs);
+    }
+    // a light accent has dark text on it
+    Styles::Tint light;
+    light.accent = 0xF0F0A0;
+    CHECK(Styles::WithTint(*Styles::Find("studio"), light).palette.onAccent == Palettes::Color{0x111111});
+    // the glass's light that leaned toward its accent follows it, and the other doesn't
+    const auto* glass = Styles::Find("glass");
+    const auto glassTinted = Styles::WithTint(*glass, light);
+    CHECK(glassTinted.glassTintA == Palettes::Color{0xF0F0A0});
+    CHECK(glassTinted.glassTintB == glass->glassTintB);
+}
+
+TEST("a new background or text brings the surfaces, buttons, borders and muted text with it")
+{
+    for (const auto& look : Styles::BUILT_IN)
+    {
+        // the look's own colors give the look back
+        Styles::Tint own;
+        own.background = look.palette.bg.rgb;
+        own.text = look.palette.text.rgb;
+        CHECK(SameColors(Styles::WithTint(look, own).palette, look.palette));
+
+        // a purple background: the surfaces lie on the side of it that the look's did (Motion's are a step under its
+        // background), the buttons above them, the borders above those, and the text and the muted text stay readable
+        Styles::Tint purple;
+        purple.background = 0x1A0A2E;
+        const auto p = Styles::WithTint(look, purple).palette;
+        CHECK(p.bg == Palettes::Color{0x1A0A2E});
+        const bool surfaceAbove = Luminance(look.palette.surface) >= Luminance(look.palette.bg);
+        CHECK((Luminance(p.surface) >= Luminance(p.bg)) == surfaceAbove);
+        CHECK(Luminance(p.raised) >= Luminance(p.surface));
+        CHECK(Luminance(p.border) >= Luminance(p.raised) * 0.99);
+        CHECK(Luminance(p.text) > Luminance(p.muted));
+        CHECK(Contrast(p.text, p.surface) >= 7.0);
+        CHECK(Contrast(p.muted, p.surface) >= 3.0);
+        // the accent and the status colors are as they were
+        CHECK(p.accent == look.palette.accent && p.ok == look.palette.ok && p.bad == look.palette.bad);
+    }
+}
+
+TEST("a light background with dark text makes a light look whose surfaces step toward the text")
+{
+    Styles::Tint light;
+    light.background = 0xF2F2F4;
+    light.text = 0x1C1C20;
+    for (const auto& look : Styles::BUILT_IN)
+    {
+        const auto p = Styles::WithTint(look, light).palette;
+        // each step goes from the background toward the text, so the buttons are a little darker, the borders darker still
+        // (and the surface too, but for Motion's, which is a step under its background, so over a light one)
+        const bool surfaceAbove = Luminance(look.palette.surface) >= Luminance(look.palette.bg);
+        CHECK((Luminance(p.surface) <= Luminance(p.bg)) == surfaceAbove);
+        CHECK(Luminance(p.raised) <= Luminance(p.surface));
+        CHECK(Luminance(p.border) <= Luminance(p.raised) * 1.01);
+        CHECK(Luminance(p.muted) < Luminance(p.bg) && Luminance(p.muted) > Luminance(p.text));
+        CHECK(Contrast(p.text, p.surface) >= 7.0);
+    }
+}
+
+TEST("the glass's gradient takes a deep color and a glow of the user's, and a flat look's is left alone")
+{
+    Styles::Tint tint;
+    tint.deep = 0x101040;
+    tint.glow = 0x4060FF;
+    const auto glass = Styles::WithTint(*Styles::Find("glass"), tint);
+    CHECK(glass.glassDeep == Palettes::Color{0x101040});
+    CHECK(glass.glassGlow == Palettes::Color{0x4060FF});
+    // (the editor's colors are the palette's, which a gradient's colors don't change)
+    CHECK(SameColors(glass.palette, Styles::Find("glass")->palette));
+    // a flat look holds the colors but doesn't use them
+    const auto studio = Styles::WithTint(*Styles::Find("studio"), tint);
+    CHECK(!studio.glass);
+}
+
+TEST("the colors a user changed are kept as numbers per look and come back the same")
+{
+    Styles::Tints tints;
+    tints["studio"].accent = 0xFF3B30;
+    tints["studio"].background = 0x000000;  // a color that is black is a color
+    tints["glass"].deep = 0x101040;
+    tints["glass"].glow = 0x4060FF;
+    tints["motion"];  // a look without a change keeps nothing
+    const auto json = Styles::TintsToJson(tints);
+    CHECK(json.is_object());
+    CHECK(json.size() == 2);
+    CHECK(json["studio"]["accent"].get<std::uint32_t>() == 0xFF3B30);
+    CHECK(json["studio"]["background"].get<std::uint32_t>() == 0);
+    CHECK(!json["studio"].contains("text"));
+    CHECK(!json.contains("motion"));
+
+    // through the file's text and back
+    const auto read = Styles::TintsFromJson(nlohmann::json::parse(json.dump()));
+    CHECK(read.size() == 2);
+    CHECK(read.at("studio") == tints.at("studio"));
+    CHECK(read.at("glass") == tints.at("glass"));
+    CHECK(!read.contains("motion"));
+}
+
+TEST("a file with colors that make no sense gives the looks' own, not a crash")
+{
+    // not an object, an id this version doesn't have, a look that isn't an object, a color that isn't a number
+    CHECK(Styles::TintsFromJson(nlohmann::json::parse("[1,2]")).empty());
+    CHECK(Styles::TintsFromJson(nlohmann::json::parse("null")).empty());
+    CHECK(Styles::TintsFromJson(nlohmann::json::parse(R"({"hologram":{"accent":255}})")).empty());
+    CHECK(Styles::TintsFromJson(nlohmann::json::parse(R"({"studio":5})")).empty());
+    const auto odd = Styles::TintsFromJson(
+        nlohmann::json::parse(R"({"studio":{"accent":"red","text":1.5,"background":null,"deep":16711935}})"));
+    CHECK(odd.size() == 1);
+    CHECK(!odd.at("studio").accent && !odd.at("studio").text && !odd.at("studio").background);
+    CHECK(odd.at("studio").deep == 0xFF00FFu);
+    // more than 24 bits, or a negative number, are cut to a color
+    const auto wide = Styles::TintsFromJson(nlohmann::json::parse(R"({"glass":{"glow":4294967295,"deep":-1}})"));
+    CHECK(wide.at("glass").glow == 0xFFFFFFu);
+    CHECK(wide.at("glass").deep == 0xFFFFFFu);
 }

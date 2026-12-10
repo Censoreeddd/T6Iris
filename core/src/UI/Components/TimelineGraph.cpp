@@ -630,7 +630,7 @@ namespace IWXMVM::UI::TimelineGraph
             line(capture.endTick, CAPTURE_COLOR, 1.0f);
             if (const auto frozen = Components::Playback::GetFrozenTick())
                 line(*frozen, FROZEN_COLOR, 1.0f);
-            line(Components::Playback::GetTimelineTick(), Theme::Playhead(), 2.0f);
+            line(Components::Playback::GetTimelineTick(), Theme::Playhead(), Theme::CurrentTimeline().line);
 
             // the curves, by the keys' own times (the campath's shape even at constant speed), every other pixel
             auto& keyframeManager = KeyframeManager::Get();

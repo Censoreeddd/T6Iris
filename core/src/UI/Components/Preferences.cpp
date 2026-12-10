@@ -48,20 +48,40 @@ namespace IWXMVM::UI
             Styles::Shape shape;
             bool glass;
             Theme::Gradient gradient;
+            LayoutMath::Placement placement;
+            Styles::Tabs tabs;
+            Styles::TimelineStyle timeline;
         };
 
-        // The editor in miniature in a look's colors and corners: the view, the side panel with its rows (the first
-        // selected), the icon rail, and the timeline with two tracks and its playhead
+        // The editor in miniature in a look's colors, corners and layout: the view, the side panel with its rows (the
+        // first selected), the icon rail with its tabs marked as the look marks them, and the timeline with two
+        // tracks and its playhead, each where the look puts it (LayoutMath::Place on a window of 1600 by 900)
         void DrawLookPicture(ImDrawList* draw, ImVec2 min, ImVec2 max, const LookChoice& look, float fontSize)
         {
             using Palettes::Mix;
             const auto& p = look.palette;
             const float width = max.x - min.x, height = max.y - min.y;
-            const auto at = [&](float x, float y) { return ImVec2(min.x + width * x, min.y + height * y); };
+            constexpr float WINDOW_WIDTH = 1600.0f, WINDOW_HEIGHT = 900.0f, WINDOW_FONT = 15.0f;
+            const auto room = LayoutMath::GetRoom(look.placement, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_FONT);
+            const auto layout = LayoutMath::Fit(room.width, room.height, WINDOW_FONT, {}, true, false);
+            const auto places = LayoutMath::Place(look.placement, WINDOW_WIDTH, 0.0f, WINDOW_HEIGHT, WINDOW_FONT, layout);
+            const auto at = [&](float x, float y) {
+                return ImVec2(min.x + width * x / WINDOW_WIDTH, min.y + height * y / WINDOW_HEIGHT);
+            };
+            // (a part's card in the tile: its corners, and a corner's two sides)
+            struct Part
+            {
+                ImVec2 min, max;
+            };
+            const auto part = [&](const LayoutMath::Box& box) { return Part{at(box.left, box.top), at(box.right, box.bottom)}; };
             // the corners as the look rounds them, scaled down to the picture, and its borders
             const float card = std::clamp(look.shape.window * fontSize * 0.5f, 1.0f, height * 0.16f);
             const float barRound = std::clamp(look.shape.frame * fontSize * 0.4f, 1.0f, height * 0.05f);
             const auto outline = Theme::U32(Mix(p.surface, p.text, 0.14f));
+            // cards float with gaps between them; flat panels side by side have none (and no corners)
+            const bool cards = look.placement.inset > 0.0f;
+            const bool flat = !cards && look.placement.panelMargin <= 0.0f;
+            const float cardRound = flat ? 0.0f : card;
 
             draw->PushClipRect(min, max, true);
             // the ground: the palette's background, or the glass's gradient with its light pooled in it
@@ -71,29 +91,46 @@ namespace IWXMVM::UI
                 const auto top = Theme::U32(Mix(g.deep, g.glow, 0.10f));
                 const auto bottom = Theme::U32(Mix(g.deep, {0x000000}, 0.35f));
                 draw->AddRectFilledMultiColor(min, max, top, top, bottom, bottom);
-                Theme::DrawGlow(draw, at(0.2f, 0.15f), width * 0.6f, g.glow, 0.55f, 0.8f);
-                Theme::DrawGlow(draw, at(0.9f, 0.9f), width * 0.5f, Mix(g.glow, g.tintA, 0.35f), 0.45f, 0.8f);
+                Theme::DrawGlow(draw, at(320, 135), width * 0.6f, g.glow, 0.55f, 0.8f);
+                Theme::DrawGlow(draw, at(1440, 810), width * 0.5f, Mix(g.glow, g.tintA, 0.35f), 0.45f, 0.8f);
             }
             else
             {
                 draw->AddRectFilled(min, max, Theme::U32(p.bg));
             }
-            // the view, the game, which the glass shows full-bleed (here as a darkening)
-            draw->AddRectFilled(at(0.04f, 0.07f), at(0.64f, 0.66f),
-                                look.glass ? Theme::U32({0x000000}, 0.30f) : Theme::U32(Mix(p.bg, {0x000000}, 0.55f)),
-                                card * 0.6f);
-            // the side panel's card, and its rows
-            const auto cardMin = at(0.68f, 0.07f), cardMax = at(0.89f, 0.66f);
-            if (look.glass)
+            // the flat looks' rail, panel and timeline fill their places
+            if (flat)
             {
-                draw->AddRectFilled(cardMin, cardMax, Theme::U32(p.bg, 0.55f), card);
-                draw->AddRect(cardMin, cardMax, Theme::U32({0xFFFFFF}, 0.18f), card);
+                for (const auto& [box, color] : {std::pair{places.railArea, p.bg}, std::pair{places.panelArea, p.surface},
+                                                 std::pair{places.timelineArea, p.surface}})
+                {
+                    const auto [from, to] = part(box);
+                    draw->AddRectFilled(from, to, Theme::U32(color));
+                    draw->AddRect(from, to, outline);
+                }
             }
-            else
+            // the view, the game, which the glass shows full-bleed (here as a darkening)
             {
-                draw->AddRectFilled(cardMin, cardMax, Theme::U32(p.surface), card);
-                if (look.shape.borders)
-                    draw->AddRect(cardMin, cardMax, outline, card);
+                const auto [from, to] = part(places.view);
+                draw->AddRectFilled(from, to,
+                                    look.glass ? Theme::U32({0x000000}, 0.30f) : Theme::U32(Mix(p.bg, {0x000000}, 0.55f)),
+                                    cards ? 0.0f : (flat ? 0.0f : card * 0.6f));
+            }
+            // the side panel's card, and its rows
+            const auto [cardMin, cardMax] = part(places.panel);
+            if (!flat)
+            {
+                if (look.glass)
+                {
+                    draw->AddRectFilled(cardMin, cardMax, Theme::U32(p.bg, 0.55f), cardRound);
+                    draw->AddRect(cardMin, cardMax, Theme::U32({0xFFFFFF}, 0.18f), cardRound);
+                }
+                else
+                {
+                    draw->AddRectFilled(cardMin, cardMax, Theme::U32(p.surface), cardRound);
+                    if (look.shape.borders)
+                        draw->AddRect(cardMin, cardMax, outline, cardRound);
+                }
             }
             const float rowHeight = height * 0.075f, rowStep = height * 0.125f;
             for (int i = 0; i < 4; ++i)
@@ -106,28 +143,92 @@ namespace IWXMVM::UI
                                            : look.glass ? Theme::U32({0xFFFFFF}, 0.14f) : Theme::U32(p.raised),
                                     barRound);
             }
-            // the icon rail, the first tab on
-            if (look.glass)
-                draw->AddRectFilled(at(0.915f, 0.07f), at(0.98f, 0.66f), Theme::U32(p.surface, 0.5f), card * 0.7f);
+            // the icon rail (a card of its own where the look has cards), the first tab marked as the look marks it
+            const auto [railMin, railMax] = part(places.rail);
+            if (cards || look.glass)
+            {
+                draw->AddRectFilled(railMin, railMax, look.glass ? Theme::U32(p.surface, 0.5f) : Theme::U32(p.surface),
+                                    card * 0.7f);
+                if (cards && !look.glass)
+                    draw->AddRect(railMin, railMax, outline, card * 0.7f);
+            }
+            const float iconX = (railMin.x + railMax.x) * 0.5f, iconRadius = width * 0.02f;
+            const float railTop = at(0, places.view.top).y, railSpan = at(0, places.view.bottom).y - railTop;
             for (int i = 0; i < 4; ++i)
-                draw->AddCircleFilled(at(0.9475f, 0.16f + 0.13f * static_cast<float>(i)), width * 0.02f,
-                                      i == 0 ? Theme::U32(p.accent) : Theme::U32(p.muted, 0.75f), 12);
-            // the timeline: two tracks, and the playhead
-            const auto timelineMin = at(0.04f, 0.72f), timelineMax = at(0.89f, 0.95f);
+            {
+                const ImVec2 center(iconX, railTop + railSpan * (0.14f + 0.2f * static_cast<float>(i)));
+                if (i != 0)
+                {
+                    draw->AddCircleFilled(center, iconRadius, Theme::U32(p.muted, 0.75f), 12);
+                    continue;
+                }
+                switch (look.tabs)
+                {
+                    case Styles::Tabs::Pill:
+                        draw->AddRectFilled(ImVec2(center.x - iconRadius * 1.5f, center.y - iconRadius * 1.5f),
+                                            ImVec2(center.x + iconRadius * 1.5f, center.y + iconRadius * 1.5f),
+                                            Theme::U32(p.accent), iconRadius * 0.7f);
+                        break;
+                    case Styles::Tabs::Round:
+                        draw->AddCircleFilled(center, iconRadius * 1.6f, Theme::U32(p.accent), 16);
+                        break;
+                    case Styles::Tabs::Bar:
+                    case Styles::Tabs::Line:
+                    {
+                        if (look.tabs == Styles::Tabs::Bar)
+                            draw->AddRectFilled(ImVec2(center.x - iconRadius * 1.5f, center.y - iconRadius * 1.5f),
+                                                ImVec2(center.x + iconRadius * 1.5f, center.y + iconRadius * 1.5f),
+                                                Theme::U32(p.raised));
+                        const float edge = look.placement.railLeft ? railMin.x : railMax.x - 2.0f;
+                        draw->AddRectFilled(ImVec2(edge, center.y - iconRadius * 1.4f),
+                                            ImVec2(edge + 2.0f, center.y + iconRadius * 1.4f), Theme::U32(p.accent));
+                        draw->AddCircleFilled(center, iconRadius, Theme::U32(p.accent), 12);
+                        break;
+                    }
+                }
+            }
+            // the timeline: two tracks, and the playhead as the look draws it
+            const auto [timelineMin, timelineMax] = part(places.timeline);
             if (look.glass)
             {
                 draw->AddRectFilled(timelineMin, timelineMax, Theme::U32({0xFFFFFF}, 0.08f), card * 0.7f);
                 draw->AddRect(timelineMin, timelineMax, Theme::U32({0xFFFFFF}, 0.16f), card * 0.7f);
             }
-            else
+            else if (!flat)
             {
                 draw->AddRectFilled(timelineMin, timelineMax, Theme::U32(p.surface), card * 0.7f);
-                if (look.shape.borders)
+                if (look.shape.borders || cards)
                     draw->AddRect(timelineMin, timelineMax, outline, card * 0.7f);
             }
-            draw->AddRectFilled(at(0.08f, 0.765f), at(0.42f, 0.825f), Theme::U32(p.accent), barRound);
-            draw->AddRectFilled(at(0.30f, 0.855f), at(0.66f, 0.915f), Theme::U32(p.ok), barRound);
-            draw->AddLine(at(0.52f, 0.735f), at(0.52f, 0.935f), Theme::U32(p.text, 0.9f), 1.5f);
+            const float timelineWidth = timelineMax.x - timelineMin.x, timelineHeight = timelineMax.y - timelineMin.y;
+            const auto on = [&](float x, float y) {
+                return ImVec2(timelineMin.x + timelineWidth * x, timelineMin.y + timelineHeight * y);
+            };
+            draw->AddRectFilled(on(0.04f, 0.2f), on(0.42f, 0.42f), Theme::U32(p.accent), barRound);
+            draw->AddRectFilled(on(0.30f, 0.58f), on(0.66f, 0.8f), Theme::U32(p.ok), barRound);
+            const float lineX = std::floor(on(0.52f, 0).x);
+            draw->AddLine(ImVec2(lineX, timelineMin.y + timelineHeight * 0.12f),
+                          ImVec2(lineX, timelineMin.y + timelineHeight * 0.92f), Theme::U32(p.text, 0.9f),
+                          look.timeline.line > 1.2f ? 1.5f : 1.0f);
+            const float headY = timelineMin.y + timelineHeight * 0.12f, head = std::max(width * 0.014f, 1.5f);
+            switch (look.timeline.head)
+            {
+                case Styles::Head::Triangle:
+                    draw->AddTriangleFilled(ImVec2(lineX - head, headY - head * 0.8f), ImVec2(lineX + head, headY - head * 0.8f),
+                                            ImVec2(lineX, headY + head * 0.6f), Theme::U32(p.text, 0.9f));
+                    break;
+                case Styles::Head::Flag:
+                    draw->AddRectFilled(ImVec2(lineX - head, headY - head), ImVec2(lineX + head, headY + head * 0.4f),
+                                        Theme::U32(p.text, 0.9f));
+                    break;
+                case Styles::Head::Dot:
+                    draw->AddCircleFilled(ImVec2(lineX, headY), head, Theme::U32(p.text, 0.9f), 10);
+                    break;
+                case Styles::Head::Square:
+                    draw->AddRectFilled(ImVec2(lineX - head * 0.8f, headY - head), ImVec2(lineX + head * 0.8f, headY + head * 0.6f),
+                                        Theme::U32(p.text, 0.9f), 1.0f);
+                    break;
+            }
             draw->AddRect(min, max, look.glass ? Theme::U32({0xFFFFFF}, 0.14f) : Theme::U32(p.border));
             draw->PopClipRect();
         }
@@ -141,10 +242,16 @@ namespace IWXMVM::UI
                 Styles::ClassicShape(preferences.uiRounding, preferences.uiSpacing, preferences.uiBorders);
             choices.push_back({Styles::CLASSIC_ID, "Classic",
                                "The editor as it has been, in the colors, corners and glass you set below",
-                               Theme::Classic(), classicShape, preferences.uiGlass, Theme::ClassicGradient()});
-            for (const auto& look : Styles::BUILT_IN)
+                               Theme::Classic(), classicShape, preferences.uiGlass, Theme::ClassicGradient(),
+                               Styles::CLASSIC_PLACEMENT, Styles::CLASSIC_TABS, Styles::CLASSIC_TIMELINE});
+            for (const auto& builtIn : Styles::BUILT_IN)
+            {
+                // (in the colors the user gave it, if any)
+                const auto look = Theme::Tinted(builtIn);
                 choices.push_back({look.id, look.name, look.description, look.palette, look.shape, look.glass,
-                                   {look.glassDeep, look.glassGlow, look.glassTintA, look.glassTintB}});
+                                   {look.glassDeep, look.glassGlow, look.glassTintA, look.glassTintB}, look.placement,
+                                   look.tabs, look.timeline});
+            }
 
             const float fontSize = ImGui::GetFontSize();
             const float gap = fontSize * TILE_GAP;
@@ -205,6 +312,59 @@ namespace IWXMVM::UI
         return true;
     }
 
+    // The colors of a built-in look, which the user can change: the editor's background, text and accent, and for glass
+    // the gradient's glow and deep color, each a picker that shows the color the look has now; and a button that puts the
+    // look's own back. (What the user changed is kept for the look, so going to another look and back keeps it.)
+    void DrawLookColors(PreferencesConfiguration& preferences, const Styles::Look& own)
+    {
+        const auto* now = Theme::CurrentLook();
+        if (!now)
+            return;
+        const std::string id(own.id);
+        auto& tint = preferences.uiTints[id];
+        ImGui::TextDisabled("Colors");
+        bool edited = false;
+        // a picker: the color the look has now, and a change that makes it the user's
+        const auto pick = [&](const char* label, std::optional<std::uint32_t>& value, Palettes::Color shown) {
+            auto rgb = value.value_or(shown.rgb);
+            if (EditColor(label, rgb))
+            {
+                value = rgb;
+                edited = true;
+            }
+        };
+        pick("Background##lookBackground", tint.background, now->palette.bg);
+        ImGui::SameLine();
+        pick("Text##lookText", tint.text, now->palette.text);
+        ImGui::SameLine();
+        pick("Accent##lookAccent", tint.accent, now->palette.accent);
+        if (own.glass)
+        {
+            pick("Glow##lookGlow", tint.glow, now->glassGlow);
+            ImGui::SameLine();
+            pick("Deep##lookDeep", tint.deep, now->glassDeep);
+            ImGui::SetItemTooltip("The glass's gradient: the deep color it glows in, and its glow");
+        }
+        if (tint.Any())
+        {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Reset##lookColors"))
+            {
+                tint = {};
+                edited = true;
+            }
+            ImGui::SetItemTooltip("Put the look's own colors back");
+        }
+        // (nothing kept for a look whose colors are its own)
+        if (!tint.Any())
+            preferences.uiTints.erase(id);
+        if (edited)
+        {
+            UIManager::Get().ApplyPalette();
+            changed = true;
+        }
+    }
+
     void DrawMiscSection()
     {
         auto& preferences = PreferencesConfiguration::Get();
@@ -222,9 +382,13 @@ namespace IWXMVM::UI
         ImGui::Dummy(ImVec2(0, 4));
         if (look)
         {
-            // (a built-in look has colors, corners, spacing and glass of its own, which these settings don't change)
-            Hint(std::format("The colors, corners and spacing are {}'s own. Choose Classic to set your own.",
+            // (a built-in look has corners, spacing and glass of its own, which the settings below don't change; its
+            // colors it starts with, and they can be changed here and put back)
+            Hint(std::format("The corners, spacing and layout are {}'s own. Choose Classic to set your own corners "
+                             "and spacing.",
                              look->name));
+            ImGui::Dummy(ImVec2(0, 4));
+            DrawLookColors(preferences, *look);
             ImGui::Dummy(ImVec2(0, 4));
         }
         else

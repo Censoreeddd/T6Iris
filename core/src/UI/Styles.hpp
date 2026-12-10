@@ -1,16 +1,20 @@
 #pragma once
 
+#include "UI/LayoutMath.hpp"
 #include "UI/Palettes.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string_view>
 
 // The editor's looks: Classic, which is the editor as it has always been (its colors, corners, spacing and glass are
 // the preferences' own, set under Preferences > Style), and the built-in ones below, each a whole look of its own
-// (colors, corners, spacing, glass) that the preferences' own settings leave alone, so choosing one and going back to
-// Classic loses nothing. The preference is preferences.uiStyle (UI/Theme.hpp has what it does to the colors,
+// (colors, corners, spacing, glass, where the tab rail, the side panel and the timeline sit, how the tabs and the
+// timeline are drawn) that the preferences' own settings leave alone, so choosing one and going back to Classic loses
+// nothing. A built-in look's colors can be changed (a Tint, kept per look), and put back. The preference is preferences.uiStyle (UI/Theme.hpp has what it does to the colors,
 // SetImGuiStyle in UIManager.cpp the shape, UI/Components/Background.cpp the glass). Free of ImGui and the game, so
 // the tests build it.
 namespace IWXMVM::UI::Styles
@@ -37,6 +41,43 @@ namespace IWXMVM::UI::Styles
         return {round * 0.35f, round * 0.45f, round * 0.4f, round, std::clamp(spacing, 0, 2), borders};
     }
 
+    // How the tab rail's buttons mark the tab shown (PrimaryTabs): a pill in the accent that slides to it (as Classic
+    // has), a round button in the accent, a bar at the rail's edge beside a lit square, or only that bar and an
+    // accent icon. The pages under the tab's name follow: a sunken track with a pill (the first two), or tabs with an
+    // underline (the last two).
+    enum class Tabs
+    {
+        Pill,
+        Round,
+        Bar,
+        Line,
+    };
+
+    // The timeline's playhead handle on the ruler: a triangle (as Classic has it), a flag (a square with a point), a
+    // dot, or a small square
+    enum class Head
+    {
+        Triangle,
+        Flag,
+        Dot,
+        Square,
+    };
+
+    // How the timeline is drawn apart from the corners and colours of every look: the playhead's handle and its line
+    // (pixels wide, with a glow round it or not), and the ruler as a sunken strip (Classic) or flat, over a line
+    struct TimelineStyle
+    {
+        Head head;
+        float line;
+        bool glow;
+        bool flatRuler;
+    };
+
+    // Classic's: the layout the editor has always had, its tabs a pill, its playhead a triangle with a line of two pixels
+    inline constexpr LayoutMath::Placement CLASSIC_PLACEMENT{};
+    inline constexpr Tabs CLASSIC_TABS = Tabs::Pill;
+    inline constexpr TimelineStyle CLASSIC_TIMELINE{Head::Triangle, 2.0f, false, false};
+
     struct Look
     {
         std::string_view id;           // as preferences.uiStyle keeps it
@@ -51,6 +92,9 @@ namespace IWXMVM::UI::Styles
         Palettes::Color glassTintA;
         Palettes::Color glassTintB;
         Shape shape;
+        LayoutMath::Placement placement;  // where the tab rail, side panel, view and timeline sit
+        Tabs tabs;
+        TimelineStyle timeline;
     };
 
     // The four looks of the references the editor's UI was drawn after: flat dark panels with a purple accent
@@ -68,7 +112,11 @@ namespace IWXMVM::UI::Styles
          {0},
          {0},
          {0},
-         {0.25f, 0.35f, 0.35f, 0.4f, 0, false}},
+         {0.25f, 0.35f, 0.35f, 0.4f, 0, false},
+         // the rail on the left, the panel on the right, all of it side by side, flat
+         {true, false, false, 0.0f, 0.0f, 0.0f},
+         Tabs::Bar,
+         {Head::Flag, 2.0f, false, true}},
         {"cockpit",
          "Cockpit",
          "Black, with big rounded cards and a yellow accent",
@@ -79,7 +127,11 @@ namespace IWXMVM::UI::Styles
          {0},
          {0},
          {0},
-         {0.6f, 1.1f, 0.9f, 1.0f, 1, false}},
+         {0.6f, 1.1f, 0.9f, 1.0f, 1, false},
+         // cards: the rail on the left, the panel down the right with the timeline only under the view
+         {true, false, true, 0.3f, 0.3f, 0.0f},
+         Tabs::Round,
+         {Head::Dot, 1.5f, false, false}},
         {"motion",
          "Motion",
          "Charcoal panels with thin lines and a lime accent",
@@ -90,7 +142,11 @@ namespace IWXMVM::UI::Styles
          {0},
          {0},
          {0},
-         {0.15f, 0.2f, 0.25f, 0.2f, 0, true}},
+         {0.15f, 0.2f, 0.25f, 0.2f, 0, true},
+         // the rail and the panel both on the left, side by side, thin lines
+         {true, true, false, 0.0f, 0.0f, 0.0f},
+         Tabs::Line,
+         {Head::Square, 1.0f, false, true}},
         {"glass",
          "Glass",
          "Frosted, see-through panels over green, with lime highlights",
@@ -101,7 +157,11 @@ namespace IWXMVM::UI::Styles
          {0x3E6B35},
          {0xD1F561},
          {0x2F9E8F},
-         {0.7f, 1.2f, 1.0f, 1.0f, 2, true}},
+         {0.7f, 1.2f, 1.0f, 1.0f, 2, true},
+         // frosted cards floating over the gradient: the rail and the panel on the right, the timeline under them
+         {false, false, false, 0.35f, 0.35f, 0.0f},
+         Tabs::Pill,
+         {Head::Dot, 2.0f, true, false}},
     }};
 
     // the look of an id; none for Classic and for an id that isn't one (which the editor treats as Classic)
@@ -117,5 +177,81 @@ namespace IWXMVM::UI::Styles
     constexpr bool IsKnown(std::string_view id)
     {
         return id == CLASSIC_ID || Find(id) != nullptr;
+    }
+
+    // The colors a user changed in a built-in look (0xRRGGBB each), or none for the look's own: the editor's
+    // background, text and accent, and for glass the gradient's deep color and its glow
+    struct Tint
+    {
+        std::optional<std::uint32_t> background;
+        std::optional<std::uint32_t> text;
+        std::optional<std::uint32_t> accent;
+        std::optional<std::uint32_t> deep;
+        std::optional<std::uint32_t> glow;
+
+        bool Any() const
+        {
+            return background || text || accent || deep || glow;
+        }
+        bool operator==(const Tint&) const = default;
+    };
+
+    // The look with the user's colors in it. The palette's other colors follow the ones changed, so the look keeps its
+    // depth: the surfaces, the raised buttons and the borders lie as far along from the background to the text as they
+    // did in the look, and the muted text too (from a new background and text, whichever of them changed); a new accent
+    // brings the text on it (black or white, whichever is read best) and the glass's lights that lean toward the
+    // accent. The status colors, the corners and where the parts sit are the look's own, whatever the colors.
+    inline Look WithTint(Look look, const Tint& tint)
+    {
+        using Palettes::Color;
+        using Palettes::Mix;
+        const auto own = look.palette;
+        const auto color = [](const std::optional<std::uint32_t>& value, Color fallback) {
+            return value ? Color{*value & 0xFFFFFF} : fallback;
+        };
+        if (tint.background || tint.text)
+        {
+            const auto bg = color(tint.background, own.bg);
+            const auto text = color(tint.text, own.text);
+            // A color as far along from the new background to the new text as it lay in the look, each channel by its
+            // own measure (so a green-tinted surface stays tinted), a step above or below the background as it was
+            const auto shade = [&](Color of) {
+                const auto mean = [](Color c) { return (static_cast<float>(c.R()) + c.G() + c.B()) / 3.0f; };
+                const auto overall = std::abs(mean(own.text) - mean(own.bg)) < 1.0f
+                                         ? 0.5f
+                                         : (mean(of) - mean(own.bg)) / (mean(own.text) - mean(own.bg));
+                const auto channel = [&](std::uint8_t ownBg, std::uint8_t ownText, std::uint8_t ownOf, std::uint8_t newBg,
+                                         std::uint8_t newText) {
+                    const auto span = static_cast<float>(ownText) - static_cast<float>(ownBg);
+                    const auto along = std::clamp(
+                        std::abs(span) < 8.0f ? overall : (static_cast<float>(ownOf) - static_cast<float>(ownBg)) / span,
+                        -0.5f, 1.0f);
+                    const auto value = static_cast<float>(newBg) + (static_cast<float>(newText) - newBg) * along + 0.5f;
+                    return static_cast<std::uint32_t>(std::clamp(value, 0.0f, 255.0f));
+                };
+                return Color{channel(own.bg.R(), own.text.R(), of.R(), bg.R(), text.R()) << 16 |
+                             channel(own.bg.G(), own.text.G(), of.G(), bg.G(), text.G()) << 8 |
+                             channel(own.bg.B(), own.text.B(), of.B(), bg.B(), text.B())};
+            };
+            look.palette.bg = bg;
+            look.palette.text = text;
+            look.palette.surface = shade(own.surface);
+            look.palette.raised = shade(own.raised);
+            look.palette.border = shade(own.border);
+            look.palette.muted = shade(own.muted);
+        }
+        if (tint.accent)
+        {
+            const Color accent{*tint.accent & 0xFFFFFF};
+            look.palette.accent = accent;
+            look.palette.onAccent =
+                accent.R() * 0.299f + accent.G() * 0.587f + accent.B() * 0.114f > 150.0f ? Color{0x111111} : Color{0xFFFFFF};
+            // (the glass's light that leans toward the accent: its own color was the accent's)
+            if (look.glass && own.accent == look.glassTintA)
+                look.glassTintA = accent;
+        }
+        look.glassDeep = color(tint.deep, look.glassDeep);
+        look.glassGlow = color(tint.glow, look.glassGlow);
+        return look;
     }
 }  // namespace IWXMVM::UI::Styles
