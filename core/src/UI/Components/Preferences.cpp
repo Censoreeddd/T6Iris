@@ -2,6 +2,7 @@
 #include "Preferences.hpp"
 
 #include "UI/Theme.hpp"
+#include "UI/Styles.hpp"
 #include "UI/Fonts.hpp"
 #include "Utilities/PathUtils.hpp"
 
@@ -12,12 +13,178 @@
 #include "Mod.hpp"
 #include "Version.hpp"
 
+#include <format>
+
 namespace IWXMVM::UI
 {
     namespace
     {
         // whether a control changed a preference this frame, to save them once (not every frame of a drag)
         bool changed = false;
+
+        // the picker's tiles, three to a row (in ems): which is the width its hints wrap at
+        constexpr float TILE_WIDTH = 6.4f;
+        constexpr float TILE_GAP = 0.5f;
+        constexpr float TILES_WIDTH = TILE_WIDTH * 3.0f + TILE_GAP * 2.0f;
+
+        // a hint under the picker, in the muted color, wrapped at the picker's width (not the window's, which sizes
+        // itself to what is in it)
+        void Hint(const std::string& text)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * TILES_WIDTH);
+            ImGui::TextUnformatted(text.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+        }
+
+        // One choice of the UI picker: Classic, or a built-in look, with what its little picture shows
+        struct LookChoice
+        {
+            std::string_view id;
+            std::string_view name;
+            std::string_view description;
+            Palettes::Palette palette;
+            Styles::Shape shape;
+            bool glass;
+            Theme::Gradient gradient;
+        };
+
+        // The editor in miniature in a look's colors and corners: the view, the side panel with its rows (the first
+        // selected), the icon rail, and the timeline with two tracks and its playhead
+        void DrawLookPicture(ImDrawList* draw, ImVec2 min, ImVec2 max, const LookChoice& look, float fontSize)
+        {
+            using Palettes::Mix;
+            const auto& p = look.palette;
+            const float width = max.x - min.x, height = max.y - min.y;
+            const auto at = [&](float x, float y) { return ImVec2(min.x + width * x, min.y + height * y); };
+            // the corners as the look rounds them, scaled down to the picture, and its borders
+            const float card = std::clamp(look.shape.window * fontSize * 0.5f, 1.0f, height * 0.16f);
+            const float barRound = std::clamp(look.shape.frame * fontSize * 0.4f, 1.0f, height * 0.05f);
+            const auto outline = Theme::U32(Mix(p.surface, p.text, 0.14f));
+
+            draw->PushClipRect(min, max, true);
+            // the ground: the palette's background, or the glass's gradient with its light pooled in it
+            if (look.glass)
+            {
+                const auto& g = look.gradient;
+                const auto top = Theme::U32(Mix(g.deep, g.glow, 0.10f));
+                const auto bottom = Theme::U32(Mix(g.deep, {0x000000}, 0.35f));
+                draw->AddRectFilledMultiColor(min, max, top, top, bottom, bottom);
+                Theme::DrawGlow(draw, at(0.2f, 0.15f), width * 0.6f, g.glow, 0.55f, 0.8f);
+                Theme::DrawGlow(draw, at(0.9f, 0.9f), width * 0.5f, Mix(g.glow, g.tintA, 0.35f), 0.45f, 0.8f);
+            }
+            else
+            {
+                draw->AddRectFilled(min, max, Theme::U32(p.bg));
+            }
+            // the view, the game, which the glass shows full-bleed (here as a darkening)
+            draw->AddRectFilled(at(0.04f, 0.07f), at(0.64f, 0.66f),
+                                look.glass ? Theme::U32({0x000000}, 0.30f) : Theme::U32(Mix(p.bg, {0x000000}, 0.55f)),
+                                card * 0.6f);
+            // the side panel's card, and its rows
+            const auto cardMin = at(0.68f, 0.07f), cardMax = at(0.89f, 0.66f);
+            if (look.glass)
+            {
+                draw->AddRectFilled(cardMin, cardMax, Theme::U32(p.bg, 0.55f), card);
+                draw->AddRect(cardMin, cardMax, Theme::U32({0xFFFFFF}, 0.18f), card);
+            }
+            else
+            {
+                draw->AddRectFilled(cardMin, cardMax, Theme::U32(p.surface), card);
+                if (look.shape.borders)
+                    draw->AddRect(cardMin, cardMax, outline, card);
+            }
+            const float rowHeight = height * 0.075f, rowStep = height * 0.125f;
+            for (int i = 0; i < 4; ++i)
+            {
+                const float top = cardMin.y + height * 0.06f + rowStep * static_cast<float>(i);
+                const ImVec2 rowMin(cardMin.x + width * 0.025f, top);
+                const ImVec2 rowMax(cardMax.x - width * 0.025f - (i % 2 == 1 ? width * 0.03f : 0.0f), top + rowHeight);
+                draw->AddRectFilled(rowMin, rowMax,
+                                    i == 0 ? Theme::U32(p.accent)
+                                           : look.glass ? Theme::U32({0xFFFFFF}, 0.14f) : Theme::U32(p.raised),
+                                    barRound);
+            }
+            // the icon rail, the first tab on
+            if (look.glass)
+                draw->AddRectFilled(at(0.915f, 0.07f), at(0.98f, 0.66f), Theme::U32(p.surface, 0.5f), card * 0.7f);
+            for (int i = 0; i < 4; ++i)
+                draw->AddCircleFilled(at(0.9475f, 0.16f + 0.13f * static_cast<float>(i)), width * 0.02f,
+                                      i == 0 ? Theme::U32(p.accent) : Theme::U32(p.muted, 0.75f), 12);
+            // the timeline: two tracks, and the playhead
+            const auto timelineMin = at(0.04f, 0.72f), timelineMax = at(0.89f, 0.95f);
+            if (look.glass)
+            {
+                draw->AddRectFilled(timelineMin, timelineMax, Theme::U32({0xFFFFFF}, 0.08f), card * 0.7f);
+                draw->AddRect(timelineMin, timelineMax, Theme::U32({0xFFFFFF}, 0.16f), card * 0.7f);
+            }
+            else
+            {
+                draw->AddRectFilled(timelineMin, timelineMax, Theme::U32(p.surface), card * 0.7f);
+                if (look.shape.borders)
+                    draw->AddRect(timelineMin, timelineMax, outline, card * 0.7f);
+            }
+            draw->AddRectFilled(at(0.08f, 0.765f), at(0.42f, 0.825f), Theme::U32(p.accent), barRound);
+            draw->AddRectFilled(at(0.30f, 0.855f), at(0.66f, 0.915f), Theme::U32(p.ok), barRound);
+            draw->AddLine(at(0.52f, 0.735f), at(0.52f, 0.935f), Theme::U32(p.text, 0.9f), 1.5f);
+            draw->AddRect(min, max, look.glass ? Theme::U32({0xFFFFFF}, 0.14f) : Theme::U32(p.border));
+            draw->PopClipRect();
+        }
+
+        // The editor's look: Classic, or a built-in one, each a little picture of itself, the one in use ringed
+        void DrawLookPicker(PreferencesConfiguration& preferences)
+        {
+            ImGui::TextDisabled("UI");
+            std::vector<LookChoice> choices;
+            const auto classicShape =
+                Styles::ClassicShape(preferences.uiRounding, preferences.uiSpacing, preferences.uiBorders);
+            choices.push_back({Styles::CLASSIC_ID, "Classic",
+                               "The editor as it has been, in the colors, corners and glass you set below",
+                               Theme::Classic(), classicShape, preferences.uiGlass, Theme::ClassicGradient()});
+            for (const auto& look : Styles::BUILT_IN)
+                choices.push_back({look.id, look.name, look.description, look.palette, look.shape, look.glass,
+                                   {look.glassDeep, look.glassGlow, look.glassTintA, look.glassTintB}});
+
+            const float fontSize = ImGui::GetFontSize();
+            const float gap = fontSize * TILE_GAP;
+            const float tileWidth = std::floor(fontSize * TILE_WIDTH), tileHeight = std::floor(tileWidth * 0.62f);
+            const auto& current = Theme::Current();
+            auto* draw = ImGui::GetWindowDrawList();
+            for (std::size_t i = 0; i < choices.size(); ++i)
+            {
+                const auto& choice = choices[i];
+                const std::string name(choice.name);
+                if (i % 3 != 0)
+                    ImGui::SameLine(0.0f, gap);
+                ImGui::BeginGroup();
+                ImGui::PushID(name.c_str());
+                const bool active = preferences.uiStyle == choice.id;
+                if (ImGui::InvisibleButton("##look", ImVec2(tileWidth, tileHeight)) && !active)
+                {
+                    preferences.uiStyle = choice.id;
+                    UIManager::Get().ApplyPalette();
+                    changed = true;
+                }
+                const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+                DrawLookPicture(draw, min, max, choice, fontSize);
+                if (active)
+                    draw->AddRect(min - ImVec2(2, 2), max + ImVec2(2, 2), Theme::U32(current.text), 3.0f, 0, 2.0f);
+                else if (ImGui::IsItemHovered())
+                    draw->AddRect(min - ImVec2(1, 1), max + ImVec2(1, 1), Theme::U32(current.muted), 3.0f, 0, 1.5f);
+                ImGui::SetItemTooltip("%s", std::string(choice.description).c_str());
+                // its name under it, centered
+                const float nameWidth = ImGui::CalcTextSize(name.c_str()).x;
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (tileWidth - nameWidth) * 0.5f));
+                ImGui::TextUnformatted(name.c_str());
+                ImGui::PopID();
+                ImGui::EndGroup();
+            }
+            // what the one in use is
+            for (const auto& choice : choices)
+                if (preferences.uiStyle == choice.id)
+                    Hint(std::string(choice.description));
+        }
     }  // namespace
 
     void Preferences::Initialize()
@@ -42,59 +209,80 @@ namespace IWXMVM::UI
     {
         auto& preferences = PreferencesConfiguration::Get();
 
-        // the palette, shared with the launcher: a dot of each one's accent (and the user's own last), the one in use
-        // ringed, seven a row
-        ImGui::TextDisabled("Colors");
-        const auto& current = Theme::Current();
-        const float dot = ImGui::GetFrameHeight() * 1.1f;
-        auto* drawList = ImGui::GetWindowDrawList();
-        const auto custom = Palettes::MakeCustom({preferences.customBackground}, {preferences.customText},
-                                                 {preferences.customAccent});
-        std::vector<const Palettes::Palette*> palettes;
-        for (const auto& palette : Palettes::ALL)
-            palettes.push_back(&palette);
-        palettes.push_back(&custom);
-        for (std::size_t i = 0; i < palettes.size(); ++i)
-        {
-            const auto& palette = *palettes[i];
-            ImGui::PushID(palette.id.data());
-            if (i % 7 != 0)
-                ImGui::SameLine(0.0f, dot * 0.35f);
-            if (ImGui::InvisibleButton("##palette", ImVec2(dot, dot)))
-            {
-                preferences.palette = palette.id;
-                UIManager::Get().ApplyPalette();
-                changed = true;
-            }
-            const auto center = (ImGui::GetItemRectMin() + ImGui::GetItemRectMax()) * 0.5f;
-            if (palette.id == current.id)
-                drawList->AddCircle(center, dot * 0.5f - 1.0f, Theme::U32(current.text), 24, 2.0f);
-            else if (ImGui::IsItemHovered())
-                drawList->AddCircle(center, dot * 0.5f - 1.0f, Theme::U32(current.muted), 24, 1.5f);
-            // (the background's half and the accent's)
-            drawList->AddCircleFilled(center, dot * 0.5f - 4.0f, Theme::U32(palette.bg), 24);
-            drawList->PathArcTo(center, dot * 0.5f - 4.0f, -1.5708f, 1.5708f, 16);
-            drawList->PathFillConvex(Theme::U32(palette.accent));
-            drawList->AddCircle(center, dot * 0.5f - 4.0f, Theme::U32(palette.raised), 24, 1.0f);
-            ImGui::SetItemTooltip("%s", std::string(palette.name).c_str());
-            ImGui::PopID();
-        }
-        ImGui::AlignTextToFramePadding();
-        ImGui::Text("%s", std::string(current.name).c_str());
-        ImGui::SetItemTooltip("The editor's colors (and the launcher's, but for Custom)");
+        const auto row = [](const char* text) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s", text);
+            ImGui::SameLine(ImGui::GetFontSize() * 7.0f);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+        };
 
-        // the user's own: its three colors
-        if (preferences.palette == Palettes::CUSTOM_ID)
+        // the editor's look: Classic, or one of the built-in ones
+        DrawLookPicker(preferences);
+        const auto* look = Styles::Find(preferences.uiStyle);
+        ImGui::Dummy(ImVec2(0, 4));
+        if (look)
         {
-            bool edited = EditColor("Background##customBackground", preferences.customBackground);
-            ImGui::SameLine();
-            edited |= EditColor("Text##customText", preferences.customText);
-            ImGui::SameLine();
-            edited |= EditColor("Accent##customAccent", preferences.customAccent);
-            if (edited)
+            // (a built-in look has colors, corners, spacing and glass of its own, which these settings don't change)
+            Hint(std::format("The colors, corners and spacing are {}'s own. Choose Classic to set your own.",
+                             look->name));
+            ImGui::Dummy(ImVec2(0, 4));
+        }
+        else
+        {
+            // the palette, shared with the launcher: a dot of each one's accent (and the user's own last), the one in
+            // use ringed, seven a row
+            ImGui::TextDisabled("Colors");
+            const auto& current = Theme::Current();
+            const float dot = ImGui::GetFrameHeight() * 1.1f;
+            auto* drawList = ImGui::GetWindowDrawList();
+            const auto custom = Palettes::MakeCustom({preferences.customBackground}, {preferences.customText},
+                                                     {preferences.customAccent});
+            std::vector<const Palettes::Palette*> palettes;
+            for (const auto& palette : Palettes::ALL)
+                palettes.push_back(&palette);
+            palettes.push_back(&custom);
+            for (std::size_t i = 0; i < palettes.size(); ++i)
             {
-                UIManager::Get().ApplyPalette();
-                changed = true;
+                const auto& palette = *palettes[i];
+                ImGui::PushID(palette.id.data());
+                if (i % 7 != 0)
+                    ImGui::SameLine(0.0f, dot * 0.35f);
+                if (ImGui::InvisibleButton("##palette", ImVec2(dot, dot)))
+                {
+                    preferences.palette = palette.id;
+                    UIManager::Get().ApplyPalette();
+                    changed = true;
+                }
+                const auto center = (ImGui::GetItemRectMin() + ImGui::GetItemRectMax()) * 0.5f;
+                if (palette.id == current.id)
+                    drawList->AddCircle(center, dot * 0.5f - 1.0f, Theme::U32(current.text), 24, 2.0f);
+                else if (ImGui::IsItemHovered())
+                    drawList->AddCircle(center, dot * 0.5f - 1.0f, Theme::U32(current.muted), 24, 1.5f);
+                // (the background's half and the accent's)
+                drawList->AddCircleFilled(center, dot * 0.5f - 4.0f, Theme::U32(palette.bg), 24);
+                drawList->PathArcTo(center, dot * 0.5f - 4.0f, -1.5708f, 1.5708f, 16);
+                drawList->PathFillConvex(Theme::U32(palette.accent));
+                drawList->AddCircle(center, dot * 0.5f - 4.0f, Theme::U32(palette.raised), 24, 1.0f);
+                ImGui::SetItemTooltip("%s", std::string(palette.name).c_str());
+                ImGui::PopID();
+            }
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s", std::string(current.name).c_str());
+            ImGui::SetItemTooltip("The editor's colors (and the launcher's, but for Custom)");
+
+            // the user's own: its three colors
+            if (preferences.palette == Palettes::CUSTOM_ID)
+            {
+                bool edited = EditColor("Background##customBackground", preferences.customBackground);
+                ImGui::SameLine();
+                edited |= EditColor("Text##customText", preferences.customText);
+                ImGui::SameLine();
+                edited |= EditColor("Accent##customAccent", preferences.customAccent);
+                if (edited)
+                {
+                    UIManager::Get().ApplyPalette();
+                    changed = true;
+                }
             }
         }
 
@@ -107,35 +295,38 @@ namespace IWXMVM::UI
             changed |= EditColor("##playheadColor", preferences.playheadColor);
         }
 
-        // the shape: corners, spacing and borders
-        ImGui::Dummy(ImVec2(0, 4));
-        ImGui::TextDisabled("Style");
-        const auto row = [](const char* text) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("%s", text);
-            ImGui::SameLine(ImGui::GetFontSize() * 7.0f);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
-        };
+        // the shape: corners, spacing, borders and glass (Classic's own: a built-in look has its own of these, so only
+        // a glass one has a wallpaper to choose)
+        const auto glassOn = [&] { return look ? look->glass : preferences.uiGlass; };
+        if (!look || look->glass)
+        {
+            ImGui::Dummy(ImVec2(0, 4));
+            ImGui::TextDisabled("Style");
+        }
         bool styled = false;
-        row("Corners");
-        styled |= ImGui::SliderFloat("##uiRounding", &preferences.uiRounding, 0.0f, 1.0f,
-                                     preferences.uiRounding < 0.01f ? "Square" : "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SetItemTooltip("Square to round corners on buttons, fields, panels and tabs");
-        row("Spacing");
-        constexpr std::array SPACINGS = {"Compact", "Normal", "Roomy"};
-        styled |= ImGui::Combo("##uiSpacing", &preferences.uiSpacing, SPACINGS.data(), static_cast<int>(SPACINGS.size()));
-        styled |= ImGui::Checkbox("Borders round fields and buttons", &preferences.uiBorders);
-        styled |= ImGui::Checkbox("Glass panels", &preferences.uiGlass);
-        ImGui::SetItemTooltip("See-through, frosted panels over a wallpaper");
-        if (preferences.uiGlass)
+        if (!look)
+        {
+            row("Corners");
+            styled |= ImGui::SliderFloat("##uiRounding", &preferences.uiRounding, 0.0f, 1.0f,
+                                         preferences.uiRounding < 0.01f ? "Square" : "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetItemTooltip("Square to round corners on buttons, fields, panels and tabs");
+            row("Spacing");
+            constexpr std::array SPACINGS = {"Compact", "Normal", "Roomy"};
+            styled |= ImGui::Combo("##uiSpacing", &preferences.uiSpacing, SPACINGS.data(), static_cast<int>(SPACINGS.size()));
+            styled |= ImGui::Checkbox("Borders round fields and buttons", &preferences.uiBorders);
+            styled |= ImGui::Checkbox("Glass panels", &preferences.uiGlass);
+            ImGui::SetItemTooltip("See-through, frosted panels over a wallpaper");
+        }
+        if (glassOn())
         {
             row("Wallpaper");
+            const std::string own = look ? "The look's own" : "The palette's own";
             const std::string wallpaper = preferences.uiWallpaper.empty()
-                                              ? "The palette's own"
+                                              ? own
                                               : PathUtils::ToUtf8(PathUtils::FromUtf8(preferences.uiWallpaper).filename());
             if (ImGui::BeginCombo("##uiWallpaper", wallpaper.c_str()))
             {
-                if (ImGui::Selectable("The palette's own", preferences.uiWallpaper.empty()))
+                if (ImGui::Selectable(own.c_str(), preferences.uiWallpaper.empty()))
                 {
                     preferences.uiWallpaper.clear();
                     changed = true;
@@ -154,21 +345,24 @@ namespace IWXMVM::UI
             }
             ImGui::SetItemTooltip("The picture behind the glass panels (PNG, JPG, BMP or DDS)");
             // the liquid gradient's colours, which the editor's own colours come from while it's glass
-            row("Gradient");
-            bool tinted = EditColor("Glow##uiGlassColor", preferences.uiGlassColor);
-            ImGui::SameLine();
-            tinted |= EditColor("Deep##uiGlassBase", preferences.uiGlassBase);
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##uiGlassReset"))
+            if (!look)
             {
-                preferences.uiGlassColor = 0x000000;
-                preferences.uiGlassBase = 0x000000;
-                tinted = true;
-            }
-            if (tinted)
-            {
-                UIManager::Get().ApplyPalette();
-                changed = true;
+                row("Gradient");
+                bool tinted = EditColor("Glow##uiGlassColor", preferences.uiGlassColor);
+                ImGui::SameLine();
+                tinted |= EditColor("Deep##uiGlassBase", preferences.uiGlassBase);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Reset##uiGlassReset"))
+                {
+                    preferences.uiGlassColor = 0x000000;
+                    preferences.uiGlassBase = 0x000000;
+                    tinted = true;
+                }
+                if (tinted)
+                {
+                    UIManager::Get().ApplyPalette();
+                    changed = true;
+                }
             }
         }
         if (styled)

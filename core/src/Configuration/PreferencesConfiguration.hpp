@@ -23,6 +23,10 @@ namespace IWXMVM
 
         bool showKeybindHints = true;
 
+        // the editor's look (UI::Styles): "classic" is the editor as it has been, which the colors, shape and glass
+        // below are for; or one of the built-in looks (studio, cockpit, motion, glass), which have their own of those
+        std::string uiStyle = "classic";
+
         // the editor's palette (UI::Palettes), as the launcher keeps it too; "custom" the user's own, of these (0xRRGGBB)
         // (a first start's: the T6Iris look, black glass with white text)
         std::string palette = "custom";

@@ -2,6 +2,7 @@
 #include "Theme.hpp"
 
 #include "Configuration/PreferencesConfiguration.hpp"
+#include "UI/Styles.hpp"
 #include "imgui_internal.h"
 
 namespace IWXMVM::UI::Theme
@@ -13,6 +14,14 @@ namespace IWXMVM::UI::Theme
     }  // namespace
 
     const Palettes::Palette& Current()
+    {
+        // a built-in look's own colours (Classic, and an id that isn't a look's, is the user's own settings)
+        if (const auto* look = Styles::Find(PreferencesConfiguration::Get().uiStyle))
+            return look->palette;
+        return Classic();
+    }
+
+    const Palettes::Palette& Classic()
     {
         const auto& preferences = PreferencesConfiguration::Get();
         // glass: the colours from the liquid gradient's (its deep colour the background, its glow the accent)
@@ -59,7 +68,7 @@ namespace IWXMVM::UI::Theme
         c[ImGuiCol_Text] = Vec4(p.text);
         c[ImGuiCol_TextDisabled] = Vec4(p.muted);
         // glass: the windows see-through, so the wallpaper (UI::Background) shows under them, frosted
-        const bool glass = PreferencesConfiguration::Get().uiGlass;
+        const bool glass = IsGlass();
         c[ImGuiCol_WindowBg] = Vec4(p.bg, glass ? 0.55f : 1.0f);
         c[ImGuiCol_ChildBg] = Vec4(p.bg, 0.0f);
         c[ImGuiCol_PopupBg] = Vec4(Mix(p.surface, p.raised, 0.35f), glass ? 0.94f : 0.98f);
@@ -201,7 +210,25 @@ namespace IWXMVM::UI::Theme
 
     bool IsGlass()
     {
-        return PreferencesConfiguration::Get().uiGlass;
+        const auto& preferences = PreferencesConfiguration::Get();
+        if (const auto* look = Styles::Find(preferences.uiStyle))
+            return look->glass;
+        return preferences.uiGlass;
+    }
+
+    Gradient GlassGradient()
+    {
+        if (const auto* look = Styles::Find(PreferencesConfiguration::Get().uiStyle))
+            return {look->glassDeep, look->glassGlow, look->glassTintA, look->glassTintB};
+        return ClassicGradient();
+    }
+
+    Gradient ClassicGradient()
+    {
+        const auto& preferences = PreferencesConfiguration::Get();
+        // (Classic's lights lean toward a pink and a blue)
+        return {Color{preferences.uiGlassBase & 0xFFFFFF}, Color{preferences.uiGlassColor & 0xFFFFFF}, Color{0xFF4FD8},
+                Color{0x3FA8FF}};
     }
 
     void DrawGlow(ImDrawList* draw, ImVec2 center, float radius, Color color, float alpha, float squash)

@@ -85,8 +85,7 @@ namespace IWXMVM::UI
             }
             // (no wallpaper: the liquid gradient: the deep colour, darker at the foot, and the glow's colour pooling in
             // soft lights that drift slowly, as liquid does; blurred, the lights spread wider and softer)
-            const auto& preferences = PreferencesConfiguration::Get();
-            const Palettes::Color deep{preferences.uiGlassBase & 0xFFFFFF}, glow{preferences.uiGlassColor & 0xFFFFFF};
+            const auto [deep, glow, tintA, tintB] = Theme::GlassGradient();
             const auto top = Theme::U32(Palettes::Mix(deep, glow, 0.10f));
             const auto bottom = Theme::U32(Palettes::Mix(deep, {0x000000}, 0.35f));
             draw->AddRectFilledMultiColor(ImVec2(0, 0), display, top, top, bottom, bottom);
@@ -101,8 +100,8 @@ namespace IWXMVM::UI
             const std::array<Light, 5> lights = {{
                 {0.18f, 0.10f, 0.55f, 0.55f, 0.11f, glow},
                 {0.62f, 0.02f, 0.45f, 0.35f, 0.07f, Palettes::Mix(glow, {0xFFFFFF}, 0.25f)},
-                {0.95f, 0.85f, 0.60f, 0.45f, 0.09f, Palettes::Mix(glow, {0xFF4FD8}, 0.35f)},
-                {0.40f, 0.95f, 0.50f, 0.30f, 0.05f, Palettes::Mix(glow, {0x3FA8FF}, 0.35f)},
+                {0.95f, 0.85f, 0.60f, 0.45f, 0.09f, Palettes::Mix(glow, tintA, 0.35f)},
+                {0.40f, 0.95f, 0.50f, 0.30f, 0.05f, Palettes::Mix(glow, tintB, 0.35f)},
                 {0.50f, 0.45f, 0.35f, 0.18f, 0.13f, glow},
             }};
             for (std::size_t i = 0; i < lights.size(); ++i)
@@ -139,7 +138,7 @@ namespace IWXMVM::UI
         draw->PushClipRectFullScreen();
         const auto& palette = Theme::Current();
         const auto& preferences = PreferencesConfiguration::Get();
-        const bool glass = preferences.uiGlass;
+        const bool glass = Theme::IsGlass();
         const auto fontSize = ImGui::GetFontSize();
 
         ImTextureID texture = nullptr;

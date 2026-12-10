@@ -5,6 +5,7 @@
 #include "UIManager.hpp"
 
 #include "UI/Theme.hpp"
+#include "UI/Styles.hpp"
 #include "UI/Fonts.hpp"
 
 #include "UIComponent.hpp"
@@ -753,9 +754,14 @@ namespace IWXMVM::UI
     {
         const auto& preferences = PreferencesConfiguration::Get();
         ImGuiStyle& style = ImGui::GetStyle();
+        // the shape: a built-in look's own, or Classic's from the preferences
+        const auto* look = Styles::Find(preferences.uiStyle);
+        const auto shape =
+            look ? look->shape
+                 : Styles::ClassicShape(preferences.uiRounding, preferences.uiSpacing, preferences.uiBorders);
         // the spacing: compact, as it was, or roomy
         constexpr std::array SPACINGS = {0.7f, 1.0f, 1.3f};
-        const float spacing = SPACINGS[static_cast<std::size_t>(std::clamp(preferences.uiSpacing, 0, 2))];
+        const float spacing = SPACINGS[static_cast<std::size_t>(std::clamp(shape.spacing, 0, 2))];
         // a clean, compact rhythm: frames a little wider than tall, rows close but not cramped
         style.FramePadding = {fontSize * 0.4f * spacing, fontSize * 0.17f * spacing};
         style.WindowPadding = {fontSize * 0.7f * spacing, fontSize * 0.55f * spacing};
@@ -770,23 +776,22 @@ namespace IWXMVM::UI
         style.SeparatorTextAlign = {0.0f, 0.5f};
         style.SeparatorTextPadding = {0.0f, fontSize * 0.2f * spacing};
         style.WindowTitleAlign = {0.0f, 0.5f};
-        // the corners: softly rounded at the least, to round (a modern look; the preference rounds them more)
-        const float round = (0.3f + 0.7f * std::clamp(preferences.uiRounding, 0.0f, 1.0f)) * fontSize;
-        style.FrameRounding = round * 0.35f;
-        style.GrabRounding = round * 0.35f;
-        style.TabRounding = round * 0.35f;
-        style.WindowRounding = round * 0.45f;
-        style.ChildRounding = round * 0.45f;
-        style.PopupRounding = round * 0.4f;
-        style.ScrollbarRounding = round;
+        // the corners: softly rounded at the least, to round (a modern look; Classic's preference rounds them more)
+        style.FrameRounding = shape.frame * fontSize;
+        style.GrabRounding = shape.frame * fontSize;
+        style.TabRounding = shape.frame * fontSize;
+        style.WindowRounding = shape.window * fontSize;
+        style.ChildRounding = shape.window * fontSize;
+        style.PopupRounding = shape.popup * fontSize;
+        style.ScrollbarRounding = shape.scrollbar * fontSize;
         // borders: none on windows (the panels set apart by their colours), a fine one on popups and tooltips; frames'
-        // as the preference has them
+        // as the look has them
         style.WindowBorderSize = 0.0f;
         style.ChildBorderSize = 0.0f;
         style.PopupBorderSize = 1.0f;
-        style.FrameBorderSize = preferences.uiBorders ? 1.0f : 0.0f;
-        style.TabBorderSize = preferences.uiBorders ? 1.0f : 0.0f;
-        // the palette of the preferences (UI/Theme.hpp)
+        style.FrameBorderSize = shape.borders ? 1.0f : 0.0f;
+        style.TabBorderSize = shape.borders ? 1.0f : 0.0f;
+        // the palette of the preferences, or of the look (UI/Theme.hpp)
         Theme::Apply();
     }
 

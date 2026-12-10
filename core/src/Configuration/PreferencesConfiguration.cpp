@@ -1,6 +1,8 @@
 #include "StdInclude.hpp"
 #include "PreferencesConfiguration.hpp"
 
+#include "UI/Styles.hpp"
+
 namespace IWXMVM
 {
     PreferencesConfiguration::PreferencesConfiguration()
@@ -32,8 +34,12 @@ namespace IWXMVM
             Configuration::ReadValueInto<std::uint32_t>(a, "glassColor", uiGlassColor);
             Configuration::ReadValueInto<std::uint32_t>(a, "glassBase", uiGlassBase);
             Configuration::ReadValueInto<std::string>(a, "font", uiFont);
+            Configuration::ReadValueInto<std::string>(a, "style", uiStyle);
             uiRounding = std::clamp(uiRounding, 0.0f, 1.0f);
             uiSpacing = std::clamp(uiSpacing, 0, 2);
+            // (a look this version doesn't have, from a newer one, is Classic)
+            if (!UI::Styles::IsKnown(uiStyle))
+                uiStyle = UI::Styles::CLASSIC_ID;
         }
         if (j.contains(NODE_GAME_MOD) && j[NODE_GAME_MOD].is_string())
             gameMod = j[NODE_GAME_MOD].get<std::string>();
@@ -150,7 +156,8 @@ namespace IWXMVM
                               {"wallpaper", uiWallpaper},
                               {"glassColor", uiGlassColor},
                               {"glassBase", uiGlassBase},
-                              {"font", uiFont}};
+                              {"font", uiFont},
+                              {"style", uiStyle}};
         if (gameMod)
             j[NODE_GAME_MOD] = *gameMod;
         j[NODE_UI_SCALE] = uiScale;

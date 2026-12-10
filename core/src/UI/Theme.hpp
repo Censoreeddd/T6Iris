@@ -2,14 +2,20 @@
 
 #include "UI/Palettes.hpp"
 
-// The editor's colors from the palette of the preferences (preferences.palette, Mono by default):
-// ImGui's style, and the editor's own colors that were hard-coded (favorites, misfits, notes, problems, the
-// playhead, selections, links, cards). Colors that tell kinds apart (gaits, curve channels, kills, the timeline's
-// marker kinds, the view's mode chips) keep their hues, which no grey could replace.
+// The editor's colors from the palette of the preferences (preferences.palette, Mono by default), or from the palette
+// of the built-in look that preferences.uiStyle chooses (UI/Styles.hpp): ImGui's style, and the editor's own colors
+// that were hard-coded (favorites, misfits, notes, problems, the playhead, selections, links, cards). Colors that tell
+// kinds apart (gaits, curve channels, kills, the timeline's marker kinds, the view's mode chips) keep their hues,
+// which no grey could replace.
 namespace IWXMVM::UI::Theme
 {
-    // the palette of the preferences (the user's own for "custom"), the default for one that isn't one
+    // the palette in use: a built-in look's, or Classic's
     const Palettes::Palette& Current();
+
+    // Classic's: the glass's from its gradient, the user's own for "custom" (preferences.customBackground and the
+    // others), else the shared palette of preferences.palette, the default for one that isn't one. What the editor
+    // shows while no built-in look is chosen, and what the picker's Classic tile shows whatever is chosen.
+    const Palettes::Palette& Classic();
 
     ImVec4 Vec4(Palettes::Color color, float alpha = 1.0f);
     ImU32 U32(Palettes::Color color, float alpha = 1.0f);
@@ -31,8 +37,22 @@ namespace IWXMVM::UI::Theme
     ImVec4 Link(bool hovered);
     ImVec4 Keys();  // keys as the shortcuts list shows them
 
-    // whether the editor is glass (preferences.uiGlass)
+    // whether the editor is glass: a built-in look's, or Classic's (preferences.uiGlass)
     bool IsGlass();
+
+    // The glass's liquid gradient (UI::Background): the deep color it glows in, the glow's, and the colors that two of
+    // its lights lean toward. Classic's deep color and glow are the preferences' (uiGlassBase and uiGlassColor), a
+    // built-in look's its own.
+    struct Gradient
+    {
+        Palettes::Color deep;
+        Palettes::Color glow;
+        Palettes::Color tintA;
+        Palettes::Color tintB;
+    };
+    Gradient GlassGradient();
+    // Classic's, whichever look is in use
+    Gradient ClassicGradient();
     // A soft round glow: a colour at a point fading out to nothing at a radius (scaled on y by squash), as a radial
     // gradient (a fan whose rim is clear)
     void DrawGlow(ImDrawList* draw, ImVec2 center, float radius, Palettes::Color color, float alpha,
