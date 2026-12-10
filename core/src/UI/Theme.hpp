@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UI/LayoutMath.hpp"
+#include "UI/Motions.hpp"
 #include "UI/Palettes.hpp"
 #include "UI/Styles.hpp"
 
@@ -26,6 +27,10 @@ namespace IWXMVM::UI::Theme
     LayoutMath::Placement CurrentPlacement();
     Styles::Tabs CurrentTabs();
     Styles::TimelineStyle CurrentTimeline();
+
+    // how the editor moves: the style of animation the preferences choose (Motions.hpp), or the one the look in use goes
+    // with (Classic's is Smooth, what the editor has always done)
+    const Motions::Motion& CurrentMotion();
 
     // Classic's: the glass's from its gradient, the user's own for "custom" (preferences.customBackground and the
     // others), else the shared palette of preferences.palette, the default for one that isn't one. What the editor

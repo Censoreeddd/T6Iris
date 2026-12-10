@@ -1,6 +1,7 @@
 #include "StdInclude.hpp"
 #include "Test.hpp"
 
+#include "UI/Motions.hpp"
 #include "UI/Styles.hpp"
 #include "UI/StylesJson.hpp"
 
@@ -283,6 +284,7 @@ TEST("each look draws its section headers, sliders and readouts in a style, and 
     {
         const auto tinted = Styles::WithTint(look, tint);
         CHECK(tinted.sections == look.sections && tinted.sliders == look.sliders && tinted.readouts == look.readouts);
+        CHECK(tinted.motion == look.motion);
     }
     // Composite's values are numbers to scrub, Cockpit's and Paper's sliders have tracks, which have no field to outline
     CHECK(Styles::Find("composite")->sliders == Styles::Sliders::Scrub);
@@ -494,4 +496,23 @@ TEST("a file with colors that make no sense gives the looks' own, not a crash")
     const auto wide = Styles::TintsFromJson(nlohmann::json::parse(R"({"glass":{"glow":4294967295,"deep":-1}})"));
     CHECK(wide.at("glass").glow == 0xFFFFFFu);
     CHECK(wide.at("glass").deep == 0xFFFFFFu);
+}
+
+TEST("each look goes with a style of animation that exists, and Classic with the editor's own")
+{
+    std::set<std::string_view> used;
+    for (const auto& look : Styles::BUILT_IN)
+    {
+        CHECK(Motions::Find(look.motion) != nullptr);
+        used.insert(look.motion);
+    }
+    // (Classic has always had Smooth)
+    CHECK(Styles::CLASSIC_MOTION == Motions::SMOOTH_ID);
+    CHECK(Motions::Find(Styles::CLASSIC_MOTION) != nullptr);
+    // the looks don't all move alike: at least four of the six styles are some look's, and the glass is the liquid one
+    CHECK(used.size() >= 4);
+    CHECK(Styles::Find("glass")->motion == "liquid");
+    CHECK(Styles::Find("studio")->motion == Motions::SMOOTH_ID);
+    // and Off is nobody's: it is for the user to choose
+    CHECK(!used.contains("off"));
 }

@@ -3,6 +3,8 @@
 
 #include "UI/Theme.hpp"
 #include "UI/Styles.hpp"
+#include "UI/Motions.hpp"
+#include "UI/LookWidgets.hpp"
 #include "UI/Fonts.hpp"
 #include "Utilities/PathUtils.hpp"
 
@@ -392,6 +394,177 @@ namespace IWXMVM::UI
                 if (preferences.uiStyle == choice.id)
                     Hint(std::string(choice.description));
         }
+
+        // What each tile of the animation picker keeps from one frame to the next: its demo's mark (the pill's two
+        // edges) and the turn of its header's chevron
+        struct MotionDemo
+        {
+            Motions::Span mark;
+            float turn = 0.0f;
+            float turnVelocity = 0.0f;
+        };
+
+        // A style of animation in miniature, playing over and over in the editor's own colors: the rail's pill travels
+        // to the next tab, that tab's page (a card) comes in, its section's contents open under the header (the
+        // chevron turning), and what is lit breathes (the dot's ring), each as the style does it. Positions are in the
+        // tile, so the picture does not care where the window has scrolled.
+        void DrawMotionPicture(ImDrawList* draw, ImVec2 min, ImVec2 max, const Motions::Motion& motion, MotionDemo& demo,
+                               float fontSize)
+        {
+            using Palettes::Mix;
+            const auto& p = Theme::Current();
+            const float width = max.x - min.x, height = max.y - min.y;
+            const float seconds = ImGui::GetIO().DeltaTime;
+            constexpr float PERIOD = 3.0f, OPENS_AT = 1.0f, SHUT_AT = 2.3f;
+            const float time = static_cast<float>(ImGui::GetTime());
+            const int cycle = static_cast<int>(time / PERIOD);
+            const float t = time - static_cast<float>(cycle) * PERIOD;
+            const int shown = cycle % 4;
+            const float reach = fontSize * 0.7f;  // (a slide's or a rise's em, as far as the little card goes)
+
+            draw->PushClipRect(min, max, true);
+            draw->AddRectFilled(min, max, Theme::U32(p.bg));
+
+            // the rail with its pill, which goes to the next tab as each cycle begins
+            const float railWidth = std::floor(width * 0.22f);
+            draw->AddRectFilled(min, ImVec2(min.x + railWidth, max.y), Theme::U32(p.surface));
+            const float slot = (height - 6.0f) / 4.0f;
+            const auto slotTop = [&](int i) { return 3.0f + slot * static_cast<float>(i); };
+            Motions::StepSpan(motion, demo.mark, slotTop(shown) + 1.0f, slotTop(shown) + slot - 1.0f, 16.0f, seconds,
+                              0.3f);
+            const ImVec2 pillMin(min.x + 3.0f, min.y + demo.mark.a), pillMax(min.x + railWidth - 3.0f, min.y + demo.mark.b);
+            LookWidgets::DrawBreath(draw, pillMin, pillMax, motion);
+            draw->AddRectFilled(pillMin, pillMax, Theme::U32(p.accent), 3.0f);
+            for (int i = 0; i < 4; ++i)
+            {
+                // (an icon takes the pill's text color as the pill covers it)
+                const float cover =
+                    std::clamp((std::min(demo.mark.b, slotTop(i) + slot) - std::max(demo.mark.a, slotTop(i))) / slot, 0.0f, 1.0f);
+                draw->AddCircleFilled(ImVec2(min.x + railWidth * 0.5f, min.y + slotTop(i) + slot * 0.5f),
+                                      std::max(slot * 0.2f, 1.5f), Theme::U32(Mix(p.muted, p.onAccent, cover)), 10);
+            }
+
+            // the page: a card, which arrives as the style has pages arrive (moved and scaled about its top middle)
+            const float left = min.x + railWidth + 5.0f, right = max.x - 5.0f, top = min.y + 5.0f, bottom = max.y - 5.0f;
+            const auto pose = Motions::Enter(motion.page, t, motion.pageSeconds, 1.0f);
+            const ImVec2 pivot((left + right) * 0.5f, top), shift(pose.x * reach, pose.y * reach);
+            const auto place = [&](float x, float y) {
+                return ImVec2(pivot.x + (x - pivot.x) * pose.scale + shift.x, pivot.y + (y - pivot.y) * pose.scale + shift.y);
+            };
+            const float round = 4.0f * pose.scale;
+            draw->AddRectFilled(place(left, top), place(right, bottom), Theme::U32(p.raised, pose.alpha), round);
+            draw->AddRect(place(left, top), place(right, bottom), Theme::U32(p.border, pose.alpha), round);
+
+            // its section's header: the dot that breathes, a title, and the chevron, which turns as the section opens and
+            // shuts
+            const float header = (bottom - top) * 0.3f;
+            const auto dot = place(left + 8.0f, top + header * 0.5f);
+            if (motion.pulse > 0.0f)
+            {
+                const float phase = std::fmod(time, 1.2f) / 1.2f;
+                draw->AddCircle(dot, 2.2f + 5.0f * phase, Theme::U32(p.accent, 0.55f * motion.pulse * (1.0f - phase) * pose.alpha),
+                                14, 1.2f);
+            }
+            draw->AddCircleFilled(dot, 2.2f, Theme::U32(p.accent, pose.alpha), 10);
+            draw->AddRectFilled(place(left + 14.0f, top + header * 0.5f - 1.0f),
+                                place(left + 14.0f + (right - left) * 0.34f, top + header * 0.5f + 1.0f),
+                                Theme::U32(p.muted, pose.alpha), 1.0f);
+            const bool open = t >= OPENS_AT && t < SHUT_AT;
+            Motions::Ease(motion, demo.turn, demo.turnVelocity, open ? 1.0f : 0.0f, 14.0f, seconds);
+            {
+                const float angle = std::clamp(demo.turn, -0.3f, 1.3f) * 1.5708f, c = std::cos(angle), s = std::sin(angle);
+                const float cx = right - 8.0f, cy = top + header * 0.5f;
+                const std::array<ImVec2, 3> corners = {{ImVec2(3.2f, 0.0f), ImVec2(-2.2f, -2.8f), ImVec2(-2.2f, 2.8f)}};
+                std::array<ImVec2, 3> turned{};
+                for (std::size_t i = 0; i < corners.size(); ++i)
+                    turned[i] = place(cx + corners[i].x * c - corners[i].y * s, cy + corners[i].x * s + corners[i].y * c);
+                draw->AddConvexPolyFilled(turned.data(), 3, Theme::U32(p.muted, pose.alpha));
+            }
+
+            // its contents, once open: two sliders, arriving as the style has a section's contents arrive (a wipe down,
+            // a fade, a drop)
+            if (open)
+            {
+                const auto reveal = Motions::Revealed(motion.reveal, t - OPENS_AT, motion.revealSeconds);
+                const float contentTop = top + header + 3.0f, rowHeight = (bottom - contentTop - 5.0f) * 0.5f;
+                const float lift = reveal.lift * reach;
+                const float cut = contentTop + (bottom - contentTop) * reveal.wipe;
+                draw->PushClipRect(ImVec2(min.x, min.y), ImVec2(max.x, std::min(max.y, place(left, cut).y)), true);
+                const float fill[2] = {0.62f, 0.30f};
+                for (int row = 0; row < 2; ++row)
+                {
+                    const float y = contentTop + rowHeight * static_cast<float>(row) + lift;
+                    const auto trackMin = place(left + 6.0f, y + 1.0f), trackMax = place(right - 6.0f, y + rowHeight - 2.0f);
+                    const float a = pose.alpha * reveal.alpha;
+                    draw->AddRectFilled(trackMin, trackMax, Theme::U32(p.border, a), 2.0f);
+                    draw->AddRectFilled(trackMin, ImVec2(trackMin.x + (trackMax.x - trackMin.x) * fill[row], trackMax.y),
+                                        Theme::U32(p.accent, a), 2.0f);
+                }
+                draw->PopClipRect();
+            }
+            draw->AddRect(min, max, Theme::U32(p.border));
+            draw->PopClipRect();
+        }
+
+        // How the editor moves: a style of animation, or the one that follows the look (the default), each a little
+        // demo of itself playing, the one in use ringed
+        void DrawMotionPicker(PreferencesConfiguration& preferences)
+        {
+            ImGui::TextDisabled("Animation");
+            const auto* look = Styles::Find(preferences.uiStyle);
+            const auto* followed = Motions::Find(look ? look->motion : Styles::CLASSIC_MOTION);
+            const auto& following = followed ? *followed : Motions::Smooth();
+            struct Choice
+            {
+                std::string_view id;
+                std::string name;
+                std::string description;
+                const Motions::Motion* motion;
+            };
+            std::vector<Choice> choices;
+            choices.push_back({Motions::AUTO_ID, "Auto",
+                               std::format("Follows the look: {} goes with {}. {}", look ? look->name : "Classic",
+                                           following.name, following.description),
+                               &following});
+            for (const auto& motion : Motions::ALL)
+                choices.push_back({motion.id, std::string(motion.name), std::string(motion.description), &motion});
+
+            static std::array<MotionDemo, Motions::ALL.size() + 1> demos;
+            const float fontSize = ImGui::GetFontSize();
+            const float gap = fontSize * TILE_GAP;
+            const float tileWidth = std::floor(fontSize * TILE_WIDTH), tileHeight = std::floor(tileWidth * 0.62f);
+            const auto& current = Theme::Current();
+            auto* draw = ImGui::GetWindowDrawList();
+            for (std::size_t i = 0; i < choices.size(); ++i)
+            {
+                const auto& choice = choices[i];
+                if (i % 3 != 0)
+                    ImGui::SameLine(0.0f, gap);
+                ImGui::BeginGroup();
+                ImGui::PushID(choice.name.c_str());
+                const bool active = preferences.uiMotion == choice.id;
+                if (ImGui::InvisibleButton("##motion", ImVec2(tileWidth, tileHeight)) && !active)
+                {
+                    preferences.uiMotion = std::string(choice.id);
+                    changed = true;
+                }
+                const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+                DrawMotionPicture(draw, min, max, *choice.motion, demos[i], fontSize);
+                if (active)
+                    draw->AddRect(min - ImVec2(2, 2), max + ImVec2(2, 2), Theme::U32(current.text), 3.0f, 0, 2.0f);
+                else if (ImGui::IsItemHovered())
+                    draw->AddRect(min - ImVec2(1, 1), max + ImVec2(1, 1), Theme::U32(current.muted), 3.0f, 0, 1.5f);
+                ImGui::SetItemTooltip("%s", choice.description.c_str());
+                const float nameWidth = ImGui::CalcTextSize(choice.name.c_str()).x;
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (tileWidth - nameWidth) * 0.5f));
+                ImGui::TextUnformatted(choice.name.c_str());
+                ImGui::PopID();
+                ImGui::EndGroup();
+            }
+            for (const auto& choice : choices)
+                if (preferences.uiMotion == choice.id)
+                    Hint(choice.description);
+        }
     }  // namespace
 
     void Preferences::Initialize()
@@ -474,7 +647,7 @@ namespace IWXMVM::UI
                               "row is at its top left, as in Classic.");
         ImGui::SameLine();
         changed |= ImGui::Checkbox("Readouts", &preferences.uiReadouts);
-        ImGui::SetItemTooltip("Chips at the picture's top right: how long a recording has run, its size and rate, "
+        ImGui::SetItemTooltip("Chips along the picture's bottom edge: how long a recording has run, its size and rate, "
                               "and the film's time.");
         ImGui::SameLine();
         // (it sits beside the strip)
@@ -572,6 +745,11 @@ namespace IWXMVM::UI
                 }
             }
         }
+
+        // how the editor moves: a style of animation, or the one the look goes with
+        ImGui::Dummy(ImVec2(0, 4));
+        DrawMotionPicker(preferences);
+        ImGui::Dummy(ImVec2(0, 4));
 
         // the timeline's playhead: a colour of its own, or the palette's accent
         changed |= ImGui::Checkbox("Timeline marker in its own color", &preferences.playheadOwnColor);

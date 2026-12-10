@@ -104,7 +104,8 @@ namespace IWXMVM::UI
         }
 
         // The playhead's line from top to bottom as the look draws it (UI::Styles::TimelineStyle): its width, on the
-        // pixels it fills, with a soft wider line behind it in a glass look
+        // pixels it fills, with a soft wider line behind it in a glass look, and in a style of animation that pulses
+        // (UI/Motions.hpp) one behind it that swells and fades as it breathes
         void DrawPlayheadLine(ImDrawList* drawList, float x, float top, float bottom)
         {
             const auto look = Theme::CurrentTimeline();
@@ -112,6 +113,13 @@ namespace IWXMVM::UI
             x = std::floor(x) + (std::fmod(look.line, 2.0f) >= 0.5f ? 0.5f : 0.0f);
             if (look.glow)
                 drawList->AddLine(ImVec2(x, top), ImVec2(x, bottom), WithAlpha(Theme::Playhead(), 60), look.line + 5.0f);
+            if (const auto pulse = Theme::CurrentMotion().pulse; pulse > 0.0f)
+            {
+                const auto breath = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 2.4f);
+                drawList->AddLine(ImVec2(x, top), ImVec2(x, bottom),
+                                  WithAlpha(Theme::Playhead(), static_cast<int>((26.0f + 64.0f * breath) * pulse)),
+                                  look.line + 3.0f + 6.0f * breath);
+            }
             drawList->AddLine(ImVec2(x, top), ImVec2(x, bottom), Theme::Playhead(), look.line);
         }
 

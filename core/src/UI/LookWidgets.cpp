@@ -32,20 +32,41 @@ namespace IWXMVM::UI::LookWidgets
             return Theme::U32(color, alpha);
         }
 
+        // how the editor moves: the style of animation in use (UI/Motions.hpp)
+        const Motions::Motion& Moving()
+        {
+            return Theme::CurrentMotion();
+        }
+
+        // a value eased toward a target at a speed times the style's rate (at once when it is Off)
         float Approach(float value, float target, float speed)
         {
-            const auto t = 1.0f - std::exp(-ImGui::GetIO().DeltaTime * speed);
-            return std::abs(target - value) < 0.005f ? target : value + (target - value) * t;
+            return Motions::Approach(value, target, speed * Moving().rate, ImGui::GetIO().DeltaTime);
         }
 
         // a button's motion: how much the mouse is over it and how much it is pressed, 0 to 1 (and how far a section is
-        // open, which turns its triangle)
+        // open, which turns its triangle). Each is held to 0 to 1 for the colours that use it, with the value as it was
+        // eased beside it (a springy style takes it past 0 or 1 for a moment, which sizes and turns follow) and the
+        // speed it is going at.
         struct Motion
         {
             float hover = 0.0f;
             float press = 0.0f;
             float open = 0.0f;
+            float hoverRaw = 0.0f;
+            float pressRaw = 0.0f;
+            float openRaw = 0.0f;
+            float hoverSpeed = 0.0f;
+            float pressSpeed = 0.0f;
+            float openSpeed = 0.0f;
         };
+
+        // one of them eased: on a spring in a springy style, else as Approach does it
+        void Ease(float& share, float& raw, float& speed, float target, float rate)
+        {
+            Motions::Ease(Moving(), raw, speed, target, rate, ImGui::GetIO().DeltaTime);
+            share = std::clamp(raw, 0.0f, 1.0f);
+        }
 
         Motion& GetMotion(std::uint32_t id)
         {
@@ -165,8 +186,8 @@ namespace IWXMVM::UI::LookWidgets
         const auto fontSize = ImGui::GetFontSize();
         const auto height = max.y - min.y;
         auto& motion = GetMotion(id);
-        motion.hover = Approach(motion.hover, hovered ? 1.0f : 0.0f, 20.0f);
-        motion.press = Approach(motion.press, hovered && pressed ? 1.0f : 0.0f, 30.0f);
+        Ease(motion.hover, motion.hoverRaw, motion.hoverSpeed, hovered ? 1.0f : 0.0f, 20.0f);
+        Ease(motion.press, motion.pressRaw, motion.pressSpeed, hovered && pressed ? 1.0f : 0.0f, 30.0f);
 
         RowColors colors{U32(p.text), U32(p.muted), U32(Mix(p.muted, p.text, motion.hover))};
         float rounding = std::floor(fontSize * 0.35f);
@@ -242,8 +263,8 @@ namespace IWXMVM::UI::LookWidgets
         const auto skin = GetSkin();
         const auto& p = skin.palette;
         auto& motion = GetMotion(id);
-        motion.hover = Approach(motion.hover, hovered ? 1.0f : 0.0f, 20.0f);
-        motion.press = Approach(motion.press, hovered && pressed ? 1.0f : 0.0f, 30.0f);
+        Ease(motion.hover, motion.hoverRaw, motion.hoverSpeed, hovered ? 1.0f : 0.0f, 20.0f);
+        Ease(motion.press, motion.pressRaw, motion.pressSpeed, hovered && pressed ? 1.0f : 0.0f, 30.0f);
         if (motion.hover > 0.01f)
         {
             if (skin.tabs == Styles::Tabs::Round || skin.tabs == Styles::Tabs::Pill)
@@ -255,8 +276,9 @@ namespace IWXMVM::UI::LookWidgets
             else
                 draw->AddRectFilled(min, max, U32(p.raised, motion.hover), std::floor(ImGui::GetFontSize() * 0.25f));
         }
+        const auto pop = Moving().pop;
         DrawIcon(draw, icons, min, max, icon, Blend(rest, lit, motion.hover),
-                 0.78f * (1.0f - motion.press * 0.12f + motion.hover * 0.04f));
+                 0.78f * (1.0f - motion.pressRaw * (0.12f + pop) + motion.hoverRaw * (0.04f + pop * 0.8f)));
     }
 
     StripResult DrawStrip(ImDrawList* draw, ImFont* icons, ImVec2 origin, std::span<const StripButton> buttons,
@@ -320,14 +342,20 @@ namespace IWXMVM::UI::LookWidgets
             if (over && button.enabled && pointer.rightClicked)
                 result.rightClicked = static_cast<int>(i);
             auto& motion = GetMotion(button.id);
-            motion.hover = Approach(motion.hover, over && button.enabled ? 1.0f : 0.0f, 20.0f);
-            motion.press = Approach(motion.press, over && button.enabled && pointer.down ? 1.0f : 0.0f, 30.0f);
+            Ease(motion.hover, motion.hoverRaw, motion.hoverSpeed, over && button.enabled ? 1.0f : 0.0f, 20.0f);
+            Ease(motion.press, motion.pressRaw, motion.pressSpeed, over && button.enabled && pointer.down ? 1.0f : 0.0f, 30.0f);
             const float alpha = button.enabled ? 1.0f : 0.4f;
             const bool lit = button.selected || button.primary;
             const auto centre = ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
             // (a lit button's icon on its accent, but in the looks of lines, which light the icon itself)
             Color iconColor = lit && skin.tabs != Styles::Tabs::Line ? p.onAccent : Mix(p.muted, p.text, motion.hover);
-            const auto scale = 1.12f * (1.0f - motion.press * 0.12f + motion.hover * 0.04f);
+            // (a style that pops swells the icon and the shape behind it under the mouse, and shrinks them pressed; a
+            // springy one takes them past, and back)
+            const auto pop = Moving().pop;
+            const auto scale = 1.12f * (1.0f - motion.pressRaw * (0.12f + pop) + motion.hoverRaw * (0.04f + pop * 0.8f));
+            const auto swell = 1.0f + (motion.hoverRaw - motion.pressRaw) * pop * 0.5f;
+            const auto grow = (swell - 1.0f) * side * 0.5f;
+            const ImVec2 shapeMin(min.x - grow, min.y - grow), shapeMax(max.x + grow, max.y + grow);
 
             switch (skin.tabs)
             {
@@ -337,9 +365,9 @@ namespace IWXMVM::UI::LookWidgets
                     const auto radius = side * 0.5f;
                     DrawShadow(draw, min, max, radius, fontSize, false);
                     const auto fill = lit ? p.accent : Mix(Mix(p.bg, p.surface, 0.5f), p.raised, motion.hover);
-                    draw->AddCircleFilled(centre, radius, U32(fill, alpha * 0.94f), 32);
+                    draw->AddCircleFilled(centre, radius * swell, U32(fill, alpha * 0.94f), 32);
                     if (!lit)
-                        draw->AddCircle(centre, radius - 0.5f, U32(Mix(p.surface, p.text, 0.10f), alpha), 32);
+                        draw->AddCircle(centre, radius * swell - 0.5f, U32(Mix(p.surface, p.text, 0.10f), alpha), 32);
                     break;
                 }
                 case Styles::Tabs::Pill:
@@ -348,19 +376,20 @@ namespace IWXMVM::UI::LookWidgets
                     if (lit)
                     {
                         Theme::DrawGlow(draw, centre, side * 1.1f, p.accent, 0.40f * alpha);
-                        draw->AddCircleFilled(centre, radius, U32(p.accent, alpha), 32);
+                        draw->AddCircleFilled(centre, radius * swell, U32(p.accent, alpha), 32);
                     }
                     else if (motion.hover > 0.01f)
-                        draw->AddCircleFilled(centre, radius, Theme::U32({0xFFFFFF}, 0.12f * motion.hover * alpha), 32);
+                        draw->AddCircleFilled(centre, radius * swell, Theme::U32({0xFFFFFF}, 0.12f * motion.hover * alpha),
+                                              32);
                     break;
                 }
                 case Styles::Tabs::Line:
                 {
                     const auto rounding = std::floor(fontSize * 0.25f);
                     if (button.primary)
-                        draw->AddRectFilled(min, max, U32(p.accent, alpha), rounding);
+                        draw->AddRectFilled(shapeMin, shapeMax, U32(p.accent, alpha), rounding);
                     else if (motion.hover > 0.01f)
-                        draw->AddRectFilled(min, max, U32(p.raised, motion.hover * alpha), rounding);
+                        draw->AddRectFilled(shapeMin, shapeMax, U32(p.raised, motion.hover * alpha), rounding);
                     if (button.selected && !button.primary)
                     {
                         // the bar at the panel's edge, and the icon in the accent
@@ -379,7 +408,7 @@ namespace IWXMVM::UI::LookWidgets
                 {
                     const auto rounding = std::floor(fontSize * 0.35f);
                     if (button.primary)
-                        draw->AddRectFilled(min, max, U32(p.accent, alpha), rounding);
+                        draw->AddRectFilled(shapeMin, shapeMax, U32(p.accent, alpha), rounding);
                     else if (button.selected)
                     {
                         draw->AddRectFilled(min, max, U32(p.raised, alpha), rounding);
@@ -390,7 +419,7 @@ namespace IWXMVM::UI::LookWidgets
                         iconColor = p.accent;
                     }
                     else if (motion.hover > 0.01f)
-                        draw->AddRectFilled(min, max, U32(p.raised, motion.hover * alpha), rounding);
+                        draw->AddRectFilled(shapeMin, shapeMax, U32(p.raised, motion.hover * alpha), rounding);
                     if (button.primary)
                         iconColor = p.onAccent;
                     break;
@@ -435,6 +464,24 @@ namespace IWXMVM::UI::LookWidgets
         }
     }  // namespace
 
+    void DrawBreath(ImDrawList* draw, ImVec2 min, ImVec2 max)
+    {
+        DrawBreath(draw, min, max, Moving());
+    }
+
+    void DrawBreath(ImDrawList* draw, ImVec2 min, ImVec2 max, const Motions::Motion& motion)
+    {
+        const auto pulse = motion.pulse;
+        if (pulse <= 0.0f || max.x <= min.x || max.y <= min.y)
+            return;
+        // a light about as wide as the mark and a half, swelling and fading about every 2.6 seconds
+        const auto breath = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 2.4f);
+        const auto width = max.x - min.x, height = max.y - min.y;
+        Theme::DrawGlow(draw, ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f),
+                        std::max(width, height) * (0.8f + 0.25f * breath), Theme::Current().accent,
+                        (0.12f + 0.20f * breath) * pulse, std::clamp(height / std::max(width, 1.0f) * 1.4f, 0.4f, 1.0f));
+    }
+
     ImVec2 MeasureChip(const Chip& chip)
     {
         const auto m = MeasureChipParts(chip);
@@ -458,11 +505,22 @@ namespace IWXMVM::UI::LookWidgets
         const auto textY = std::floor(min.y + m.padY);
         if (chip.recording)
         {
-            // a dot that pulses, in the color of a problem
-            const auto pulse = 0.55f + 0.45f * std::sin(static_cast<float>(ImGui::GetTime()) * 5.0f);
+            // a dot that pulses, in the color of a problem (steady when nothing moves), and in a style that breathes a
+            // ring that grows from it and fades, once every 1.2 seconds
+            const auto& moving = Moving();
+            const auto time = static_cast<float>(ImGui::GetTime());
+            const auto pulse = moving.rate > 0.0f ? 0.55f + 0.45f * std::sin(time * 5.0f) : 1.0f;
             const auto red = Theme::Vec4(p.bad);
-            draw->AddCircleFilled(ImVec2(x + fontSize * 0.28f, min.y + m.height * 0.5f), fontSize * 0.28f,
+            const ImVec2 dot(x + fontSize * 0.28f, min.y + m.height * 0.5f);
+            draw->AddCircleFilled(dot, fontSize * 0.28f,
                                   ImGui::ColorConvertFloat4ToU32(ImVec4(red.x, red.y, red.z, pulse)), 16);
+            if (moving.pulse > 0.0f)
+            {
+                const auto phase = std::fmod(time, 1.2f) / 1.2f;
+                draw->AddCircle(dot, fontSize * 0.28f * (1.0f + 1.4f * phase),
+                                ImGui::ColorConvertFloat4ToU32(ImVec4(red.x, red.y, red.z, 0.55f * moving.pulse * (1.0f - phase))),
+                                20, 1.5f);
+            }
             x += m.dot;
         }
         if (!m.lead.empty())
@@ -559,7 +617,7 @@ namespace IWXMVM::UI::LookWidgets
         const auto height = max.y - min.y;
         const auto rounding = GetLaneRounding(skin, height);
         auto& motion = GetMotion(id);
-        motion.hover = Approach(motion.hover, hovered ? 1.0f : 0.0f, 20.0f);
+        Ease(motion.hover, motion.hoverRaw, motion.hoverSpeed, hovered ? 1.0f : 0.0f, 20.0f);
         auto text = U32(p.text);
         // the line at the cell's edge, as the strip's selected button has it, short of its ends
         const auto edgeBar = [&] {
@@ -682,7 +740,7 @@ namespace IWXMVM::UI::LookWidgets
         // A chevron, a "v" turned by turn (0 pointing right, 1 pointing down), centred at a point; arm is half its width
         void DrawChevron(ImDrawList* draw, ImVec2 centre, float arm, float turn, ImU32 color, float thickness)
         {
-            const auto angle = std::clamp(turn, 0.0f, 1.0f) * 1.5707963f;
+            const auto angle = std::clamp(turn, -0.3f, 1.3f) * 1.5707963f;
             const auto c = std::cos(angle), s = std::sin(angle);
             const auto rotate = [&](float x, float y) {
                 return ImVec2(centre.x + x * c - y * s, centre.y + x * s + y * c);
@@ -694,7 +752,7 @@ namespace IWXMVM::UI::LookWidgets
         // A small solid triangle turned the same way, size its half height
         void DrawTriangle(ImDrawList* draw, ImVec2 centre, float size, float turn, ImU32 color)
         {
-            const auto angle = std::clamp(turn, 0.0f, 1.0f) * 1.5707963f;
+            const auto angle = std::clamp(turn, -0.3f, 1.3f) * 1.5707963f;
             const auto c = std::cos(angle), s = std::sin(angle);
             const auto rotate = [&](float x, float y) {
                 return ImVec2(centre.x + x * c - y * s, centre.y + x * s + y * c);
@@ -770,9 +828,9 @@ namespace IWXMVM::UI::LookWidgets
         const auto fontSize = ImGui::GetFontSize();
         const auto height = max.y - min.y;
         auto& motion = GetMotion(section.id);
-        motion.hover = Approach(motion.hover, section.hovered ? 1.0f : 0.0f, 20.0f);
-        motion.press = Approach(motion.press, section.held ? 1.0f : 0.0f, 30.0f);
-        motion.open = Approach(motion.open, section.open ? 1.0f : 0.0f, 14.0f);
+        Ease(motion.hover, motion.hoverRaw, motion.hoverSpeed, section.hovered ? 1.0f : 0.0f, 20.0f);
+        Ease(motion.press, motion.pressRaw, motion.pressSpeed, section.held ? 1.0f : 0.0f, 30.0f);
+        Ease(motion.open, motion.openRaw, motion.openSpeed, section.open ? 1.0f : 0.0f, 14.0f);
 
         auto* font = bold ? bold : ImGui::GetFont();
         const auto size = font->FontSize;
@@ -798,7 +856,7 @@ namespace IWXMVM::UI::LookWidgets
                 const auto inset = std::floor(height * 0.18f);
                 draw->AddRectFilled(ImVec2(min.x, min.y + inset), ImVec2(min.x + barWidth, max.y - inset),
                                     U32(Mix(Mix(p.raised, p.accent, 0.45f), p.accent, motion.open)), barWidth * 0.5f);
-                DrawTriangle(draw, ImVec2(min.x + fontSize * 1.05f, midY), fontSize * 0.26f, motion.open,
+                DrawTriangle(draw, ImVec2(min.x + fontSize * 1.05f, midY), fontSize * 0.26f, motion.openRaw,
                              U32(Mix(p.muted, p.text, lift)));
                 DrawTitle(draw, font, size, ImVec2(min.x + fontSize * 1.75f, titleY(size)), U32(p.text), label, min, max);
                 darken(rounding);
@@ -808,7 +866,7 @@ namespace IWXMVM::UI::LookWidgets
             {
                 if (motion.hover > 0.01f)
                     draw->AddRectFilled(min, max, U32(p.raised, 0.35f * motion.hover), std::floor(fontSize * 0.2f));
-                DrawTriangle(draw, ImVec2(min.x + fontSize * 0.5f, midY), fontSize * 0.2f, motion.open,
+                DrawTriangle(draw, ImVec2(min.x + fontSize * 0.5f, midY), fontSize * 0.2f, motion.openRaw,
                              U32(Mix(p.muted, p.text, lift)));
                 const auto textX = min.x + fontSize * 1.15f;
                 DrawTitle(draw, font, size, ImVec2(textX, titleY(size)), U32(Mix(p.text, {0xFFFFFF}, motion.hover * 0.1f)),
@@ -833,7 +891,7 @@ namespace IWXMVM::UI::LookWidgets
                 const auto fill = Mix(Mix(p.raised, p.accent, motion.open), p.text, motion.hover * 0.12f);
                 draw->AddCircleFilled(centre, radius, U32(fill), 24);
                 DrawChevron(draw, ImVec2(centre.x - radius * 0.1f * (1.0f - motion.open), centre.y), radius * 0.4f,
-                            motion.open, Blend(U32(Mix(p.muted, p.text, motion.hover)), U32(p.onAccent), motion.open),
+                            motion.openRaw, Blend(U32(Mix(p.muted, p.text, motion.hover)), U32(p.onAccent), motion.open),
                             std::max(1.5f, std::floor(fontSize * 0.09f)));
                 const auto capsSize = std::floor(size * 0.82f);
                 DrawTitle(draw, font, capsSize, ImVec2(min.x + std::floor(fontSize * 0.1f), titleY(capsSize)),
@@ -860,7 +918,7 @@ namespace IWXMVM::UI::LookWidgets
                 const auto rest = skin.glass ? Theme::U32({0xFFFFFF}, 0.12f) : U32(Mix(p.raised, p.text, 0.10f));
                 draw->AddCircleFilled(centre, radius, Blend(rest, U32(p.accent), motion.open), 24);
                 DrawChevron(draw, ImVec2(centre.x - radius * 0.1f * (1.0f - motion.open), centre.y), radius * 0.4f,
-                            motion.open, Blend(U32(Mix(p.muted, p.text, motion.hover)), U32(p.onAccent), motion.open),
+                            motion.openRaw, Blend(U32(Mix(p.muted, p.text, motion.hover)), U32(p.onAccent), motion.open),
                             std::max(1.5f, std::floor(fontSize * 0.09f)));
                 DrawTitle(draw, font, size, ImVec2(min.x + std::floor(fontSize * 0.8f), titleY(size)), U32(p.text), label,
                           min, ImVec2(centre.x - radius - fontSize * 0.3f, max.y));
@@ -875,7 +933,7 @@ namespace IWXMVM::UI::LookWidgets
                                     rounding);
                 if (look->shape.borders)
                     draw->AddRect(min, max, U32(Mix(p.border, p.bg, 0.25f)), rounding);
-                DrawTriangle(draw, ImVec2(min.x + fontSize * 0.8f, midY), fontSize * 0.24f, motion.open,
+                DrawTriangle(draw, ImVec2(min.x + fontSize * 0.8f, midY), fontSize * 0.24f, motion.openRaw,
                              U32(Mix(p.muted, p.text, lift)));
                 DrawTitle(draw, font, size, ImVec2(min.x + fontSize * 1.45f, titleY(size)), U32(p.text), label, min, max);
                 darken(rounding);
@@ -1034,7 +1092,7 @@ namespace IWXMVM::UI::LookWidgets
         // the widths ease to what they should be (so the shown tab's name opens as the mark arrives), and the row's
         // lefts follow from them
         static std::vector<float> widthNow, hovers, presses;
-        static float markerX = -1.0f, markerWidth = 0.0f;
+        static Motions::Span marker;
         const bool first = widthNow.size() != count;
         widthNow.resize(count);
         hovers.resize(count);
@@ -1050,18 +1108,16 @@ namespace IWXMVM::UI::LookWidgets
         // (whatever the rounding or the easing leaves goes to the last, which has no say in where the others are)
         const float lastWidth = std::floor(widthNow[count - 1]) + (std::abs(width - x) < 2.0f ? width - x : 0.0f);
         const auto widthOf = [&](std::size_t i) { return i + 1 == count ? lastWidth : std::floor(widthNow[i]); };
-        if (markerX < 0.0f)
-        {
-            markerX = lefts[selected];
-            markerWidth = widthOf(selected);
-        }
-        markerX = Approach(markerX, lefts[selected], 16.0f);
-        markerWidth = Approach(markerWidth, widthOf(selected), 16.0f);
+        // the mark travels to the shown tab as the style of animation has it (gliding, stretching, on a spring, or at once)
+        Motions::StepSpan(Moving(), marker, lefts[selected], lefts[selected] + widthOf(selected), 16.0f,
+                          ImGui::GetIO().DeltaTime, 0.05f);
+        const auto markerX = marker.a, markerWidth = std::max(marker.b - marker.a, 1.0f);
 
         // the line the tabs stand on, and the mark under (or behind) the shown one
         const auto lineY = origin.y + height - 0.5f;
         draw->AddLine(ImVec2(origin.x, lineY), ImVec2(origin.x + width, lineY), U32(Mix(p.border, p.surface, 0.3f)));
         const auto rounding = skin.tabs == Styles::Tabs::Round ? height * 0.5f : ImGui::GetStyle().FrameRounding;
+        DrawBreath(draw, ImVec2(origin.x + markerX, origin.y), ImVec2(origin.x + markerX + markerWidth, origin.y + height));
         if (filled)
         {
             const auto inset = std::floor(height * 0.12f);

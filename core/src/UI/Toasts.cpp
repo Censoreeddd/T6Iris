@@ -21,6 +21,8 @@ namespace IWXMVM::UI::Toasts
 
         constexpr double SHOWN_FOR = 4.0;
         constexpr double FADES_FOR = 0.5;
+        // how long one takes to arrive, in a style of animation that has them arrive (UI/Motions.hpp)
+        constexpr float ENTERS_FOR = 0.24f;
         constexpr std::size_t MAX_SHOWN = 3;
 
         // (shown and drawn on the render thread)
@@ -85,22 +87,27 @@ namespace IWXMVM::UI::Toasts
         const auto latest = Components::UndoHistory::Get().GetLatest();
         auto bottom = max.y;
         auto drawList = ImGui::GetWindowDrawList();
+        const auto& motion = Theme::CurrentMotion();
 
         // the latest at the bottom
         for (auto it = toasts.rbegin(); it != toasts.rend(); ++it)
         {
             const auto& toast = *it;
             const auto age = now - toast.shownAt;
-            const auto alpha = static_cast<float>(std::clamp((SHOWN_FOR - age) / FADES_FOR, 0.0, 1.0));
+            // (arriving: fainter, and lower or to the side, by the style of animation, and in its place as it settles)
+            const auto pose = Motions::Enter(motion.toast, static_cast<float>(age), ENTERS_FOR);
+            const auto alpha = static_cast<float>(std::clamp((SHOWN_FOR - age) / FADES_FOR, 0.0, 1.0)) * pose.alpha;
             const bool undoable = (toast.undoStep != 0 && toast.undoStep == latest) || toast.run;
 
             const auto textSize = ImGui::CalcTextSize(toast.text.c_str());
             const char* undoLabel = toast.run ? toast.action.c_str() : "Undo";
             const auto undoWidth = undoable ? ImGui::CalcTextSize(" \xC2\xB7 ").x + ImGui::CalcTextSize(undoLabel).x : 0;
             const auto size = ImVec2(textSize.x + undoWidth + padding.x * 2, textSize.y + padding.y * 2);
-            const auto position = ImVec2(std::floor((min.x + max.x - size.x) / 2), bottom - size.y);
-            if (position.y < min.y)
+            const auto place = ImVec2(std::floor((min.x + max.x - size.x) / 2), bottom - size.y);
+            if (place.y < min.y)
                 break;
+            const auto position = place + ImVec2(std::floor(pose.x * ImGui::GetFontSize()),
+                                                 std::floor(pose.y * ImGui::GetFontSize()));
 
             drawList->AddRectFilled(position, position + size, Theme::Card(0.92f * alpha),
                                     style.FrameRounding + 4);
@@ -133,7 +140,7 @@ namespace IWXMVM::UI::Toasts
                     break;
                 }
             }
-            bottom = position.y - style.ItemSpacing.y;
+            bottom = place.y - style.ItemSpacing.y;
         }
         return drawn;
     }

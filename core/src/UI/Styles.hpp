@@ -124,6 +124,8 @@ namespace IWXMVM::UI::Styles
     inline constexpr Tabs CLASSIC_TABS = Tabs::Pill;
     inline constexpr TimelineStyle CLASSIC_TIMELINE{Head::Triangle, 2.0f, false, false};
     inline constexpr Controls CLASSIC_CONTROLS{false, false, 1.0f, 0.55f};
+    // (the style of animation Classic goes with: the editor's own, Smooth in UI/Motions.hpp)
+    inline constexpr std::string_view CLASSIC_MOTION = "smooth";
 
     struct Look
     {
@@ -146,6 +148,8 @@ namespace IWXMVM::UI::Styles
         Sections sections;
         Sliders sliders;
         Readouts readouts;
+        // the style of animation the look goes with (UI/Motions.hpp), which the user can set another in its place
+        std::string_view motion = "smooth";
     };
 
     // The looks: the four of the references the editor's UI was drawn after (flat dark panels with a purple accent:
@@ -155,7 +159,7 @@ namespace IWXMVM::UI::Styles
     // scrub, as a compositor has them: Composite; and a light one of soft cards: Paper). Their palettes: bg is the
     // side panel's area, the rail and the timeline, surface the card on it, raised the buttons and tabs (fields sit
     // between surface and raised). Besides colours, each has its own corners, spacing, layout, tabs, section
-    // headers, sliders, readouts and timeline, so they differ in more than their paint.
+    // headers, sliders, readouts, timeline and way of moving, so they differ in more than their paint.
     inline constexpr std::array<Look, 7> BUILT_IN = {{
         {"studio",
          "Studio",
@@ -177,7 +181,7 @@ namespace IWXMVM::UI::Styles
          // headers with a stripe of the accent, fields filled to their value, readouts at the right
          Sections::Stripe,
          Sliders::Fill,
-         Readouts::Right},
+         Readouts::Right, "smooth"},
         {"cockpit",
          "Cockpit",
          "Black, with big rounded cards and a yellow accent",
@@ -198,7 +202,7 @@ namespace IWXMVM::UI::Styles
          // headers in small capitals, thin tracks with a knob, readouts at the left like a flight's
          Sections::Caps,
          Sliders::Track,
-         Readouts::Left},
+         Readouts::Left, "springy"},
         {"motion",
          "Motion",
          "Charcoal panels with thin lines and a lime accent",
@@ -219,7 +223,7 @@ namespace IWXMVM::UI::Styles
          // headers over a rule, a line under a value that runs to it, readouts in the middle
          Sections::Rule,
          Sliders::Line,
-         Readouts::Centre},
+         Readouts::Centre, "pulse"},
         {"glass",
          "Glass",
          "Frosted, see-through panels over green, with lime highlights",
@@ -240,7 +244,7 @@ namespace IWXMVM::UI::Styles
          // headers as frosted cards, fields filled round to their value, readouts in the middle like pills
          Sections::Card,
          Sliders::Fill,
-         Readouts::Centre},
+         Readouts::Centre, "liquid"},
         {"workbench",
          "Workbench",
          "Neutral grey and compact, with outlines and a blue accent, in the manner of a 3D package",
@@ -261,7 +265,7 @@ namespace IWXMVM::UI::Styles
          // headers as ImGui's own bars, fields filled to their value, readouts at the right
          Sections::Bar,
          Sliders::Fill,
-         Readouts::Right},
+         Readouts::Right, "quick"},
         {"composite",
          "Composite",
          "Near-black, with tabs along the top and cyan values to scrub, in the manner of a compositor",
@@ -282,7 +286,7 @@ namespace IWXMVM::UI::Styles
          // headers over a rule, values as numbers to scrub, readouts at the left
          Sections::Rule,
          Sliders::Scrub,
-         Readouts::Left},
+         Readouts::Left, "quick"},
         {"paper",
          "Paper",
          "Light and airy, with soft rounded cards and a teal accent",
@@ -303,7 +307,7 @@ namespace IWXMVM::UI::Styles
          // headers as cards, thin tracks with a knob, readouts in the middle
          Sections::Card,
          Sliders::Track,
-         Readouts::Centre},
+         Readouts::Centre, "springy"},
     }};
 
     // the look of an id; none for Classic and for an id that isn't one (which the editor treats as Classic)

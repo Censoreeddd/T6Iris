@@ -302,20 +302,30 @@ namespace ImGuiEx
 
     namespace
     {
-        constexpr float REVEAL_SECONDS = 0.28f;
-
         // what a section opened a moment ago drew: its window's draw list from a vertex on (to the next section's
-        // header in the window, or what the window drew after), under its header's bottom
+        // header in the window, or what the window drew after), under its header's bottom, and how far it has got (what
+        // the style of animation says it looks like by then)
         struct Reveal
         {
             ImGuiWindow* window = nullptr;
             int from = 0;
             int to = -1;
             float top = 0.0f;
-            float progress = 0.0f;
+            IWXMVM::UI::Motions::RevealPose pose;
         };
         std::vector<Reveal> reveals;
         std::unordered_map<ImGuiID, double> openedAt;
+
+        // a page that arrived a moment ago: the windows it began (by their order in the frame), how far it was moved
+        // and how much it was scaled
+        struct PageMove
+        {
+            int first = 0;
+            int last = 0;
+            ImVec2 shift;
+            float scale = 1.0f;
+        };
+        std::vector<PageMove> pageMoves;
 
         // a section's reveal ends where the window's next header starts
         void CloseReveals(ImGuiWindow* window)
@@ -364,6 +374,7 @@ namespace ImGuiEx
             open = ImGui::CollapsingHeader(label, flags);
         }
         const auto id = ImGui::GetItemID();
+        const auto& motion = IWXMVM::UI::Theme::CurrentMotion();
         if (ImGui::IsItemToggledOpen() && open)
             openedAt[id] = ImGui::GetTime();
         if (open)
@@ -372,14 +383,26 @@ namespace ImGuiEx
             if (found != openedAt.end())
             {
                 const auto since = static_cast<float>(ImGui::GetTime() - found->second);
-                if (since < REVEAL_SECONDS)
+                if (since < motion.revealSeconds)
                     reveals.push_back({window, window->DrawList->VtxBuffer.Size, -1, ImGui::GetItemRectMax().y,
-                                       since / REVEAL_SECONDS});
+                                       IWXMVM::UI::Motions::Revealed(motion.reveal, since, motion.revealSeconds)});
                 else
                     openedAt.erase(found);
             }
         }
         return open;
+    }
+
+    int BeginPage()
+    {
+        return ImGui::GetCurrentContext()->WindowsActiveCount;
+    }
+
+    void EndPage(int page, ImVec2 shift, float scale)
+    {
+        if (shift.x == 0.0f && shift.y == 0.0f && scale == 1.0f)
+            return;
+        pageMoves.push_back({page, ImGui::GetCurrentContext()->WindowsActiveCount, shift, scale});
     }
 
     void ApplyReveals()
@@ -390,19 +413,19 @@ namespace ImGuiEx
             const auto to = std::min(reveal.to < 0 ? list->VtxBuffer.Size : reveal.to, list->VtxBuffer.Size);
             if (reveal.from >= to)
                 continue;
-            // how far down the content goes, and how much of it shows: an ease-out wipe from the header down, with a
-            // soft edge, the whole fading in as it goes
+            // how far down the content goes, and how much of it shows: by the style of animation, a wipe from the header
+            // down with a soft edge (the whole fading in as it goes, and lifted a little), or all of it at once fading
+            // in, or dropping into place
             auto bottom = reveal.top;
             for (int i = reveal.from; i < to; ++i)
                 bottom = std::max(bottom, list->VtxBuffer[i].pos.y);
-            const auto eased = 1.0f - std::pow(1.0f - std::clamp(reveal.progress, 0.0f, 1.0f), 3.0f);
             const auto edge = std::max(ImGui::GetFontSize() * 2.0f, 1.0f);
-            const auto cut = reveal.top + (bottom - reveal.top + edge) * eased;
-            const auto lift = (1.0f - eased) * ImGui::GetFontSize() * -0.4f;
+            const auto cut = reveal.top + (bottom - reveal.top + edge) * reveal.pose.wipe;
+            const auto lift = reveal.pose.lift * ImGui::GetFontSize();
             for (int i = reveal.from; i < to; ++i)
             {
                 auto& vertex = list->VtxBuffer[i];
-                const auto shown = std::clamp((cut - vertex.pos.y) / edge, 0.0f, 1.0f) * (0.3f + 0.7f * eased);
+                const auto shown = std::clamp((cut - vertex.pos.y) / edge, 0.0f, 1.0f) * reveal.pose.alpha;
                 const auto alpha = static_cast<float>((vertex.col >> IM_COL32_A_SHIFT) & 0xFF) * shown;
                 vertex.col = (vertex.col & ~IM_COL32_A_MASK) |
                              (static_cast<ImU32>(alpha + 0.5f) << IM_COL32_A_SHIFT);
@@ -410,6 +433,29 @@ namespace ImGuiEx
             }
         }
         reveals.clear();
+
+        // a page's windows moved and scaled about the top middle of each, with all they drew (their popups and tooltips,
+        // which are not the page's, are left)
+        auto* context = ImGui::GetCurrentContext();
+        for (const auto& move : pageMoves)
+        {
+            for (auto* window : context->Windows)
+            {
+                if (!window->Active || window->BeginOrderWithinContext < move.first ||
+                    window->BeginOrderWithinContext >= move.last ||
+                    (window->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip)) != 0)
+                    continue;
+                const ImVec2 pivot(window->Pos.x + window->Size.x * 0.5f, window->Pos.y);
+                auto* list = window->DrawList;
+                for (int i = 0; i < list->VtxBuffer.Size; ++i)
+                {
+                    auto& position = list->VtxBuffer[i].pos;
+                    position.x = pivot.x + (position.x - pivot.x) * move.scale + move.shift.x;
+                    position.y = pivot.y + (position.y - pivot.y) * move.scale + move.shift.y;
+                }
+            }
+        }
+        pageMoves.clear();
     }
 
     std::string FitText(std::string_view text, float maxWidth)

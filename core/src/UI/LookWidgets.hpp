@@ -1,5 +1,6 @@
 #pragma once
 
+#include "UI/Motions.hpp"
 #include "UI/Palettes.hpp"
 #include "UI/Styles.hpp"
 
@@ -75,6 +76,12 @@ namespace IWXMVM::UI::LookWidgets
     // how wide and tall DrawChip makes a chip, so a row of them can be set out before it is drawn
     ImVec2 MeasureChip(const Chip& chip);
 
+    // A soft light of the accent that breathes behind a mark (the shown tab's) over the box given, in a style of
+    // animation that pulses (UI/Motions.hpp: the one in use, or the one given, as the picker's demos); nothing is drawn
+    // in the others
+    void DrawBreath(ImDrawList* draw, ImVec2 min, ImVec2 max);
+    void DrawBreath(ImDrawList* draw, ImVec2 min, ImVec2 max, const Motions::Motion& motion);
+
     // A section of a panel, as ImGuiEx::CollapsingHeader draws its header in a look that has its own (Sections::Bar,
     // ImGui's, is drawn by ImGui itself and not here)
     struct Section
@@ -103,13 +110,14 @@ namespace IWXMVM::UI::LookWidgets
     struct TopTabsResult
     {
         int clicked = -1;     // the index of the tab pressed this frame, or -1
-        bool named = false;   // the names are shown (they fit); else the icons alone
+        bool named = false;   // the shown tab's name is shown (they fit, all or its alone); else the icons alone
     };
     // The tabs as a row at ImGui's cursor, across the window's content width, the one shown (selected) marked as the
     // look marks its tabs: an underline (Bar's on a raised block), or an accent pill (Pill's tinted, Round's solid),
-    // which slides to the tab clicked. Each tab has its icon and its name where they all fit, else its icon alone (in
-    // the icons font, with the name as its tooltip). afterItem is called with each tab's index once its button is the
-    // last item (to record it). Leaves the cursor under the row.
+    // which travels to the tab clicked as the style of animation has it. Each tab has its icon and its name where they
+    // all fit; else the shown one has both and the rest their icon alone, where that fits; else all have the icon alone
+    // (in the icons font, with the name as its tooltip). afterItem is called with each tab's index once its button is
+    // the last item (to record it). Leaves the cursor under the row.
     TopTabsResult DrawTopTabs(std::span<const TopTab> tabs, std::size_t selected, ImFont* icons,
                               const std::function<void(std::size_t)>& afterItem = {});
 

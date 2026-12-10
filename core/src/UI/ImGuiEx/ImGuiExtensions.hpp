@@ -27,10 +27,17 @@ namespace ImGuiEx
     // ColorEdit3 have no ID of their own, so they need a popupId.
     bool ResetMenu(const char* valueText, const char* popupId = nullptr);
 
-    // ImGui's CollapsingHeader, whose content, once opened, unrolls from the header down (a wipe that fades in) over
-    // a moment. ApplyReveals, once a frame before ImGui::Render, does the unrolling to what was drawn.
+    // ImGui's CollapsingHeader, whose content, once opened, arrives as the style of animation in use has it (by default
+    // unrolling from the header down, a wipe that fades in, over a moment; or a fade, or a drop with a bounce, or at
+    // once). ApplyReveals, once a frame before ImGui::Render, does it to what was drawn.
     bool CollapsingHeader(const char* label, ImGuiTreeNodeFlags flags = 0);
     void ApplyReveals();
+
+    // A page's windows (those begun between BeginPage and EndPage) moved and scaled about the top middle of each as the
+    // page arrives, which ApplyReveals does to what they drew (a slide and a pop of the style of animation:
+    // Motions::Enter). EndPage with no move and no scaling is none.
+    int BeginPage();
+    void EndPage(int page, ImVec2 shift, float scale);
     // Text that fits a width: cut short with "..." where it doesn't (never in the middle of a UTF-8 character)
     std::string FitText(std::string_view text, float maxWidth);
 }  // namespace ImGuiEx

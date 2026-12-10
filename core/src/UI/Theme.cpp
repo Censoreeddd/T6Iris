@@ -61,6 +61,27 @@ namespace IWXMVM::UI::Theme
         return look ? look->timeline : Styles::CLASSIC_TIMELINE;
     }
 
+    const Motions::Motion& CurrentMotion()
+    {
+        const auto& preferences = PreferencesConfiguration::Get();
+        // (looked up once a change: this is asked by every widget that eases something)
+        static std::string chosen, style;
+        static const Motions::Motion* motion = &Motions::Smooth();
+        if (chosen != preferences.uiMotion || style != preferences.uiStyle)
+        {
+            chosen = preferences.uiMotion;
+            style = preferences.uiStyle;
+            const auto* named = chosen == Motions::AUTO_ID ? nullptr : Motions::Find(chosen);
+            if (!named)
+            {
+                const auto* look = Styles::Find(style);
+                named = Motions::Find(look ? look->motion : Styles::CLASSIC_MOTION);
+            }
+            motion = named ? named : &Motions::Smooth();
+        }
+        return *motion;
+    }
+
     const Palettes::Palette& Classic()
     {
         const auto& preferences = PreferencesConfiguration::Get();

@@ -36,6 +36,7 @@ namespace IWXMVM
             Configuration::ReadValueInto<std::uint32_t>(a, "glassBase", uiGlassBase);
             Configuration::ReadValueInto<std::string>(a, "font", uiFont);
             Configuration::ReadValueInto<std::string>(a, "style", uiStyle);
+            Configuration::ReadValueInto<std::string>(a, "motion", uiMotion);
             Configuration::ReadValueInto<bool>(a, "toolStrip", uiToolStrip);
             Configuration::ReadValueInto<bool>(a, "readouts", uiReadouts);
             Configuration::ReadValueInto<bool>(a, "sceneList", uiSceneList);
@@ -44,6 +45,9 @@ namespace IWXMVM
             // (a look this version doesn't have, from a newer one, is Classic)
             if (!UI::Styles::IsKnown(uiStyle))
                 uiStyle = UI::Styles::CLASSIC_ID;
+            // (and a style of animation this version doesn't have follows the look)
+            if (!UI::Motions::IsKnown(uiMotion))
+                uiMotion = std::string(UI::Motions::AUTO_ID);
             // the colors changed in each built-in look: a number for each that was, none for the look's own
             uiTints = a.contains("tints") ? UI::Styles::TintsFromJson(a["tints"]) : UI::Styles::Tints{};
         }
@@ -164,6 +168,7 @@ namespace IWXMVM
                               {"glassBase", uiGlassBase},
                               {"font", uiFont},
                               {"style", uiStyle},
+                              {"motion", uiMotion},
                               {"toolStrip", uiToolStrip},
                               {"readouts", uiReadouts},
                               {"sceneList", uiSceneList}};

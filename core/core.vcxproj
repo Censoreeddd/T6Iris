@@ -512,6 +512,7 @@
     <ClInclude Include="src\UI\TimelineMath.hpp" />
     <ClInclude Include="src\UI\LayoutMath.hpp" />
     <ClInclude Include="src\UI\LookWidgets.hpp" />
+    <ClInclude Include="src\UI\Motions.hpp" />
     <ClInclude Include="src\UI\ReadoutMath.hpp" />
     <ClInclude Include="src\UI\SceneList.hpp" />
     <ClInclude Include="src\UI\SceneListMath.hpp" />

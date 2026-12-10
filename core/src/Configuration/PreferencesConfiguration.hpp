@@ -1,6 +1,7 @@
 #pragma once
 #include "Configuration.hpp"
 #include "Types/Keyframe.hpp"
+#include "UI/Motions.hpp"
 #include "UI/SavedLayouts.hpp"
 #include "UI/Styles.hpp"
 #include "UI/StylesJson.hpp"
@@ -30,6 +31,9 @@ namespace IWXMVM
         // the editor's look (UI::Styles): "classic" is the editor as it has been, which the colors, shape and glass
         // below are for; or one of the built-in looks (studio, cockpit, motion, glass), which have their own of those
         std::string uiStyle = "classic";
+        // how the editor moves (UI::Motions): "auto" goes with the look, or one of the styles of animation by its id
+        // (off, quick, smooth, springy, liquid, pulse)
+        std::string uiMotion = "auto";
         // the colors the user changed in each built-in look, by its id (a look not in here has its own colors)
         UI::Styles::Tints uiTints;
         // what the built-in looks add over the view (Classic has none): the strip of tool buttons down its left

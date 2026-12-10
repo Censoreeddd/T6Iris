@@ -89,7 +89,15 @@ namespace IWXMVM::UI
             const auto top = Theme::U32(Palettes::Mix(deep, glow, 0.10f));
             const auto bottom = Theme::U32(Palettes::Mix(deep, {0x000000}, 0.35f));
             draw->AddRectFilledMultiColor(ImVec2(0, 0), display, top, top, bottom, bottom);
-            const auto time = static_cast<float>(ImGui::GetTime());
+            // (the clock the lights drift by runs a frame at a time at the style of animation's own pace: faster or slower,
+            // or not at all, without a jump when the style is changed)
+            static float time = 0.0f;
+            static int timedFrame = -1;
+            if (timedFrame != ImGui::GetFrameCount())
+            {
+                timedFrame = ImGui::GetFrameCount();
+                time += ImGui::GetIO().DeltaTime * Theme::CurrentMotion().drift;
+            }
             const auto size = std::max(display.x, display.y);
             const auto spread = 1.0f + blur * 0.01f;
             struct Light

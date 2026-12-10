@@ -9,6 +9,7 @@
 #include "UI/Theme.hpp"
 #include "UI/TimelineSelection.hpp"
 #include "UI/Toasts.hpp"
+#include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "UI/ImGuiEx/KeyframeableControls.hpp"
 #include "Components/Actors.hpp"
 #include "Components/BoneCameraLogic.hpp"
@@ -238,11 +239,11 @@ namespace IWXMVM::UI
 
     namespace
     {
-        // A value eased toward a target, frame-rate independent (about 90% of the way in 0.13 s at 18)
+        // A value eased toward a target, frame-rate independent (about 90% of the way in 0.13 s at 18), at the rate the
+        // style of animation in use has (at once when it is Off)
         float Approach(float value, float target, float speed = 18.0f)
         {
-            const auto t = 1.0f - std::exp(-ImGui::GetIO().DeltaTime * speed);
-            return std::abs(target - value) < 0.5f ? target : value + (target - value) * t;
+            return Motions::Approach(value, target, speed * Theme::CurrentMotion().rate, ImGui::GetIO().DeltaTime, 0.5f);
         }
 
         // the colour between two, ImGui's way (for the rail's icons as the pill passes them)
@@ -426,22 +427,48 @@ namespace IWXMVM::UI
             if (pages[i].page == current)
                 currentIndex = i;
         }
-        static float pillX = -1.0f;
+        // (travelling as the style of animation has it: gliding as it always has, on a spring, stretching, or at once)
+        const auto& motion = Theme::CurrentMotion();
+        static float pillX = -1.0f, pillSpeed = 0.0f;
+        static Motions::Span pillSpan;
         static int pillTab = -1;
         const auto targetX = inset + width * static_cast<float>(currentIndex);
         if (pillTab != static_cast<int>(tab) || pillX < 0.0f)
+        {
             pillX = targetX;
+            pillSpeed = 0.0f;
+            pillSpan = {};
+        }
         pillTab = static_cast<int>(tab);
-        pillX = Approach(pillX, targetX, 16.0f);
-        if (underline)
-            draw->AddRectFilled(ImVec2(trackMin.x + pillX, trackMin.y + trackHeight - lineHeight),
-                                ImVec2(trackMin.x + pillX + std::floor(width), trackMin.y + trackHeight),
-                                Theme::U32(palette.accent));
+        float pillFrom, pillTo;
+        if (motion.mark == Motions::Mark::Stretch)
+        {
+            Motions::StepSpan(motion, pillSpan, targetX, targetX + std::floor(width), 16.0f, ImGui::GetIO().DeltaTime);
+            pillX = pillSpan.a;
+            pillFrom = pillSpan.a;
+            pillTo = pillSpan.b;
+        }
         else
-            draw->AddRectFilled(
-                ImVec2(trackMin.x + pillX, trackMin.y + inset),
-                ImVec2(trackMin.x + pillX + std::floor(width), trackMin.y + inset + ImGui::GetFrameHeight()),
-                Theme::U32(palette.raised), pillRounding);
+        {
+            if (motion.mark == Motions::Mark::Spring && motion.rate > 0.0f)
+                Motions::StepSpring(pillX, pillSpeed, targetX, 1.7f * 16.0f * motion.rate, 0.6f, ImGui::GetIO().DeltaTime,
+                                    0.5f);
+            else if (motion.mark == Motions::Mark::Jump)
+                pillX = targetX;
+            else
+                pillX = Approach(pillX, targetX, 16.0f);
+            pillFrom = pillX;
+            pillTo = pillX + std::floor(width);
+        }
+        LookWidgets::DrawBreath(draw, ImVec2(trackMin.x + pillFrom, trackMin.y),
+                                ImVec2(trackMin.x + pillTo, trackMin.y + trackHeight));
+        if (underline)
+            draw->AddRectFilled(ImVec2(trackMin.x + pillFrom, trackMin.y + trackHeight - lineHeight),
+                                ImVec2(trackMin.x + pillTo, trackMin.y + trackHeight), Theme::U32(palette.accent));
+        else
+            draw->AddRectFilled(ImVec2(trackMin.x + pillFrom, trackMin.y + inset),
+                                ImVec2(trackMin.x + pillTo, trackMin.y + inset + ImGui::GetFrameHeight()),
+                                Theme::U32(palette.raised), pillRounding);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, style.ItemSpacing.y));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, pillRounding);
         for (std::size_t i = 0; i < pages.size(); i++)
@@ -513,21 +540,53 @@ namespace IWXMVM::UI
                 if (UIManager::Get().GetSelectedTab() == TABS[i].tab)
                     selectedIndex = i;
             }
-            static float pillY = -1.0f;
+            static float pillY = -1.0f, pillSpeed = 0.0f;
+            static Motions::Span pillSpan;
             static std::array<float, TABS.size()> hovers{};
             static std::array<float, TABS.size()> presses{};
             const auto target = top(selectedIndex);
             if (pillY < 0.0f)
                 pillY = target;
+            // the pill travels as the style of animation has it: gliding (as it always has, stretched by how far it
+            // moves in a frame), on a spring (the same, past its tab and back), with its leading edge ahead of its
+            // trailing one, or at once
+            const auto& motion = Theme::CurrentMotion();
             const auto lastY = pillY;
-            pillY = Approach(pillY, target, 16.0f);
-            const auto stretch = std::min(std::abs(pillY - lastY) * 0.6f, size * 0.35f);
+            float stretch = 0.0f;
+            float pillTop = target, pillBottom = target + size;
+            if (motion.mark == Motions::Mark::Stretch)
+            {
+                Motions::StepSpan(motion, pillSpan, target, target + size, 16.0f, ImGui::GetIO().DeltaTime);
+                pillY = pillSpan.a;
+                pillTop = pillSpan.a;
+                pillBottom = pillSpan.b;
+            }
+            else if (motion.mark == Motions::Mark::Jump)
+            {
+                pillY = target;
+                pillTop = target;
+                pillBottom = target + size;
+            }
+            else
+            {
+                if (motion.mark == Motions::Mark::Spring && motion.rate > 0.0f)
+                    Motions::StepSpring(pillY, pillSpeed, target, 1.7f * 16.0f * motion.rate, 0.6f,
+                                        ImGui::GetIO().DeltaTime, 0.5f);
+                else
+                    pillY = Approach(pillY, target, 16.0f);
+                stretch = std::min(std::abs(pillY - lastY) * 0.6f, size * 0.35f);
+                const auto up = pillY > target;  // moving up: stretched below, as if pulled
+                pillTop = pillY - (up ? 0.0f : stretch);
+                pillBottom = pillY + size + (up ? stretch : 0.0f);
+            }
+            if (motion.mark != Motions::Mark::Stretch)
+                pillSpan = {};
             auto* draw = ImGui::GetWindowDrawList();
             const auto origin = ImGui::GetWindowPos();
             {
-                const auto up = pillY > target;  // moving up: stretched below, as if pulled
-                const ImVec2 pillMin(origin.x + left, origin.y + pillY - (up ? 0.0f : stretch));
-                const ImVec2 pillMax(origin.x + left + size, origin.y + pillY + size + (up ? stretch : 0.0f));
+                const ImVec2 pillMin(origin.x + left, origin.y + pillTop);
+                const ImVec2 pillMax(origin.x + left + size, origin.y + pillBottom);
+                LookWidgets::DrawBreath(draw, pillMin, pillMax);
                 if (filled)
                 {
                     // (glass: the pill glows)
@@ -572,7 +631,9 @@ namespace IWXMVM::UI
                     draw->AddRectFilled(min, max, Theme::U32(palette.raised, hovers[i] * (1.0f - cover)), rounding);
                 const auto rest = Palettes::Mix(palette.muted, palette.text, hovers[i]);
                 const auto color = Blend(rest, filled ? palette.onAccent : palette.accent, cover);
-                const auto iconFont = font->FontSize * (1.0f - presses[i] * 0.12f + hovers[i] * (1.0f - cover) * 0.06f);
+                const auto pop = motion.pop;
+                const auto iconFont = font->FontSize * (1.0f - presses[i] * (0.12f + pop) +
+                                                        hovers[i] * (1.0f - cover) * (0.06f + pop * 0.8f));
                 const auto iconSize = font->CalcTextSizeA(iconFont, FLT_MAX, 0.0f, button.icon);
                 draw->AddText(font, iconFont,
                               ImVec2(std::floor((min.x + max.x - iconSize.x) * 0.5f),
@@ -638,21 +699,28 @@ namespace IWXMVM::UI
 
         DrawRail();
 
-        // a new tab or page fades in and rises a little into place
+        // a new tab or page comes in as the style of animation has it: by default fading in and rising a little into
+        // place (a slide comes from the side the tab is on, a later one from the right)
+        static float shownDirection = 1.0f;
         {
             const auto tab = UIManager::Get().GetSelectedTab();
             const auto key = static_cast<int>(tab) * 100 + static_cast<int>(UIManager::Get().GetPage(tab));
             if (key != shownKey)
             {
                 if (shownKey != -1)
+                {
                     shownSince = ImGui::GetTime();
+                    shownDirection = key > shownKey ? 1.0f : -1.0f;
+                }
                 shownKey = key;
             }
         }
         const auto since = static_cast<float>(ImGui::GetTime() - shownSince);
-        const auto appear = 1.0f - std::pow(1.0f - std::clamp(since / 0.22f, 0.0f, 1.0f), 3.0f);  // ease-out
-        rise = std::floor((1.0f - appear) * ImGui::GetFontSize() * 0.8f);
-        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.25f + 0.75f * appear);
+        const auto& motion = Theme::CurrentMotion();
+        const auto pose = Motions::Enter(motion.page, since, motion.pageSeconds, shownDirection);
+        // (a rise is the window set lower; a slide and a pop move and scale what it drew, once it has drawn it)
+        rise = motion.page == Motions::Entrance::Rise ? std::floor(pose.y * ImGui::GetFontSize()) : 0.0f;
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, pose.alpha);
 
         // at the top of the side panel's card, where the layout puts it, as tall as what it shows (the card itself
         // the background's, so the header and the tab under it read as one)
@@ -701,7 +769,14 @@ namespace IWXMVM::UI
 
         // (on the card too: no background of its own)
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+        const auto page = ImGuiEx::BeginPage();
         RenderSelectedTab();
+        // (a pop's drop is its y, a slide's its x; a rise's was the window's)
+        const auto moves = motion.page == Motions::Entrance::Slide || motion.page == Motions::Entrance::Pop;
+        ImGuiEx::EndPage(page,
+                         moves ? ImVec2(std::floor(pose.x * ImGui::GetFontSize()), std::floor(pose.y * ImGui::GetFontSize()))
+                               : ImVec2(0.0f, 0.0f),
+                         motion.page == Motions::Entrance::Pop ? pose.scale : 1.0f);
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
     }
