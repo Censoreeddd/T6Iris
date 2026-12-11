@@ -112,27 +112,6 @@ namespace IWXMVM::UI::Commands
                     return "Mouse 4";
                 case ImGuiKey_MouseX2:
                     return "Mouse 5";
-                // (the number pad's, as a keyboard's own legend has them)
-                case ImGuiKey_Keypad0:
-                    return "Num 0";
-                case ImGuiKey_Keypad1:
-                    return "Num 1";
-                case ImGuiKey_Keypad2:
-                    return "Num 2";
-                case ImGuiKey_Keypad3:
-                    return "Num 3";
-                case ImGuiKey_Keypad4:
-                    return "Num 4";
-                case ImGuiKey_Keypad5:
-                    return "Num 5";
-                case ImGuiKey_Keypad6:
-                    return "Num 6";
-                case ImGuiKey_Keypad7:
-                    return "Num 7";
-                case ImGuiKey_Keypad8:
-                    return "Num 8";
-                case ImGuiKey_Keypad9:
-                    return "Num 9";
                 default:
                     return ImGui::GetKeyName(key);
             }

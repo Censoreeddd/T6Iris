@@ -644,7 +644,7 @@ namespace IWXMVM::UI
         ImGui::TextDisabled("Over the view");
         changed |= ImGui::Checkbox("Tool strip", &preferences.uiToolStrip);
         ImGui::SetItemTooltip("Buttons down the picture's left edge: Add, the scene list, the camera (it switches "
-                              "between the free and the dolly camera), Fly and the gizmo's modes. Off, the gizmo's "
+                              "between the free and the dolly camera) and the gizmo's modes. Off, the gizmo's "
                               "row is at its top left, as in Classic.");
         ImGui::SameLine();
         changed |= ImGui::Checkbox("Readouts", &preferences.uiReadouts);

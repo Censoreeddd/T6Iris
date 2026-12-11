@@ -40,20 +40,20 @@ TEST("the button is lit in the dolly camera alone, as Blender's is while the vie
 TEST("its tooltip says the camera in use and where a click goes, then the key")
 {
     using Kind = CameraSwitch::Kind;
-    const auto free = CameraSwitch::Tooltip(Kind::Free, "Free Camera", "Num 0");
+    const auto free = CameraSwitch::Tooltip(Kind::Free, "Free Camera", "C");
     CHECK(free.starts_with("Free camera"));
     CHECK(free.find("dolly camera") != std::string::npos);
-    CHECK(free.ends_with(" (Num 0)"));
+    CHECK(free.ends_with(" (C)"));
 
-    const auto dolly = CameraSwitch::Tooltip(Kind::Dolly, "Dolly Camera", "Num 0");
+    const auto dolly = CameraSwitch::Tooltip(Kind::Dolly, "Dolly Camera", "C");
     CHECK(dolly.starts_with("Dolly camera"));
     CHECK(dolly.find("Click for the free camera") != std::string::npos);
-    CHECK(dolly.ends_with(" (Num 0)"));
+    CHECK(dolly.ends_with(" (C)"));
 
     // any other camera is named as the editor names it
-    const auto other = CameraSwitch::Tooltip(Kind::Other, "First Person Camera", "Num 0");
+    const auto other = CameraSwitch::Tooltip(Kind::Other, "First Person Camera", "C");
     CHECK(other.starts_with("First Person Camera. Click for the free camera"));
-    CHECK(other.ends_with(" (Num 0)"));
+    CHECK(other.ends_with(" (C)"));
 
     // a command without a key has no brackets, and a camera without a name no stray full stop
     CHECK(CameraSwitch::Tooltip(Kind::Free, "Free Camera", "").find('(') == std::string::npos);

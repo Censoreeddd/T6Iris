@@ -319,7 +319,6 @@ namespace IWXMVM::UI
             ADD_ID = 0x5101,
             SCENE_ID,
             CAMERA_ID,
-            FLY_ID,
             MOVE_LOCAL_ID,
             MOVE_WORLD_ID,
             TURN_ID,
@@ -345,8 +344,8 @@ namespace IWXMVM::UI
 
     // A built-in look's strip down the picture's left edge, in the gizmo row's place: Add, which opens the view's menu
     // for the ground where the camera looks, the scene list, the camera, which switches between the free and the dolly
-    // camera as Blender's camera icon does, Fly and, while the gizmo is up, its three modes. Over the image, so drawn
-    // and hit-tested by hand as the row is, and part of the overlay, so the view's picking and gizmo leave its clicks.
+    // camera as Blender's camera icon does and, while the gizmo is up, its three modes. Over the image, so drawn and
+    // hit-tested by hand as the row is, and part of the overlay, so the view's picking and gizmo leave its clicks.
     void GameView::DrawToolStrip(bool viewHovered)
     {
         namespace Widgets = LookWidgets;
@@ -359,7 +358,6 @@ namespace IWXMVM::UI
             Add,
             Scene,
             Camera,
-            Fly,
             Gizmo
         };
         struct Entry
@@ -395,16 +393,6 @@ namespace IWXMVM::UI
                                             Commands::GetShortcut("camera.toggle")),
                                CameraSwitch::IsLit(inUse), !reason.has_value(), false});
         }
-
-        // (it flies the free and bone cameras; for the others it says why not)
-        const auto flyReason = Commands::GetUnavailableReason("fly.toggle");
-        const auto flyKey = Commands::GetShortcut("fly.toggle");
-        entries.push_back({Kind::Fly, GFX::GizmoMode::TranslateLocal, "view.strip.fly"});
-        buttons.push_back({FLY_ID, ICON_FA_PLANE,
-                           flyReason ? *flyReason
-                                     : std::format("Fly the camera: move it with the keys and the mouse{}",
-                                                   flyKey.empty() ? std::string() : std::format(" ({})", flyKey)),
-                           UIManager::Get().IsFlying(), !flyReason.has_value(), false});
 
         if (gizmoShown)
         {
@@ -466,9 +454,6 @@ namespace IWXMVM::UI
                     break;
                 case Kind::Camera:
                     Commands::Run("camera.toggle");
-                    break;
-                case Kind::Fly:
-                    Commands::Run("fly.toggle");
                     break;
                 case Kind::Gizmo:
                     graphicsManager.SetGizmoMode(entries[index].mode);
@@ -1018,7 +1003,7 @@ namespace IWXMVM::UI
             .id = "camera.toggle",
             .label = "Switch between the free and dolly camera",
             .category = "Camera",
-            .defaults = {ImGuiKey_Keypad0},
+            .defaults = {ImGuiKey_C},
             .contexts = Bit(Context::Fly) | Bit(Context::Global),
             .unavailable = notInDemo,
             .run =
