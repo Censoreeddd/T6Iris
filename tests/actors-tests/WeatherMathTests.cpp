@@ -1,7 +1,11 @@
 #include "StdInclude.hpp"
 #include "Test.hpp"
 
+#include <cstring>
+#include <string>
+
 #include "Graphics/WeatherMath.hpp"
+#include "Graphics/WeatherPresets.hpp"
 
 using namespace IWXMVM::D3D11;
 using namespace IWXMVM::D3D11::WeatherMath;
@@ -240,4 +244,99 @@ TEST("the constants are as big as the shader's constant buffer wants: a whole nu
     CHECK(sizeof(Constants) % 16 == 0);
     // (the shader's cbuffer, counted in 16-byte registers: see weather.hlsl; tools/weather-preview checks it exactly)
     CHECK(sizeof(Constants) / 16 == 109);
+}
+
+TEST("the glass is dry unless there is rain on the lens")
+{
+    Weather weather;
+    CHECK(!LensRainActive(weather));
+    // (the rest of the weather doesn't wet the lens: it is a setting of its own)
+    weather.amount = 3.0f;
+    weather.mist = 1.0f;
+    weather.wetness = 1.0f;
+    CHECK(!LensRainActive(weather));
+    weather.lensRain = 0.3f;
+    CHECK(LensRainActive(weather));
+    // (and it needs none of the rest)
+    CHECK(LensRainActive([] {
+        Weather onlyThat;
+        onlyThat.lensRain = 0.01f;
+        return onlyThat;
+    }()));
+}
+
+TEST("the lens rain's constants carry the picture's shape, the film's time and the settings")
+{
+    Weather weather;
+    weather.lensRain = 0.6f;
+    weather.lensSize = 1.5f;
+    weather.lensSpeed = 2.0f;
+    const auto constants = BuildLensRain(weather, 1600.0f, 900.0f, 12.5, true);
+    CHECK_NEAR(constants.pixel[0], 1.0f / 1600.0f, 0.0000001f);
+    CHECK_NEAR(constants.pixel[1], 1.0f / 900.0f, 0.0000001f);
+    CHECK_NEAR(constants.aspect, 1600.0f / 900.0f, 0.00001f);
+    CHECK_NEAR(constants.time, 12.5f, 0.0f);
+    CHECK_NEAR(constants.amount, 0.6f, 0.0f);
+    CHECK_NEAR(constants.size, 1.5f, 0.0f);
+    CHECK_NEAR(constants.speed, 2.0f, 0.0f);
+    CHECK(constants.hasMips == 1.0f);
+    CHECK(BuildLensRain(weather, 1600.0f, 900.0f, 12.5, false).hasMips == 0.0f);
+    // (the same moment of the film gives the same drops)
+    const auto again = BuildLensRain(weather, 1600.0f, 900.0f, 12.5, true);
+    CHECK(std::memcmp(&constants, &again, sizeof(constants)) == 0);
+}
+
+TEST("the lens rain's settings are kept to what the shader can draw")
+{
+    Weather weather;
+    weather.lensRain = 7.0f;
+    weather.lensSize = 0.0f;
+    weather.lensSpeed = -3.0f;
+    auto constants = BuildLensRain(weather, 1920.0f, 1080.0f, 1.0, true);
+    CHECK_NEAR(constants.amount, 1.0f, 0.0f);
+    CHECK(constants.size >= 0.25f);
+    CHECK(constants.speed >= 0.0f);
+    weather.lensSize = 100.0f;
+    weather.lensSpeed = 100.0f;
+    constants = BuildLensRain(weather, 1920.0f, 1080.0f, 1.0, true);
+    CHECK(constants.size <= 4.0f);
+    CHECK(constants.speed <= 4.0f);
+    // (a size of nothing at all, as a frame of none, makes no division by nothing)
+    constants = BuildLensRain(weather, 0.0f, 0.0f, 1.0, true);
+    CHECK(std::isfinite(constants.pixel[0]) && std::isfinite(constants.pixel[1]) && std::isfinite(constants.aspect));
+}
+
+TEST("the film's time starts the drops at nothing and never runs them backwards or off the end of a float")
+{
+    Weather weather;
+    weather.lensRain = 0.5f;
+    CHECK(BuildLensRain(weather, 1920.0f, 1080.0f, -5.0, true).time == 0.0f);
+    const auto late = BuildLensRain(weather, 1920.0f, 1080.0f, 1.0e9, true);
+    CHECK(late.time >= 0.0f && late.time < 86400.0f);
+}
+
+TEST("the lens rain's constants are the shader's constant buffer's size: three registers")
+{
+    CHECK(sizeof(LensRainConstants) == 48);
+}
+
+TEST("rain and storms start with some rain on the lens, the other kinds of weather with a dry one")
+{
+    int wet = 0;
+    for (const auto& preset : Presets::All())
+    {
+        const std::string name = preset.name;
+        if (name == "Rain" || name == "Storm")
+        {
+            CHECK(LensRainActive(preset.values));
+            CHECK(preset.values.lensRain <= 1.0f);
+            ++wet;
+        }
+        else
+            CHECK(!LensRainActive(preset.values));
+        // (the size and the speed are never left at nothing: that would take the drops away or stop the big ones)
+        CHECK(preset.values.lensSize > 0.0f);
+        CHECK(preset.values.lensSpeed > 0.0f);
+    }
+    CHECK(wet == 2);
 }

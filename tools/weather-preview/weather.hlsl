@@ -21,7 +21,7 @@ cbuffer Weather : register(b0)
     float4 bolt;           // the bolt: which way round it is (radians), a number its shape comes of, how bright it is
     float4 ground;         // the ground: how wet, how much of it is puddles, how many splashes, how much it is covered
     float4 coverColor;     // what covers it
-    float4 wetTint;        // what the wet ground and the puddles show: the sky's colour
+    float4 wetTint;        // what the wet ground and the puddles show: the sky's colour, and how much they mirror (w)
     float4 peopleInfo;     // how many people there are (up to 16)
     float4 people[16];     // the middle of each
     float4 clouds;         // the clouds: how much of the sky they cover, how dark they are, where they have drifted to (x, y)
@@ -294,64 +294,6 @@ float peopleAt(float3 world)
     }
     return held;
 }
-// the ground: rain's rings, the wet look and its puddles, and what covers it (snow, ash, sand); on what faces up, in the
-// open, near enough to read
-float3 groundOf(float3 color, float2 uv, float3 dir, float t, float ambient, float light)
-{
-    // (not at the camera's own hands and gun, whose faces it would take as patches, nor on the people in the scene)
-    float fade = (1.0f - smoothstep(2200.0f, 3600.0f, t)) * smoothstep(30.0f, 70.0f, t);
-    if (fade <= 0.0f)
-        return color;
-    fade *= 1.0f - peopleAt(camPos.xyz + dir * t);
-    if (fade <= 0.0f)
-        return color;
-    float4 surface = surfaceAt(uv, dir, t);
-    float3 n = surface.xyz;
-    float up = smoothstep(0.62f, 0.88f, n.z) * fade * surface.w;
-    if (up <= 0.0f)
-        return color;
-    float3 rel = dir * t;
-    float2 xy = camPos.xy + rel.xy;
-    if (grade.y > 0.0f)
-        up *= 1.0f - grade.y * coveredAt(rel);
-    if (up <= 0.0f)
-        return color;
-    float3 view = normalize(dir);
-    float fres = 0.06f + 0.94f * pow(1.0f - saturate(dot(n, -view)), 4.0f);
-    if (ground.x > 0.0f || ground.y > 0.0f)
-    {
-        float wet = ground.x * up;
-        float field = fbm2(xy / 110.0f + 17.0f);
-        float puddle = smoothstep(0.62f - 0.30f * ground.y, 0.72f - 0.25f * ground.y, field) * ground.y * up;
-        color *= 1.0f - 0.3f * wet;
-        float3 sky = wetTint.rgb * ambient;
-        color = lerp(color, color * 0.6f + sky * (0.35f + 0.9f * fres), puddle * 0.85f);
-        color += sky * fres * 0.25f * wet * (1.0f - puddle);
-        if (ground.z > 0.0f)
-        {
-            float closeBy = 1.0f - smoothstep(900.0f, 2200.0f, t);
-            float footprint = t * pixel.y * 2.0f * tanY / max(n.z, 0.35f);
-            float rings = ripples(xy, footprint) * closeBy;
-            color += sky * rings * (0.12f * wet + 0.7f * puddle) * (0.5f + fres);
-        }
-    }
-    if (ground.w > 0.0f)
-    {
-        // (drifts lie along the wind: where it blows across the ground the patches are long, else round)
-        float2 along = motion.xy / max(length(motion.xy), 0.0001f);
-        float stretch = smoothstep(0.3f, 0.9f, length(motion.xy));
-        float2 patch = float2(dot(xy, along), dot(xy, float2(-along.y, along.x)));
-        float shape = fbm2(lerp(xy / 38.0f, patch / float2(150.0f, 26.0f), stretch));
-        float x = ground.w * 1.25f + (shape - 0.5f) * 0.8f;
-        float m = smoothstep(0.3f, 0.75f, x) * smoothstep(0.5f, 0.85f, n.z) * fade;
-        if (grade.y > 0.0f)
-            m *= 1.0f - grade.y * coveredAt(rel);
-        float3 lit = coverColor.rgb * lerp(0.5f, 1.05f, light);
-        float grey = dot(color, float3(0.299f, 0.587f, 0.114f));
-        color = lerp(color, lit * (0.88f + 0.12f * saturate(grey * 2.0f)), m * 0.92f);
-    }
-    return color;
-}
 // the distance from a point to a line segment
 float segmentDistance(float2 p, float2 a, float2 b)
 {
@@ -393,6 +335,169 @@ float2 boltOf(float3 dir)
             broad = max(broad, exp(-sq(d / 0.12f)));
     }
     return float2(core * 1.5f + halo * 0.45f, broad);
+}
+// the overcast's grade of a colour: the colour drawn out and the light lowered
+float3 overcastOf(float3 c)
+{
+    float grey = dot(c, float3(0.299f, 0.587f, 0.114f));
+    return lerp(c, float3(grey, grey, grey) * float3(0.92f, 0.96f, 1.0f) * lerp(1.0f, 0.78f, grade.x), grade.x * 0.75f);
+}
+// where a point (from the camera) is on the picture: x, y its place on it (0 to 1 each), z how far along the view it is
+float3 screenOf(float3 rel)
+{
+    float along = max(dot(rel, forward), 0.0001f);
+    return float3(0.5f - 0.5f * dot(rel, left) / (along * tanX), 0.5f - 0.5f * dot(rel, up) / (along * tanY), dot(rel, forward));
+}
+// the sky a ray sees (what wet ground mirrors where the picture has nothing of it): the picture's own sky where the ray
+// goes to one, the clouds and the haze, and the bolt
+float3 skyReflection(float3 ray, float light, float ambient)
+{
+    float3 base = wetTint.rgb * ambient;
+    float3 at = screenOf(ray * 1000.0f);
+    if (at.z > zNear && at.x > 0.0f && at.x < 1.0f && at.y > 0.0f && at.y < 1.0f && sceneDepth(at.xy) > 100000.0f)
+        base = frame.SampleLevel(pointSampler, at.xy, 0).rgb;
+    float3 c;
+    if (clouds.x > 0.0f)
+        c = skyOf(base, ray, light);
+    else
+    {
+        c = base;
+        if (mist.w > 0.0f)
+            c = lerp(c, fogColorOf(light), skyHaze(normalize(ray)));
+        if (flash.x > 0.0f)
+            c = c * (1.0f + 0.6f * flash.x) + flashColor.rgb * flash.x * 0.3f;
+    }
+    if (bolt.z > 0.0f)
+        c += flashColor.rgb * boltOf(ray).x * bolt.z;
+    return c;
+}
+// what a ray from a point on the ground (start, from the camera) comes to on the picture: stepped out until it passes behind
+// a surface, then narrowed down on it. xyz: the colour there as the weather draws it; w: how sure (0 where it left the
+// picture or came to nothing). rough: how blurred, 0 to 1
+float4 traceOf(float3 start, float3 ray, float light, float rough)
+{
+    float stride = max(6.0f, length(start) * 0.015f);
+    float s = 0.0f;
+    float before = 0.0f;
+    [loop] for (int i = 0; i < 28; ++i)
+    {
+        before = s;
+        s += stride;
+        stride *= 1.25f;
+        float3 at = screenOf(start + ray * s);
+        if (at.z < zNear * 1.5f || at.x < 0.0f || at.x > 1.0f || at.y < 0.0f || at.y > 1.0f)
+            break;
+        float behind = at.z - sceneDepth(at.xy);
+        if (behind > 0.0f && behind < max(14.0f + at.z * 0.04f, (s - before) * 1.5f))
+        {
+            float lo = before;
+            float hi = s;
+            [unroll] for (int k = 0; k < 5; ++k)
+            {
+                float mid = 0.5f * (lo + hi);
+                float3 m = screenOf(start + ray * mid);
+                if (m.z - sceneDepth(m.xy) > 0.0f)
+                    hi = mid;
+                else
+                    lo = mid;
+            }
+            float3 hit = screenOf(start + ray * hi);
+            // (what is there, a little blurred where the ground is rough)
+            float spread = rough * 0.012f * (0.5f + s * 0.0004f);
+            float3 c = frame.SampleLevel(pointSampler, hit.xy, 0).rgb * 2.0f;
+            c += frame.SampleLevel(pointSampler, saturate(hit.xy + float2(spread, 0.0f)), 0).rgb;
+            c += frame.SampleLevel(pointSampler, saturate(hit.xy - float2(spread, 0.0f)), 0).rgb;
+            c += frame.SampleLevel(pointSampler, saturate(hit.xy + float2(0.0f, spread * 1.6f)), 0).rgb;
+            c += frame.SampleLevel(pointSampler, saturate(hit.xy - float2(0.0f, spread * 1.6f)), 0).rgb;
+            c = overcastOf(c / 6.0f);
+            if (mist.w > 0.0f)
+            {
+                float reach = min(sceneDepth(hit.xy), 7000.0f);
+                c = lerp(c, fogColorOf(light), 1.0f - exp(-mist.w * 0.00045f * reach * length(rayOf(hit.xy))));
+            }
+            float edge = smoothstep(0.0f, 0.08f, min(min(hit.x, 1.0f - hit.x), min(hit.y, 1.0f - hit.y)));
+            return float4(c, edge);
+        }
+    }
+    return float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+// the ground: rain's rings, the wet look and its puddles, and what covers it (snow, ash, sand); on what faces up, in the
+// open, near enough to read
+float3 groundOf(float3 color, float2 uv, float3 dir, float t, float ambient, float light)
+{
+    // (not at the camera's own hands and gun, whose faces it would take as patches, nor on the people in the scene)
+    float fade = (1.0f - smoothstep(2200.0f, 3600.0f, t)) * smoothstep(30.0f, 70.0f, t);
+    if (fade <= 0.0f)
+        return color;
+    fade *= 1.0f - peopleAt(camPos.xyz + dir * t);
+    if (fade <= 0.0f)
+        return color;
+    float4 surface = surfaceAt(uv, dir, t);
+    float3 n = surface.xyz;
+    float up = smoothstep(0.62f, 0.88f, n.z) * fade * surface.w;
+    if (up <= 0.0f)
+        return color;
+    float3 rel = dir * t;
+    float2 xy = camPos.xy + rel.xy;
+    if (grade.y > 0.0f)
+        up *= 1.0f - grade.y * coveredAt(rel);
+    if (up <= 0.0f)
+        return color;
+    float3 view = normalize(dir);
+    float fres = 0.06f + 0.94f * pow(1.0f - saturate(dot(n, -view)), 4.0f);
+    if (ground.x > 0.0f || ground.y > 0.0f)
+    {
+        float wet = ground.x * up;
+        float field = fbm2(xy / 110.0f + 17.0f);
+        float puddle = smoothstep(0.62f - 0.30f * ground.y, 0.72f - 0.25f * ground.y, field) * ground.y * up;
+        color *= 1.0f - 0.3f * wet;
+        float3 sky = wetTint.rgb * ambient;
+        float3 shown = lerp(color, color * 0.6f + sky * (0.35f + 0.9f * fres), puddle * 0.85f);
+        shown += sky * fres * 0.25f * wet * (1.0f - puddle);
+        float closeBy = 1.0f - smoothstep(900.0f, 2200.0f, t);
+        float footprint = t * pixel.y * 2.0f * tanY / max(n.z, 0.35f);
+        float rings = 0.0f;
+        if (ground.z > 0.0f)
+            rings = ripples(xy, footprint) * closeBy;
+        if (wetTint.w > 0.0f && (wet > 0.0f || puddle > 0.0f))
+        {
+            // the ground mirrors what is above and round it: a flat mirror, the rain's rings bending it
+            float3 mirrorN = float3(0.0f, 0.0f, 1.0f);
+            if (ground.z > 0.0f && closeBy > 0.0f && puddle > 0.02f)
+            {
+                float e = max(1.5f, footprint);
+                float hx = ripples(xy + float2(e, 0.0f), footprint) * closeBy;
+                float hy = ripples(xy + float2(0.0f, e), footprint) * closeBy;
+                mirrorN = normalize(float3(-(hx - rings) / e * 5.0f * puddle, -(hy - rings) / e * 5.0f * puddle, 1.0f));
+            }
+            float3 ray = reflect(view, mirrorN);
+            float grazing = pow(1.0f - saturate(dot(mirrorN, -view)), 4.0f);
+            float4 found = traceOf(rel + mirrorN * max(2.0f, t * 0.004f), ray, light, lerp(0.9f, 0.1f, puddle));
+            float3 seen = lerp(skyReflection(ray, light, ambient), found.rgb, found.w);
+            float strength = saturate(puddle * lerp(0.3f, 1.0f, grazing) + wet * (1.0f - puddle) * 0.5f * grazing);
+            float3 base = lerp(color, color * 0.6f, puddle * 0.85f);
+            shown = lerp(shown, lerp(base, seen, strength), wetTint.w);
+        }
+        color = shown;
+        if (ground.z > 0.0f)
+            color += sky * rings * (0.12f * wet + 0.7f * puddle) * (0.5f + fres);
+    }
+    if (ground.w > 0.0f)
+    {
+        // (drifts lie along the wind: where it blows across the ground the patches are long, else round)
+        float2 along = motion.xy / max(length(motion.xy), 0.0001f);
+        float stretch = smoothstep(0.3f, 0.9f, length(motion.xy));
+        float2 patch = float2(dot(xy, along), dot(xy, float2(-along.y, along.x)));
+        float shape = fbm2(lerp(xy / 38.0f, patch / float2(150.0f, 26.0f), stretch));
+        float x = ground.w * 1.25f + (shape - 0.5f) * 0.8f;
+        float m = smoothstep(0.3f, 0.75f, x) * smoothstep(0.5f, 0.85f, n.z) * fade;
+        if (grade.y > 0.0f)
+            m *= 1.0f - grade.y * coveredAt(rel);
+        float3 lit = coverColor.rgb * lerp(0.5f, 1.05f, light);
+        float grey = dot(color, float3(0.299f, 0.587f, 0.114f));
+        color = lerp(color, lit * (0.88f + 0.12f * saturate(grey * 2.0f)), m * 0.92f);
+    }
+    return color;
 }
 // an ember's colour by how hot it is (0 to 1): from the colour set dim and dark, through it, to near white
 float3 emberColor(float temp)
@@ -519,10 +624,7 @@ float4 weather(VS_OUTPUT input) : SV_Target
     float ambient = lerp(0.3f, 1.0f, light);
     // overcast: the colour drawn out and the light lowered (a sky of clouds is a layer of its own)
     if (!(isSky && clouds.x > 0.0f))
-    {
-        float grey = dot(color, float3(0.299f, 0.587f, 0.114f));
-        color = lerp(color, float3(grey, grey, grey) * float3(0.92f, 0.96f, 1.0f) * lerp(1.0f, 0.78f, grade.x), grade.x * 0.75f);
-    }
+        color = overcastOf(color);
     // mist: the distance gone to a colour, the further the thicker; in the sky the haze low down
     if (isSky)
     {

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 using uint = unsigned int;
 
@@ -112,6 +113,9 @@ struct float4
     float4(float3 v, float d) : x(v.x), y(v.y), z(v.z), w(d) {}
     float4(float2 v, float c, float d) : x(v.x), y(v.y), z(c), w(d) {}
     float4(float2 v, float2 u) : x(v.x), y(v.y), z(u.x), w(u.y) {}
+    float4(float a, float2 v, float d) : x(a), y(v.x), z(v.y), w(d) {}
+    float4(float a, float b, float2 v) : x(a), y(b), z(v.x), w(v.y) {}
+    float4(float a, float3 v) : x(a), y(v.x), z(v.y), w(v.z) {}
     explicit float4(const int4& v);
     explicit float4(const uint4& v);
     float2 xy() const { return float2(x, y); }
@@ -321,23 +325,73 @@ struct SamplerState
 };
 struct Texture2D
 {
-    const float* rgba = nullptr;  // w * h * 4
-    int w = 0, h = 0;
-    float4 texel(int x, int y) const
+    // level 0 is the picture, the others are made by halving it (box filter) when mips are built
+    struct Level
     {
-        x = std::min(std::max(x, 0), w - 1);
-        y = std::min(std::max(y, 0), h - 1);
-        const float* p = rgba + (size_t(y) * w + x) * 4;
+        std::vector<float> rgba;
+        int w = 0, h = 0;
+    };
+    std::vector<Level> levels;
+    const float* rgba = nullptr;  // level 0, when it is not in levels
+    int w = 0, h = 0;
+    void buildMips()
+    {
+        levels.clear();
+        Level base;
+        base.w = w;
+        base.h = h;
+        base.rgba.assign(rgba, rgba + size_t(w) * h * 4);
+        levels.push_back(std::move(base));
+        while (levels.back().w > 1 || levels.back().h > 1)
+        {
+            const Level& up = levels.back();
+            Level next;
+            next.w = std::max(1, up.w / 2);
+            next.h = std::max(1, up.h / 2);
+            next.rgba.assign(size_t(next.w) * next.h * 4, 0.0f);
+            for (int y = 0; y < next.h; ++y)
+                for (int x = 0; x < next.w; ++x)
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        float sum = 0.0f;
+                        for (int dy = 0; dy < 2; ++dy)
+                            for (int dx = 0; dx < 2; ++dx)
+                            {
+                                const int sx = std::min(x * 2 + dx, up.w - 1), sy = std::min(y * 2 + dy, up.h - 1);
+                                sum += up.rgba[(size_t(sy) * up.w + sx) * 4 + c];
+                            }
+                        next.rgba[(size_t(y) * next.w + x) * 4 + c] = sum * 0.25f;
+                    }
+            levels.push_back(std::move(next));
+        }
+    }
+    float4 texel(int level, int x, int y) const
+    {
+        const float* data = levels.empty() ? rgba : levels[level].rgba.data();
+        const int lw = levels.empty() ? w : levels[level].w, lh = levels.empty() ? h : levels[level].h;
+        x = std::min(std::max(x, 0), lw - 1);
+        y = std::min(std::max(y, 0), lh - 1);
+        const float* p = data + (size_t(y) * lw + x) * 4;
         return float4(p[0], p[1], p[2], p[3]);
     }
-    float4 SampleLevel(const SamplerState& s, float2 uv, float) const
+    float4 sampleAt(const SamplerState& s, float2 uv, int level) const
     {
+        const int lw = levels.empty() ? w : levels[level].w, lh = levels.empty() ? h : levels[level].h;
         if (!s.linear)
-            return texel(int(std::floor(uv.x * w)), int(std::floor(uv.y * h)));
-        const float fx = uv.x * w - 0.5f, fy = uv.y * h - 0.5f;
+            return texel(level, int(std::floor(uv.x * lw)), int(std::floor(uv.y * lh)));
+        const float fx = uv.x * lw - 0.5f, fy = uv.y * lh - 0.5f;
         const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
         const float tx = fx - x0, ty = fy - y0;
-        return h_lerp(h_lerp(texel(x0, y0), texel(x0 + 1, y0), tx), h_lerp(texel(x0, y0 + 1), texel(x0 + 1, y0 + 1), tx), ty);
+        return h_lerp(h_lerp(texel(level, x0, y0), texel(level, x0 + 1, y0), tx),
+                      h_lerp(texel(level, x0, y0 + 1), texel(level, x0 + 1, y0 + 1), tx), ty);
+    }
+    float4 SampleLevel(const SamplerState& s, float2 uv, float lod) const
+    {
+        if (levels.size() < 2 || lod <= 0.0f)
+            return sampleAt(s, uv, 0);
+        const float l = std::min(lod, float(levels.size() - 1));
+        const int l0 = int(std::floor(l)), l1 = std::min(l0 + 1, int(levels.size() - 1));
+        return h_lerp(sampleAt(s, uv, l0), sampleAt(s, uv, l1), l - l0);
     }
 };
 struct Texture2DF

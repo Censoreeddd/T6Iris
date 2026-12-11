@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include "UI/Toasts.hpp"
 #include "D3D11.hpp"
+#include "Graphics/LensRainShader.hpp"
 #include "Graphics/WeatherMath.hpp"
 #include "Graphics/WeatherShader.hpp"
 #include "Graphics/WeatherShaderLegacy.hpp"
@@ -254,6 +255,11 @@ namespace IWXMVM::D3D11
         ID3D11VertexShader* weatherVertexShader = nullptr;
         ID3D11PixelShader* weatherPixelShader = nullptr;
         ID3D11Buffer* weatherConstants = nullptr;
+        // The rain on the lens (the Weather's lensRain), a pass of its own drawn whether the rest of the weather is on or not
+        bool lensRainTried = false;
+        ID3D11VertexShader* lensRainVertexShader = nullptr;
+        ID3D11PixelShader* lensRainPixelShader = nullptr;
+        ID3D11Buffer* lensRainConstants = nullptr;
 
         // The particle emitters (SetParticleSystems): sparks, embers, smoke and the like put out from the scene's emitters,
         // each particle worked out in the vertex shader from the film's time alone
@@ -1296,6 +1302,14 @@ namespace IWXMVM::D3D11
             weatherTried = false;
         }
 
+        void ReleaseLensRain()
+        {
+            SafeRelease(lensRainVertexShader);
+            SafeRelease(lensRainPixelShader);
+            SafeRelease(lensRainConstants);
+            lensRainTried = false;
+        }
+
         void ReleaseParticles()
         {
             SafeRelease(particleVertexShader);
@@ -1445,6 +1459,7 @@ namespace IWXMVM::D3D11
             ReleaseOcclusion();
             ReleaseVolumetrics();
             ReleaseWeather();
+            ReleaseLensRain();
             ReleaseParticles();
             ReleaseDirt();
             ReleaseLens();
@@ -9299,6 +9314,83 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
             state.Restore();
         }
 
+        // The rain on the lens (the Weather's lensRain): drops on the glass over the picture as the depth of field left it,
+        // each a little lens that shows the picture upside down, the big ones running down. A pass of its own, drawn whether
+        // the rest of the weather is on or not; the lens dirt and the lens's bend come after it, as the glass is in front
+        // of the dirt's light
+        bool MakeLensRain()
+        {
+            if (std::exchange(lensRainTried, true))
+                return lensRainPixelShader != nullptr;
+            const std::string source = LensRainShader::Source();
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* pixelCode = nullptr;
+            bool made = CompileScreenShader(source.data(), source.size(), "rain on the lens", "vs", "vs_4_0", vertexCode) &&
+                        CompileScreenShader(source.data(), source.size(), "rain on the lens", "lensRain", "ps_4_0",
+                                            pixelCode);
+            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+                                                                vertexCode->GetBufferSize(), nullptr,
+                                                                &lensRainVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(),
+                                                               nullptr, &lensRainPixelShader));
+            SafeRelease(vertexCode);
+            SafeRelease(pixelCode);
+            made = made && MakeConstantBuffer(sizeof(WeatherMath::LensRainConstants), lensRainConstants);
+            if (!made)
+            {
+                LOG_ERROR("Couldn't make the rain on the lens; it isn't drawn");
+                ReleaseLensRain();
+                lensRainTried = true;
+                return false;
+            }
+            LOG_DEBUG("D3D11: the rain on the lens's shader is made");
+            return true;
+        }
+
+        void DrawLensRain(IDXGISwapChain* swapChain)
+        {
+            Weather weather;
+            {
+                std::lock_guard lock(weatherMutex);
+                weather = weatherSettings;
+            }
+            if (!WeatherMath::LensRainActive(weather) ||
+                Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            if (!backBufferView && !CreateBackBufferView(swapChain))
+                return;
+            if (!MakeScreenBlur() || !MakeLensRain())
+                return;
+            ID3D11Texture2D* backBuffer = nullptr;
+            if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+                return;
+            const bool copied = CopyFrameForBlur(backBuffer);
+            backBuffer->Release();
+            if (!copied)
+                return;
+            // (the frame again with its mips made, so what a drop shows can be blurred; without them the drops show it sharp)
+            const bool hasMips = CopyDirtGlow();
+            const float width = static_cast<float>(blurFrameDesc.Width);
+            const float height = static_cast<float>(std::max(blurFrameDesc.Height, 1u));
+            // the film's time, so the drops stand still when the film does and a capture has the same each time
+            const double seconds = static_cast<double>(Components::Playback::GetTimelineTick()) / 1000.0;
+            const auto constants = WeatherMath::BuildLensRain(weather, width, height, seconds, hasMips);
+            if (!WriteConstants(lensRainConstants, constants))
+                return;
+
+            ContextState state;
+            state.Save();
+            BeginScreenTriangle(backBufferView, width, height, lensRainVertexShader, lensRainPixelShader);
+            context->PSSetSamplers(0, 1, &blurSampler);
+            context->PSSetConstantBuffers(0, 1, &lensRainConstants);
+            ID3D11ShaderResourceView* views[2] = {blurFrameView, hasMips ? dirtGlowView : nullptr};
+            context->PSSetShaderResources(0, 2, views);
+            context->Draw(3, 0);
+            ID3D11ShaderResourceView* none[2] = {};
+            context->PSSetShaderResources(0, 2, none);
+            state.Restore();
+        }
+
         // The lens: each pixel's place in the frame as the game drew it (rectilinear, at the view the lens set): a
         // rectilinear lens's bend (r (1 + k r^2), scaled so the picture stays filled), or a fisheye's (equisolid: the
         // angle off the middle from the distance, then where that angle is in the game's view); red and blue a little
@@ -11051,6 +11143,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 if (!flareBlurred)
                     DrawLensFlare(swapChain);
                 DrawScreenBlur(swapChain, true);
+                DrawLensRain(swapChain);
                 DrawLensDirt(swapChain);
                 DrawLens(swapChain);
                 DrawShutter(swapChain);

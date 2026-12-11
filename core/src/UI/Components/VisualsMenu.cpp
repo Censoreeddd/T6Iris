@@ -3116,7 +3116,7 @@ namespace IWXMVM::UI
         {
             return weatherNow.amount != 0.0f || weatherNow.mist != 0.0f || weatherNow.overcast != 0.0f ||
                    weatherNow.clouds != 0.0f || weatherNow.wetness != 0.0f || weatherNow.puddles != 0.0f ||
-                   weatherNow.cover != 0.0f;
+                   weatherNow.cover != 0.0f || weatherNow.lensRain != 0.0f;
         }
 
         using WeatherPreset = D3D11::Presets::Preset;
@@ -3140,7 +3140,8 @@ namespace IWXMVM::UI
                     {"wetness", &w.wetness},       {"puddles", &w.puddles},   {"splashes", &w.splashes},
                     {"cover", &w.cover},           {"coverR", &w.coverColor.x}, {"coverG", &w.coverColor.y},
                     {"coverB", &w.coverColor.z},   {"clouds", &w.clouds}, {"cloudDark", &w.cloudDark},
-                    {"turbulence", &w.turbulence}};
+                    {"turbulence", &w.turbulence}, {"reflections", &w.reflections}, {"lensRain", &w.lensRain},
+                    {"lensSize", &w.lensSize},     {"lensSpeed", &w.lensSpeed}};
         }
 
         // kept once the mouse is let go (a drag changes a value every frame)
@@ -3193,6 +3194,7 @@ namespace IWXMVM::UI
             weatherNow.cover = 0.0f;
             weatherNow.clouds = 0.0f;
             weatherNow.turbulence = 0.0f;
+            weatherNow.lensRain = 0.0f;
             D3D11::SetWeather(weatherNow);
             weatherDirty = true;
             NameChange("turn the weather off", "Weather off");
@@ -3396,6 +3398,12 @@ namespace IWXMVM::UI
                       "only",
                       &weatherNow.splashes, 0.0f, 1.0f, 0.0f, "%.2f") ||
                   changed;
+        changed = row("Reflections", "##weatherReflections",
+                      "How much the wet ground and the puddles mirror what is above and round them: buildings, "
+                      "people and the sky. It mirrors only what is on the picture, so what is out of view shows "
+                      "the sky instead. Needs Wetness or Puddles",
+                      &weatherNow.reflections, 0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
         changed = row("Cover", "##weatherCover",
                       "How much of the ground that faces up is covered: snow, ash or sand by the colour below. "
                       "Walls and slopes stay bare",
@@ -3403,6 +3411,22 @@ namespace IWXMVM::UI
                   changed;
         changed = colorRow("Cover Colour", "##weatherCoverColor", "What covers it: white for snow, grey for ash",
                            weatherNow.coverColor) ||
+                  changed;
+
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        ImGui::TextDisabled("The lens");
+        changed = row("Rain on the Lens", "##weatherLensRain",
+                      "Drops on the glass in front of the camera: each shows the picture upside down, small ones "
+                      "stay and big ones run down leaving a trail. It needs none of the weather above. 0 is a dry "
+                      "lens",
+                      &weatherNow.lensRain, 0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
+        changed = row("Drop Size", "##weatherLensSize", "How big the drops are: 1 is the usual", &weatherNow.lensSize,
+                      0.4f, 2.5f, 1.0f, "%.2f") ||
+                  changed;
+        changed = row("Run Speed", "##weatherLensSpeed",
+                      "How fast the big drops run down the glass: 1 is the usual, 0 holds them still",
+                      &weatherNow.lensSpeed, 0.0f, 3.0f, 1.0f, "%.2f") ||
                   changed;
 
         if (changed)

@@ -92,6 +92,28 @@ namespace IWXMVM::D3D11::WeatherMath
     Constants Build(const Weather& weather, const Camera& camera, const Frame& frame,
                     std::span<const glm::vec3> people);
 
+    // The rain on the lens (LensRainShader.hpp has the shader): its constant buffer, field for field as the shader's cbuffer
+    // has it. The pass draws over the picture on its own, whether the rest of the weather is on or not
+    struct LensRainConstants
+    {
+        float pixel[2];
+        float aspect;
+        float time;
+        float amount;
+        float size;
+        float speed;
+        float blur;
+        float hasMips;
+        float unused[3];
+    };
+    static_assert(sizeof(LensRainConstants) == 48);
+
+    // whether the glass has any rain on it
+    bool LensRainActive(const Weather& weather);
+    // The lens rain's constants for a frame of this size at this moment of the film; hasMips: the frame is there with its
+    // mips made too, so what a drop shows can be blurred
+    LensRainConstants BuildLensRain(const Weather& weather, float width, float height, double seconds, bool hasMips);
+
     // The lightning at a moment of the film: strikes come at random through it (one in a slot of the interval, some
     // slots none), each a few flickers of light of different heights over about half a second. The flash is how bright
     // the picture is lit now, the bolt how bright the line in the sky is (the first flickers only) and which way

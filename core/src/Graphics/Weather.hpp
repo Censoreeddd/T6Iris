@@ -50,5 +50,13 @@ namespace IWXMVM::D3D11
         // how much the air's thickness varies as the wind carries it (0 even, 1 in billows and walls of dust or smoke),
         // for the mist
         float turbulence = 0.0f;
+        // how much the wet ground and the puddles mirror what is above and round them (0 as they were, 1 a mirror's
+        // worth): buildings, the people and the sky, as far as the picture shows them
+        float reflections = 0.0f;
+        // rain on the lens, drawn over the picture on its own (it needs none of the rest): how wet the glass is (0 dry,
+        // 1 streaming), how big the drops are and how fast the big ones run (1 each as it usually is)
+        float lensRain = 0.0f;
+        float lensSize = 1.0f;
+        float lensSpeed = 1.0f;
     };
 }  // namespace IWXMVM::D3D11

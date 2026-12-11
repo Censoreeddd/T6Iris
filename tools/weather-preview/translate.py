@@ -132,6 +132,7 @@ if __name__ == '__main__':
     if '--hlsl' in sys.argv:
         open(sys.argv[sys.argv.index('--hlsl') + 1], 'w').write(hlsl)
     loader, size = loader_of(cbuffer_members(hlsl))
+    space = sys.argv[sys.argv.index('--namespace') + 1] if '--namespace' in sys.argv else 'hs'
     with open(sys.argv[2], 'w') as out:
-        out.write('namespace hs\n{\n' + translate(hlsl) + '\n' + loader + '\ninline constexpr int CBUFFER_BYTES = ' + str(size) +
-                  ';\n}  // namespace hs\n')
+        out.write('namespace ' + space + '\n{\n' + translate(hlsl) + '\n' + loader + '\ninline constexpr int CBUFFER_BYTES = ' +
+                  str(size) + ';\n}  // namespace ' + space + '\n')

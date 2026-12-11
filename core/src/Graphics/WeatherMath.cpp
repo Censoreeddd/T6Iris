@@ -145,6 +145,30 @@ namespace IWXMVM::D3D11::WeatherMath
                OnGround(weather);
     }
 
+    bool LensRainActive(const Weather& weather)
+    {
+        return weather.lensRain > 0.0f;
+    }
+
+    LensRainConstants BuildLensRain(const Weather& weather, float width, float height, double seconds, bool hasMips)
+    {
+        LensRainConstants constants{};
+        const float w = std::max(width, 1.0f);
+        const float h = std::max(height, 1.0f);
+        constants.pixel[0] = 1.0f / w;
+        constants.pixel[1] = 1.0f / h;
+        constants.aspect = w / h;
+        // (the film's seconds; before its start there is nothing to run, and a very long film keeps the precision a
+        // float has by starting its drops over every day)
+        constants.time = static_cast<float>(std::fmod(std::max(seconds, 0.0), 86400.0));
+        constants.amount = std::clamp(weather.lensRain, 0.0f, 1.0f);
+        constants.size = std::clamp(weather.lensSize, 0.25f, 4.0f);
+        constants.speed = std::clamp(weather.lensSpeed, 0.0f, 4.0f);
+        constants.blur = 0.6f;
+        constants.hasMips = hasMips ? 1.0f : 0.0f;
+        return constants;
+    }
+
     Constants Build(const Weather& weather, const Camera& camera, const Frame& frame, std::span<const glm::vec3> people)
     {
         // (lightning goes with rain: drops that fall as streaks, not flakes, grains or embers)
@@ -263,6 +287,7 @@ namespace IWXMVM::D3D11::WeatherMath
         const auto sky = glm::mix(grey, weather.mistColor, std::clamp(weather.mist, 0.0f, 1.0f));
         for (int i = 0; i < 3; ++i)
             constants.wetTint[i] = sky[i];
+        constants.wetTint[3] = std::clamp(weather.reflections, 0.0f, 1.0f);
         // the sky: the clouds drift slowly (faster the harder the wind), the dust is carried at the wind's speed, and
         // both are of the film's time, so a film drawn twice is the same
         constants.clouds[0] = std::clamp(weather.clouds, 0.0f, 1.0f);

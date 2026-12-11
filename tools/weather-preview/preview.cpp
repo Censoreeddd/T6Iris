@@ -4,6 +4,8 @@
 //
 //   preview --preset Rain --out rain.ppm [--seconds 12.5] [--sun 28] [--night] [--lamps] [--size 960x540]
 //           [--set mist=0.5 ...] [--look yaw,pitch] [--cam x,y,z] [--cloud-test]
+// The rain on the lens (lensrain.hlsl, the game's second pass) is drawn over the picture when lensRain is set:
+//           preview --none --set lensRain=0.6 [--set lensSize=1] [--set lensSpeed=1]
 #include "StdInclude.hpp"
 
 #include "Graphics/Weather.hpp"
@@ -14,6 +16,7 @@
 #include "scene.hpp"
 
 #include "shader_gen.inc"
+#include "lensrain_gen.inc"
 
 using namespace IWXMVM::D3D11;
 
@@ -22,7 +25,8 @@ namespace
 #define WEATHER_FIELDS(X)                                                                                              \
     X(amount) X(speed) X(wind) X(windYaw) X(size) X(streak) X(sway) X(opacity) X(glow) X(dim) X(lift) X(mist)         \
     X(overcast) X(shelter) X(lightning) X(lightningEvery) X(boltYaw) X(boltSpread) X(wetness) X(puddles) X(splashes) \
-    X(cover) X(clouds) X(cloudDark) X(turbulence) WEATHER_EXTRA_FIELDS(X)
+    X(cover) X(clouds) X(cloudDark) X(turbulence) X(reflections) X(lensRain) X(lensSize) X(lensSpeed)    \
+    WEATHER_EXTRA_FIELDS(X)
 #ifndef WEATHER_EXTRA_FIELDS
 #define WEATHER_EXTRA_FIELDS(X)
 #endif
@@ -55,6 +59,8 @@ int main(int argc, char** argv)
 {
     static_assert(sizeof(WeatherMath::Constants) == size_t(hs::CBUFFER_BYTES),
                   "the shader's constant buffer and WeatherMath::Constants differ in size");
+    static_assert(sizeof(WeatherMath::LensRainConstants) == size_t(lr::CBUFFER_BYTES),
+                  "the lens rain's constant buffer and WeatherMath::LensRainConstants differ in size");
     std::string presetName = "Rain", out = "preview.ppm";
     double seconds = 12.5;
     float sun = 28.0f;
@@ -186,19 +192,54 @@ int main(int argc, char** argv)
     hs::depthBuffer.w = W;
     hs::depthBuffer.h = H;
 
-    std::vector<unsigned char> image(size_t(W) * H * 3);
+    // the weather's picture in floats, so the lens rain can be drawn over it as it is in the game (after the weather)
+    std::vector<float> shown(size_t(W) * H * 4);
 #pragma omp parallel for schedule(dynamic, 4)
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x)
         {
             hs::VS_OUTPUT in;
             in.uv = float2((x + 0.5f) / W, (y + 0.5f) / H);
-            const float4 c = (WeatherMath::Active(weather)) ? hs::weather(in) : float4(scene.frame[(size_t(y) * W + x) * 4 + 0], scene.frame[(size_t(y) * W + x) * 4 + 1], scene.frame[(size_t(y) * W + x) * 4 + 2], 1.0f);
-            const size_t i = (size_t(y) * W + x) * 3;
-            image[i + 0] = (unsigned char)(std::min(1.0f, std::max(0.0f, c.x)) * 255.0f + 0.5f);
-            image[i + 1] = (unsigned char)(std::min(1.0f, std::max(0.0f, c.y)) * 255.0f + 0.5f);
-            image[i + 2] = (unsigned char)(std::min(1.0f, std::max(0.0f, c.z)) * 255.0f + 0.5f);
+            const size_t k = (size_t(y) * W + x) * 4;
+            const float4 c = WeatherMath::Active(weather)
+                                 ? hs::weather(in)
+                                 : float4(scene.frame[k + 0], scene.frame[k + 1], scene.frame[k + 2], 1.0f);
+            shown[k + 0] = std::min(1.0f, std::max(0.0f, c.x));
+            shown[k + 1] = std::min(1.0f, std::max(0.0f, c.y));
+            shown[k + 2] = std::min(1.0f, std::max(0.0f, c.z));
+            shown[k + 3] = 1.0f;
         }
+    if (WeatherMath::LensRainActive(weather))
+    {
+        const auto lens = WeatherMath::BuildLensRain(weather, float(W), float(H), seconds, true);
+        lr::load_constants(&lens);
+        std::vector<float> lensed(shown.size());
+        lr::frame.rgba = shown.data();
+        lr::frame.w = W;
+        lr::frame.h = H;
+        lr::soft.rgba = shown.data();
+        lr::soft.w = W;
+        lr::soft.h = H;
+        lr::soft.buildMips();
+#pragma omp parallel for schedule(dynamic, 4)
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+            {
+                lr::VS_OUTPUT in;
+                in.uv = float2((x + 0.5f) / W, (y + 0.5f) / H);
+                const float4 c = lr::lensRain(in);
+                const size_t k = (size_t(y) * W + x) * 4;
+                lensed[k + 0] = c.x;
+                lensed[k + 1] = c.y;
+                lensed[k + 2] = c.z;
+                lensed[k + 3] = 1.0f;
+            }
+        shown = lensed;
+    }
+    std::vector<unsigned char> image(size_t(W) * H * 3);
+    for (size_t i = 0; i < size_t(W) * H; ++i)
+        for (int c = 0; c < 3; ++c)
+            image[i * 3 + c] = (unsigned char)(std::min(1.0f, std::max(0.0f, shown[i * 4 + c])) * 255.0f + 0.5f);
     FILE* f = std::fopen(out.c_str(), "wb");
     std::fprintf(f, "P6\n%d %d\n255\n", W, H);
     std::fwrite(image.data(), 1, image.size(), f);

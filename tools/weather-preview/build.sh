@@ -15,7 +15,15 @@ if command -v glslangValidator >/dev/null 2>&1; then
         exit 1
     }
 fi
+if command -v glslangValidator >/dev/null 2>&1; then
+    glslangValidator -D -S frag -e lensRain -V "$here/lensrain.hlsl" -o "$out/lensrain.spv" >"$out/glslang_lens.log" 2>&1 || {
+        cat "$out/glslang_lens.log"
+        echo "glslang found errors in lensrain.hlsl" >&2
+        exit 1
+    }
+fi
 python3 "$here/translate.py" "$here/weather.hlsl" "$out/shader_gen.inc"
+python3 "$here/translate.py" "$here/lensrain.hlsl" "$out/lensrain_gen.inc" --namespace lr
 g++ -std=c++20 -O2 -fopenmp -DGLM_FORCE_SILENT_WARNINGS -w \
     -I"$here/stubs" -I"$repo/core/src" -I"$repo/core/third-party/glm" -I"$here" -I"$out" \
     "$here/preview.cpp" "$repo/core/src/Graphics/WeatherMath.cpp" -o "$out/preview"

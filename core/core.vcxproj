@@ -434,6 +434,7 @@
     <ClInclude Include="src\Configuration\PreferencesConfiguration.hpp" />
     <ClInclude Include="src\Graphics\GizmoState.hpp" />
     <ClInclude Include="src\Graphics\Graphics.hpp" />
+    <ClInclude Include="src\Graphics\LensRainShader.hpp" />
     <ClInclude Include="src\Graphics\OverlayMath.hpp" />
     <ClInclude Include="src\Graphics\OverlayStyle.hpp" />
     <ClInclude Include="src\Graphics\Weather.hpp" />
