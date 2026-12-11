@@ -380,3 +380,39 @@ TEST("the listing: the campaign's civilians are a category of their own, after t
     CHECK(GetListing(characters, levels, "Plaza", {.filter = "karma"}, NO_FAVORITES).all == 1);
     CHECK(GetListing(characters, levels, "Plaza", {.filter = "long_dress"}, NO_FAVORITES).all == 1);
 }
+
+TEST("the pointed-at character is held across the gaps between rows, and let go a moment after the mouse leaves the list")
+{
+    Pointing pointing;
+    // nothing pointed at yet, over the list or off it
+    CHECK(GetPointed(pointing, "", false, false, 10.0).empty());
+    CHECK(GetPointed(pointing, "", true, false, 10.0625).empty());
+    // a row
+    CHECK(GetPointed(pointing, "a", true, false, 11.0) == "a");
+    // the mouse crosses the gap to the next row (a frame or two, or a slow few seconds): the first one is still the one
+    CHECK(GetPointed(pointing, "", true, false, 11.0625) == "a");
+    CHECK(GetPointed(pointing, "", true, false, 15.0) == "a");
+    // the next row takes over at once
+    CHECK(GetPointed(pointing, "b", true, false, 15.0625) == "b");
+    // off the list: held for a moment, then let go
+    CHECK(GetPointed(pointing, "", false, false, 15.125) == "b");
+    CHECK(GetPointed(pointing, "", false, false, 15.0625 + 0.0625) == "b");
+    CHECK(GetPointed(pointing, "", false, false, 15.0625 + POINTING_HOLD_SECONDS + 0.0625).empty());
+    // (and it stays let go until a row is pointed at)
+    CHECK(GetPointed(pointing, "", false, false, 16.0).empty());
+    CHECK(GetPointed(pointing, "", true, false, 17.0).empty());
+    CHECK(GetPointed(pointing, "c", true, false, 17.0625) == "c");
+}
+
+TEST("the pointed-at character: the row that chooses none lets go, and a window opened again holds nothing")
+{
+    Pointing pointing;
+    CHECK(GetPointed(pointing, "a", true, false, 1.0) == "a");
+    CHECK(GetPointed(pointing, "", true, true, 1.0625).empty());
+    CHECK(GetPointed(pointing, "", true, true, 1.125).empty());
+    // (the gap after it holds nothing: the one before the keep row was let go)
+    CHECK(GetPointed(pointing, "", true, false, 1.1875).empty());
+    CHECK(GetPointed(pointing, "b", true, false, 2.0) == "b");
+    pointing = {};
+    CHECK(GetPointed(pointing, "", true, false, 3.0).empty());
+}

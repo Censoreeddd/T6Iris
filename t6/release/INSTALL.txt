@@ -14,7 +14,7 @@ New in 1.4.3:
   head and its hat, their eyes glowing), 50 models (T6iris-zombie-models.bin), listed
   together under "Zombies" in the Actors tab, each named for its map. Preferences:
   Zombie characters turns them off.
-- The campaign's civilians. 142 people of the missions' crowds (Panama's and Pakistan's villagers,
+- The campaign's civilians. 141 people of the missions' crowds (Panama's and Pakistan's villagers,
   Nicaragua's coke workers and Josefina, the women and the guests of Karma's club and its
   staff, the hotel's workers and pilots, Monsoon's scientists, the Red Cross's doctors and
   nurse), each with the head and clothes the game gives them and a face that moves

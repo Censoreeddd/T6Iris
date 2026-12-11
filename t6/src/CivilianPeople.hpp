@@ -39,7 +39,7 @@ namespace IWXMVM::T6::CivilianPeople
         std::string_view look;   // its body and what is joined on it, said in its hint
     };
     // The models of the packs (what tools/models writes from the game's zones), by their places
-    inline constexpr std::array<Person, 142> PEOPLE{{
+    inline constexpr std::array<Person, 141> PEOPLE{{
         // Nicaragua
         {"c_mul_civ_cwrkr_female_body1_1_h1_fb", "Nicaragua coke worker (woman) 1", "nicaragua", "c_mul_civ_cwrkr_female_body1_1 with c_mul_civ_cwrkr_female_head1"},
         {"c_mul_civ_cwrkr_female_body1_2_h1_fb", "Nicaragua coke worker (woman) 2", "nicaragua", "c_mul_civ_cwrkr_female_body1_2 with c_mul_civ_cwrkr_female_head1"},
@@ -168,7 +168,6 @@ namespace IWXMVM::T6::CivilianPeople
         {"c_mul_civ_club_male_light12_1_h2_fb", "Karma club man (light 12)", "karma", "c_mul_civ_club_male_light12_1 with c_mul_civ_club_male_light_head2"},
         {"c_mul_jinan_bouncer_body_h1_fb", "Karma bouncer 1", "karma", "c_mul_jinan_bouncer_body with c_mul_jinan_bouncer_head1"},
         {"c_mul_jinan_bouncer_body_h2_fb", "Karma bouncer 2", "karma", "c_mul_jinan_bouncer_body with c_mul_jinan_bouncer_head2"},
-        {"c_mul_jinan_gogo_body_h1_fb", "Karma go-go dancer", "karma", "c_mul_jinan_gogo_body with c_mul_jinan_gogo_head1"},
         {"c_mul_al_jinan_bellhop_body_h2_fb", "Karma hotel worker 1", "karma", "c_mul_al_jinan_bellhop_body with c_mul_jinan_genworker_head2"},
         {"c_mul_al_jinan_bellhop_body_h3_fb", "Karma hotel worker 2", "karma", "c_mul_al_jinan_bellhop_body with c_mul_jinan_genworker_head3"},
         {"c_mul_al_jinan_bellhop_body_h5_fb", "Karma hotel worker 3", "karma", "c_mul_al_jinan_bellhop_body with c_mul_jinan_genworker_head5"},

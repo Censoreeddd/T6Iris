@@ -49,7 +49,7 @@ TEST("civilians: every model is a full body the character list takes, listed onc
         CHECK(CivilianPeople::Find(person.model) == &person);
     }
     CHECK(CivilianPeople::Find("c_usa_mp_seal6_smg_fb") == nullptr);
-    CHECK(CivilianPeople::PEOPLE.size() == 142);
+    CHECK(CivilianPeople::PEOPLE.size() == 141);
     // each place has people, and a place's people are together, in the places' order
     std::size_t at = 0;
     for (const auto& place : CivilianPeople::PLACES)

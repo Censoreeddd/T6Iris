@@ -3009,6 +3009,8 @@ namespace IWXMVM::UI
         // shown alone
         static std::string highlighted, hovered, from, categoryWas;
         static bool keepHighlighted = false;
+        // the row the mouse was last on, held while it crosses what is between two rows (see Browser::GetPointed)
+        static Browser::Pointing pointing;
         // whether the list has gone to the one highlighted (on the frame after the window appears: it has its size
         // by then)
         static bool scrolled = true;
@@ -3020,6 +3022,7 @@ namespace IWXMVM::UI
             from.clear();
             filter.clear();
             scrolled = false;
+            pointing = {};
         }
         if (category != categoryWas)
         {
@@ -3137,6 +3140,7 @@ namespace IWXMVM::UI
         }
 
         hovered.clear();
+        bool overList = false, overKeep = false;
         if (ImGui::BeginChild("##characterList", ImVec2(listWidth, height - 2 * ImGui::GetFrameHeightWithSpacing()),
                               true))
         {
@@ -3151,6 +3155,7 @@ namespace IWXMVM::UI
                     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                         result.chosen = true;
                 }
+                overKeep = ImGui::IsItemHovered();
                 ImGuiEx::Keyframeable::Record("characterBrowser.keep");
             }
             std::optional<int> scrollTo;
@@ -3242,13 +3247,18 @@ namespace IWXMVM::UI
             }
             if (rows.empty())
                 ImGui::TextDisabled("Nothing found");
+            // (the mouse over the list: its rows, the gaps between them, their stars and tags, its scrollbar)
+            overList = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
         }
         ImGui::EndChild();
         ImGui::EndGroup();
 
-        // what the character is
+        // what the character is: the one the mouse is over (held while it crosses a gap between two rows, so that the
+        // actor doesn't flash back to the one picked out), else the one picked out
         ImGui::SameLine();
-        const auto* previewed = !hovered.empty() ? catalog.FindCharacter(hovered) : highlightedCharacter;
+        const auto pointed = Browser::GetPointed(pointing, hovered, overList, overKeep, ImGui::GetTime());
+        const auto* pointedCharacter = pointed.empty() ? nullptr : catalog.FindCharacter(pointed);
+        const auto* previewed = pointedCharacter ? pointedCharacter : highlightedCharacter;
         if (ImGui::BeginChild("##characterInfo", ImVec2(infoWidth, height), true))
         {
             ImGui::PushTextWrapPos(0.0f);

@@ -1060,11 +1060,11 @@ namespace IWXMVM::UI
                               "little after the campaign's from T6iris-zombie-models.bin, in Plugins\\T6iris\\packs. "
                               "Switched off, none are built; the ones already built stay until the game closes");
             changed |= Toggle("Civilian characters", preferences.civilianCharacters,
-                              "The campaign's civilians: villagers, club guests and staff, scientists. 142 people.",
+                              "The campaign's civilians: villagers, club guests and staff, scientists. 141 people.",
                               "The campaign's civilians join the character browser under Civilians: Panama's and "
                               "Pakistan's villagers and townspeople, Nicaragua's coke workers and Josefina, the women "
-                              "and the guests of Karma's club, its staff (bouncers, a dancer, the hotel's workers, "
-                              "pilots), Monsoon's scientists and the Red Cross's doctors and nurse, 142 people, each "
+                              "and the guests of Karma's club, its staff (bouncers, the hotel's workers, pilots), "
+                              "Monsoon's scientists and the Red Cross's doctors and nurse, 141 people, each "
                               "with the head and clothes the game gives them and a face that moves. They are built a "
                               "little after the zombies' from T6iris-civilian-models.bin and "
                               "T6iris-civilian-models-2.bin, in Plugins\\T6iris\\packs; their textures take roughly "

@@ -84,6 +84,23 @@ namespace IWXMVM::Components::CharacterBrowserLogic
         std::vector<Row> shown;
     };
 
+    // Which character the window shows on the actor: the one under the mouse. The mouse crosses what isn't a row on its way
+    // from one row to the next (the gap between two rows, a row's star or its tag column), for a frame or two, and the
+    // window then fell back to the one picked out, which showed on the actor for that frame: a flash of the picked
+    // character (a white one, if its textures were) each time the mouse moved on. So the last one pointed at is held
+    // while the mouse is over the list, and for a moment after it leaves it, and let go when the mouse is over the row
+    // that chooses none or the window is opened again (a fresh Pointing).
+    inline constexpr double POINTING_HOLD_SECONDS = 0.12;
+    struct Pointing
+    {
+        std::string held;    // the id of the last row the mouse was on
+        double heldAt = 0;   // the time (seconds) the mouse was last on the list
+    };
+    // hovered: the id of the row under the mouse this frame, empty for none; overList: the mouse is over the list (its
+    // rows, their gaps and columns, its scrollbar); overKeep: it is over the row that chooses none; now: the time in
+    // seconds. The id of the character pointed at, empty for none (the one picked out is shown then).
+    std::string GetPointed(Pointing& pointing, std::string_view hovered, bool overList, bool overKeep, double now);
+
     // The listing of a catalog's characters for a query: the charred twins are left out (they are a character's Burnt
     // look), and with peopleOnly the dogs and killstreaks. isFavorite says which characters are favourites by id. The
     // headings are the query's category's view of them (GetHeading), though a search finds a multiplayer map's people

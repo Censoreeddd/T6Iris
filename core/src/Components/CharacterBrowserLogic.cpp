@@ -192,4 +192,15 @@ namespace IWXMVM::Components::CharacterBrowserLogic
         }
         return listing;
     }
+
+    std::string GetPointed(Pointing& pointing, std::string_view hovered, bool overList, bool overKeep, double now)
+    {
+        if (!hovered.empty())
+            pointing.held = hovered;
+        if (!hovered.empty() || overList)
+            pointing.heldAt = now;
+        if (overKeep || (hovered.empty() && now - pointing.heldAt >= POINTING_HOLD_SECONDS))
+            pointing.held.clear();
+        return pointing.held;
+    }
 }  // namespace IWXMVM::Components::CharacterBrowserLogic

@@ -2,8 +2,8 @@
 # Writes the rest of the campaign's civilians (CivilianPeople.hpp's table, those of its second half) to
 # T6iris-civilian-models-2.bin, which goes in Plugins\T6iris\packs beside T6iris-civilian-models.bin (civilian-pack.sh's):
 # Karma's club men (eight styles of dress, three of each), the club's other women (short dresses, bra and pants, skirt and
-# pants) and its light crowd, the hotel's staff (bouncers, a go-go dancer, hotel workers, receptionists, bag handlers, a
-# demolition worker and the IT manager) and the VTOL pilots, Monsoon's scientists and Isaac, Nicaragua's coke workers (men)
+# pants) and its light crowd, the hotel's staff (bouncers, hotel workers, receptionists, bag handlers, a demolition
+# worker and the IT manager) and the VTOL pilots, Monsoon's scientists and Isaac, Nicaragua's coke workers (men)
 # and Josefina; each one body with the head (and the clothes) the game puts on it joined on, all on the multiplayer skeleton.
 #
 #   ./civilian-pack-2.sh out.bin /path/to/the/game/zone/all
@@ -17,7 +17,8 @@
 # puts a civilian together in its character scripts (character/c_mul_civ_club_male_ls_h1.gsc, and the xmodelalias lists
 # they pick a body and a head from, at random): the table here is a few of each character's looks. The children
 # (c_mul_civ_haitian_*) are left out, and the club men's jacket and dress shirt (c_mul_civ_club_male_jacket_dressshirt_*)
-# whose heads are in another zone than their bodies.
+# whose heads are in another zone than their bodies, and the go-go dancer (c_mul_jinan_gogo_*): the campaign draws her as
+# a hologram, her materials have the default white texture and nothing else, and she came out a white figure.
 # The images are left to T6iris, which reads them from the game's archives (sp.ipak and the rest) as the film plays.
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -78,7 +79,6 @@ exec bash "$here/build.sh" "$out" "$Z/faction_cd_mp.ff" c_mul_mp_cordis_smg_fb \
         c_mul_civ_club_male_light12_1+c_mul_civ_club_male_light_head2=c_mul_civ_club_male_light12_1_h2_fb \
         c_mul_jinan_bouncer_body+c_mul_jinan_bouncer_head1=c_mul_jinan_bouncer_body_h1_fb \
         c_mul_jinan_bouncer_body+c_mul_jinan_bouncer_head2=c_mul_jinan_bouncer_body_h2_fb \
-        c_mul_jinan_gogo_body+c_mul_jinan_gogo_head1=c_mul_jinan_gogo_body_h1_fb \
         c_mul_al_jinan_bellhop_body+c_mul_jinan_genworker_head2=c_mul_al_jinan_bellhop_body_h2_fb \
         c_mul_al_jinan_bellhop_body+c_mul_jinan_genworker_head3=c_mul_al_jinan_bellhop_body_h3_fb \
         c_mul_al_jinan_bellhop_body+c_mul_jinan_genworker_head5=c_mul_al_jinan_bellhop_body_h5_fb \
