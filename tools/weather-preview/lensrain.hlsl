@@ -126,9 +126,10 @@ float4 lensRain(VS_OUTPUT input) : SV_Target
         float chance = layer == 0 ? 0.35f : (layer == 1 ? 0.7f : 0.8f);
         float2 g = p / cellSize;
         int2 home = (int2)floor(g);
-        [unroll] for (int j = -1; j <= 1; ++j)
+        // (the neighbours are looped, not unrolled: written out nine times the compiler took six seconds over it)
+        [loop] for (int j = -1; j <= 1; ++j)
         {
-            [unroll] for (int i = -1; i <= 1; ++i)
+            [loop] for (int i = -1; i <= 1; ++i)
             {
                 int2 cell = home + int2(i, j);
                 float4 r = rnd(cell, 21u + (uint)layer, 0u);

@@ -142,7 +142,8 @@ float cloudFbm(float2 p, float detail)
 {
     float sum = 0.0f;
     float amp = 0.5f;
-    [unroll] for (int i = 0; i < 5; ++i)
+    // (looped, not written out five times: it is called from many places, and the compiler's time goes with the size)
+    [loop] for (int i = 0; i < 5; ++i)
     {
         sum += amp * cloudNoise(p) * (i >= 3 ? detail : 1.0f);
         p = float2(0.8f * p.x - 0.6f * p.y, 0.6f * p.x + 0.8f * p.y) * 2.03f + 11.3f;

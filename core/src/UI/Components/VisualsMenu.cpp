@@ -3203,18 +3203,18 @@ namespace IWXMVM::UI
             return;
 
         bool changed = false;
-        // the kinds, side by side as far as they fit
+        // the kinds, side by side as far as they fit (the rest go on the next row: all of them can be reached)
         {
-            const float rightEdge = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+            // where the row ends, on the screen: what the next button has to fit before
+            const float rightEdge = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
             const auto& presets = WeatherPresets();
             for (std::size_t i = 0; i < presets.size(); ++i)
             {
                 const float wide = ImGui::CalcTextSize(presets[i].name).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-                if (i > 0)
-                {
-                    if (ImGui::GetCursorPosX() + ImGui::GetStyle().ItemSpacing.x + wide <= rightEdge)
-                        ImGui::SameLine();
-                }
+                // (after a button the cursor is at the start of the next line, so where the last one ended is read
+                // from its rectangle)
+                if (i > 0 && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + wide <= rightEdge)
+                    ImGui::SameLine();
                 if (ImGui::Button(std::format("{}##weatherKind{}", presets[i].name, i).c_str()))
                 {
                     weatherNow = presets[i].values;

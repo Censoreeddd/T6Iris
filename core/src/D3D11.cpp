@@ -1,8 +1,11 @@
 #include "StdInclude.hpp"
 #include "Utilities/PathUtils.hpp"
+#include <atomic>
 #include <bitset>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <process.h>
 #include <set>
 #include <tuple>
 #include <shared_mutex>
@@ -244,6 +247,33 @@ namespace IWXMVM::D3D11
         ID3D11ShaderResourceView* occlusionView = nullptr;
         UINT occlusionWidth = 0, occlusionHeight = 0;
 
+        // A shader's compile on a thread of its own (StartShaderJob). The compiler takes seconds over the bigger shaders
+        // (the weather's took ten, the rain on the lens's six), and asked on the draw thread the game stands still for as
+        // long. The draw thread starts one, goes on drawing without the effect while it runs, and makes the shaders from
+        // the code it gives when it is done. The code is kept when the shaders are released, so they are made again
+        // without a compile.
+        struct ShaderJob
+        {
+            std::atomic<bool> finished{false};
+            // (written by the thread before it says it is finished, and read after)
+            bool ok = false;
+            bool plainer = false;  // what compiled was not the first source given
+            std::uint64_t took = 0;
+            ID3DBlob* vertexCode = nullptr;
+            ID3DBlob* pixelCode = nullptr;
+
+            ShaderJob() = default;
+            ShaderJob(const ShaderJob&) = delete;
+            ShaderJob& operator=(const ShaderJob&) = delete;
+            ~ShaderJob()
+            {
+                if (vertexCode)
+                    vertexCode->Release();
+                if (pixelCode)
+                    pixelCode->Release();
+            }
+        };
+
         // The weather (SetWeather): rain, snow and the like falling through the scene, and the mist of the air it is in
         std::mutex weatherMutex;
         Weather weatherSettings;
@@ -255,11 +285,13 @@ namespace IWXMVM::D3D11
         ID3D11VertexShader* weatherVertexShader = nullptr;
         ID3D11PixelShader* weatherPixelShader = nullptr;
         ID3D11Buffer* weatherConstants = nullptr;
+        std::shared_ptr<ShaderJob> weatherJob;
         // The rain on the lens (the Weather's lensRain), a pass of its own drawn whether the rest of the weather is on or not
         bool lensRainTried = false;
         ID3D11VertexShader* lensRainVertexShader = nullptr;
         ID3D11PixelShader* lensRainPixelShader = nullptr;
         ID3D11Buffer* lensRainConstants = nullptr;
+        std::shared_ptr<ShaderJob> lensRainJob;
 
         // The particle emitters (SetParticleSystems): sparks, embers, smoke and the like put out from the scene's emitters,
         // each particle worked out in the vertex shader from the film's time alone
@@ -490,15 +522,43 @@ namespace IWXMVM::D3D11
             return std::format("exception {:#x} at {}", fault.code, Faults::DescribeAddress(fault.address));
         }
 
+        // The shader compiles that run on a thread of their own (StartShaderJob): how many are running, one at a time
+        // among them (the compiler's room in a game's memory is not much), and what they have to tell the person, which
+        // the draw thread shows (the toasts are drawn there and are not for other threads)
+        std::atomic<int> shaderJobsRunning = 0;
+        std::mutex shaderJobMutex;
+        thread_local bool onShaderJobThread = false;
+        std::mutex deferredToastsMutex;
+        std::vector<std::string> deferredToasts;
+
         // A message at the bottom of the view for what the game's memory can't do, at most every 10 s
         void ToastMemory(const std::string& text)
         {
+            if (onShaderJobThread)
+            {
+                std::lock_guard lock(deferredToastsMutex);
+                if (deferredToasts.size() < 8)
+                    deferredToasts.push_back(text);
+                return;
+            }
             static std::uint64_t lastToast = 0;
             const auto now = GetTickCount64();
             if (lastToast && now - lastToast < 10000)
                 return;
             lastToast = now;
             UI::Toasts::Show(text);
+        }
+
+        // What the compile threads had to tell (on the draw thread, which shows it)
+        void ShowDeferredToasts()
+        {
+            std::vector<std::string> taken;
+            {
+                std::lock_guard lock(deferredToastsMutex);
+                taken.swap(deferredToasts);
+            }
+            for (const auto& text : taken)
+                ToastMemory(text);
         }
 
         // A failure of the frame's drawing may come every frame: it is logged once in a while, with how many were left out
@@ -532,11 +592,12 @@ namespace IWXMVM::D3D11
         // (The room it is left alone for is small: a game with ReShade's every effect loaded lives on a few hundred MB
         // of address space, and the effects have to be compiled there. The first of these limits was a good deal
         // higher, and left the multi-pass capture's shaders, ten of them, uncompiled.)
-        int compilerFaults = 0;
+        // (these are read and counted on the draw thread and on the threads that compile for it: StartShaderJob)
+        std::atomic<int> compilerFaults = 0;
         constexpr std::uint64_t COMPILE_MIN_FREE = 64ull << 20;
         constexpr std::uint64_t COMPILE_MIN_BLOCK = 24ull << 20;
         // How many compiles were left alone for want of memory: what asked for one can tell by it that it may ask again
-        std::uint32_t compileRefusals = 0;
+        std::atomic<std::uint32_t> compileRefusals = 0;
         // When a shader left for want of memory is tried again
         constexpr std::uint64_t COMPILE_RETRY_MS = 8000;
 
@@ -574,20 +635,26 @@ namespace IWXMVM::D3D11
             if (before.freeAddressSpace < COMPILE_MIN_FREE || before.largestFreeBlock < COMPILE_MIN_BLOCK)
             {
                 ++compileRefusals;
-                // (those that ask again are told once in a while: a row of them is one message)
+                // (those that ask again are told once in a while: a row of them is one message. The compile threads
+                // ask too, so this is kept to one thread at a time)
+                static std::mutex refusalMutex;
                 static std::uint64_t lastRefusalLogged = 0;
                 static std::uint32_t refusalsQuiet = 0;
-                const auto now = GetTickCount64();
-                if (!lastRefusalLogged || now - lastRefusalLogged >= 5000)
                 {
-                    LOG_ERROR("Not compiling the {}'s {}: the game is nearly out of memory ({}){}", shader, entry,
-                              Faults::DescribeMemory(before),
-                              refusalsQuiet ? std::format(" ({} more left alone since)", refusalsQuiet) : std::string());
-                    lastRefusalLogged = now;
-                    refusalsQuiet = 0;
+                    std::lock_guard lock(refusalMutex);
+                    const auto now = GetTickCount64();
+                    if (!lastRefusalLogged || now - lastRefusalLogged >= 5000)
+                    {
+                        LOG_ERROR("Not compiling the {}'s {}: the game is nearly out of memory ({}){}", shader, entry,
+                                  Faults::DescribeMemory(before),
+                                  refusalsQuiet ? std::format(" ({} more left alone since)", refusalsQuiet)
+                                                : std::string());
+                        lastRefusalLogged = now;
+                        refusalsQuiet = 0;
+                    }
+                    else
+                        ++refusalsQuiet;
                 }
-                else
-                    ++refusalsQuiet;
                 ToastMemory(std::format("T6Iris can't prepare the {} effect: the game is nearly out of memory", shader));
                 return E_OUTOFMEMORY;
             }
@@ -1300,6 +1367,9 @@ namespace IWXMVM::D3D11
             SafeRelease(weatherPixelShader);
             SafeRelease(weatherConstants);
             weatherTried = false;
+            // (a compile that worked is kept: the shaders are made again from its code. One that failed is tried again)
+            if (weatherJob && weatherJob->finished.load() && !weatherJob->ok)
+                weatherJob.reset();
         }
 
         void ReleaseLensRain()
@@ -1308,6 +1378,8 @@ namespace IWXMVM::D3D11
             SafeRelease(lensRainPixelShader);
             SafeRelease(lensRainConstants);
             lensRainTried = false;
+            if (lensRainJob && lensRainJob->finished.load() && !lensRainJob->ok)
+                lensRainJob.reset();
         }
 
         void ReleaseParticles()
@@ -1549,6 +1621,9 @@ namespace IWXMVM::D3D11
                 if (UI::UIManager::Get().IsInitialized())
                     UI::UIManager::Get().ShutdownImGui();
                 ReleaseDevice();
+                // (a compile still running holds what it needs of its own)
+                weatherJob.reset();
+                lensRainJob.reset();
                 gameSwapChain = nullptr;
                 releasedForUnload = true;
             }
@@ -2769,7 +2844,7 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
         {
             ID3DBlob* errors = nullptr;
-            const auto refusals = compileRefusals;
+            const auto refusals = compileRefusals.load();
             const auto result = GuardedCompile(SCREEN_BLUR_SHADER, sizeof(SCREEN_BLUR_SHADER) - 1, "ScreenBlur", nullptr,
                                                 nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
             // (one left alone for want of memory was said so already)
@@ -2790,7 +2865,7 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             }
             if (std::exchange(blurShadersTried, true))
                 return blurPixelShader != nullptr;
-            const auto refusalsBefore = compileRefusals;
+            const auto refusalsBefore = compileRefusals.load();
             ID3DBlob* vertexCode = nullptr;
             ID3DBlob* pixelCode = nullptr;
             ID3DBlob* lensCode = nullptr;
@@ -3002,7 +3077,7 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                 return false;
             bokehShadersTried = true;
             bokehRetryAt = 0;
-            const auto refusalsBefore = compileRefusals;
+            const auto refusalsBefore = compileRefusals.load();
             ID3DBlob* prepareCode = nullptr;
             ID3DBlob* vertexCode = nullptr;
             ID3DBlob* pixelCode = nullptr;
@@ -3056,7 +3131,7 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                 return false;
             autoFocusTried = true;
             autoFocusRetryAt = 0;
-            const auto refusalsBefore = compileRefusals;
+            const auto refusalsBefore = compileRefusals.load();
             ID3DBlob* code = nullptr;
             const bool made = CompileBlurShader("autoFocusStep", "ps_4_0", code) &&
                               SUCCEEDED(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(),
@@ -3768,7 +3843,7 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             }
             if (!std::exchange(passShadersTried, true))
             {
-                const auto refusalsBefore = compileRefusals;
+                const auto refusalsBefore = compileRefusals.load();
                 ID3DBlob* depthCode = nullptr;
                 ID3DBlob* greenCode = nullptr;
                 ID3DBlob* normalCode = nullptr;
@@ -7379,6 +7454,86 @@ float4 volumetric(VS_OUTPUT input) : SV_Target
             return SUCCEEDED(result);
         }
 
+        struct ShaderJobStart
+        {
+            std::shared_ptr<ShaderJob> job;
+            // tried in turn: the first that compiles is the one used
+            std::vector<std::string> sources;
+            std::string name;
+            std::string entry;
+        };
+
+        void RunShaderJob(std::unique_ptr<ShaderJobStart> start)
+        {
+            const auto job = start->job;
+            try
+            {
+                std::lock_guard lock(shaderJobMutex);
+                const auto began = GetTickCount64();
+                for (std::size_t i = 0; i < start->sources.size() && !job->ok; ++i)
+                {
+                    const std::string& source = start->sources[i];
+                    ID3DBlob* vertexCode = nullptr;
+                    ID3DBlob* pixelCode = nullptr;
+                    if (CompileScreenShader(source.data(), source.size(), start->name.c_str(), "vs", "vs_4_0",
+                                            vertexCode) &&
+                        CompileScreenShader(source.data(), source.size(), start->name.c_str(), start->entry.c_str(),
+                                            "ps_4_0", pixelCode))
+                    {
+                        job->vertexCode = vertexCode;
+                        job->pixelCode = pixelCode;
+                        job->plainer = i > 0;
+                        job->ok = true;
+                    }
+                    else
+                    {
+                        if (vertexCode)
+                            vertexCode->Release();
+                        if (pixelCode)
+                            pixelCode->Release();
+                        if (i + 1 < start->sources.size())
+                            LOG_ERROR("The {}'s shader wouldn't compile; trying the plainer one", start->name);
+                    }
+                }
+                job->took = GetTickCount64() - began;
+            }
+            catch (...)
+            {
+                // (it is finished, and failed: what is left to say is said by whoever asked)
+            }
+            job->finished.store(true, std::memory_order_release);
+        }
+
+        unsigned __stdcall ShaderJobThread(void* argument)
+        {
+            onShaderJobThread = true;
+            RunShaderJob(std::unique_ptr<ShaderJobStart>(static_cast<ShaderJobStart*>(argument)));
+            --shaderJobsRunning;
+            return 0;
+        }
+
+        // Starts a compile of the shader's sources (each with a vertex shader "vs" and a pixel shader of this entry) on a
+        // thread of its own, with room on its stack for what the compiler does with a long shader (the stack is only set
+        // aside: it is not used unless the compiler uses it). Where no thread is to be had it is compiled here, as it
+        // was before.
+        std::shared_ptr<ShaderJob> StartShaderJob(std::vector<std::string> sources, std::string name, std::string entry)
+        {
+            auto job = std::make_shared<ShaderJob>();
+            auto* start = new ShaderJobStart{job, std::move(sources), std::move(name), std::move(entry)};
+            ++shaderJobsRunning;
+            const auto thread = reinterpret_cast<HANDLE>(
+                _beginthreadex(nullptr, 8u << 20, ShaderJobThread, start, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr));
+            if (thread)
+                CloseHandle(thread);
+            else
+            {
+                LOG_ERROR("No thread for the {}'s shader compile; it is compiled on the draw thread", start->name);
+                --shaderJobsRunning;
+                RunShaderJob(std::unique_ptr<ShaderJobStart>(start));
+            }
+            return job;
+        }
+
         bool MakeConstantBuffer(UINT size, ID3D11Buffer*& buffer)
         {
             D3D11_BUFFER_DESC desc{};
@@ -8784,47 +8939,58 @@ float4 ps(VS_OUTPUT input) : SV_Target
             state.Restore();
         }
 
+        // "Preparing" said for a compile that goes on a thread of its own, once in a while: the effect shows when it is done
+        void SayShaderIsPreparing(const char* what)
+        {
+            static std::uint64_t lastSaid = 0;
+            const auto now = GetTickCount64();
+            if (lastSaid && now - lastSaid < 20000)
+                return;
+            lastSaid = now;
+            UI::Toasts::Show(std::format("Preparing the {}: the first time it takes a few seconds to build, and the game "
+                                         "carries on meanwhile",
+                                         what));
+        }
+
+        // The weather's shader, compiled on a thread of its own: false until it is made (nothing is drawn till then)
         bool MakeWeather()
         {
-            if (std::exchange(weatherTried, true))
-                return weatherPixelShader != nullptr;
-            // (the shader as it is now; and if this machine's compiler won't take it, the plainer one before it, so the
-            // weather is not lost: its constants are the start of the new one's)
-            const auto compile = [](const std::string& source) {
-                ID3DBlob* vertexCode = nullptr;
-                ID3DBlob* pixelCode = nullptr;
-                bool ok = CompileScreenShader(source.data(), source.size(), "weather", "vs", "vs_4_0", vertexCode) &&
-                          CompileScreenShader(source.data(), source.size(), "weather", "weather", "ps_4_0", pixelCode);
-                ok = ok && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
-                                                                vertexCode->GetBufferSize(), nullptr,
-                                                                &weatherVertexShader));
-                ok = ok && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(),
-                                                               pixelCode->GetBufferSize(), nullptr,
-                                                               &weatherPixelShader));
-                SafeRelease(vertexCode);
-                SafeRelease(pixelCode);
-                if (!ok)
-                {
-                    SafeRelease(weatherVertexShader);
-                    SafeRelease(weatherPixelShader);
-                }
-                return ok;
-            };
-            bool made = compile(WeatherShader::Source());
-            if (!made)
+            if (weatherPixelShader)
+                return true;
+            if (weatherTried)
+                return false;
+            ShowDeferredToasts();
+            if (!weatherJob)
             {
-                LOG_ERROR("The weather's shader wouldn't compile; trying the plainer one (no clouds, bolts or embers' heat)");
-                made = compile(WeatherShader::LegacySource());
+                // (the shader as it is now; and if this machine's compiler won't take it, the plainer one before it, so the
+                // weather is not lost: its constants are the start of the new one's)
+                weatherJob =
+                    StartShaderJob({WeatherShader::Source(), WeatherShader::LegacySource()}, "weather", "weather");
+                LOG_INFO("The weather's shader is being compiled on a thread of its own; the weather shows when it is "
+                         "ready");
+                SayShaderIsPreparing("weather");
             }
+            if (!weatherJob->finished.load(std::memory_order_acquire))
+                return false;
+            bool made = weatherJob->ok;
+            made = made && SUCCEEDED(device->CreateVertexShader(weatherJob->vertexCode->GetBufferPointer(),
+                                                                weatherJob->vertexCode->GetBufferSize(), nullptr,
+                                                                &weatherVertexShader));
+            made = made && SUCCEEDED(device->CreatePixelShader(weatherJob->pixelCode->GetBufferPointer(),
+                                                               weatherJob->pixelCode->GetBufferSize(), nullptr,
+                                                               &weatherPixelShader));
             made = made && MakeConstantBuffer(sizeof(WeatherMath::Constants), weatherConstants);
             if (!made)
             {
                 LOG_ERROR("Couldn't make the weather; it isn't drawn");
-                ReleaseWeather();
+                SafeRelease(weatherVertexShader);
+                SafeRelease(weatherPixelShader);
+                SafeRelease(weatherConstants);
                 weatherTried = true;
                 return false;
             }
-            LOG_DEBUG("D3D11: the weather's shader is made");
+            LOG_DEBUG("D3D11: the weather's shader is made (compiled in {} ms{})", weatherJob->took,
+                      weatherJob->plainer ? ", the plainer one" : "");
             return true;
         }
 
@@ -9318,32 +9484,41 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
         // each a little lens that shows the picture upside down, the big ones running down. A pass of its own, drawn whether
         // the rest of the weather is on or not; the lens dirt and the lens's bend come after it, as the glass is in front
         // of the dirt's light
+        // The lens rain's shader, compiled on a thread of its own as the weather's is: false until it is made
         bool MakeLensRain()
         {
-            if (std::exchange(lensRainTried, true))
-                return lensRainPixelShader != nullptr;
-            const std::string source = LensRainShader::Source();
-            ID3DBlob* vertexCode = nullptr;
-            ID3DBlob* pixelCode = nullptr;
-            bool made = CompileScreenShader(source.data(), source.size(), "rain on the lens", "vs", "vs_4_0", vertexCode) &&
-                        CompileScreenShader(source.data(), source.size(), "rain on the lens", "lensRain", "ps_4_0",
-                                            pixelCode);
-            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
-                                                                vertexCode->GetBufferSize(), nullptr,
+            if (lensRainPixelShader)
+                return true;
+            if (lensRainTried)
+                return false;
+            ShowDeferredToasts();
+            if (!lensRainJob)
+            {
+                lensRainJob = StartShaderJob({LensRainShader::Source()}, "rain on the lens", "lensRain");
+                LOG_INFO("The rain on the lens's shader is being compiled on a thread of its own; the drops show when it "
+                         "is ready");
+                SayShaderIsPreparing("rain on the lens");
+            }
+            if (!lensRainJob->finished.load(std::memory_order_acquire))
+                return false;
+            bool made = lensRainJob->ok;
+            made = made && SUCCEEDED(device->CreateVertexShader(lensRainJob->vertexCode->GetBufferPointer(),
+                                                                lensRainJob->vertexCode->GetBufferSize(), nullptr,
                                                                 &lensRainVertexShader));
-            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(),
-                                                               nullptr, &lensRainPixelShader));
-            SafeRelease(vertexCode);
-            SafeRelease(pixelCode);
+            made = made && SUCCEEDED(device->CreatePixelShader(lensRainJob->pixelCode->GetBufferPointer(),
+                                                               lensRainJob->pixelCode->GetBufferSize(), nullptr,
+                                                               &lensRainPixelShader));
             made = made && MakeConstantBuffer(sizeof(WeatherMath::LensRainConstants), lensRainConstants);
             if (!made)
             {
                 LOG_ERROR("Couldn't make the rain on the lens; it isn't drawn");
-                ReleaseLensRain();
+                SafeRelease(lensRainVertexShader);
+                SafeRelease(lensRainPixelShader);
+                SafeRelease(lensRainConstants);
                 lensRainTried = true;
                 return false;
             }
-            LOG_DEBUG("D3D11: the rain on the lens's shader is made");
+            LOG_DEBUG("D3D11: the rain on the lens's shader is made (compiled in {} ms)", lensRainJob->took);
             return true;
         }
 
@@ -12192,7 +12367,8 @@ float4 main(PS_INPUT input) : SV_Target
     {
         unloadRequested = true;
         const auto until = std::chrono::steady_clock::now() + timeout;
-        while (!releasedForUnload && std::chrono::steady_clock::now() < until)
+        // (and for the shader compiles that are running on their own threads: the code they run is the one unloading)
+        while ((!releasedForUnload || shaderJobsRunning > 0) && std::chrono::steady_clock::now() < until)
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         return releasedForUnload;
     }

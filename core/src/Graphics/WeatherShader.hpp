@@ -158,7 +158,8 @@ float cloudFbm(float2 p, float detail)
 {
     float sum = 0.0f;
     float amp = 0.5f;
-    [unroll] for (int i = 0; i < 5; ++i)
+    // (looped, not written out five times: it is called from many places, and the compiler's time goes with the size)
+    [loop] for (int i = 0; i < 5; ++i)
     {
         sum += amp * cloudNoise(p) * (i >= 3 ? detail : 1.0f);
         p = float2(0.8f * p.x - 0.6f * p.y, 0.6f * p.x + 0.8f * p.y) * 2.03f + 11.3f;
@@ -273,10 +274,10 @@ float ripples(float2 xy, float footprint)
         [unroll] for (int i = -1; i <= 1; ++i)
         {
             int2 cc = c + int2(i, j);
-            float4 r0 = unit4(pcg4d(uint4((uint)cc.x, (uint)cc.y, 101u, 3u)));
-            float period = lerp(0.6f, 1.4f, r0.w);
 )",
-R"(            float tt = time / period + r0.x * 13.0f;
+R"(            float4 r0 = unit4(pcg4d(uint4((uint)cc.x, (uint)cc.y, 101u, 3u)));
+            float period = lerp(0.6f, 1.4f, r0.w);
+            float tt = time / period + r0.x * 13.0f;
             float cycle = floor(tt);
             float life = tt - cycle;
             float4 r1 = unit4(pcg4d(uint4((uint)cc.x, (uint)cc.y, (uint)(int)cycle, 9u)));
@@ -527,12 +528,12 @@ float3 emberColor(float temp)
 // One size of cells: each is a place a particle may be, from the whole cell's number, and the ray is walked through the
 // cells from where this band starts to where it ends or the surface is. acc: the picture covered (x), the brightness of
 // what covers it times that (y) and what covers it added up (z)
-void walk(int band, float3 dir, float sceneT, inout float3 acc, inout float3 hot)
+)",
+R"(void walk(int band, float3 dir, float sceneT, inout float3 acc, inout float3 hot)
 {
     float size = bandInfo[band].x;
     float nearT = bandInfo[band].y;
-)",
-R"(    float farT = min(bandInfo[band].z, sceneT + size);
+    float farT = min(bandInfo[band].z, sceneT + size);
     if (farT <= nearT)
         return;
     float chance = bandInfo[band].w;
