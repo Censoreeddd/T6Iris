@@ -529,6 +529,7 @@
     <ClInclude Include="src\UI\CommandDispatch.hpp" />
     <ClInclude Include="src\UI\InputRouting.hpp" />
     <ClInclude Include="src\UI\Commands.hpp" />
+    <ClInclude Include="src\UI\CameraSwitch.hpp" />
     <ClInclude Include="src\UI\Palettes.hpp" />
     <ClInclude Include="src\UI\Styles.hpp" />
     <ClInclude Include="src\UI\StylesJson.hpp" />

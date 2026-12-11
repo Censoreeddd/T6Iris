@@ -20,6 +20,7 @@
 #include "Components/Playback.hpp"
 #include "Components/KeyframeManager.hpp"
 #include "UI/Commands.hpp"
+#include "UI/CameraSwitch.hpp"
 #include "UI/Toasts.hpp"
 #include "UI/Layout.hpp"
 #include "UI/LookWidgets.hpp"
@@ -317,6 +318,7 @@ namespace IWXMVM::UI
         {
             ADD_ID = 0x5101,
             SCENE_ID,
+            CAMERA_ID,
             FLY_ID,
             MOVE_LOCAL_ID,
             MOVE_WORLD_ID,
@@ -325,10 +327,25 @@ namespace IWXMVM::UI
             FORMAT_ID,
             TIME_ID,
         };
+
+        // the camera in use, as the strip's camera button sees it (UI/CameraSwitch.hpp)
+        CameraSwitch::Kind CameraInUse()
+        {
+            switch (Components::CameraManager::Get().GetActiveCamera()->GetMode())
+            {
+                case Components::Camera::Mode::Free:
+                    return CameraSwitch::Kind::Free;
+                case Components::Camera::Mode::Dolly:
+                    return CameraSwitch::Kind::Dolly;
+                default:
+                    return CameraSwitch::Kind::Other;
+            }
+        }
     }  // namespace
 
     // A built-in look's strip down the picture's left edge, in the gizmo row's place: Add, which opens the view's menu
-    // for the ground where the camera looks, Fly and, while the gizmo is up, its three modes. Over the image, so drawn
+    // for the ground where the camera looks, the scene list, the camera, which switches between the free and the dolly
+    // camera as Blender's camera icon does, Fly and, while the gizmo is up, its three modes. Over the image, so drawn
     // and hit-tested by hand as the row is, and part of the overlay, so the view's picking and gizmo leave its clicks.
     void GameView::DrawToolStrip(bool viewHovered)
     {
@@ -341,6 +358,7 @@ namespace IWXMVM::UI
         {
             Add,
             Scene,
+            Camera,
             Fly,
             Gizmo
         };
@@ -363,11 +381,26 @@ namespace IWXMVM::UI
                            "The scene list: its actors, effects, props and lights, to select, hide or fly to",
                            PreferencesConfiguration::Get().uiSceneList, true, false});
 
+        // (the camera: the free camera and the dolly camera, back and forth, as Blender's camera icon switches its
+        // view; lit in the dolly camera. Out of a demo it says why not.)
+        {
+            const auto inUse = CameraInUse();
+            const auto reason = Commands::GetUnavailableReason("camera.toggle");
+            auto& cameraManager = Components::CameraManager::Get();
+            entries.push_back({Kind::Camera, GFX::GizmoMode::TranslateLocal, "view.strip.camera"});
+            buttons.push_back({CAMERA_ID, ICON_FA_VIDEO,
+                               reason ? *reason
+                                      : CameraSwitch::Tooltip(
+                                            inUse, cameraManager.GetCameraModeLabel(cameraManager.GetActiveCamera()->GetMode()),
+                                            Commands::GetShortcut("camera.toggle")),
+                               CameraSwitch::IsLit(inUse), !reason.has_value(), false});
+        }
+
         // (it flies the free and bone cameras; for the others it says why not)
         const auto flyReason = Commands::GetUnavailableReason("fly.toggle");
         const auto flyKey = Commands::GetShortcut("fly.toggle");
         entries.push_back({Kind::Fly, GFX::GizmoMode::TranslateLocal, "view.strip.fly"});
-        buttons.push_back({FLY_ID, ICON_FA_VIDEO,
+        buttons.push_back({FLY_ID, ICON_FA_PLANE,
                            flyReason ? *flyReason
                                      : std::format("Fly the camera: move it with the keys and the mouse{}",
                                                    flyKey.empty() ? std::string() : std::format(" ({})", flyKey)),
@@ -430,6 +463,9 @@ namespace IWXMVM::UI
                 }
                 case Kind::Scene:
                     Commands::Run("view.sceneList");
+                    break;
+                case Kind::Camera:
+                    Commands::Run("camera.toggle");
                     break;
                 case Kind::Fly:
                     Commands::Run("fly.toggle");
@@ -975,6 +1011,25 @@ namespace IWXMVM::UI
                 .run = [mode] { Components::CameraManager::Get().SetActiveCamera(mode); },
             });
         }
+
+        // Blender's camera icon: the free camera and the dolly camera, back and forth (the strip's camera button runs it);
+        // from any other camera it goes to the free one
+        Commands::Register({
+            .id = "camera.toggle",
+            .label = "Switch between the free and dolly camera",
+            .category = "Camera",
+            .defaults = {ImGuiKey_Keypad0},
+            .contexts = Bit(Context::Fly) | Bit(Context::Global),
+            .unavailable = notInDemo,
+            .run =
+                [] {
+                    const auto next = CameraSwitch::Next(CameraInUse());
+                    Components::CameraManager::Get().SetActiveCamera(next == CameraSwitch::Kind::Dolly
+                                                                         ? Components::Camera::Mode::Dolly
+                                                                         : Components::Camera::Mode::Free);
+                },
+            .keywords = "blender camera view toggle switch dolly free campath",
+        });
 
         Commands::Register({
             .id = "orbit.rotate",
