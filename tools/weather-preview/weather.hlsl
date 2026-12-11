@@ -22,7 +22,7 @@ cbuffer Weather : register(b0)
     float4 ground;         // the ground: how wet, how much of it is puddles, how many splashes, how much it is covered
     float4 coverColor;     // what covers it
     float4 wetTint;        // what the wet ground and the puddles show: the sky's colour, and how much they mirror (w)
-    float4 peopleInfo;     // how many people there are (up to 16)
+    float4 peopleInfo;     // how many people there are (up to 16), whether the view is a first-person one (1 for it)
     float4 people[16];     // the middle of each
     float4 clouds;         // the clouds: how much of the sky they cover, how dark they are, where they have drifted to (x, y)
     float4 dust;           // the billows in the mist: how strong, where the wind has carried them (x, y), how far they have churned
@@ -117,23 +117,6 @@ float valueNoise(float2 p)
 float fbm2(float2 p)
 {
     return valueNoise(p) * 0.65f + valueNoise(p * 2.31f + 5.7f) * 0.35f;
-}
-float hash31(int x, int y, int z)
-{
-    return (float)(pcg4d(uint4((uint)x, (uint)y, (uint)z, 91u)).x >> 8u) * (1.0f / 16777216.0f);
-}
-// the same in three dimensions (for what is laid on a person, whichever way their surface faces)
-float valueNoise3(float3 p)
-{
-    float3 b = floor(p);
-    float3 f = p - b;
-    f = f * f * (3.0f - 2.0f * f);
-    int x = (int)b.x;
-    int y = (int)b.y;
-    int z = (int)b.z;
-    float a0 = lerp(lerp(hash31(x, y, z), hash31(x + 1, y, z), f.x), lerp(hash31(x, y + 1, z), hash31(x + 1, y + 1, z), f.x), f.y);
-    float a1 = lerp(lerp(hash31(x, y, z + 1), hash31(x + 1, y, z + 1), f.x), lerp(hash31(x, y + 1, z + 1), hash31(x + 1, y + 1, z + 1), f.x), f.y);
-    return lerp(a0, a1, f.z);
 }
 // a smooth noise, 0 to 1 (gradients at the lattice's corners, so it has no blocks to it as value noise does)
 float gradCorner(float2 cell, float2 d)
@@ -262,69 +245,6 @@ float4 surfaceAt(float2 uv, float3 dir, float t)
     n = dot(n, dir) > 0.0f ? -n : n;
     return float4(n, valid);
 }
-// how much of the surface round a pixel faces up (0 to 1), with the flat faces of a person's low poly model run into one
-// another: each face has one way it faces, so what is laid on them by that has the model's edges (the shapes of its
-// polygons). Here it is the way the surface faces on the whole of a disc of the picture about six of the game's units
-// across (a body part, not a face): a plane fitted (least squares) to the depths in it, not counting what is of another
-// surface (a depth far from this one's); the depth has no steps where the faces meet, so the fitted plane turns over from
-// one face to the next instead of changing at once. narrow: surfaceAt's
-float softUp(float2 uv, float t, float perPixel, float4 narrow)
-{
-    float reach = clamp(3.3f / perPixel, 3.0f, 200.0f);
-    float tol = reach * perPixel * 1.2f + 1.0f;
-    // the plane is w = a u + b v + c: u across the picture, v up it and w along the view, in the game's units, from this
-    // pixel's place
-    float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
-    float sw = 1.0f;
-    float su = 0.0f;
-    float sv = 0.0f;
-    float sz = 0.0f;
-    float suu = 0.0f;
-    float suv = 0.0f;
-    float svv = 0.0f;
-    float suz = 0.0f;
-    float svz = 0.0f;
-    [loop] for (int i = 0; i < 16; ++i)
-    {
-        float angle = (float)i * 2.3999632f;
-        float radius = reach * sqrt(((float)i + 0.5f) / 16.0f);
-        float2 at = uv + float2(cos(angle), sin(angle)) * radius * pixel;
-        float ti = sceneDepth(at);
-        float dz = ti - t;
-        float w = 1.0f - smoothstep(tol, tol * 2.0f, abs(dz));
-        if (w > 0.0f)
-        {
-            float u = ((at.x * 2.0f - 1.0f) * ti - ndc.x * t) * tanX;
-            float v = ((1.0f - at.y * 2.0f) * ti - ndc.y * t) * tanY;
-            sw += w;
-            su += w * u;
-            sv += w * v;
-            sz += w * dz;
-            suu += w * u * u;
-            suv += w * u * v;
-            svv += w * v * v;
-            suz += w * u * dz;
-            svz += w * v * dz;
-        }
-    }
-    float mu = su / sw;
-    float mv = sv / sw;
-    float mz = sz / sw;
-    float cuu = suu - su * mu;
-    float cuv = suv - su * mv;
-    float cvv = svv - sv * mv;
-    float cuz = suz - su * mz;
-    float cvz = svz - sv * mz;
-    float det = cuu * cvv - cuv * cuv;
-    // (too few places of this surface, or in a line: what surfaceAt had)
-    if (sw < 4.0f || det <= 0.0001f * sq(cuu + cvv))
-        return narrow.w > 0.5f ? smoothstep(0.42f, 0.85f, narrow.z) : 0.0f;
-    float a = (cuz * cvv - cvz * cuv) / det;
-    float b = (cvz * cuu - cuz * cuv) / det;
-    // (the picture's across, in the world, is the opposite of left; the surface faces back along the view)
-    float3 n = normalize(a * (-left) + b * up - forward);
-    return smoothstep(0.42f, 0.85f, n.z);
-}
 // the rings that rain makes on wet ground (xy: where on the ground, in the game's units): each cell of the ground has
 // one drop at a time, a ring spreading from where it fell and fading, a bright spot where it hit
 float ripples(float2 xy, float footprint)
@@ -361,23 +281,17 @@ float ripples(float2 xy, float footprint)
     return sum;
 }
 // how much of the place is a person's (0 to 1): a tall round space about each one's middle, from their boots to over
-// their heads, the ground at their feet below it; and the middle of the one it is most of
-float peopleAt(float3 world, out float3 middle)
+// their heads, the ground at their feet below it
+float peopleAt(float3 world)
 {
     float held = 0.0f;
-    middle = float3(0.0f, 0.0f, 0.0f);
     int n = (int)peopleInfo.x;
     [loop] for (int i = 0; i < n; ++i)
     {
         float3 d = world - people[i].xyz;
         float side = 1.0f - smoothstep(38.0f, 46.0f, length(d.xy));
         float height = smoothstep(-34.0f, -26.0f, d.z) * (1.0f - smoothstep(60.0f, 75.0f, d.z));
-        float here = side * height;
-        if (here > held)
-        {
-            held = here;
-            middle = people[i].xyz;
-        }
+        held = max(held, side * height);
     }
     return held;
 }
@@ -513,32 +427,29 @@ float4 traceOf(float3 start, float3 ray, float light, float rough)
 float3 groundOf(float3 color, float2 uv, float3 dir, float t, float ambient, float light)
 {
     // (in a first-person view not at the camera's own hands and gun, whose faces it would take as patches; in any other
-    // view it goes as near as there is a surface to read: a person filmed close up has the same as one far off)
+    // view it goes as near as there is a surface to read: the ground close up has the same as far off. Nor on the people
+    // in the scene, whose depth is a few flat faces that would take it as patches)
     float nearFade = peopleInfo.y > 0.5f ? smoothstep(30.0f, 70.0f, t) : smoothstep(2.0f, 8.0f, t);
     float fade = (1.0f - smoothstep(2200.0f, 3600.0f, t)) * nearFade;
     if (fade <= 0.0f)
         return color;
-    // (the people in the scene, whose depth is a few flat faces: no wetness or puddles on them, and what covers the ground
-    // lies on them as a soft dusting, on what faces up, whichever way the flat face they are drawn with faces)
-    float3 middle;
-    float held = peopleAt(camPos.xyz + dir * t, middle);
-    bool dusted = held > 0.0f && ground.w > 0.0f;
+    fade *= 1.0f - peopleAt(camPos.xyz + dir * t);
+    if (fade <= 0.0f)
+        return color;
     float4 surface = surfaceAt(uv, dir, t);
     float3 n = surface.xyz;
-    float lies = smoothstep(0.62f, 0.88f, n.z) * fade * surface.w;
-    if (lies <= 0.0f && !dusted)
+    float up = smoothstep(0.62f, 0.88f, n.z) * fade * surface.w;
+    if (up <= 0.0f)
         return color;
     float3 rel = dir * t;
     float2 xy = camPos.xy + rel.xy;
-    // (under a roof it is neither wet nor covered)
-    float roofed = grade.y > 0.0f ? 1.0f - grade.y * coveredAt(rel) : 1.0f;
-    lies *= roofed;
-    float up = lies * (1.0f - held);
-    if (lies <= 0.0f && !dusted)
+    if (grade.y > 0.0f)
+        up *= 1.0f - grade.y * coveredAt(rel);
+    if (up <= 0.0f)
         return color;
     float3 view = normalize(dir);
     float fres = 0.06f + 0.94f * pow(1.0f - saturate(dot(n, -view)), 4.0f);
-    if (up > 0.0f && (ground.x > 0.0f || ground.y > 0.0f))
+    if (ground.x > 0.0f || ground.y > 0.0f)
     {
         float wet = ground.x * up;
         float field = fbm2(xy / 110.0f + 17.0f);
@@ -583,35 +494,12 @@ float3 groundOf(float3 color, float2 uv, float3 dir, float t, float ambient, flo
         float2 patch = float2(dot(xy, along), dot(xy, float2(-along.y, along.x)));
         float shape = fbm2(lerp(xy / 38.0f, patch / float2(150.0f, 26.0f), stretch));
         float x = ground.w * 1.25f + (shape - 0.5f) * 0.8f;
-        float m = smoothstep(0.3f, 0.75f, x) * smoothstep(0.5f, 0.85f, n.z);
-        if (held > 0.0f)
-        {
-            // on a person: a dusting, a thin layer of grains on what faces up (softUp, a blur over the model's flat faces,
-            // so it has no edges of its polygons), more of it high on them (the hood, the shoulders) than low; the grains
-            // are fixed on the person, not on the place they pass through, and are gone to their average where they are
-            // finer than a pixel
-            float perPixel = t * pixel.y * 2.0f * tanY;
-            float3 spot = camPos.xyz + rel - middle;
-            float coarse = lerp(valueNoise3(spot / 3.2f + 11.0f), 0.5f, smoothstep(0.35f, 1.0f, perPixel / 3.2f));
-            float fine = lerp(valueNoise3(spot / 0.8f), 0.5f, smoothstep(0.35f, 1.0f, perPixel / 0.8f));
-            float grain = coarse * 0.5f + fine * 0.5f;
-            float powder = saturate(ground.w * 1.2f);
-            float high = smoothstep(-12.0f, 44.0f, spot.z);
-            float level = softUp(uv, t, perPixel, surface) * (0.4f + 0.6f * high) * (0.3f + 0.95f * powder) * (0.45f + 1.1f * grain);
-            m = lerp(m, smoothstep(0.25f, 0.75f, level), held);
-        }
-        m *= fade * roofed;
+        float m = smoothstep(0.3f, 0.75f, x) * smoothstep(0.5f, 0.85f, n.z) * fade;
+        if (grade.y > 0.0f)
+            m *= 1.0f - grade.y * coveredAt(rel);
         float3 lit = coverColor.rgb * lerp(0.5f, 1.05f, light);
         float grey = dot(color, float3(0.299f, 0.587f, 0.114f));
-        float shade = 0.88f + 0.12f * saturate(grey * 2.0f);
-        float layer = 0.92f;
-        if (held > 0.0f)
-        {
-            // (a thin layer: what is under shows through, a dark cloth more than the snow of the ground)
-            shade = lerp(shade, 0.7f + 0.3f * saturate(grey * 3.0f), held);
-            layer = lerp(layer, 0.82f, held);
-        }
-        color = lerp(color, lit * shade, m * layer);
+        color = lerp(color, lit * (0.88f + 0.12f * saturate(grey * 2.0f)), m * 0.92f);
     }
     return color;
 }

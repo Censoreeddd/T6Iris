@@ -401,10 +401,10 @@ namespace IWXMVM::T6::Lights
             followed.clear();
             viewGun.reset();
         }
-        // the people of the scene, for the weather to leave out of the wetness it lays over the ground and to lay the snow
-        // on as a dusting (their depth is a low poly mesh, whose flat faces took it as patches): each one's pelvis; and
-        // whether the view is a first-person one, with the player's hands and gun close in front of it. All of them, the
-        // actors first (a demo's own players can fill the weather's room by themselves: it keeps the ones nearest the camera)
+        // the people of the scene, for the weather to leave out of the snow and wetness it lays over the ground (their
+        // depth is a low poly mesh, whose flat faces took it as patches): each one's pelvis; and whether the view is a
+        // first-person one, with the player's hands and gun close in front of it. All of them, the actors first (a demo's
+        // own players can fill the weather's room by themselves: it keeps the ones nearest the camera)
         if (D3D11::WeatherNeedsPeople())
         {
             constexpr std::size_t MOST_PEOPLE = 96;
