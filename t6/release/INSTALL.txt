@@ -14,15 +14,20 @@ New in 1.4.3:
   head and its hat, their eyes glowing), 50 models (T6iris-zombie-models.bin), listed
   together under "Zombies" in the Actors tab, each named for its map. Preferences:
   Zombie characters turns them off.
+- The campaign's civilians. 64 people of the missions' crowds (Panama's and Pakistan's villagers,
+  Nicaragua's coke workers, the women and the guests of Karma's club, the Red Cross's
+  doctors and nurse), each with the head and clothes the game gives them and a face that
+  moves (T6iris-civilian-models.bin), listed together under "Civilians" in the Actors tab.
+  Preferences: Civilian characters turns them off.
 - The Zombies' animations. The regular zombies' walks, runs, sprints, attacks, crawls,
   climbs and deaths, and the turned player's, 814 clips (T6iris-zombie-animations.bin),
   under their own BO2 Zombies tab in the animation browser.
-- Two more packs in the Plugins folder. T6iris-zombie-models.bin and
+- Three more packs in the Plugins folder. T6iris-zombie-models.bin, T6iris-civilian-models.bin and
   T6iris-zombie-animations.bin are in Plugins\T6iris\packs with the others, so copying
   the Plugins folder is still the whole install.
 - The character browser. The Character row of the Actors and Players tabs is a button
   that opens a window of the characters, like the animation browser's: the categories on
-  its left (All, Favorites, This map, Killstreaks, Zombies, Campaign and Multiplayer,
+  its left (All, Favorites, This map, Killstreaks, Zombies, Civilians, Campaign and Multiplayer,
   each with how many a search finds), a search, an Anywhere list to show one map or
   mission alone, and what the one under the mouse is made of at its right. With Show it
   on the actor ticked, the selected actor shows the character under the mouse while the
@@ -544,6 +549,7 @@ INSTALL
            T6iris-mp-characters.bin         the other factions' multiplayer characters
            T6iris-campaign-models.bin       the campaign's people
            T6iris-zombie-models.bin         the Zombies maps' zombies
+           T6iris-civilian-models.bin       the campaign's civilians
 
    If you have any of these .bin files next to t6mp.exe from an earlier version, delete
    them: the ones in Plugins\T6iris\packs are read.

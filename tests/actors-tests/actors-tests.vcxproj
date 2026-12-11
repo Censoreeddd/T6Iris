@@ -139,6 +139,7 @@
     <ClCompile Include="BokehPresetsTests.cpp" />
     <ClCompile Include="CharacterLogicTests.cpp" />
     <ClCompile Include="CharacterBrowserTests.cpp" />
+    <ClCompile Include="CivilianPeopleTests.cpp" />
     <ClCompile Include="GripTests.cpp" />
     <ClCompile Include="CampathTests.cpp" />
     <ClCompile Include="LeftHandTests.cpp" />

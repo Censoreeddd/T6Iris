@@ -346,3 +346,37 @@ TEST("the listing: an empty catalog, and a catalog whose levels aren't listed")
     CHECK(listing.categories[0].name == "mp_nowhere");
     CHECK(listing.favorites == 0);
 }
+
+TEST("the listing: the campaign's civilians are a category of their own, after the zombies and before the campaign")
+{
+    // BO2's plugin lists the civilians as a level without a group, as it does the zombies: "civilians/<place>/<model>"
+    auto levels = Levels();
+    levels.push_back({.name = "civilians", .displayName = "Civilians", .group = ""});
+    // (the order the plugin gives: the map's own, the campaign's missions, the zombies, the civilians, the maps)
+    const std::vector<Types::Character> characters{
+        Make("map/isa_assault", "ISA Assault", "", Kind::Human, true),
+        Make("campaign/angola/savimbi", "Savimbi", "angola"),
+        Make("zombies/transit/miner", "Tranzit miner zombie", "zombies", Kind::Zombie),
+        Make("civilians/panama/c_pan_civ_male_body1_1_h1_fb", "Panama man 1", "civilians"),
+        Make("civilians/karma/c_mul_civ_club_long_dress1_1_h1_fb", "Karma club woman 1", "civilians"),
+        Make("mp_cove/seals_assault", "SEALs Assault", "mp_cove"),
+    };
+    CHECK(GetCategory(characters[3], levels) == "Civilians");
+    CHECK(GetHeading(characters[3], levels, "Plaza") == "Civilians");
+    CHECK(GetRowName(characters[3], levels) == "Panama man 1");
+    const auto all = GetListing(characters, levels, "Plaza", {}, NO_FAVORITES);
+    std::vector<std::string> categories;
+    for (const auto& category : all.categories)
+        categories.push_back(category.name);
+    CHECK((categories == std::vector<std::string>{"This map", "Zombies", "Civilians", "Campaign", "Multiplayer"}));
+    CHECK((Names(all) == std::vector<std::string>{"ISA Assault", "Tranzit miner zombie", "Panama man 1",
+                                                  "Karma club woman 1", "Savimbi", "SEALs Assault"}));
+    // one heading for them all, whatever the place
+    const auto civilians = GetListing(characters, levels, "Plaza", {.category = "Civilians"}, NO_FAVORITES);
+    CHECK((Names(civilians) == std::vector<std::string>{"Panama man 1", "Karma club woman 1"}));
+    CHECK((civilians.fromHeadings == std::vector<std::string>{"Civilians"}));
+    // a search finds them by the heading, the place in the name or the model's name
+    CHECK(GetListing(characters, levels, "Plaza", {.filter = "civilians"}, NO_FAVORITES).all == 2);
+    CHECK(GetListing(characters, levels, "Plaza", {.filter = "karma"}, NO_FAVORITES).all == 1);
+    CHECK(GetListing(characters, levels, "Plaza", {.filter = "long_dress"}, NO_FAVORITES).all == 1);
+}

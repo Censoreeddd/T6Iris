@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "CampaignPeople.hpp"
+#include "CivilianPeople.hpp"
 #include "ZombiePeople.hpp"
 
 // The multiplayer game's characters by the maps they are on.
@@ -211,9 +212,11 @@ namespace IWXMVM::T6::MapCharacters
         bool multiTeam = false;   // a faction that isn't one of the map's two, which only a multi-team match brings
         bool campaign = false;    // one of the campaign's named people (CampaignPeople), of its mission's level
         bool zombie = false;      // one of the zombies maps' zombies (ZombiePeople), listed under "Zombies"
+        bool civilian = false;    // one of the campaign's civilians (CivilianPeople), listed under "Civilians"
         std::string also;         // a campaign person's other mission that has the model too
-        std::string look;         // what a zombie is made of (its body and what is joined on it)
+        std::string look;         // what a zombie or a civilian is made of (its body and what is joined on it)
         std::string zombieMap;    // the map a zombie is of ("Buried")
+        std::string civilianPlace;  // where a civilian is from ("Karma")
     };
 
     struct MapGroup
@@ -240,8 +243,9 @@ namespace IWXMVM::T6::MapCharacters
     // the rest of the game's own after them; where the map isn't known, "this map's" are just the game's own. Every
     // other map follows with its two factions' models, by the maps' names, those with none left out. The campaign's named
     // people (CampaignPeople) that are there come between: each of its mission's map, then the zombies maps' zombies
-    // (ZombiePeople), all under one heading, "Zombies". A model that isn't one of those or of a multiplayer faction's
-    // is listed on the film's map (as before).
+    // (ZombiePeople), all under one heading, "Zombies", and then the campaign's civilians (CivilianPeople) under
+    // "Civilians". A model that isn't one of those or of a multiplayer faction's is listed on the film's map (as
+    // before).
     inline Arrangement Arrange(const std::vector<std::string>& bodies,
                                const std::function<bool(std::string_view)>& isOriginal, std::string_view current)
     {
@@ -251,7 +255,7 @@ namespace IWXMVM::T6::MapCharacters
         std::map<Parsed, std::string> models;
         std::vector<std::string> loose;
         // (the campaign's named people that are there: listed with their missions, not loose on the film's map)
-        std::set<std::string, std::less<>> campaignBodies, zombieBodies;
+        std::set<std::string, std::less<>> campaignBodies, zombieBodies, civilianBodies;
         for (const auto& body : bodies)
         {
             if (const auto parsed = Parse(body))
@@ -260,6 +264,8 @@ namespace IWXMVM::T6::MapCharacters
                 campaignBodies.insert(body);
             else if (ZombiePeople::Find(body))
                 zombieBodies.insert(body);
+            else if (CivilianPeople::Find(body))
+                civilianBodies.insert(body);
             else
                 loose.push_back(body);
         }
@@ -387,6 +393,35 @@ namespace IWXMVM::T6::MapCharacters
             if (!list.empty())
             {
                 result.maps.push_back({"zombies", "Zombies", ""});
+                for (auto& each : list)
+                    result.entries.push_back(std::move(each));
+            }
+        }
+
+        // The campaign's civilians under one heading, "Civilians", by the places they are from (the order of the table's
+        // places, each place's people in the table's order); none of them there leaves the heading out. Its id keeps the
+        // place: "civilians/karma/<model>".
+        {
+            std::vector<Entry> list;
+            for (const auto& place : CivilianPeople::PLACES)
+                for (const auto& person : CivilianPeople::PEOPLE)
+                {
+                    if (person.place != place.ref || !civilianBodies.contains(person.model))
+                        continue;
+                    Entry made;
+                    made.model = std::string(person.model);
+                    made.id = std::format("civilians/{}/{}", place.ref, person.model);
+                    made.name = std::string(person.name);
+                    made.level = "civilians";
+                    made.original = isOriginal(person.model);
+                    made.civilian = true;
+                    made.look = std::string(person.look);
+                    made.civilianPlace = std::string(place.name);
+                    list.push_back(std::move(made));
+                }
+            if (!list.empty())
+            {
+                result.maps.push_back({"civilians", "Civilians", ""});
                 for (auto& each : list)
                     result.entries.push_back(std::move(each));
             }

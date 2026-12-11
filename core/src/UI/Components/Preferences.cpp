@@ -1059,6 +1059,14 @@ namespace IWXMVM::UI
                               "zombies with their heads and hats and glowing eyes, 50 models. They are built a "
                               "little after the campaign's from T6iris-zombie-models.bin, in Plugins\\T6iris\\packs. "
                               "Switched off, none are built; the ones already built stay until the game closes");
+            changed |= Toggle("Civilian characters", preferences.civilianCharacters,
+                              "The campaign's civilians: villagers, club guests, Red Cross staff. 64 people.",
+                              "The campaign's civilians join the character browser under Civilians: Panama's and "
+                              "Pakistan's villagers and townspeople, Nicaragua's coke workers, the women and the "
+                              "guests of Karma's club and the Red Cross's doctors and nurse, 64 people, each with the "
+                              "head and clothes the game gives them and a face that moves. They are built a little "
+                              "after the zombies' from T6iris-civilian-models.bin, in Plugins\\T6iris\\packs. "
+                              "Switched off, none are built; the ones already built stay until the game closes");
             Hint("Built a few seconds into a film. Switched off, none are built.");
 
             Section("Faces");

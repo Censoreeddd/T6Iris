@@ -80,6 +80,7 @@ namespace IWXMVM
         Configuration::ReadValueInto<bool>(j, "extraCharacters", extraCharacters);
         Configuration::ReadValueInto<bool>(j, "campaignCharacters", campaignCharacters);
         Configuration::ReadValueInto<bool>(j, "zombieCharacters", zombieCharacters);
+        Configuration::ReadValueInto<bool>(j, "civilianCharacters", civilianCharacters);
         Configuration::ReadValueInto<bool>(j, "movingFaces", movingFaces);
         Configuration::ReadValueInto<bool>(j, "showIntroLogo", showIntroLogo);
         Configuration::ReadValueInto<int>(j, "updateCheck", updateCheck);
@@ -196,6 +197,7 @@ namespace IWXMVM
         j["extraCharacters"] = extraCharacters;
         j["campaignCharacters"] = campaignCharacters;
         j["zombieCharacters"] = zombieCharacters;
+        j["civilianCharacters"] = civilianCharacters;
         j["movingFaces"] = movingFaces;
         j["showIntroLogo"] = showIntroLogo;
         j["updateCheck"] = updateCheck;

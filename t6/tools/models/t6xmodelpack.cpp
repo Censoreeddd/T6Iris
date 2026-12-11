@@ -6,14 +6,18 @@
 //
 // Usage: t6xmodelpack out.bin donor.ff donorModel source.ff ipaks [--whole-heads] [--face-weights] sourceModel...
 //   A sourceModel is "body", or "body+head+hat=name" for a body with the models joined on that the game holds on it
-//   (the zombies' heads and hats): they are written as one model, name. The flags below hold for the models after them
-//   (--no-whole-heads and --no-face-weights end them), and "--zone other.ff" starts the models of another zone.
+//   (the zombies' heads and hats, the civilians' heads, clothes and legs): they are written as one model, name. The
+//   flags below hold for the models after them (--no-whole-heads and --no-face-weights end them), and
+//   "--zone other.ff" starts the models of another zone.
 //   donor: a multiplayer person (c_mul_mp_cordis_smg_fb of faction_cd_mp.ff) whose skeleton the models are put on.
 //   --whole-heads: leave each head whole, with its crown (the campaign's people have their hair painted into the
 //     head's picture); without it a head's crown is cut off as a surface of its own, drawn bald (the multiplayer people).
 //   --face-weights: keep the weights of the face's bones (brows, cheeks, lips, jaw, nose, eyes, lids) instead of
 //     folding them into j_head, and make the rest of the donor's face bones chain to the source's base pose, so the
-//     face animations (pf_*, which move them by name) can move the face (the campaign's people).
+//     face animations (pf_*, which move them by name) can move the face (the campaign's people). A joined part's
+//     face bones that the body hasn't (the civilians' heads are models of their own, with the face's bones, on bodies
+//     that have none) are put on the body's skeleton first, placed by the part's root bone (AddFaceBonesOfParts), so
+//     the head's face keeps its weights and base poses and moves as well.
 //   ipaks: the archives (comma apart) the source's images are streamed from (sp.ipak): their pixels aren't in the zone.
 //
 // The campaign's and multiplayer's people are one rig (their bones the same place and way up, but for a few of the
@@ -613,11 +617,64 @@ namespace
         return l >= n - 1 ? part.numLods - 1 : std::min<int>(l, part.numLods - 1);
     }
 
+    // --face-weights with a head joined on a body (a civilian's: the game holds the head on the body as a model of its
+    // own, with the face's bones under its j_head): the face's bones the body hasn't are added to the source's, standing
+    // where the head's base pose has them once the head is put where the body has it (as its vertices are, MovedVertices),
+    // so the rebuilt skeleton has them where the head's mesh was made for, and keeps their weights (see Rebuild)
+    void AddFaceBonesOfParts(const Zone& zone, Skeleton& source, const std::vector<const XModel*>& extras)
+    {
+        std::map<std::string, int> byName;
+        for (std::size_t i = 0; i < source.bones.size(); ++i)
+            byName.emplace(source.bones[i].name, static_cast<int>(i));
+        for (const auto* extra : extras)
+        {
+            const auto part = ReadSkeleton(zone, *extra);
+            const auto& root = part.bones[0];
+            const auto rootAt = byName.find(root.name);
+            if (rootAt == byName.end())
+                continue;  // (WriteModel says so)
+            const auto& there = source.bones[rootAt->second].base;
+            const Quat inBody = Normalized({there.quat.v[0], there.quat.v[1], there.quat.v[2], there.quat.v[3]});
+            const Quat inPart = Normalized({root.base.quat.v[0], root.base.quat.v[1], root.base.quat.v[2], root.base.quat.v[3]});
+            const Quat turn = Multiply(inBody, Conjugate(inPart));
+            const auto partAt = Rotate(turn, {root.base.trans.v[0], root.base.trans.v[1], root.base.trans.v[2]});
+            std::array<double, 3> shift{};
+            for (int k = 0; k < 3; ++k)
+                shift[k] = there.trans.v[k] - partAt[k];
+            std::size_t added = 0;
+            for (const auto& bone : part.bones)
+            {
+                if (bone.parent < 0 || !IsFaceBone(bone.name) || byName.contains(bone.name))
+                    continue;
+                const auto parent = byName.find(part.bones[bone.parent].name);
+                if (parent == byName.end())
+                    continue;
+                Bone face = bone;
+                face.parent = parent->second;
+                const Quat turned = Normalized(
+                    Multiply(turn, Normalized({bone.base.quat.v[0], bone.base.quat.v[1], bone.base.quat.v[2], bone.base.quat.v[3]})));
+                face.base.quat.v[0] = static_cast<float>(turned.x);
+                face.base.quat.v[1] = static_cast<float>(turned.y);
+                face.base.quat.v[2] = static_cast<float>(turned.z);
+                face.base.quat.v[3] = static_cast<float>(turned.w);
+                const auto at = Rotate(turn, {bone.base.trans.v[0], bone.base.trans.v[1], bone.base.trans.v[2]});
+                for (int k = 0; k < 3; ++k)
+                    face.base.trans.v[k] = static_cast<float>(at[k] + shift[k]);
+                byName.emplace(face.name, static_cast<int>(source.bones.size()));
+                source.bones.push_back(std::move(face));
+                ++added;
+            }
+            std::fprintf(stderr, "%s: %zu of its face bones the body hasn't are added to the skeleton\n", extra->name, added);
+        }
+    }
+
     void WriteModel(const Zone& zone, const XModel& model, const Skeleton& donor,
                     const std::vector<const XModel*>& extras = {}, const std::string& outName = "")
     {
         const std::string label = outName.empty() ? std::string(model.name) : outName;
-        const auto source = ReadSkeleton(zone, model);
+        auto source = ReadSkeleton(zone, model);
+        if (faceWeights && !extras.empty())
+            AddFaceBonesOfParts(zone, source, extras);
         std::vector<int> map;
         const auto skeleton = Rebuild(donor, source, map);
         if (skeleton.bones.size() > 160)
