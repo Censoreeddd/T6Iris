@@ -115,6 +115,8 @@ struct float4
     explicit float4(const int4& v);
     explicit float4(const uint4& v);
     float2 xy() const { return float2(x, y); }
+    float2 yz() const { return float2(y, z); }
+    float2 xz() const { return float2(x, z); }
     float2 zw() const { return float2(z, w); }
     float3 xyz() const { return float3(x, y, z); }
     float3 rgb() const { return float3(x, y, z); }

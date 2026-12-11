@@ -12,6 +12,7 @@
 #include "D3D11.hpp"
 #include "Graphics/WeatherMath.hpp"
 #include "Graphics/WeatherShader.hpp"
+#include "Graphics/WeatherShaderLegacy.hpp"
 
 #include "MinHook.h"
 #include <d3dcompiler.h>
@@ -8772,19 +8773,34 @@ float4 ps(VS_OUTPUT input) : SV_Target
         {
             if (std::exchange(weatherTried, true))
                 return weatherPixelShader != nullptr;
-            ID3DBlob* vertexCode = nullptr;
-            ID3DBlob* pixelCode = nullptr;
-            const auto source = WeatherShader::Source();
-            bool made = CompileScreenShader(source.data(), source.size(), "weather", "vs", "vs_4_0", vertexCode) &&
-                        CompileScreenShader(source.data(), source.size(), "weather", "weather", "ps_4_0", pixelCode);
-            made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
+            // (the shader as it is now; and if this machine's compiler won't take it, the plainer one before it, so the
+            // weather is not lost: its constants are the start of the new one's)
+            const auto compile = [](const std::string& source) {
+                ID3DBlob* vertexCode = nullptr;
+                ID3DBlob* pixelCode = nullptr;
+                bool ok = CompileScreenShader(source.data(), source.size(), "weather", "vs", "vs_4_0", vertexCode) &&
+                          CompileScreenShader(source.data(), source.size(), "weather", "weather", "ps_4_0", pixelCode);
+                ok = ok && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(),
                                                                 vertexCode->GetBufferSize(), nullptr,
                                                                 &weatherVertexShader));
-            made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(),
+                ok = ok && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(),
                                                                pixelCode->GetBufferSize(), nullptr,
                                                                &weatherPixelShader));
-            SafeRelease(vertexCode);
-            SafeRelease(pixelCode);
+                SafeRelease(vertexCode);
+                SafeRelease(pixelCode);
+                if (!ok)
+                {
+                    SafeRelease(weatherVertexShader);
+                    SafeRelease(weatherPixelShader);
+                }
+                return ok;
+            };
+            bool made = compile(WeatherShader::Source());
+            if (!made)
+            {
+                LOG_ERROR("The weather's shader wouldn't compile; trying the plainer one (no clouds, bolts or embers' heat)");
+                made = compile(WeatherShader::LegacySource());
+            }
             made = made && MakeConstantBuffer(sizeof(WeatherMath::Constants), weatherConstants);
             if (!made)
             {

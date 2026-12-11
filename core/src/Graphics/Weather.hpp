@@ -43,5 +43,12 @@ namespace IWXMVM::D3D11
         float splashes = 0.0f;
         float cover = 0.0f;
         glm::vec3 coverColor{0.92f, 0.95f, 1.0f};
+        // the sky: how much of it is cloud (0 clear, 1 overcast, the clouds drifting with the wind), and how dark and
+        // heavy they are (0 a bright grey, 1 a storm's); the mist's colour is the cloud's
+        float clouds = 0.0f;
+        float cloudDark = 0.0f;
+        // how much the air's thickness varies as the wind carries it (0 even, 1 in billows and walls of dust or smoke),
+        // for the mist
+        float turbulence = 0.0f;
     };
 }  // namespace IWXMVM::D3D11

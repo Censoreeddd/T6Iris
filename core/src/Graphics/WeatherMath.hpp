@@ -1,4 +1,9 @@
 #pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
 #include "Graphics/Weather.hpp"
 
 // What the weather pass reads, worked out from the settings, the camera's view and the film's time: the shader's
@@ -7,6 +12,17 @@ namespace IWXMVM::D3D11::WeatherMath
 {
     // how many people (the middle of each) the pass leaves out of what it lays over the ground
     inline constexpr std::size_t MAX_PEOPLE = 16;
+
+    // The lightning bolt as lines: a main channel from the cloud down to the ground and four branches, each a few straight
+    // segments (x0, y0, x1, y1) in the plane across the way the strike lies (x to the left, y up, 1 unit from the viewer,
+    // so 0.1 is a little under 6 degrees)
+    inline constexpr int BOLT_MAIN = 24;
+    inline constexpr int BOLT_BRANCHES = 4;
+    inline constexpr int BOLT_BRANCH_STEPS = 8;
+    inline constexpr int BOLT_SEGMENTS = BOLT_MAIN + BOLT_BRANCHES * BOLT_BRANCH_STEPS;
+    using BoltSegments = std::array<std::array<float, 4>, BOLT_SEGMENTS>;
+    // The same bolt for the same seed (0 to 1)
+    BoltSegments MakeBolt(float seed);
 
     // The pass's constant buffer, field for field as the shader's cbuffer has it
     struct Constants
@@ -40,6 +56,11 @@ namespace IWXMVM::D3D11::WeatherMath
         float wetTint[4];
         float peopleInfo[4];
         float people[MAX_PEOPLE][4];
+        float clouds[4];
+        float dust[4];
+        float flashDir[4];
+        float boltPlane[4];
+        float boltSeg[BOLT_SEGMENTS][4];
     };
     static_assert(sizeof(Constants) % 16 == 0);
 

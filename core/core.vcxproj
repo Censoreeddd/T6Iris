@@ -440,6 +440,7 @@
     <ClInclude Include="src\Graphics\WeatherMath.hpp" />
     <ClInclude Include="src\Graphics\WeatherPresets.hpp" />
     <ClInclude Include="src\Graphics\WeatherShader.hpp" />
+    <ClInclude Include="src\Graphics\WeatherShaderLegacy.hpp" />
     <ClInclude Include="src\Graphics\Resource.hpp" />
     <ClInclude Include="src\Graphics\ViewLines.hpp" />
     <ClInclude Include="src\Input.hpp" />

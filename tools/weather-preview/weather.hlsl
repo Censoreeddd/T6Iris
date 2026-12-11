@@ -24,6 +24,11 @@ cbuffer Weather : register(b0)
     float4 wetTint;        // what the wet ground and the puddles show: the sky's colour
     float4 peopleInfo;     // how many people there are (up to 16)
     float4 people[16];     // the middle of each
+    float4 clouds;         // the clouds: how much of the sky they cover, how dark they are, where they have drifted to (x, y)
+    float4 dust;           // the billows in the mist: how strong, where the wind has carried them (x, y), how far they have churned
+    float4 flashDir;       // lightning: which way its light comes from (a unit vector)
+    float4 boltPlane;      // the bolt: the cosine and sine of the way round it lies
+    float4 boltSeg[56];    // the bolt's lines: x0, y0, x1, y1 in the plane across the way it lies (see WeatherMath.hpp)
 };
 Texture2D frame : register(t0);
 Texture2D<float> depthBuffer : register(t1);
@@ -112,6 +117,110 @@ float valueNoise(float2 p)
 float fbm2(float2 p)
 {
     return valueNoise(p) * 0.65f + valueNoise(p * 2.31f + 5.7f) * 0.35f;
+}
+// a smooth noise, 0 to 1 (gradients at the lattice's corners, so it has no blocks to it as value noise does)
+float gradCorner(float2 cell, float2 d)
+{
+    uint h = (uint)(int)cell.x * 374761393u + (uint)(int)cell.y * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return (((h & 1u) != 0u) ? d.x : -d.x) + (((h & 2u) != 0u) ? d.y : -d.y);
+}
+float cloudNoise(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = p - i;
+    float2 u = f * f * f * (f * (f * 6.0f - 15.0f) + 10.0f);
+    float a = gradCorner(i, f);
+    float b = gradCorner(i + float2(1.0f, 0.0f), f - float2(1.0f, 0.0f));
+    float c = gradCorner(i + float2(0.0f, 1.0f), f - float2(0.0f, 1.0f));
+    float d = gradCorner(i + float2(1.0f, 1.0f), f - float2(1.0f, 1.0f));
+    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y) * 0.5f + 0.5f;
+}
+// octaves of it, each finer and fainter, turned a little so the lattice doesn't show; 0 to 1, about 0.5 on average
+float cloudFbm(float2 p, float detail)
+{
+    float sum = 0.0f;
+    float amp = 0.5f;
+    [unroll] for (int i = 0; i < 5; ++i)
+    {
+        sum += amp * cloudNoise(p) * (i >= 3 ? detail : 1.0f);
+        p = float2(0.8f * p.x - 0.6f * p.y, 0.6f * p.x + 0.8f * p.y) * 2.03f + 11.3f;
+        amp *= 0.5f;
+    }
+    return sum;
+}
+float fogLightOf(float light)
+{
+    return lerp(0.12f, 1.0f, light);
+}
+// the mist's colour as the picture's light has it (and a lightning flash's)
+float3 fogColorOf(float light)
+{
+    return mist.rgb * fogLightOf(light) + flashColor.rgb * flash.x * 0.3f;
+}
+// how much of the sky the haze hides, 0 to 1: the mist through the air's layer, which is longer the lower the ray, down to
+// the horizon where it is what the far ground goes to
+float skyHaze(float3 v)
+{
+    return 1.0f - exp(-mist.w * 0.00045f * min(800.0f / max(v.z, 0.04f), 7000.0f));
+}
+// the sky as a deck of cloud (base: what the picture has there, which shows where the cloud is thin): a direction of any
+// length; light: how bright the picture is, 0 to 1
+float3 skyOf(float3 base, float3 dir, float light)
+{
+    float3 v = normalize(dir);
+    float elev = max(v.z, 0.0f);
+    // (a dome: the cloud's pattern squeezed towards the horizon, as a deck of it far off is)
+    float2 q = v.xy / (elev * 0.9f + 0.3f) * 1.6f + clouds.zw;
+    float detail = smoothstep(0.0f, 0.22f, v.z) * 0.7f + 0.3f;
+    float2 warp = float2(cloudFbm(q * 0.55f + 3.1f, 0.0f), cloudFbm(q * 0.55f + 8.7f, 0.0f)) - 0.5f;
+    float2 qq = q + warp * 0.9f;
+    float n = cloudFbm(qq, detail);
+    float lo = lerp(0.86f, -0.04f, clouds.x);
+    float density = smoothstep(lo, lo + 0.4f, n);
+    // thick where the pattern is high: the darker underside of it
+    float thick = saturate((n - 0.28f) / 0.5f) * density;
+    float skyLight = fogLightOf(light);
+    float3 bright = mist.rgb * (skyLight * 1.4f);
+    float3 dark = bright * lerp(0.7f, 0.3f, clouds.y);
+    float3 cloud = lerp(bright, dark, thick * thick);
+    // the light from above on the swells of it: lighter on one side, darker on the other
+    float n2 = cloudFbm(qq + float2(0.07f, 0.05f), detail);
+    cloud *= 1.0f + clamp((n - n2) * 7.0f, -0.5f, 0.5f) * 0.5f;
+    // where the sun shows through thin cloud
+    float glow = max(dot(base, float3(0.299f, 0.587f, 0.114f)) - 0.75f, 0.0f);
+    cloud += base * glow * 0.3f * (1.0f - thick);
+    // lightning lights the cloud from within, most where the strike is and in the thin of it
+    if (flash.x > 0.0f)
+    {
+        float facing = saturate(dot(v, flashDir.xyz));
+        float field = 0.2f + 1.5f * facing * facing * facing * facing;
+        cloud += flashColor.rgb * flash.x * field * lerp(1.0f, 0.4f, thick) * 0.5f;
+        base += flashColor.rgb * flash.x * 0.25f;
+    }
+    float3 result = lerp(base, cloud, density);
+    return lerp(result, fogColorOf(light), skyHaze(v));
+}
+// how much of what is a distance (reach, along the ray) off is lost in the mist, 0 to 1
+float fogOf(float3 dir, float reach)
+{
+    float len = length(dir);
+    if (dust.x <= 0.0f)
+        return 1.0f - exp(-mist.w * 0.00045f * reach * len);
+    // billows: the air's thickness changes along the ray as the wind carries it, and it hangs low
+    float tau = 0.0f;
+    float stride = reach / 6.0f;
+    [loop] for (int i = 0; i < 6; ++i)
+    {
+        float t = stride * (i + 0.5f);
+        float3 p = camPos.xyz + dir * t;
+        float n = cloudFbm(p.xy * 0.00055f + dust.yz + float2(dust.w, -dust.w * 0.6f), 0.0f);
+        float billow = saturate((n - 0.5f) * 3.2f + 0.5f) * 2.0f;
+        float low = lerp(1.0f, 0.4f + 0.9f * exp(-max(p.z, 0.0f) * 0.0007f), dust.x * 0.7f);
+        tau += lerp(1.0f, billow, dust.x) * low * stride;
+    }
+    return 1.0f - exp(-mist.w * 0.00045f * tau * len);
 }
 // which way the surface at a pixel faces (a unit vector, towards the camera's side of it), from the depth round it: the
 // nearer of each pair of neighbours, so an edge isn't read as a slope. w: 0 when the neighbours don't make a surface
@@ -228,9 +337,13 @@ float3 groundOf(float3 color, float2 uv, float3 dir, float t, float ambient, flo
     }
     if (ground.w > 0.0f)
     {
-        float shape = fbm2(xy / 38.0f);
+        // (drifts lie along the wind: where it blows across the ground the patches are long, else round)
+        float2 along = motion.xy / max(length(motion.xy), 0.0001f);
+        float stretch = smoothstep(0.3f, 0.9f, length(motion.xy));
+        float2 patch = float2(dot(xy, along), dot(xy, float2(-along.y, along.x)));
+        float shape = fbm2(lerp(xy / 38.0f, patch / float2(150.0f, 26.0f), stretch));
         float x = ground.w * 1.25f + (shape - 0.5f) * 0.8f;
-        float m = smoothstep(0.35f, 0.65f, x) * smoothstep(0.5f, 0.85f, n.z) * fade;
+        float m = smoothstep(0.3f, 0.75f, x) * smoothstep(0.5f, 0.85f, n.z) * fade;
         if (grade.y > 0.0f)
             m *= 1.0f - grade.y * coveredAt(rel);
         float3 lit = coverColor.rgb * lerp(0.5f, 1.05f, light);
@@ -239,34 +352,60 @@ float3 groundOf(float3 color, float2 uv, float3 dir, float t, float ambient, flo
     }
     return color;
 }
-// the lightning's bolt, seen in the sky: a jagged line from high to low, a branch from its middle and a glow round both
-float boltOf(float3 dir)
+// the distance from a point to a line segment
+float segmentDistance(float2 p, float2 a, float2 b)
+{
+    float2 pa = p - a;
+    float2 ba = b - a;
+    float h = saturate(dot(pa, ba) / max(dot(ba, ba), 0.00000001f));
+    return length(pa - ba * h);
+}
+// the lightning's bolt, seen in the sky: the lines of WeatherMath's MakeBolt as a bright thin core, a glow close round it
+// and a broad glow (x: core and glow, y: the broad glow of the cloud round the main channel). A direction of any length
+float2 boltOf(float3 dir)
 {
     float3 v = normalize(dir);
-    float az = atan2(v.y, v.x);
-    float el = asin(clamp(v.z, -1.0f, 1.0f));
-    float da = az - bolt.x;
-    da = da - 6.2831853f * floor((da + 3.1415927f) / 6.2831853f);
-    float y = saturate((el - 0.03f) / 0.85f);
-    float seed = bolt.y;
-    float jag = (valueNoise(float2(y * 7.0f + seed, 3.0f)) - 0.5f) * 0.07f +
-                (valueNoise(float2(y * 21.0f + seed * 2.0f, 9.0f)) - 0.5f) * 0.02f +
-                (valueNoise(float2(y * 57.0f + seed * 3.0f, 5.0f)) - 0.5f) * 0.006f;
-    float across = da * cos(el) - jag;
-    float inside = smoothstep(0.0f, 0.04f, el - 0.03f) * (1.0f - smoothstep(0.8f, 0.9f, el));
-    float core = exp(-sq(across / 0.0024f)) + 0.25f * exp(-sq(across / 0.022f));
-    // (a branch leaving the middle of it, down to one side)
-    float yb = saturate((y - 0.45f) / 0.55f);
-    float side = (bolt.y > 0.5f ? 1.0f : -1.0f);
-    float jagB = (valueNoise(float2(yb * 11.0f + seed * 5.0f, 2.0f)) - 0.5f) * 0.03f;
-    float acrossB = da * cos(el) - jag - side * yb * 0.2f + jagB;
-    float branchLine = (y > 0.45f ? 1.0f : 0.0f) * exp(-sq(acrossB / 0.0018f)) * (1.0f - yb) * 0.7f;
-    return (core + branchLine) * inside;
+    float s = dot(v, float3(boltPlane.x, boltPlane.y, 0.0f));
+    if (s < 0.25f)
+        return float2(0.0f, 0.0f);
+    float2 p = float2(dot(v, float3(-boltPlane.y, boltPlane.x, 0.0f)), v.z) / s;
+    // (how wide a pixel is in these units: no line is thinner)
+    float fp = pixel.y * 2.0f * tanY / s * 1.4f;
+    float core = 0.0f;
+    float halo = 0.0f;
+    float broad = 0.0f;
+    [loop] for (int i = 0; i < 56; ++i)
+    {
+        float4 sg = boltSeg[i];
+        float w;
+        if (i < 24)
+            w = lerp(0.5f, 1.0f, saturate(i / 5.0f));
+        else
+        {
+            int k = (i - 24) % 8;
+            int b = (i - 24) / 8;
+            w = (0.75f - 0.1f * b) * (1.0f - 0.85f * k / 8.0f);
+        }
+        float d = segmentDistance(p, sg.xy, sg.zw);
+        core = max(core, w * exp(-sq(d / max(w * 0.0022f, fp))));
+        halo = max(halo, w * exp(-sq(d / (0.011f + fp * 2.0f))));
+        if (i < 24)
+            broad = max(broad, exp(-sq(d / 0.12f)));
+    }
+    return float2(core * 1.5f + halo * 0.45f, broad);
+}
+// an ember's colour by how hot it is (0 to 1): from the colour set dim and dark, through it, to near white
+float3 emberColor(float temp)
+{
+    float3 cool = tint.rgb * float3(0.45f, 0.12f, 0.06f);
+    float3 hotColor = lerp(tint.rgb, float3(1.0f, 0.95f, 0.8f), 0.75f);
+    float3 c = lerp(cool, tint.rgb, smoothstep(0.0f, 0.55f, temp));
+    return lerp(c, hotColor, smoothstep(0.55f, 1.0f, temp));
 }
 // One size of cells: each is a place a particle may be, from the whole cell's number, and the ray is walked through the
 // cells from where this band starts to where it ends or the surface is. acc: the picture covered (x), the brightness of
 // what covers it times that (y) and what covers it added up (z)
-void walk(int band, float3 dir, float sceneT, inout float3 acc)
+void walk(int band, float3 dir, float sceneT, inout float3 acc, inout float3 hot)
 {
     float size = bandInfo[band].x;
     float nearT = bandInfo[band].y;
@@ -299,7 +438,21 @@ void walk(int band, float3 dir, float sceneT, inout float3 acc)
         if (r.w < chance)
         {
             float4 r2 = unit4(pcg4d(h));
-            float radius = baseRadius * lerp(0.6f, 1.5f, r2.x) / size;
+            // (embers: each lives a few seconds, born white-hot at a new place in its cell, cooling to red as it goes)
+            float temp = 1.0f;
+            float flicker = 1.0f;
+            float lifeFade = 1.0f;
+            if (tint.w > 0.0f)
+            {
+                float cycleTime = time * (0.2f + 0.25f * r2.x) + r2.z * 9.0f;
+                float cycle = floor(cycleTime);
+                float life = cycleTime - cycle;
+                r.xyz = unit4(pcg4d(uint4(h.x ^ ((uint)cycle * 2654435761u), h.y, h.z, h.w + 7u))).xyz;
+                temp = pow(1.0f - life, 0.9f);
+                flicker = 0.78f + 0.22f * sin(time * (9.0f + r2.y * 8.0f) + r2.w * 40.0f);
+                lifeFade = smoothstep(0.0f, 0.05f, life) * (1.0f - smoothstep(0.82f, 1.0f, life));
+            }
+            float radius = baseRadius * lerp(0.6f, 1.5f, r2.x) * lerp(1.0f, lerp(0.55f, 1.1f, temp), tint.w) / size;
             float tailLength = streak * lerp(0.8f, 1.2f, r2.y) / size;
             float3 tail = -heading * tailLength;
             float swayAmount = sway / size;
@@ -327,12 +480,15 @@ void walk(int band, float3 dir, float sceneT, inout float3 acc)
             float soft = max(rWorld, 0.5f * footprint);
             float edge = 1.0f - smoothstep(soft * 0.45f, soft * 1.25f, dist);
             float energy = min(1.0f, rWorld / soft);
+            // (an ember has a glow round it)
+            edge = max(edge, exp(-sq(dist / max(soft * 3.5f, 0.001f))) * energy * 0.22f * tint.w * temp);
             energy = grade.z > 0.5f ? energy : energy * energy;
             float taper = lerp(1.0f, 0.3f, u * grade.z);
             float seen = 1.0f - smoothstep(0.0f, max(rWorld * 2.0f, 2.0f), t - sceneT);
             float bandWeight = smoothstep(fadeIn, fadeInEnd, t) * (1.0f - smoothstep(fadeOut, fadeOutEnd, t));
             float close = smoothstep(8.0f, 70.0f, t);
             float alpha = edge * energy * taper * seen * bandWeight * close;
+            alpha *= lerp(1.0f, lifeFade * flicker * (0.2f + 0.8f * temp), tint.w);
             if (alpha > 0.003f)
             {
                 if (grade.y > 0.0f)
@@ -341,6 +497,7 @@ void walk(int band, float3 dir, float sceneT, inout float3 acc)
                 acc.x = 1.0f - (1.0f - acc.x) * (1.0f - alpha);
                 acc.y += alpha * glint;
                 acc.z += alpha;
+                hot += emberColor(temp) * (0.35f + 2.2f * temp * temp) * alpha;
             }
         }
         float next = min(reach.x, min(reach.y, reach.z));
@@ -357,45 +514,64 @@ float4 weather(VS_OUTPUT input) : SV_Target
     float3 color = source.rgb;
     float3 dir = rayOf(input.uv);
     float sceneT = sceneDepth(input.uv);
+    bool isSky = sceneT > 100000.0f;
     float light = saturate(airLight(input.uv) * 1.7f);
     float ambient = lerp(0.3f, 1.0f, light);
-    // overcast: the colour drawn out and the light lowered
-    float grey = dot(color, float3(0.299f, 0.587f, 0.114f));
-    color = lerp(color, float3(grey, grey, grey) * float3(0.92f, 0.96f, 1.0f) * lerp(1.0f, 0.78f, grade.x), grade.x * 0.75f);
-    // mist: the distance gone to a colour, the further the thicker
-    if (mist.w > 0.0f)
+    // overcast: the colour drawn out and the light lowered (a sky of clouds is a layer of its own)
+    if (!(isSky && clouds.x > 0.0f))
     {
-        float reachFar = sceneT > 100000.0f ? 2600.0f : min(sceneT, 7000.0f) * length(dir);
-        float fogged = 1.0f - exp(-mist.w * 0.00045f * reachFar);
-        color = lerp(color, mist.rgb * ambient, fogged);
+        float grey = dot(color, float3(0.299f, 0.587f, 0.114f));
+        color = lerp(color, float3(grey, grey, grey) * float3(0.92f, 0.96f, 1.0f) * lerp(1.0f, 0.78f, grade.x), grade.x * 0.75f);
     }
+    // mist: the distance gone to a colour, the further the thicker; in the sky the haze low down
+    if (isSky)
+    {
+        if (clouds.x > 0.0f)
+            color = skyOf(color, dir, light);
+        else if (mist.w > 0.0f)
+            color = lerp(color, fogColorOf(light), skyHaze(normalize(dir)));
+    }
+    else if (mist.w > 0.0f)
+        color = lerp(color, fogColorOf(light), fogOf(dir, min(sceneT, 7000.0f)));
     // the ground, under the particles
-    if (sceneT < 100000.0f && (ground.x > 0.0f || ground.y > 0.0f || ground.w > 0.0f))
+    if (!isSky && (ground.x > 0.0f || ground.y > 0.0f || ground.w > 0.0f))
         color = groundOf(color, input.uv, dir, sceneT, ambient, light);
     // the particles
     float3 acc = 0.0f.xxx;
-    walk(0, dir, sceneT, acc);
-    walk(1, dir, sceneT, acc);
-    walk(2, dir, sceneT, acc);
+    float3 hot = 0.0f.xxx;
+    walk(0, dir, sceneT, acc, hot);
+    walk(1, dir, sceneT, acc, hot);
+    walk(2, dir, sceneT, acc, hot);
     float shown = acc.x * particle.w;
     if (shown > 0.0f)
     {
         float glint = acc.y / max(acc.z, 0.0001f);
-        float3 lit = tint.rgb * glint * lerp(ambient, 1.0f, tint.w);
+        float3 lit = tint.rgb * glint * lerp(ambient, 1.0f, tint.w) + flashColor.rgb * flash.x * 0.7f;
+        lit = lerp(lit, hot / max(acc.z, 0.0001f), tint.w);
         lit = lerp(lit, max(lit, color * 1.08f), cover.y);
         color = lerp(color, lit, shown * (1.0f - tint.w * 0.5f));
         color += lit * (shown * tint.w * 1.5f);
     }
-    // lightning: the whole picture lit for a moment (the sky most), and the bolt in the sky where nothing stands in front
+    // lightning: what faces the strike is lit, the rest less (the sky's clouds were lit in the sky); and the bolt in the sky
+    // where nothing stands in front
     if (flash.x > 0.0f)
     {
-        float sky = sceneT > 100000.0f ? 1.0f : 0.0f;
-        color = color * (1.0f + 1.1f * flash.x) + flashColor.rgb * flash.x * lerp(0.1f, 0.3f, sky);
+        if (!isSky)
+        {
+            float4 face = surfaceAt(input.uv, dir, sceneT);
+            float toward = face.w > 0.5f ? saturate(dot(face.xyz, flashDir.xyz)) : 0.5f;
+            float over = face.w > 0.5f ? saturate(face.z) * 0.4f : 0.2f;
+            float amount = flash.x * (0.12f + 0.9f * toward + over);
+            color += (color * 1.6f + 0.035f) * flashColor.rgb * amount * 0.9f;
+        }
+        else if (clouds.x <= 0.0f)
+            color = color * (1.0f + 0.6f * flash.x) + flashColor.rgb * flash.x * 0.3f;
     }
     if (bolt.z > 0.0f)
     {
         float visible = smoothstep(1500.0f, 4000.0f, sceneT);
-        color += flashColor.rgb * boltOf(dir) * bolt.z * visible * 1.6f;
+        float2 b = boltOf(dir);
+        color += flashColor.rgb * (b.x * bolt.z + b.y * bolt.z * 0.22f * (isSky ? 1.0f : 0.0f)) * visible;
     }
     return float4(color, source.a);
 }

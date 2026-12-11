@@ -22,7 +22,7 @@ namespace
 #define WEATHER_FIELDS(X)                                                                                              \
     X(amount) X(speed) X(wind) X(windYaw) X(size) X(streak) X(sway) X(opacity) X(glow) X(dim) X(lift) X(mist)         \
     X(overcast) X(shelter) X(lightning) X(lightningEvery) X(boltYaw) X(boltSpread) X(wetness) X(puddles) X(splashes) \
-    X(cover) WEATHER_EXTRA_FIELDS(X)
+    X(cover) X(clouds) X(cloudDark) X(turbulence) WEATHER_EXTRA_FIELDS(X)
 #ifndef WEATHER_EXTRA_FIELDS
 #define WEATHER_EXTRA_FIELDS(X)
 #endif

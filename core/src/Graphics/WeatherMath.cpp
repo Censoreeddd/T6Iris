@@ -14,6 +14,72 @@ namespace IWXMVM::D3D11::WeatherMath
         }
     }  // namespace
 
+    namespace
+    {
+        // a stream of numbers from 0 to 1 that depend only on the seed
+        struct Stream
+        {
+            std::uint64_t state;
+            explicit Stream(float seed) : state(MixBits(static_cast<std::uint64_t>(std::max(seed, 0.0f) * 16777216.0f) + 99ull)) {}
+            float next()
+            {
+                state = MixBits(state);
+                return static_cast<float>((state >> 40) & 0xFFFFFF) / 16777216.0f;
+            }
+        };
+    }  // namespace
+
+    BoltSegments MakeBolt(float seed)
+    {
+        Stream rng(seed);
+        BoltSegments out{};
+        // the main channel: from the cloud's base, down a long way sideways and back, kinked as it goes
+        const float topY = 0.40f + 0.12f * rng.next();
+        const float topX = (rng.next() - 0.5f) * 0.10f;
+        const float bottomY = -0.03f;
+        const float drift = (rng.next() - 0.5f) * 0.34f;
+        const float meander = 0.04f + 0.04f * rng.next();
+        const float phase = rng.next() * 6.2831853f;
+        const float frequency = 1.2f + 1.3f * rng.next();
+        std::array<std::array<float, 2>, BOLT_MAIN + 1> points{};
+        float walk = 0.0f;
+        for (int i = 0; i <= BOLT_MAIN; ++i)
+        {
+            const float t = static_cast<float>(i) / BOLT_MAIN;
+            walk = walk * 0.55f + (rng.next() - 0.5f) * 0.05f;
+            float kink = 0.0f;
+            if (rng.next() < 0.22f)
+                kink = (rng.next() - 0.5f) * 0.05f;
+            points[i][0] = topX + drift * t + meander * std::sin(phase + frequency * 6.2831853f * t) + walk + kink;
+            points[i][1] = topY + (bottomY - topY) * t;
+        }
+        for (int i = 0; i < BOLT_MAIN; ++i)
+            out[i] = {points[i][0], points[i][1], points[i + 1][0], points[i + 1][1]};
+        // the branches: each leaves a vertex of the main channel going down and to a side, bending as it goes
+        for (int b = 0; b < BOLT_BRANCHES; ++b)
+        {
+            const int start = 4 + b * 4 + static_cast<int>(rng.next() * 3.0f);
+            const float side = rng.next() < 0.5f ? -1.0f : 1.0f;
+            float angle = 0.35f + 0.6f * rng.next();
+            const float length = (0.10f + 0.12f * rng.next()) * (1.0f - 0.12f * static_cast<float>(b));
+            float x = points[start][0];
+            float y = points[start][1];
+            float branchWalk = 0.0f;
+            for (int k = 0; k < BOLT_BRANCH_STEPS; ++k)
+            {
+                angle = std::clamp(angle + (rng.next() - 0.5f) * 0.5f, 0.1f, 1.3f);
+                const float step = length / BOLT_BRANCH_STEPS * (0.8f + 0.4f * rng.next());
+                branchWalk = branchWalk * 0.5f + (rng.next() - 0.5f) * 0.02f;
+                const float nx = x + side * std::sin(angle) * step + branchWalk;
+                const float ny = y - std::cos(angle) * step;
+                out[BOLT_MAIN + b * BOLT_BRANCH_STEPS + k] = {x, y, nx, ny};
+                x = nx;
+                y = ny;
+            }
+        }
+        return out;
+    }
+
     LightningNow LightningAt(double seconds, float every, float yawDegrees, float spreadDegrees)
     {
         LightningNow now;
@@ -75,7 +141,8 @@ namespace IWXMVM::D3D11::WeatherMath
 
     bool Active(const Weather& weather)
     {
-        return weather.amount > 0.0f || weather.mist > 0.0f || weather.overcast > 0.0f || OnGround(weather);
+        return weather.amount > 0.0f || weather.mist > 0.0f || weather.overcast > 0.0f || weather.clouds > 0.0f ||
+               OnGround(weather);
     }
 
     Constants Build(const Weather& weather, const Camera& camera, const Frame& frame, std::span<const glm::vec3> people)
@@ -166,6 +233,20 @@ namespace IWXMVM::D3D11::WeatherMath
             constants.bolt[0] = strike.azimuth;
             constants.bolt[1] = strike.seed;
             constants.bolt[2] = strike.bolt * lightningStrength;
+            // the light comes from the bolt's side, a way up (the cloud it comes from)
+            const float elevation = 0.35f;
+            constants.flashDir[0] = std::cos(strike.azimuth) * std::cos(elevation);
+            constants.flashDir[1] = std::sin(strike.azimuth) * std::cos(elevation);
+            constants.flashDir[2] = std::sin(elevation);
+            constants.boltPlane[0] = std::cos(strike.azimuth);
+            constants.boltPlane[1] = std::sin(strike.azimuth);
+            if (strike.bolt > 0.0f)
+            {
+                const auto segments = MakeBolt(strike.seed);
+                for (int i = 0; i < BOLT_SEGMENTS; ++i)
+                    for (int k = 0; k < 4; ++k)
+                        constants.boltSeg[i][k] = segments[i][k];
+            }
         }
         constants.flashColor[0] = 0.8f;
         constants.flashColor[1] = 0.88f;
@@ -182,6 +263,19 @@ namespace IWXMVM::D3D11::WeatherMath
         const auto sky = glm::mix(grey, weather.mistColor, std::clamp(weather.mist, 0.0f, 1.0f));
         for (int i = 0; i < 3; ++i)
             constants.wetTint[i] = sky[i];
+        // the sky: the clouds drift slowly (faster the harder the wind), the dust is carried at the wind's speed, and
+        // both are of the film's time, so a film drawn twice is the same
+        constants.clouds[0] = std::clamp(weather.clouds, 0.0f, 1.0f);
+        constants.clouds[1] = std::clamp(weather.cloudDark, 0.0f, 1.0f);
+        const glm::dvec2 windDirection(std::cos(yaw), std::sin(yaw));
+        const double cloudRun = (0.012 + static_cast<double>(weather.wind) * 0.00005) * seconds;
+        constants.clouds[2] = static_cast<float>(std::fmod(-windDirection.x * cloudRun, 4096.0));
+        constants.clouds[3] = static_cast<float>(std::fmod(-windDirection.y * cloudRun, 4096.0));
+        constants.dust[0] = std::clamp(weather.turbulence, 0.0f, 1.0f);
+        const double dustRun = static_cast<double>(weather.wind) * 0.00055 * seconds;
+        constants.dust[1] = static_cast<float>(std::fmod(-windDirection.x * dustRun, 4096.0));
+        constants.dust[2] = static_cast<float>(std::fmod(-windDirection.y * dustRun, 4096.0));
+        constants.dust[3] = static_cast<float>(std::fmod(seconds * 0.12, 1000.0));
         const auto count = std::min<std::size_t>(people.size(), MAX_PEOPLE);
         constants.peopleInfo[0] = static_cast<float>(count);
         for (std::size_t i = 0; i < count; ++i)

@@ -3115,7 +3115,8 @@ namespace IWXMVM::UI
         bool WeatherChanged()
         {
             return weatherNow.amount != 0.0f || weatherNow.mist != 0.0f || weatherNow.overcast != 0.0f ||
-                   weatherNow.wetness != 0.0f || weatherNow.puddles != 0.0f || weatherNow.cover != 0.0f;
+                   weatherNow.clouds != 0.0f || weatherNow.wetness != 0.0f || weatherNow.puddles != 0.0f ||
+                   weatherNow.cover != 0.0f;
         }
 
         using WeatherPreset = D3D11::Presets::Preset;
@@ -3138,7 +3139,8 @@ namespace IWXMVM::UI
                     {"lightningEvery", &w.lightningEvery}, {"boltYaw", &w.boltYaw}, {"boltSpread", &w.boltSpread},
                     {"wetness", &w.wetness},       {"puddles", &w.puddles},   {"splashes", &w.splashes},
                     {"cover", &w.cover},           {"coverR", &w.coverColor.x}, {"coverG", &w.coverColor.y},
-                    {"coverB", &w.coverColor.z}};
+                    {"coverB", &w.coverColor.z},   {"clouds", &w.clouds}, {"cloudDark", &w.cloudDark},
+                    {"turbulence", &w.turbulence}};
         }
 
         // kept once the mouse is let go (a drag changes a value every frame)
@@ -3189,6 +3191,8 @@ namespace IWXMVM::UI
             weatherNow.puddles = 0.0f;
             weatherNow.splashes = 0.0f;
             weatherNow.cover = 0.0f;
+            weatherNow.clouds = 0.0f;
+            weatherNow.turbulence = 0.0f;
             D3D11::SetWeather(weatherNow);
             weatherDirty = true;
             NameChange("turn the weather off", "Weather off");
@@ -3308,15 +3312,32 @@ namespace IWXMVM::UI
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::TextDisabled("The air");
         changed = row("Mist", "##weatherMist",
-                      "How thick the mist is: it takes the distance, the further the more. It shows over the sky "
-                      "too. 0 is none",
+                      "How thick the mist is: it takes the distance, the further the more, and hazes the sky down "
+                      "to the horizon. 0 is none",
                       &weatherNow.mist, 0.0f, 5.0f, 0.0f, "%.2f") ||
                   changed;
         changed = colorRow("Mist Colour", "##weatherMistColor", "The colour of the mist", weatherNow.mistColor) ||
                   changed;
+        changed = row("Billows", "##weatherTurbulence",
+                      "How much the mist varies as the wind carries it: 0 an even haze, 1 billows and walls of "
+                      "dust or smoke that drift past (best with some wind)",
+                      &weatherNow.turbulence, 0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
         changed = row("Overcast", "##weatherOvercast",
                       "Draws the colour out of the picture and lowers its light, as a heavy cloud does", &weatherNow.overcast,
                       0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
+
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        ImGui::TextDisabled("The sky");
+        changed = row("Clouds", "##weatherClouds",
+                      "How much of the sky is cloud: 0 leaves the game's own sky, 1 covers it with a layer of cloud "
+                      "that drifts with the wind and takes the mist's colour",
+                      &weatherNow.clouds, 0.0f, 1.0f, 0.0f, "%.2f") ||
+                  changed;
+        changed = row("Cloud Darkness", "##weatherCloudDark",
+                      "How dark and heavy the clouds are: 0 a light grey, 1 a storm's", &weatherNow.cloudDark, 0.0f,
+                      1.0f, 0.0f, "%.2f") ||
                   changed;
 
         ImGui::Dummy(ImVec2(0.0f, 2.0f));

@@ -117,6 +117,7 @@
     <ClCompile Include="..\..\core\src\UI\TimelineGroups.cpp" />
     <ClCompile Include="..\..\core\src\UI\TimelineMath.cpp" />
     <ClCompile Include="..\..\core\src\UI\LayoutMath.cpp" />
+    <ClCompile Include="..\..\core\src\Graphics\WeatherMath.cpp" />
     <ClCompile Include="..\..\core\src\UI\PanelLogic.cpp" />
     <ClCompile Include="..\..\core\src\UI\DemoLoadLogic.cpp" />
     <ClCompile Include="..\..\core\src\UI\ModSwitchLogic.cpp" />
@@ -180,6 +181,7 @@
     <ClCompile Include="TextureTests.cpp" />
     <ClCompile Include="PaletteTests.cpp" />
     <ClCompile Include="StylesTests.cpp" />
+    <ClCompile Include="WeatherMathTests.cpp" />
     <ClCompile Include="MotionsTests.cpp" />
     <ClCompile Include="ReadoutMathTests.cpp" />
     <ClCompile Include="SceneListMathTests.cpp" />
