@@ -239,6 +239,7 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="src\Graphics\Graphics.cpp" />
+    <ClCompile Include="src\Graphics\OverlayStyle.cpp" />
     <ClCompile Include="src\Graphics\Resource.cpp" />
     <ClCompile Include="src\Graphics\ViewLines.cpp" />
     <ClCompile Include="src\Input.cpp" />
@@ -432,6 +433,8 @@
     <ClInclude Include="src\Configuration\PreferencesConfiguration.hpp" />
     <ClInclude Include="src\Graphics\GizmoState.hpp" />
     <ClInclude Include="src\Graphics\Graphics.hpp" />
+    <ClInclude Include="src\Graphics\OverlayMath.hpp" />
+    <ClInclude Include="src\Graphics\OverlayStyle.hpp" />
     <ClInclude Include="src\Graphics\Resource.hpp" />
     <ClInclude Include="src\Graphics\ViewLines.hpp" />
     <ClInclude Include="src\Input.hpp" />

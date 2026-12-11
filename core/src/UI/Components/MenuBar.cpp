@@ -357,6 +357,12 @@ namespace IWXMVM::UI
         ImGuiEx::Keyframeable::Record("view.linestrength");
         if (ImGui::IsItemDeactivatedAfterEdit())
             Configuration::Get().Write(true);
+        if (ImGui::MenuItem("Refined gizmos and paths", nullptr, &lines.viewRefined))
+            Configuration::Get().Write(true);
+        ImGui::SetItemTooltip("The gizmo's arrows and rings, the paths and the rings under actors drawn smoother and "
+                              "clearer: arrows with heads, rings fading where they turn away, a wedge and a readout "
+                              "while one is held, paths with arrows along them and named points. Off, they are drawn "
+                              "as they were.");
 
         ImGui::EndMenu();
     }

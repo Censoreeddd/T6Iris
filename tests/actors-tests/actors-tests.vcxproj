@@ -175,6 +175,7 @@
     <ClCompile Include="LegsTests.cpp" />
     <ClCompile Include="NameTests.cpp" />
     <ClCompile Include="LocomotionTests.cpp" />
+    <ClCompile Include="OverlayMathTests.cpp" />
     <ClCompile Include="PackWriterTests.cpp" />
     <ClCompile Include="TextureTests.cpp" />
     <ClCompile Include="PaletteTests.cpp" />

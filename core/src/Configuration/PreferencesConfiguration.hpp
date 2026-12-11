@@ -88,6 +88,8 @@ namespace IWXMVM
         // the lines the mod draws over the view (View menu): how wide on the screen, how strong (0 to 1)
         float viewLineWidth = 2.0f;
         float viewLineStrength = 1.0f;
+        // the gizmos, paths and rings drawn smoother and clearer (Graphics/OverlayStyle.hpp), or as they were
+        bool viewRefined = true;
         // the ImGui demo and the debug panel in the Help menu
         bool developerTools = false;
         // each demo's scene and keys kept inside its file too, for anyone with the mod who plays it (see DemoFile)

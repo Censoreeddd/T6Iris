@@ -36,6 +36,10 @@ namespace IWXMVM::GFX
         std::optional<glm::vec3> rotationAxis;
         std::optional<glm::vec3> previousRadial;
         float rotationTravel = 0.0f;
+        // what the refined look shows of a drag: where the gizmo's middle was when a handle was taken hold of, and
+        // which way from it the ring was taken hold of
+        glm::vec3 grabbedAt{};
+        std::optional<glm::vec3> grabbedDirection;
     };
 
     class GraphicsManager
@@ -254,6 +258,8 @@ namespace IWXMVM::GFX
         bool worldRotation = false;
         GizmoTarget gizmoTarget = GizmoTarget::None;
         bool gizmoShown = false;
+        // how lit each of the gizmo's handles is, 0 to 1, as the mouse comes to one and goes (the refined look)
+        std::array<float, 3> handleLit{};
         float lineDim = 1.0f;
         // the actor selection last seen, to move the gizmo to an actor when one is selected
         std::optional<std::uint32_t> seenActor;

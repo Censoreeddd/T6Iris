@@ -58,6 +58,7 @@ namespace IWXMVM
         {
             Configuration::ReadValueInto<float>(j[NODE_VIEW_LINES], "width", viewLineWidth);
             Configuration::ReadValueInto<float>(j[NODE_VIEW_LINES], "strength", viewLineStrength);
+            Configuration::ReadValueInto<bool>(j[NODE_VIEW_LINES], "refined", viewRefined);
         }
         if (j.contains(NODE_LAYOUT) && j[NODE_LAYOUT].is_object())
         {
@@ -184,7 +185,7 @@ namespace IWXMVM
         j[NODE_SHOW_ACTOR_RINGS] = showActorRings;
         j[NODE_SHOW_ACTOR_PATHS] = showActorPaths;
         j[NODE_SHOW_SAFE_FRAMES] = showSafeFrames;
-        j[NODE_VIEW_LINES] = {{"width", viewLineWidth}, {"strength", viewLineStrength}};
+        j[NODE_VIEW_LINES] = {{"width", viewLineWidth}, {"strength", viewLineStrength}, {"refined", viewRefined}};
         j[NODE_DEVELOPER_TOOLS] = developerTools;
         j[NODE_SCENE_IN_FILM] = sceneInFilm;
         j["effectsAfterReShade"] = effectsAfterReShade;

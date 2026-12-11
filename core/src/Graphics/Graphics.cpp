@@ -15,6 +15,7 @@
 #include "Components/Props.hpp"
 #include "Components/Playback.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
+#include "Graphics/OverlayStyle.hpp"
 #include "Graphics/Resource.hpp"
 #include "Graphics/ViewLines.hpp"
 #include "Input.hpp"
@@ -25,6 +26,7 @@
 #include "UI/Components/GameView.hpp"
 #include "UI/ActorActions.hpp"
 #include "UI/GaitColors.hpp"
+#include "UI/Theme.hpp"
 
 #include "imgui_internal.h"
 
@@ -1651,6 +1653,8 @@ namespace IWXMVM::GFX
         } atEnd{[&] {
             if (!gizmoShown || releasedAxis)
                 heldAxis = std::nullopt;
+            if (!gizmoShown)
+                handleLit.fill(0.0f);
             if (const auto drag = nodeDrag.Frame(heldNode ? &*heldNode : nullptr))
                 Components::KeyframeManager::Get().EndNodeDrag(*drag);
         }};
@@ -1685,8 +1689,29 @@ namespace IWXMVM::GFX
             return ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, alpha));
         };
 
+        // The refined look (OverlayStyle.hpp) draws the gizmos, paths and rings smoother and clearer; with it off they
+        // are drawn as they were
+        const bool refined = preferences.viewRefined;
+        const auto& motion = UI::Theme::CurrentMotion();
+        OverlayStyle::Paint paint;
+        paint.draw = drawList;
+        paint.map = {viewProjection, glm::vec2(viewPosition.x, viewPosition.y), glm::vec2(viewSize.x, viewSize.y),
+                     ViewLines::NEAREST};
+        paint.eye = GetEye().position;
+        paint.strength = strength;
+        paint.width = width;
+        paint.time = static_cast<float>(ImGui::GetTime());
+        paint.pulse = motion.pulse;
+        // how far the arrows along a path have gone (they hold still when the style of animation is Off)
+        const auto flow = motion.rate > 0.0f ? std::fmod(paint.time * 30.0f, 84.0f) : 0.0f;
+
         // a line through points: what is behind the eye is cut off at the nearest distance
         const auto drawLine = [&](std::span<const glm::vec3> points, glm::vec3 color, float lineWidth) {
+            if (refined)
+            {
+                OverlayStyle::DrawLine(paint, points, color, lineWidth);
+                return;
+            }
             for (const bool edge : {true, false})
             {
                 const auto pixels = edge ? lineWidth + ViewLines::EDGE_PIXELS : lineWidth;
@@ -1755,8 +1780,113 @@ namespace IWXMVM::GFX
                 }
             return picked;
         };
+        // the point of a shape nearest the mouse on the screen: where a ring was taken hold of
+        const auto nearestOnShape = [&](const std::vector<glm::vec3>& shape) -> std::optional<glm::vec3> {
+            std::optional<glm::vec3> nearest;
+            float best = std::numeric_limits<float>::max();
+            for (std::size_t k = 0; k + 1 < shape.size(); ++k)
+            {
+                const auto a = WorldToScreen(shape[k]);
+                const auto b = WorldToScreen(shape[k + 1]);
+                if (!a || !b)
+                    continue;
+                const auto ab = *b - *a;
+                const auto t = glm::dot(ab, ab) > 0.0f
+                                   ? std::clamp(glm::dot(mouseForLights - *a, ab) / glm::dot(ab, ab), 0.0f, 1.0f)
+                                   : 0.0f;
+                if (const auto distance = glm::distance(mouseForLights, *a + ab * t); distance < best)
+                {
+                    best = distance;
+                    nearest = glm::mix(shape[k], shape[k + 1], t);
+                }
+            }
+            return nearest;
+        };
         const std::array axisColors{glm::vec3(0.89f, 0.23f, 0.23f), glm::vec3(0.23f, 0.82f, 0.29f),
                                     glm::vec3(0.23f, 0.39f, 0.89f)};
+
+        // What there is to draw of a gizmo: its handles (arrows or rings, one shape each), where its middle is, the
+        // axes the handles go along, which is under the mouse, and, for a ring held, how far it has turned it
+        struct GizmoDraw
+        {
+            std::array<std::vector<glm::vec3>, 3> shapes;
+            bool turning = false;
+            glm::vec3 center{0.0f};
+            std::array<glm::vec3, 3> axes{glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f),
+                                          glm::vec3(0.0f, 0.0f, 1.0f)};
+            std::optional<int> hovered;
+            std::optional<float> turned;
+            // a wedge for how far it is turned, and Shift's steps of it
+            bool wedge = false;
+            bool shiftSnaps = false;
+        };
+        // A gizmo's handles: the refined look's arrows and rings, with a guide and a readout while one is held, or the
+        // red, green and blue lines they were (yellow for the one under the mouse or held)
+        const auto drawGizmo = [&](const GizmoDraw& gizmo) {
+            const bool held = heldAxis.has_value();
+            if (!refined)
+            {
+                for (int i = 0; i < 3; ++i)
+                {
+                    const bool lit = (held && heldAxis->axisIndex == i) || (!held && gizmo.hovered == i);
+                    const auto handleColor = lit ? glm::vec3(1.0f, 0.9f, 0.3f) : axisColors[i];
+                    drawLine(gizmo.shapes[i], handleColor, width + 1.5f);
+                    if (!gizmo.turning && !gizmo.shapes[i].empty())
+                        if (const auto tip = WorldToScreen(gizmo.shapes[i].back()))
+                        {
+                            drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 5.0f + width,
+                                                      withAlpha(glm::vec3(0.0f), 0.6f));
+                            drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 3.5f + width, withAlpha(handleColor, 1.0f));
+                        }
+                }
+                return;
+            }
+
+            // each handle's light comes up as the mouse comes to it and goes as it leaves
+            for (int i = 0; i < 3; ++i)
+            {
+                const bool on = held ? heldAxis->axisIndex == i : gizmo.hovered == i;
+                handleLit[i] = UI::Motions::Approach(handleLit[i], on ? 1.0f : 0.0f, motion.rate * 22.0f,
+                                                     Input::GetDeltaTime());
+            }
+            const OverlayStyle::HandleState state{handleLit, held ? heldAxis->axisIndex : -1};
+            if (gizmo.turning)
+                OverlayStyle::DrawTurnHandles(paint, gizmo.shapes, gizmo.center, state);
+            else
+                OverlayStyle::DrawMoveHandles(paint, gizmo.shapes, state);
+            if (gizmo.hovered || held)
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (!held)
+                return;
+
+            // what the drag shows: for an arrow, the line it goes along, how far it has gone from where it was taken
+            // hold of and by how much; for a ring, the wedge it has turned through and by how many degrees
+            const auto i = static_cast<std::size_t>(heldAxis->axisIndex);
+            const auto& shape = gizmo.shapes[i];
+            if (shape.size() < 2)
+                return;
+            const auto color = OverlayStyle::AxisColor(heldAxis->axisIndex);
+            const auto readoutAt = ImVec2(ImGui::GetIO().MousePos.x + 16.0f, ImGui::GetIO().MousePos.y + 8.0f);
+            if (!gizmo.turning)
+            {
+                const auto moved = glm::dot(gizmo.center - heldAxis->grabbedAt, gizmo.axes[i]);
+                const auto length = glm::distance(shape.front(), shape.back());
+                OverlayStyle::DrawMoveGuide(paint, gizmo.axes[i], heldAxis->grabbedAt, gizmo.center, color,
+                                            length * 2.0f + std::abs(moved));
+                OverlayStyle::DrawReadout(paint, readoutAt, std::format("{} {:+.1f}", "XYZ"[i], moved), color);
+                return;
+            }
+            if (!gizmo.turned)
+                return;
+            if (gizmo.wedge && heldAxis->grabbedDirection)
+                OverlayStyle::DrawTurnWedge(paint, gizmo.center, gizmo.axes[i], *heldAxis->grabbedDirection,
+                                            *gizmo.turned, glm::distance(shape.front(), gizmo.center), color);
+            OverlayStyle::DrawReadout(
+                paint, readoutAt,
+                std::format("{:+.0f}\xC2\xB0{}", *gizmo.turned,
+                            gizmo.shiftSnaps && !ImGui::GetIO().KeyShift ? "  (Shift: 15\xC2\xB0 steps)" : ""),
+                color);
+        };
         bool lightClicked = false;
         // (the scene's actors, copied once for the frame's lights and people)
         const auto sceneActors = Components::Actors::GetActors();
@@ -1840,9 +1970,11 @@ namespace IWXMVM::GFX
             const auto hoveredHandle = !heldAxis && mouseOverView ? pickShape(shapes) : std::nullopt;
             objectHoveredThisFrame |= hoveredHandle.has_value();
             bool grabbed = false;
+            auto gizmoAt = placed.position;
             if (hoveredHandle && Input::KeyDown(ImGuiKey_MouseLeft))
             {
                 heldAxis.emplace(TranslationGizmoData{*hoveredHandle, glm::vec3{}});
+                heldAxis->grabbedAt = placed.position;
                 grabbed = true;
             }
             if (heldAxis)
@@ -1881,20 +2013,16 @@ namespace IWXMVM::GFX
                     if (changed != actor)
                         Components::Actors::Update(changed);
                     makeShapes(moved.position);
+                    gizmoAt = moved.position;
                 }
             }
-            for (int i = 0; i < 3; ++i)
-            {
-                const bool lit = (heldAxis && heldAxis->axisIndex == i) || (!heldAxis && hoveredHandle == i);
-                const auto handleColor = lit ? glm::vec3(1.0f, 0.9f, 0.3f) : axisColors[i];
-                drawLine(shapes[i], handleColor, width + 1.5f);
-                if (!turning && !shapes[i].empty())
-                    if (const auto tip = WorldToScreen(shapes[i].back()))
-                    {
-                        drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 5.0f + width, withAlpha(glm::vec3(0.0f), 0.6f));
-                        drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 3.5f + width, withAlpha(handleColor, 1.0f));
-                    }
-            }
+            GizmoDraw gizmo;
+            gizmo.shapes = shapes;
+            gizmo.turning = turning;
+            gizmo.center = gizmoAt;
+            gizmo.axes = axes;
+            gizmo.hovered = hoveredHandle;
+            drawGizmo(gizmo);
         }
 
         // The scene's people and props (the Actors tab's): a ring at the feet of the one under the mouse and of the
@@ -1905,6 +2033,7 @@ namespace IWXMVM::GFX
             const bool onActors = UI::UIManager::Get().IsShown(UI::Page::Actors);
             // the selected actor's path point under the mouse, before the actors (so a click on it isn't one on
             // them): a click selects it, and the gizmo then moves it (as Render's PickPathPoint)
+            std::optional<std::size_t> overPathPoint;
             if (const auto owner = selectedActor ? Components::Actors::GetActor(*selectedActor) : std::nullopt;
                 owner && onActors && owner->movement == Types::ActorMovement::Path && !placingPathPoints &&
                 mouseOverView && !heldAxis && !lightClicked && !objectHoveredThisFrame)
@@ -1921,8 +2050,10 @@ namespace IWXMVM::GFX
                 if (under)
                 {
                     objectHoveredThisFrame = true;
+                    overPathPoint = under;
                     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                    if (const auto at = WorldToScreen(owner->path[*under]))
+                    // (the refined look lights the point itself, where it is drawn with the path)
+                    if (const auto at = WorldToScreen(owner->path[*under]); at && !refined)
                         drawList->AddCircle(ImVec2(at->x, at->y), 9.0f, withAlpha(glm::vec3(1.0f, 0.9f, 0.3f), 1.0f),
                                             0, 2.0f);
                     if (Input::KeyDown(ImGuiKey_MouseLeft))
@@ -1956,15 +2087,32 @@ namespace IWXMVM::GFX
                     chosen = actor;
                 if (!isSelected && !isHovered && !(preferences.showActorRings && onActors))
                     continue;
-                auto feet = Components::Actors::EvaluatePlacement(actor, actorTick).position;
+                const auto where = Components::Actors::EvaluatePlacement(actor, actorTick);
+                auto feet = where.position;
                 if (const auto ground = Mod::GetGameInterface()->GetActorGroundHeight(actor.id, actorTick))
                     feet.z = *ground;
-                ringAt(feet, isSelected ? glm::vec3(1.0f) : isHovered ? glm::vec3(1.0f, 0.9f, 0.5f)
-                                                                      : glm::vec3(0.6f, 0.6f, 0.6f));
+                const auto ringColor = isSelected  ? glm::vec3(1.0f)
+                                       : isHovered ? glm::vec3(1.0f, 0.9f, 0.5f)
+                                                   : glm::vec3(0.6f, 0.6f, 0.6f);
+                if (!refined)
+                {
+                    ringAt(feet, ringColor);
+                    continue;
+                }
+                // (with a notch where it faces, but not a prop, whose turn is its own)
+                OverlayStyle::RingLook look;
+                look.color = ringColor;
+                look.emphasis = isSelected ? 1.0f : isHovered ? 0.5f : 0.0f;
+                look.alpha = isSelected || isHovered ? 1.0f : 0.8f;
+                if (!actor.placedProp)
+                    look.yaw = where.yaw;
+                OverlayStyle::DrawGroundRing(paint, feet, 18.0f, look);
             }
 
-            // its gizmo, worked out before the click on another actor so a click on a handle isn't one on it
+            // its gizmo, worked out before the click on another actor so a click on a handle isn't one on it (the refined
+            // look draws it after the actor's path, over it)
             std::optional<int> hoveredHandle;
+            std::optional<GizmoDraw> actorGizmo;
             if (chosen && onActors && chosen->movement != Types::ActorMovement::Attached &&
                 viewPickedActor == chosen->id)
             {
@@ -2046,14 +2194,18 @@ namespace IWXMVM::GFX
                 hoveredHandle = !heldAxis && mouseOverView ? pickShape(shapes, turning ? 14.0f : 8.0f) : std::nullopt;
                 objectHoveredThisFrame |= hoveredHandle.has_value();
                 bool grabbed = false;
+                std::optional<float> turnedNow;
                 if (hoveredHandle && Input::KeyDown(ImGuiKey_MouseLeft))
                 {
                     heldAxis.emplace(TranslationGizmoData{*hoveredHandle, glm::vec3{}});
                     heldAxis->startTurn = turn;
+                    heldAxis->grabbedAt = centerNow();
                     if (turning)
                     {
                         heldAxis->rotationStart = turn;
                         heldAxis->rotationAxis = axes[*hoveredHandle];
+                        if (const auto at = nearestOnShape(shapes[*hoveredHandle]))
+                            heldAxis->grabbedDirection = *at - heldAxis->grabbedAt;
                     }
                     grabbed = true;
                 }
@@ -2116,11 +2268,14 @@ namespace IWXMVM::GFX
                             turn.x = std::clamp(from.x + amount, -180.0f, 180.0f);
                         else
                             turn.z = std::remainder(from.z + amount, 360.0f);
-                        // (how far it has turned, by the mouse)
-                        drawList->AddText(ImVec2(mouse.x + 16.0f, mouse.y + 8.0f), IM_COL32_WHITE,
-                                          std::format("{:+.0f}\xC2\xB0{}", amount,
-                                                      ImGui::GetIO().KeyShift ? "" : "  (Shift: 15\xC2\xB0 steps)")
-                                              .c_str());
+                        // (how far it has turned, by the mouse: as the refined look's wedge and readout, drawn with the
+                        // gizmo)
+                        turnedNow = amount;
+                        if (!refined)
+                            drawList->AddText(ImVec2(mouse.x + 16.0f, mouse.y + 8.0f), IM_COL32_WHITE,
+                                              std::format("{:+.0f}\xC2\xB0{}", amount,
+                                                          ImGui::GetIO().KeyShift ? "" : "  (Shift: 15\xC2\xB0 steps)")
+                                                  .c_str());
                     }
                     if (position != startPosition || turn != startTurn)
                     {
@@ -2156,20 +2311,19 @@ namespace IWXMVM::GFX
                         makeShapes();
                     }
                 }
-                for (int i = 0; i < 3; ++i)
-                {
-                    const bool lit = (heldAxis && heldAxis->axisIndex == i) || (!heldAxis && hoveredHandle == i);
-                    const auto handleColor = lit ? glm::vec3(1.0f, 0.9f, 0.3f) : axisColors[i];
-                    drawLine(shapes[i], handleColor, width + 1.5f);
-                    if (!turning && !shapes[i].empty())
-                        if (const auto tip = WorldToScreen(shapes[i].back()))
-                        {
-                            drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 5.0f + width,
-                                                      withAlpha(glm::vec3(0.0f), 0.6f));
-                            drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 3.5f + width,
-                                                      withAlpha(handleColor, 1.0f));
-                        }
-                }
+                GizmoDraw gizmo;
+                gizmo.shapes = shapes;
+                gizmo.turning = turning;
+                gizmo.center = centerNow();
+                gizmo.axes = axes;
+                gizmo.hovered = hoveredHandle;
+                gizmo.turned = turnedNow;
+                gizmo.wedge = true;
+                gizmo.shiftSnaps = true;
+                if (refined)
+                    actorGizmo = std::move(gizmo);
+                else
+                    drawGizmo(gizmo);
             }
 
             // The selected actor's path: its line and points; and while Click to place is on, the stretch to the mouse
@@ -2184,18 +2338,48 @@ namespace IWXMVM::GFX
                 std::vector<glm::vec3> line;
                 for (const auto& point : Components::Actors::GetPathLine(*pathActor))
                     line.push_back(point + glm::vec3(0.0f, 0.0f, 2.0f));
-                if (line.size() >= 2)
-                    drawLine(line, glm::vec3(0.3f, 0.85f, 1.0f), width);
                 const auto selectedPoint = Components::Actors::GetSelectedWaypoint();
-                for (std::size_t i = 0; i < path.size(); ++i)
-                    if (const auto at = WorldToScreen(path[i]))
+                if (refined)
+                {
+                    // glowing, with arrows along it pointing the way it goes (not over its points), and the points
+                    // named when selected or under the mouse
+                    if (line.size() >= 2)
                     {
-                        const bool picked = selectedPoint == i;
-                        drawList->AddCircleFilled(ImVec2(at->x, at->y), picked ? 6.0f : 4.5f,
-                                                  withAlpha(picked ? glm::vec3(1.0f) : glm::vec3(0.3f, 0.85f, 1.0f),
-                                                            1.0f));
+                        OverlayStyle::PathLook look;
+                        look.width = width;
+                        look.glow = 0.6f;
+                        look.flow = flow;
+                        look.keepClear = path;
+                        OverlayStyle::DrawPath(paint, line, look);
                     }
+                    for (std::size_t i = 0; i < path.size(); ++i)
+                    {
+                        OverlayStyle::PointLook point;
+                        point.selected = selectedPoint == i;
+                        point.hovered = overPathPoint == i;
+                        point.start = i == 0;
+                        if (point.selected || point.hovered)
+                            point.label = i == 0 ? std::string("Start") : std::format("Point {}", i);
+                        OverlayStyle::DrawPathPoint(paint, path[i], point);
+                    }
+                }
+                else
+                {
+                    if (line.size() >= 2)
+                        drawLine(line, glm::vec3(0.3f, 0.85f, 1.0f), width);
+                    for (std::size_t i = 0; i < path.size(); ++i)
+                        if (const auto at = WorldToScreen(path[i]))
+                        {
+                            const bool picked = selectedPoint == i;
+                            drawList->AddCircleFilled(ImVec2(at->x, at->y), picked ? 6.0f : 4.5f,
+                                                      withAlpha(picked ? glm::vec3(1.0f) : glm::vec3(0.3f, 0.85f, 1.0f),
+                                                                1.0f));
+                        }
+                }
             }
+            // (the actor's gizmo over its path)
+            if (actorGizmo)
+                drawGizmo(*actorGizmo);
             if (placingPathPoints && (!pathActor || pathActor->movement != Types::ActorMovement::Path))
                 placingPathPoints = false;
             if (placingPathPoints && pathActor && mouseOverView && !heldAxis)
@@ -2269,7 +2453,20 @@ namespace IWXMVM::GFX
         constexpr glm::vec3 CAMPATH_COLOR(1.0f, 0.8f, 0.0f);
         constexpr float NODE_HIT_RADIUS = 20.0f;
         const auto line = GetCampathLine();
-        drawLine(line, CAMPATH_COLOR, width);
+        if (refined)
+        {
+            // (glowing, with arrows along it for the way the camera goes, kept off the nodes)
+            OverlayStyle::PathLook look;
+            look.color = CAMPATH_COLOR;
+            look.width = width;
+            look.glow = 0.5f;
+            look.flow = flow;
+            for (const auto& node : nodes)
+                look.keepClear.push_back(node.value.cameraData.position);
+            OverlayStyle::DrawPath(paint, line, look);
+        }
+        else
+            drawLine(line, CAMPATH_COLOR, width);
 
         const auto eye = GetEye();
 
@@ -2278,6 +2475,7 @@ namespace IWXMVM::GFX
         // click on it isn't a click on a node under it, and drawn after them, over them.
         std::array<std::vector<glm::vec3>, 3> gizmoShapes;
         std::optional<int> hoveredHandle;
+        GizmoDraw nodeGizmo;
         const auto selectedIt = gizmoTarget == GizmoTarget::CampathNode && selectedNodeId
                                     ? std::ranges::find(nodes, *selectedNodeId, &Types::Keyframe::id)
                                     : nodes.end();
@@ -2349,9 +2547,14 @@ namespace IWXMVM::GFX
             objectHoveredThisFrame |= hoveredHandle.has_value();
 
             bool grabbed = false;
+            std::optional<float> turnedNow;
             if (hoveredHandle && Input::KeyDown(ImGuiKey_MouseLeft))
             {
                 heldAxis.emplace(TranslationGizmoData{*hoveredHandle, glm::vec3{}});
+                heldAxis->grabbedAt = position;
+                if (turning)
+                    if (const auto at = nearestOnShape(gizmoShapes[*hoveredHandle]))
+                        heldAxis->grabbedDirection = *at - position;
                 grabbed = true;
             }
             if (heldAxis)
@@ -2385,10 +2588,20 @@ namespace IWXMVM::GFX
                         const auto quat = glm::toQuat(rotate) * glm::angleAxis(amount, axis);
                         rotation = MathUtils::NearestAngles(glm::mat3(glm::toMat4(quat)), rotation);
                     }
+                    // (how far it has turned since it was taken hold of, for the refined look's wedge and readout)
+                    heldAxis->turned += glm::degrees(amount);
+                    turnedNow = heldAxis->turned;
                 }
                 heldNode = before;
                 shapesFor();
             }
+            nodeGizmo.shapes = gizmoShapes;
+            nodeGizmo.turning = turning;
+            nodeGizmo.center = position;
+            nodeGizmo.axes = axes;
+            nodeGizmo.hovered = hoveredHandle;
+            nodeGizmo.turned = turnedNow;
+            nodeGizmo.wedge = true;
         }
 
         for (auto& node : nodes)
@@ -2436,27 +2649,10 @@ namespace IWXMVM::GFX
                 gizmoMode = static_cast<GizmoMode>((gizmoMode + 1) % GizmoMode::Count);
         }
 
-        // the gizmo over the nodes: red, green and blue for its axes, yellow the one under the mouse or held
-        if (gizmoShown)
-        {
-            const std::array colors{glm::vec3(0.89f, 0.23f, 0.23f), glm::vec3(0.23f, 0.82f, 0.29f),
-                                    glm::vec3(0.23f, 0.39f, 0.89f)};
-            for (int i = 0; i < 3; ++i)
-            {
-                const bool lit = (heldAxis && heldAxis->axisIndex == i) || (!heldAxis && hoveredHandle == i);
-                const auto color = lit ? glm::vec3(1.0f, 0.9f, 0.3f) : colors[i];
-                drawLine(gizmoShapes[i], color, width + 1.5f);
-                // a handle's end: a dot to grab
-                if (gizmoMode != GizmoMode::Rotate && !gizmoShapes[i].empty())
-                {
-                    if (const auto tip = WorldToScreen(gizmoShapes[i].back()))
-                    {
-                        drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 5.0f + width, withAlpha(glm::vec3(0.0f), 0.6f));
-                        drawList->AddCircleFilled(ImVec2(tip->x, tip->y), 3.5f + width, withAlpha(color, 1.0f));
-                    }
-                }
-            }
-        }
+        // the gizmo over the nodes: red, green and blue for its axes, yellow the one under the mouse or held (a handle's
+        // end a dot to grab); the refined look's arrows and rings otherwise
+        if (selectedIt != nodes.end())
+            drawGizmo(nodeGizmo);
     }
 
     void GraphicsManager::DrawShaderForPassIndex(int32_t passIndex)
