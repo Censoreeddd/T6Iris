@@ -280,6 +280,7 @@ namespace IWXMVM::D3D11
         // the people it leaves out of what it lays over the ground (SetWeatherPeople)
         std::mutex weatherPeopleMutex;
         std::vector<glm::vec3> weatherPeople;
+        bool weatherViewmodel = false;  // (with them: the view is a first-person one)
         std::uint64_t weatherPeopleAt = 0;
         bool weatherTried = false;
         ID3D11VertexShader* weatherVertexShader = nullptr;
@@ -9023,11 +9024,26 @@ float4 ps(VS_OUTPUT input) : SV_Target
             const float height = static_cast<float>(std::max(blurFrameDesc.Height, 1u));
 
             std::vector<glm::vec3> people;
+            bool viewmodel = false;
             {
                 std::lock_guard lock(weatherPeopleMutex);
                 // (the game stopped handing them over: out of a film)
                 if (GetTickCount64() - weatherPeopleAt < 1000)
+                {
                     people = weatherPeople;
+                    viewmodel = weatherViewmodel;
+                }
+            }
+            // (for the log: what the ground's effects are told, when it changes)
+            static std::size_t peopleLogged = 99;
+            static bool viewmodelLogged = false;
+            if (people.size() != peopleLogged || viewmodel != viewmodelLogged)
+            {
+                peopleLogged = people.size();
+                viewmodelLogged = viewmodel;
+                LOG_DEBUG("D3D11: the weather leaves {} {} out of the wetness of the ground (the view is {})",
+                          people.size(), people.size() == 1 ? "person" : "people",
+                          viewmodel ? "a first-person one: nothing within a metre or two is covered" : "not a first-person one");
             }
             WeatherMath::Camera camera;
             camera.position = view->position;
@@ -9039,6 +9055,7 @@ float4 ps(VS_OUTPUT input) : SV_Target
             frame.height = height;
             frame.zNear = zNear;
             frame.depthMode = depthMode == 2 ? 2 : 1;
+            frame.viewmodel = viewmodel;
             // the film's time, so the weather stands still when the film does and a capture has the same each time
             frame.seconds = static_cast<double>(Components::Playback::GetTimelineTick()) / 1000.0;
             const auto constants = WeatherMath::Build(weather, camera, frame, people);
@@ -12023,10 +12040,11 @@ float4 main(PS_INPUT input) : SV_Target
         weatherSettings = weather;
     }
 
-    void SetWeatherPeople(std::vector<glm::vec3> centres)
+    void SetWeatherPeople(std::vector<glm::vec3> centres, bool viewmodel)
     {
         std::lock_guard lock(weatherPeopleMutex);
         weatherPeople = std::move(centres);
+        weatherViewmodel = viewmodel;
         weatherPeopleAt = GetTickCount64();
     }
 

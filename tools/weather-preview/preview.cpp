@@ -6,6 +6,8 @@
 //           [--set mist=0.5 ...] [--look yaw,pitch] [--cam x,y,z] [--cloud-test]
 // The rain on the lens (lensrain.hlsl, the game's second pass) is drawn over the picture when lensRain is set:
 //           preview --none --set lensRain=0.6 [--set lensSize=1] [--set lensSpeed=1]
+// A person (boxes) can stand in the scene: --person x,y puts its feet there; the weather is told where its pelvis is (as the
+// game tells it) unless --no-people; --viewmodel says the view is a first-person one (a gun and hands in front of it).
 #include "StdInclude.hpp"
 
 #include "Graphics/Weather.hpp"
@@ -72,6 +74,8 @@ int main(int argc, char** argv)
     std::vector<std::pair<std::string, float>> sets;
     float fov = 75.0f;
     bool noWeather = false, scanFlash = false;
+    bool person = false, tellPeople = true, viewmodel = false;
+    glm::vec2 personAt{0.0f};
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
@@ -85,6 +89,9 @@ int main(int argc, char** argv)
         else if (a == "--scene") sceneKind = next() == "street" ? 0 : 1;
         else if (a == "--none") noWeather = true;
         else if (a == "--scan-flash") scanFlash = true;
+        else if (a == "--person") { person = true; std::sscanf(next().c_str(), "%f,%f", &personAt.x, &personAt.y); }
+        else if (a == "--no-people") tellPeople = false;
+        else if (a == "--viewmodel") viewmodel = true;
         else if (a == "--fov") fov = std::stof(next());
         else if (a == "--size") std::sscanf(next().c_str(), "%dx%d", &W, &H);
         else if (a == "--look") std::sscanf(next().c_str(), "%f,%f", &yaw, &pitch);
@@ -169,6 +176,8 @@ int main(int argc, char** argv)
     }
     look.lamps = lamps || night;
     look.kind = sceneKind;
+    look.person = person;
+    look.personAt = float3(personAt.x, personAt.y, 0.0f);
     const Scene scene = RenderScene(cam, look, W, H);
 
     // the constants as the game's pass builds them
@@ -183,7 +192,11 @@ int main(int argc, char** argv)
     frame.zNear = 4.0f;
     frame.depthMode = 2;
     frame.seconds = seconds;
-    const auto constants = WeatherMath::Build(weather, wcam, frame, {});
+    frame.viewmodel = viewmodel;
+    std::vector<glm::vec3> people;
+    if (person && tellPeople)
+        people.push_back(glm::vec3(personAt.x, personAt.y, 36.0f));
+    const auto constants = WeatherMath::Build(weather, wcam, frame, people);
     hs::load_constants(&constants);
     hs::frame.rgba = scene.frame.data();
     hs::frame.w = W;

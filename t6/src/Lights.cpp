@@ -401,8 +401,9 @@ namespace IWXMVM::T6::Lights
             followed.clear();
             viewGun.reset();
         }
-        // the people of the scene, for the weather to leave out of the snow and wetness it lays over the ground (their
-        // depth is a low poly mesh, whose flat faces took it as patches): each one's pelvis
+        // the people of the scene, for the weather to leave out of the wetness it lays over the ground and to lay the snow
+        // on as a dusting (their depth is a low poly mesh, whose flat faces took it as patches): each one's pelvis; and
+        // whether the view is a first-person one, with the player's hands and gun close in front of it
         if (D3D11::WeatherNeedsPeople())
         {
             std::vector<glm::vec3> people;
@@ -415,7 +416,7 @@ namespace IWXMVM::T6::Lights
             for (const auto& actor : Components::Actors::GetActors())
                 if (!actor.models.empty() && !actor.hidden && people.size() < 16)
                     pelvis({Types::BoneCameraTargetKind::Actor, static_cast<std::int32_t>(actor.id)});
-            D3D11::SetWeatherPeople(std::move(people));
+            D3D11::SetWeatherPeople(std::move(people), firstPersonClient.has_value());
         }
         if (std::ranges::none_of(scene, [](const Types::Actor& actor) { return actor.light.has_value(); }))
         {

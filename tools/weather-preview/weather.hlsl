@@ -426,27 +426,31 @@ float4 traceOf(float3 start, float3 ray, float light, float rough)
 // open, near enough to read
 float3 groundOf(float3 color, float2 uv, float3 dir, float t, float ambient, float light)
 {
-    // (not at the camera's own hands and gun, whose faces it would take as patches, nor on the people in the scene)
-    float fade = (1.0f - smoothstep(2200.0f, 3600.0f, t)) * smoothstep(30.0f, 70.0f, t);
+    // (in a first-person view not at the camera's own hands and gun, whose faces it would take as patches; in any other
+    // view it goes as near as there is a surface to read: a person filmed close up has the same as one far off)
+    float nearFade = peopleInfo.y > 0.5f ? smoothstep(30.0f, 70.0f, t) : smoothstep(2.0f, 8.0f, t);
+    float fade = (1.0f - smoothstep(2200.0f, 3600.0f, t)) * nearFade;
     if (fade <= 0.0f)
         return color;
-    fade *= 1.0f - peopleAt(camPos.xyz + dir * t);
-    if (fade <= 0.0f)
-        return color;
+    // (the people in the scene, whose depth is a few flat faces: no wetness or puddles on them, and what covers the ground
+    // lies on them as a dusting, on what faces up)
+    float held = peopleAt(camPos.xyz + dir * t);
     float4 surface = surfaceAt(uv, dir, t);
     float3 n = surface.xyz;
-    float up = smoothstep(0.62f, 0.88f, n.z) * fade * surface.w;
-    if (up <= 0.0f)
+    float lies = smoothstep(0.62f, 0.88f, n.z) * fade * surface.w;
+    if (lies <= 0.0f)
         return color;
     float3 rel = dir * t;
     float2 xy = camPos.xy + rel.xy;
-    if (grade.y > 0.0f)
-        up *= 1.0f - grade.y * coveredAt(rel);
-    if (up <= 0.0f)
+    // (under a roof it is neither wet nor covered)
+    float roofed = grade.y > 0.0f ? 1.0f - grade.y * coveredAt(rel) : 1.0f;
+    lies *= roofed;
+    float up = lies * (1.0f - held);
+    if (lies <= 0.0f)
         return color;
     float3 view = normalize(dir);
     float fres = 0.06f + 0.94f * pow(1.0f - saturate(dot(n, -view)), 4.0f);
-    if (ground.x > 0.0f || ground.y > 0.0f)
+    if (up > 0.0f && (ground.x > 0.0f || ground.y > 0.0f))
     {
         float wet = ground.x * up;
         float field = fbm2(xy / 110.0f + 17.0f);
@@ -491,9 +495,20 @@ float3 groundOf(float3 color, float2 uv, float3 dir, float t, float ambient, flo
         float2 patch = float2(dot(xy, along), dot(xy, float2(-along.y, along.x)));
         float shape = fbm2(lerp(xy / 38.0f, patch / float2(150.0f, 26.0f), stretch));
         float x = ground.w * 1.25f + (shape - 0.5f) * 0.8f;
-        float m = smoothstep(0.3f, 0.75f, x) * smoothstep(0.5f, 0.85f, n.z) * fade;
-        if (grade.y > 0.0f)
-            m *= 1.0f - grade.y * coveredAt(rel);
+        float m = smoothstep(0.3f, 0.75f, x) * smoothstep(0.5f, 0.85f, n.z);
+        if (held > 0.0f)
+        {
+            // (on a person: flecks of it on what faces up most, about as much of that as the ground has covered; from
+            // so far off that the flecks are finer than a pixel it is as even a dusting)
+            float cell = 2.2f;
+            float dust = saturate(ground.w * 1.2f);
+            float edge = 0.5f + (0.5f - dust) * 0.4f;
+            float noise = fbm2((rel.xy + camPos.xy + rel.z * float2(0.7f, -0.5f)) / cell);
+            float across = t * pixel.y * 2.0f * tanY / cell;
+            float fleck = lerp(smoothstep(edge - 0.07f, edge + 0.07f, noise), dust, smoothstep(0.4f, 1.2f, across));
+            m = lerp(m, smoothstep(0.78f, 0.97f, n.z) * fleck, held);
+        }
+        m *= fade * roofed;
         float3 lit = coverColor.rgb * lerp(0.5f, 1.05f, light);
         float grey = dot(color, float3(0.299f, 0.587f, 0.114f));
         color = lerp(color, lit * (0.88f + 0.12f * saturate(grey * 2.0f)), m * 0.92f);

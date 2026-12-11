@@ -340,3 +340,37 @@ TEST("rain and storms start with some rain on the lens, the other kinds of weath
     }
     CHECK(wet == 2);
 }
+
+TEST("the people are handed to the shader, with whether the view is a first-person one")
+{
+    Weather weather;
+    weather.cover = 0.6f;
+    const std::vector<glm::vec3> people = {{100.0f, 200.0f, 36.0f}, {-40.0f, 5.0f, 30.0f}};
+    Frame frame;
+    // (not a first-person view unless it is said to be: the ground's cover goes right up to what is filmed close)
+    CHECK(!frame.viewmodel);
+    auto constants = Build(weather, LookingAlongX(), frame, people);
+    CHECK(constants.peopleInfo[0] == 2.0f);
+    CHECK(constants.peopleInfo[1] == 0.0f);
+    CHECK(constants.people[0][0] == 100.0f && constants.people[0][1] == 200.0f && constants.people[0][2] == 36.0f);
+    CHECK(constants.people[1][0] == -40.0f);
+    frame.viewmodel = true;
+    constants = Build(weather, LookingAlongX(), frame, people);
+    CHECK(constants.peopleInfo[1] == 1.0f);
+    // (none given: none, and the view's kind is still told)
+    constants = Build(weather, LookingAlongX(), frame, {});
+    CHECK(constants.peopleInfo[0] == 0.0f);
+    CHECK(constants.peopleInfo[1] == 1.0f);
+}
+
+TEST("no more people than the shader has room for are handed to it")
+{
+    Weather weather;
+    weather.cover = 0.6f;
+    std::vector<glm::vec3> crowd;
+    for (int i = 0; i < 40; ++i)
+        crowd.emplace_back(static_cast<float>(i), 0.0f, 36.0f);
+    const auto constants = Build(weather, LookingAlongX(), Frame{}, crowd);
+    CHECK(constants.peopleInfo[0] == static_cast<float>(MAX_PEOPLE));
+    CHECK(constants.people[MAX_PEOPLE - 1][0] == static_cast<float>(MAX_PEOPLE - 1));
+}

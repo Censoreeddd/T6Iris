@@ -303,6 +303,7 @@ namespace IWXMVM::D3D11::WeatherMath
         constants.dust[3] = static_cast<float>(std::fmod(seconds * 0.12, 1000.0));
         const auto count = std::min<std::size_t>(people.size(), MAX_PEOPLE);
         constants.peopleInfo[0] = static_cast<float>(count);
+        constants.peopleInfo[1] = frame.viewmodel ? 1.0f : 0.0f;
         for (std::size_t i = 0; i < count; ++i)
             for (int k = 0; k < 3; ++k)
                 constants.people[i][k] = people[i][k];

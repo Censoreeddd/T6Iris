@@ -74,7 +74,9 @@ namespace IWXMVM::D3D11::WeatherMath
     };
 
     // The frame being drawn: its size, the depth buffer's near plane and whether it is reversed (2) or not (1), and the
-    // film's time in seconds
+    // film's time in seconds; viewmodel: the view is a first-person one, with the player's hands and gun close in front
+    // of it (the ground's cover and wetness are kept off what is that near, whose faces they would take as patches;
+    // in any other view they go as near as there is a surface to read)
     struct Frame
     {
         float width = 1920.0f;
@@ -82,6 +84,7 @@ namespace IWXMVM::D3D11::WeatherMath
         float zNear = 1.0f;
         int depthMode = 2;
         double seconds = 0.0;
+        bool viewmodel = false;
     };
 
     // drops that fall as streaks (not flakes, grains or embers): what lightning and the rings of rain go with

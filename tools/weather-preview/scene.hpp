@@ -22,6 +22,8 @@ struct SceneLook
     bool lamps = false;
     bool windowsLit = false;
     int kind = 0;  // 0: a narrow street between tall buildings, 1: a wide plaza with low buildings and a lot of sky
+    bool person = false;  // a figure of boxes (dark clothes, a pack, a rifle) standing on the ground, its feet at personAt
+    float3 personAt{0.0f, 0.0f, 0.0f};
 };
 
 inline float sc_hash(int x, int y, int z = 0)
@@ -119,6 +121,23 @@ inline Scene RenderScene(const SceneCamera& cam, const SceneLook& L, int w, int 
     // a block across the end of the street
     if (L.kind == 0)
         boxes.push_back({float3(9000.0f, -2500.0f, 0.0f), float3(9800.0f, 2500.0f, 1600.0f), float3(0.34f, 0.32f, 0.30f)});
+    // a person, as the game's depth has one: flat faces (its pelvis is 36 units up, as the game's people's are)
+    if (L.person)
+    {
+        const float3 o = L.personAt;
+        const float3 cloth(0.07f, 0.09f, 0.13f), gear(0.10f, 0.11f, 0.12f);
+        auto box = [&](float x0, float y0, float z0, float x1, float y1, float z1, const float3& c) {
+            boxes.push_back({float3(o.x + x0, o.y + y0, o.z + z0), float3(o.x + x1, o.y + y1, o.z + z1), c});
+        };
+        box(-4, -9, 0, 4, -2, 34, cloth);    // legs
+        box(-4, 2, 0, 4, 9, 34, cloth);
+        box(-6, -10, 34, 6, 10, 57, cloth);  // body
+        box(-3, -17, 40, 3, -10, 58, cloth); // arms
+        box(-3, 10, 40, 3, 17, 58, cloth);
+        box(-5, -5, 57, 5, 5, 68, cloth);    // head and hood
+        box(-14, -7, 40, -6, 7, 56, gear);   // pack
+        box(6, 3, 46, 46, 6, 50, gear);      // rifle, its muzzle well out of reach of the body
+    }
     const float el = L.sunElevation * 3.14159265f / 180.0f, az = L.sunAzimuth * 3.14159265f / 180.0f;
     const float3 sun(std::cos(el) * std::cos(az), std::cos(el) * std::sin(az), std::sin(el));
     const float zNear = 4.0f;

@@ -145,10 +145,12 @@ namespace IWXMVM::D3D11
     // Before the shine's and the rest's. Any thread.
     void SetFog(float density, float height, float level);
     void SetWeather(const Weather& weather);
-    // The people of the scene (the demo's players and the actors) as the weather leaves them out of what it lays over the
-    // ground (snow, wetness): the middle of each (its pelvis). Their depth is a low poly mesh, whose flat faces took
-    // the cover as patches. Handed over each frame of a film while WeatherNeedsPeople says so. Any thread.
-    void SetWeatherPeople(std::vector<glm::vec3> centres);
+    // The people of the scene (the demo's players and the actors) as the weather leaves them out of the wetness of the
+    // ground (and lays the snow on them as a dusting, not as the ground's patches): the middle of each (its pelvis).
+    // Their depth is a low poly mesh, whose flat faces took the wetness and the cover as patches. viewmodel: the view is a
+    // first-person one, with the player's hands and gun close in front of it (what the cover and the wetness keep off).
+    // Handed over each frame of a film while WeatherNeedsPeople says so. Any thread.
+    void SetWeatherPeople(std::vector<glm::vec3> centres, bool viewmodel);
     bool WeatherNeedsPeople();
 
     // A particle emitter of the scene (Types::ParticleEmitter) as the renderer draws it: its values as its keys have
