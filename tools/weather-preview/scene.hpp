@@ -2,6 +2,9 @@
 // night) and a far ridge, ray cast to a frame and a depth buffer as the game's pass would read them.
 #pragma once
 #include "hlsl_emu.hpp"
+#include <algorithm>
+#include <array>
+#include <map>
 #include <vector>
 
 struct SceneCamera
@@ -22,7 +25,7 @@ struct SceneLook
     bool lamps = false;
     bool windowsLit = false;
     int kind = 0;  // 0: a narrow street between tall buildings, 1: a wide plaza with low buildings and a lot of sky
-    bool person = false;  // a figure of boxes (dark clothes, a pack, a rifle) standing on the ground, its feet at personAt
+    bool person = false;  // a figure of flat faces (dark clothes, a pack, a rifle) standing on the ground, its feet at personAt
     float3 personAt{0.0f, 0.0f, 0.0f};
 };
 
@@ -47,6 +50,64 @@ struct SceneBox
 {
     float3 lo, hi, color;
 };
+
+// a flat face of a low poly model
+struct SceneTri
+{
+    float3 a, b, c, color;
+};
+
+inline float3 sc_cross(const float3& a, const float3& b)
+{
+    return float3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+
+// a blob of flat faces, as a low poly model's body parts are: an icosahedron (20 faces; 80 with one split of each), its
+// corners pushed in and out a little, stretched to the radii and turned by yaw (radians) about the vertical
+inline void sc_blob(std::vector<SceneTri>& tris, const float3& centre, const float3& radii, int splits, int seed, const float3& color,
+                    float yaw = 0.0f, float rough = 0.12f)
+{
+    const float g = 1.6180339887f;
+    std::vector<float3> v = {{-1, g, 0}, {1, g, 0}, {-1, -g, 0}, {1, -g, 0}, {0, -1, g}, {0, 1, g},
+                             {0, -1, -g}, {0, 1, -g}, {g, 0, -1}, {g, 0, 1}, {-g, 0, -1}, {-g, 0, 1}};
+    for (auto& p : v)
+        p = h_normalize(p);
+    std::vector<std::array<int, 3>> f = {{0, 11, 5}, {0, 5, 1}, {0, 1, 7}, {0, 7, 10}, {0, 10, 11}, {1, 5, 9}, {5, 11, 4},
+                                         {11, 10, 2}, {10, 7, 6}, {7, 1, 8}, {3, 9, 4}, {3, 4, 2}, {3, 2, 6}, {3, 6, 8},
+                                         {3, 8, 9}, {4, 9, 5}, {2, 4, 11}, {6, 2, 10}, {8, 6, 7}, {9, 8, 1}};
+    for (int s = 0; s < splits; ++s)
+    {
+        std::vector<std::array<int, 3>> next;
+        std::map<std::pair<int, int>, int> mids;
+        auto mid = [&](int a, int b) {
+            const auto key = std::make_pair(std::min(a, b), std::max(a, b));
+            auto it = mids.find(key);
+            if (it != mids.end())
+                return it->second;
+            v.push_back(h_normalize((v[a] + v[b]) * 0.5f));
+            return mids[key] = int(v.size()) - 1;
+        };
+        for (const auto& t : f)
+        {
+            const int ab = mid(t[0], t[1]), bc = mid(t[1], t[2]), ca = mid(t[2], t[0]);
+            next.push_back({t[0], ab, ca});
+            next.push_back({t[1], bc, ab});
+            next.push_back({t[2], ca, bc});
+            next.push_back({ab, bc, ca});
+        }
+        f = next;
+    }
+    std::vector<float3> world(v.size());
+    const float cy = std::cos(yaw), sy = std::sin(yaw);
+    for (size_t i = 0; i < v.size(); ++i)
+    {
+        const float k = 1.0f + rough * (2.0f * sc_hash(int(i), seed, 21) - 1.0f);
+        const float3 p(v[i].x * radii.x * k, v[i].y * radii.y * k, v[i].z * radii.z * k);
+        world[i] = centre + float3(p.x * cy - p.y * sy, p.x * sy + p.y * cy, p.z);
+    }
+    for (const auto& t : f)
+        tris.push_back({world[t[0]], world[t[1]], world[t[2]], color});
+}
 
 struct Scene
 {
@@ -121,22 +182,32 @@ inline Scene RenderScene(const SceneCamera& cam, const SceneLook& L, int w, int 
     // a block across the end of the street
     if (L.kind == 0)
         boxes.push_back({float3(9000.0f, -2500.0f, 0.0f), float3(9800.0f, 2500.0f, 1600.0f), float3(0.34f, 0.32f, 0.30f)});
-    // a person, as the game's depth has one: flat faces (its pelvis is 36 units up, as the game's people's are)
+    // a person, as the game's depth has one: flat faces, each facing its own way (its pelvis is 36 units up, as the game's
+    // people's are, and it faces +x)
+    std::vector<SceneTri> tris;
+    float3 figureAt(0.0f);
     if (L.person)
     {
         const float3 o = L.personAt;
-        const float3 cloth(0.07f, 0.09f, 0.13f), gear(0.10f, 0.11f, 0.12f);
+        const float3 cloth(0.07f, 0.09f, 0.13f), vest(0.06f, 0.07f, 0.075f), gear(0.10f, 0.11f, 0.12f);
+        auto at = [&](float x, float y, float z) { return float3(o.x + x, o.y + y, o.z + z); };
         auto box = [&](float x0, float y0, float z0, float x1, float y1, float z1, const float3& c) {
             boxes.push_back({float3(o.x + x0, o.y + y0, o.z + z0), float3(o.x + x1, o.y + y1, o.z + z1), c});
         };
-        box(-4, -9, 0, 4, -2, 34, cloth);    // legs
-        box(-4, 2, 0, 4, 9, 34, cloth);
-        box(-6, -10, 34, 6, 10, 57, cloth);  // body
-        box(-3, -17, 40, 3, -10, 58, cloth); // arms
-        box(-3, 10, 40, 3, 17, 58, cloth);
-        box(-5, -5, 57, 5, 5, 68, cloth);    // head and hood
-        box(-14, -7, 40, -6, 7, 56, gear);   // pack
-        box(6, 3, 46, 46, 6, 50, gear);      // rifle, its muzzle well out of reach of the body
+        sc_blob(tris, at(0, 0, 63), float3(6.6f, 5.8f, 7.8f), 1, 1, cloth, 0.2f);        // head in its hood
+        sc_blob(tris, at(-1, 0, 47), float3(8.5f, 12.5f, 13.5f), 1, 2, vest, 0.1f);      // chest
+        sc_blob(tris, at(0, 0, 35), float3(7.5f, 10.5f, 6.5f), 1, 3, cloth, -0.1f);      // hips
+        sc_blob(tris, at(0, 12.5f, 55), float3(6.5f, 6.5f, 5.5f), 0, 4, cloth, 0.4f);    // shoulders
+        sc_blob(tris, at(0, -12.5f, 55), float3(6.5f, 6.5f, 5.5f), 0, 5, cloth, -0.3f);
+        sc_blob(tris, at(4, 15.5f, 47), float3(4.5f, 4.5f, 10.0f), 0, 6, cloth, 0.2f);   // arms
+        sc_blob(tris, at(8, -14.0f, 48), float3(10.0f, 4.5f, 4.5f), 0, 7, cloth, -0.2f);
+        sc_blob(tris, at(0, 5.5f, 22), float3(5.5f, 5.5f, 13.0f), 1, 8, cloth, 0.3f);    // legs
+        sc_blob(tris, at(0, -5.5f, 22), float3(5.5f, 5.5f, 13.0f), 1, 9, cloth, -0.2f);
+        sc_blob(tris, at(2, 5.5f, 7), float3(5.5f, 5.0f, 8.5f), 0, 10, cloth, 0.1f);
+        sc_blob(tris, at(2, -5.5f, 7), float3(5.5f, 5.0f, 8.5f), 0, 11, cloth, 0.5f);
+        sc_blob(tris, at(-11, 0, 48), float3(7.5f, 9.5f, 12.0f), 0, 12, gear, 0.2f);     // pack
+        box(6, 3, 46, 46, 6, 50, gear);                                                   // rifle, its muzzle well out of reach of the body
+        figureAt = at(0, 0, 36);
     }
     const float el = L.sunElevation * 3.14159265f / 180.0f, az = L.sunAzimuth * 3.14159265f / 180.0f;
     const float3 sun(std::cos(el) * std::cos(az), std::cos(el) * std::sin(az), std::sin(el));
@@ -241,6 +312,42 @@ inline Scene RenderScene(const SceneCamera& cam, const SceneLook& L, int w, int 
                             emissive = float3(1.0f, 0.78f, 0.45f) * 0.9f;
                     }
                 }
+            }
+            // the figure's flat faces (only for the rays that pass near it)
+            if (!tris.empty())
+            {
+                const float3 oc = cam.pos - figureAt;
+                const float qb = h_dot(oc, d), qa = h_dot(d, d), qc = h_dot(oc, oc) - 56.0f * 56.0f;
+                if (qb * qb - qa * qc > 0.0f)
+                    for (size_t k = 0; k < tris.size(); ++k)
+                    {
+                        const auto& tri = tris[k];
+                        const float3 e1 = tri.b - tri.a, e2 = tri.c - tri.a;
+                        const float3 pv = sc_cross(d, e2);
+                        const float det = h_dot(e1, pv);
+                        if (std::fabs(det) < 1e-9f)
+                            continue;
+                        const float inv = 1.0f / det;
+                        const float3 tv = cam.pos - tri.a;
+                        const float bu = h_dot(tv, pv) * inv;
+                        if (bu < 0.0f || bu > 1.0f)
+                            continue;
+                        const float3 qv = sc_cross(tv, e1);
+                        const float bv = h_dot(d, qv) * inv;
+                        if (bv < 0.0f || bu + bv > 1.0f)
+                            continue;
+                        const float tt = h_dot(e2, qv) * inv;
+                        if (tt <= 0.0f || tt >= bestT)
+                            continue;
+                        bestT = tt;
+                        sky = false;
+                        float3 fn = h_normalize(sc_cross(e1, e2));
+                        if (h_dot(fn, d) > 0.0f)
+                            fn = -fn;
+                        n = fn;
+                        albedo = tri.color * (0.8f + 0.4f * sc_hash(int(k), 5, 17));
+                        emissive = float3(0.0f);
+                    }
             }
             float3 color;
             if (sky)

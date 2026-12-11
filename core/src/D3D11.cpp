@@ -9035,14 +9035,16 @@ float4 ps(VS_OUTPUT input) : SV_Target
                 }
             }
             // (for the log: what the ground's effects are told, when it changes)
-            static std::size_t peopleLogged = 99;
+            static std::size_t peopleLogged = 9999;
             static bool viewmodelLogged = false;
             if (people.size() != peopleLogged || viewmodel != viewmodelLogged)
             {
                 peopleLogged = people.size();
                 viewmodelLogged = viewmodel;
-                LOG_DEBUG("D3D11: the weather leaves {} {} out of the wetness of the ground (the view is {})",
+                LOG_DEBUG("D3D11: the weather is told of {} {} in the scene, the {} nearest the camera get the soft dusting of snow "
+                          "and no wetness (the view is {})",
                           people.size(), people.size() == 1 ? "person" : "people",
+                          std::min(people.size(), WeatherMath::MAX_PEOPLE),
                           viewmodel ? "a first-person one: nothing within a metre or two is covered" : "not a first-person one");
             }
             WeatherMath::Camera camera;

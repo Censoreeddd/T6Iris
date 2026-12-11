@@ -363,14 +363,23 @@ TEST("the people are handed to the shader, with whether the view is a first-pers
     CHECK(constants.peopleInfo[1] == 1.0f);
 }
 
-TEST("no more people than the shader has room for are handed to it")
+TEST("no more people than the shader has room for are handed to it, and of a crowd the nearest ones")
 {
     Weather weather;
     weather.cover = 0.6f;
+    // (the camera is at 10, 20, 30; the crowd goes from near it to far, the farthest first)
     std::vector<glm::vec3> crowd;
     for (int i = 0; i < 40; ++i)
-        crowd.emplace_back(static_cast<float>(i), 0.0f, 36.0f);
+        crowd.emplace_back(10.0f + static_cast<float>(40 - i) * 5.0f, 20.0f, 30.0f);
     const auto constants = Build(weather, LookingAlongX(), Frame{}, crowd);
     CHECK(constants.peopleInfo[0] == static_cast<float>(MAX_PEOPLE));
-    CHECK(constants.people[MAX_PEOPLE - 1][0] == static_cast<float>(MAX_PEOPLE - 1));
+    // the 16 nearest are 5 to 80 units off in x: none of the farther ones (past 80) are in it
+    float farthest = 0.0f;
+    for (std::size_t i = 0; i < MAX_PEOPLE; ++i)
+        farthest = std::max(farthest, constants.people[i][0] - 10.0f);
+    CHECK_NEAR(farthest, 80.0f, 0.001f);
+    // (and a smaller crowd goes as it is)
+    crowd.resize(3);
+    const auto few = Build(weather, LookingAlongX(), Frame{}, crowd);
+    CHECK(few.peopleInfo[0] == 3.0f);
 }

@@ -301,12 +301,24 @@ namespace IWXMVM::D3D11::WeatherMath
         constants.dust[1] = static_cast<float>(std::fmod(-windDirection.x * dustRun, 4096.0));
         constants.dust[2] = static_cast<float>(std::fmod(-windDirection.y * dustRun, 4096.0));
         constants.dust[3] = static_cast<float>(std::fmod(seconds * 0.12, 1000.0));
-        const auto count = std::min<std::size_t>(people.size(), MAX_PEOPLE);
-        constants.peopleInfo[0] = static_cast<float>(count);
+        // the people the shader has room for: of a crowd (a demo's players, the actors besides), the ones nearest the camera,
+        // which are the ones that are seen close enough to read
+        std::vector<glm::vec3> nearest(people.begin(), people.end());
+        if (nearest.size() > MAX_PEOPLE)
+        {
+            const auto distance = [&](const glm::vec3& at) {
+                const auto away = at - camera.position;
+                return glm::dot(away, away);
+            };
+            std::stable_sort(nearest.begin(), nearest.end(),
+                             [&](const glm::vec3& a, const glm::vec3& b) { return distance(a) < distance(b); });
+            nearest.resize(MAX_PEOPLE);
+        }
+        constants.peopleInfo[0] = static_cast<float>(nearest.size());
         constants.peopleInfo[1] = frame.viewmodel ? 1.0f : 0.0f;
-        for (std::size_t i = 0; i < count; ++i)
+        for (std::size_t i = 0; i < nearest.size(); ++i)
             for (int k = 0; k < 3; ++k)
-                constants.people[i][k] = people[i][k];
+                constants.people[i][k] = nearest[i][k];
         return constants;
     }
 }  // namespace IWXMVM::D3D11::WeatherMath

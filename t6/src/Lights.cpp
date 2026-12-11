@@ -403,19 +403,30 @@ namespace IWXMVM::T6::Lights
         }
         // the people of the scene, for the weather to leave out of the wetness it lays over the ground and to lay the snow
         // on as a dusting (their depth is a low poly mesh, whose flat faces took it as patches): each one's pelvis; and
-        // whether the view is a first-person one, with the player's hands and gun close in front of it
+        // whether the view is a first-person one, with the player's hands and gun close in front of it. All of them, the
+        // actors first (a demo's own players can fill the weather's room by themselves: it keeps the ones nearest the camera)
         if (D3D11::WeatherNeedsPeople())
         {
+            constexpr std::size_t MOST_PEOPLE = 96;
             std::vector<glm::vec3> people;
             const auto pelvis = [&](const Types::BoneCameraTarget& target) {
-                if (const auto bone = Mod::GetGameInterface()->GetTargetBone(target, "j_mainroot"))
-                    people.push_back(bone->position);
+                if (people.size() < MOST_PEOPLE)
+                    if (const auto bone = Mod::GetGameInterface()->GetTargetBone(target, "j_mainroot"))
+                        people.push_back(bone->position);
             };
-            for (std::int32_t client = 0; client < 18 && people.size() < 16; ++client)
-                pelvis({Types::BoneCameraTargetKind::Player, client});
             for (const auto& actor : Components::Actors::GetActors())
-                if (!actor.models.empty() && !actor.hidden && people.size() < 16)
+                if (!actor.models.empty() && !actor.hidden)
                     pelvis({Types::BoneCameraTargetKind::Actor, static_cast<std::int32_t>(actor.id)});
+            const auto actorsFound = people.size();
+            for (std::int32_t client = 0; client < 18; ++client)
+                pelvis({Types::BoneCameraTargetKind::Player, client});
+            // (for the log, when it changes: whether the actors are among the people it is told of)
+            static std::pair<std::size_t, std::size_t> told{9999, 9999};
+            if (told != std::pair{actorsFound, people.size() - actorsFound})
+            {
+                told = {actorsFound, people.size() - actorsFound};
+                LOG_DEBUG("T6: the weather is told of the pelvis of {} actors and {} players", told.first, told.second);
+            }
             D3D11::SetWeatherPeople(std::move(people), firstPersonClient.has_value());
         }
         if (std::ranges::none_of(scene, [](const Types::Actor& actor) { return actor.light.has_value(); }))
