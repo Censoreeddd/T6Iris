@@ -1,6 +1,7 @@
 #include "StdInclude.hpp"
 #include "Preferences.hpp"
 
+#include "IconsFontAwesome6.h"
 #include "UI/Theme.hpp"
 #include "UI/Styles.hpp"
 #include "UI/Motions.hpp"
@@ -24,17 +25,32 @@ namespace IWXMVM::UI
         // whether a control changed a preference this frame, to save them once (not every frame of a drag)
         bool changed = false;
 
-        // the picker's tiles, three to a row (in ems): which is the width its hints wrap at
+        // the picker's tiles (in ems): as wide as 6.4 at the least, with a gap between
         constexpr float TILE_WIDTH = 6.4f;
         constexpr float TILE_GAP = 0.5f;
-        constexpr float TILES_WIDTH = TILE_WIDTH * 3.0f + TILE_GAP * 2.0f;
 
-        // a hint under the picker, in the muted color, wrapped at the picker's width (not the window's, which sizes
-        // itself to what is in it)
+        // How the tiles of a picker go in the room the page has: as many to a row as fit (two to four), each as wide as
+        // makes them fill it
+        struct Grid
+        {
+            int perRow;
+            float width;
+            float gap;
+        };
+        Grid TileGrid()
+        {
+            const float fontSize = ImGui::GetFontSize();
+            const float gap = std::floor(fontSize * TILE_GAP);
+            const float room = ImGui::GetContentRegionAvail().x;
+            const int perRow = std::clamp(static_cast<int>((room + gap) / (fontSize * TILE_WIDTH + gap)), 2, 4);
+            return {perRow, std::floor((room - gap * static_cast<float>(perRow - 1)) / static_cast<float>(perRow)), gap};
+        }
+
+        // a hint under a picker, in the muted color, wrapped at the window's edge
         void Hint(const std::string& text)
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * TILES_WIDTH);
+            ImGui::PushTextWrapPos(0.0f);
             ImGui::TextUnformatted(text.c_str());
             ImGui::PopTextWrapPos();
             ImGui::PopStyleColor();
@@ -337,7 +353,6 @@ namespace IWXMVM::UI
         // The editor's look: Classic, or a built-in one, each a little picture of itself, the one in use ringed
         void DrawLookPicker(PreferencesConfiguration& preferences)
         {
-            ImGui::TextDisabled("UI");
             std::vector<LookChoice> choices;
             const auto classicShape =
                 Styles::ClassicShape(preferences.uiRounding, preferences.uiSpacing, preferences.uiBorders);
@@ -356,15 +371,15 @@ namespace IWXMVM::UI
             }
 
             const float fontSize = ImGui::GetFontSize();
-            const float gap = fontSize * TILE_GAP;
-            const float tileWidth = std::floor(fontSize * TILE_WIDTH), tileHeight = std::floor(tileWidth * 0.62f);
+            const auto grid = TileGrid();
+            const float gap = grid.gap, tileWidth = grid.width, tileHeight = std::floor(tileWidth * 0.62f);
             const auto& current = Theme::Current();
             auto* draw = ImGui::GetWindowDrawList();
             for (std::size_t i = 0; i < choices.size(); ++i)
             {
                 const auto& choice = choices[i];
                 const std::string name(choice.name);
-                if (i % 3 != 0)
+                if (i % static_cast<std::size_t>(grid.perRow) != 0)
                     ImGui::SameLine(0.0f, gap);
                 ImGui::BeginGroup();
                 ImGui::PushID(name.c_str());
@@ -510,7 +525,6 @@ namespace IWXMVM::UI
         // demo of itself playing, the one in use ringed
         void DrawMotionPicker(PreferencesConfiguration& preferences)
         {
-            ImGui::TextDisabled("Animation");
             const auto* look = Styles::Find(preferences.uiStyle);
             const auto* followed = Motions::Find(look ? look->motion : Styles::CLASSIC_MOTION);
             const auto& following = followed ? *followed : Motions::Smooth();
@@ -531,14 +545,14 @@ namespace IWXMVM::UI
 
             static std::array<MotionDemo, Motions::ALL.size() + 1> demos;
             const float fontSize = ImGui::GetFontSize();
-            const float gap = fontSize * TILE_GAP;
-            const float tileWidth = std::floor(fontSize * TILE_WIDTH), tileHeight = std::floor(tileWidth * 0.62f);
+            const auto grid = TileGrid();
+            const float gap = grid.gap, tileWidth = grid.width, tileHeight = std::floor(tileWidth * 0.62f);
             const auto& current = Theme::Current();
             auto* draw = ImGui::GetWindowDrawList();
             for (std::size_t i = 0; i < choices.size(); ++i)
             {
                 const auto& choice = choices[i];
-                if (i % 3 != 0)
+                if (i % static_cast<std::size_t>(grid.perRow) != 0)
                     ImGui::SameLine(0.0f, gap);
                 ImGui::BeginGroup();
                 ImGui::PushID(choice.name.c_str());
@@ -576,7 +590,13 @@ namespace IWXMVM::UI
     {
         float color[3] = {static_cast<float>((rgb >> 16) & 0xFF) / 255.0f, static_cast<float>((rgb >> 8) & 0xFF) / 255.0f,
                           static_cast<float>(rgb & 0xFF) / 255.0f};
-        if (!ImGui::ColorEdit3(label, color, ImGuiColorEditFlags_NoInputs))
+        const bool picked = ImGui::ColorEdit3(label, color, ImGuiColorEditFlags_NoInputs);
+        // (a fine outline round the swatch, which is the window's own color when it's the background's)
+        const auto swatch = ImGui::GetItemRectMin();
+        const float side = ImGui::GetFrameHeight();
+        ImGui::GetWindowDrawList()->AddRect(swatch, swatch + ImVec2(side, side), Theme::U32(Theme::Current().muted, 0.45f),
+                                            ImGui::GetStyle().FrameRounding);
+        if (!picked)
             return false;
         const auto channel = [](float value) {
             return static_cast<std::uint32_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
@@ -595,7 +615,6 @@ namespace IWXMVM::UI
             return;
         const std::string id(own.id);
         auto& tint = preferences.uiTints[id];
-        ImGui::TextDisabled("Colors");
         bool edited = false;
         // a picker: the color the look has now, and a change that makes it the user's
         const auto pick = [&](const char* label, std::optional<std::uint32_t>& value, Palettes::Color shown) {
@@ -638,61 +657,112 @@ namespace IWXMVM::UI
         }
     }
 
+    namespace
+    {
+        // The window's pages, one tab each
+        enum Page
+        {
+            PageLook,
+            PageAnimation,
+            PagePicture,
+            PagePeople,
+            PageGeneral,
+        };
+        // the one shown (kept while the game runs)
+        int shownPage = PageLook;
+
+        // what the tabs keep their motion by, apart from the side panel's
+        constexpr std::uint32_t TABS_ID = 0x50524546;
+
+        // whether a section has been begun on this page (the first has no room above it)
+        bool sectionBegun = false;
+
+        // A row of a page: its label at the left, then the field, which is as wide as it says (in ems) or what is left
+        constexpr float LABEL_WIDTH = 8.5f;
+        constexpr float FIELD_WIDTH = 16.0f;
+        void Row(const char* label, float fieldWidth = FIELD_WIDTH)
+        {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(label);
+            ImGui::SameLine(ImGui::GetFontSize() * LABEL_WIDTH);
+            ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * fieldWidth));
+        }
+
+        // A section of a page: its title in the muted color with a fine line after it across the page
+        void Section(const char* title)
+        {
+            const float fontSize = ImGui::GetFontSize();
+            if (sectionBegun)
+                ImGui::Dummy(ImVec2(0.0f, std::floor(fontSize * 0.8f)));
+            sectionBegun = true;
+            const auto& palette = Theme::Current();
+            auto* draw = ImGui::GetWindowDrawList();
+            const auto at = ImGui::GetCursorScreenPos();
+            const float width = ImGui::GetContentRegionAvail().x;
+            const auto size = ImGui::CalcTextSize(title);
+            draw->AddText(at, Theme::U32(palette.muted), title);
+            const float y = std::floor(at.y + size.y * 0.55f);
+            draw->AddLine(ImVec2(at.x + size.x + std::floor(fontSize * 0.6f), y), ImVec2(at.x + width, y),
+                          Theme::U32(palette.border, 0.8f));
+            ImGui::Dummy(ImVec2(width, size.y + std::floor(fontSize * 0.2f)));
+        }
+
+        // What a setting does, in the muted color under it, in line with its label (wrapped at the window's edge)
+        void Describe(const char* text)
+        {
+            const auto& style = ImGui::GetStyle();
+            const float indent = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x;
+            // (closer to its box than the next item is)
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() - std::floor(style.ItemSpacing.y * 0.5f));
+            ImGui::Indent(indent);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(text);
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+            ImGui::Unindent(indent);
+        }
+
+        // A box with what it does under it, and the whole of it as its tooltip if that says more
+        bool Toggle(const char* label, bool& value, const char* description, const char* tooltip = nullptr)
+        {
+            const bool pressed = ImGui::Checkbox(label, &value);
+            if (tooltip)
+                ImGui::SetItemTooltip("%s", tooltip);
+            Describe(description);
+            ImGui::Dummy(ImVec2(0.0f, std::floor(ImGui::GetFontSize() * 0.25f)));
+            return pressed;
+        }
+    }  // namespace
+
     // What a built-in look puts over the view, each of which can be left off (Classic has neither)
     void DrawLookWidgets(PreferencesConfiguration& preferences)
     {
-        ImGui::TextDisabled("Over the view");
-        changed |= ImGui::Checkbox("Tool strip", &preferences.uiToolStrip);
-        ImGui::SetItemTooltip("Buttons down the picture's left edge: Add, the scene list, the camera (it switches "
-                              "between the free and the dolly camera) and the gizmo's modes. Off, the gizmo's "
-                              "row is at its top left, as in Classic.");
-        ImGui::SameLine();
-        changed |= ImGui::Checkbox("Readouts", &preferences.uiReadouts);
-        ImGui::SetItemTooltip("Chips along the picture's bottom edge: how long a recording has run, its size and rate, "
-                              "and the film's time.");
-        ImGui::SameLine();
+        changed |= Toggle("Tool strip", preferences.uiToolStrip,
+                          "Buttons down the picture's left edge: add, scene list, camera, gizmo.",
+                          "Buttons down the picture's left edge: Add, the scene list, the camera (it switches "
+                          "between the free and the dolly camera) and the gizmo's modes. Off, the gizmo's "
+                          "row is at its top left, as in Classic.");
+        changed |= Toggle("Readouts", preferences.uiReadouts,
+                          "Chips along the bottom edge: recording time, size, rate and film time.",
+                          "Chips along the picture's bottom edge: how long a recording has run, its size and rate, "
+                          "and the film's time.");
         // (it sits beside the strip)
         ImGui::BeginDisabled(!preferences.uiToolStrip);
-        changed |= ImGui::Checkbox("Scene list", &preferences.uiSceneList);
+        changed |= Toggle("Scene list", preferences.uiSceneList,
+                          "A card beside the strip listing the scene's actors, effects, props and lights.",
+                          "A card beside the strip with the scene's actors, effects, props and lights: click one to "
+                          "select it, double-click to fly the camera to it, and the eye hides it. It is also in the "
+                          "View menu. It needs the tool strip.");
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("A card beside the strip with the scene's actors, effects, props and lights: click one to "
-                              "select it, double-click to fly the camera to it, and the eye hides it. It is also in the "
-                              "View menu. It needs the tool strip.");
     }
 
-    void DrawMiscSection()
+    namespace
     {
-        auto& preferences = PreferencesConfiguration::Get();
-
-        const auto row = [](const char* text) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("%s", text);
-            ImGui::SameLine(ImGui::GetFontSize() * 7.0f);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
-        };
-
-        // the editor's look: Classic, or one of the built-in ones
-        DrawLookPicker(preferences);
-        const auto* look = Styles::Find(preferences.uiStyle);
-        ImGui::Dummy(ImVec2(0, 4));
-        if (look)
+        // the palette, shared with the launcher (Classic's colors): a dot of each one's accent (and the user's own
+        // last), the one in use ringed, seven a row, and the user's own three colors
+        void DrawPaletteColors(PreferencesConfiguration& preferences)
         {
-            // (a built-in look has corners, spacing and glass of its own, which the settings below don't change; its
-            // colors it starts with, and they can be changed here and put back)
-            Hint(std::format("The corners, spacing and layout are {}'s own. Choose Classic to set your own corners "
-                             "and spacing.",
-                             look->name));
-            ImGui::Dummy(ImVec2(0, 4));
-            DrawLookColors(preferences, *look);
-            ImGui::Dummy(ImVec2(0, 4));
-            DrawLookWidgets(preferences);
-            ImGui::Dummy(ImVec2(0, 4));
-        }
-        else
-        {
-            // the palette, shared with the launcher: a dot of each one's accent (and the user's own last), the one in
-            // use ringed, seven a row
-            ImGui::TextDisabled("Colors");
             const auto& current = Theme::Current();
             const float dot = ImGui::GetFrameHeight() * 1.1f;
             auto* drawList = ImGui::GetWindowDrawList();
@@ -747,216 +817,212 @@ namespace IWXMVM::UI
             }
         }
 
-        // how the editor moves: a style of animation, or the one the look goes with
-        ImGui::Dummy(ImVec2(0, 4));
-        DrawMotionPicker(preferences);
-        ImGui::Dummy(ImVec2(0, 4));
-
-        // the timeline's playhead: a colour of its own, or the palette's accent
-        changed |= ImGui::Checkbox("Timeline marker in its own color", &preferences.playheadOwnColor);
-        ImGui::SetItemTooltip("The line that shows where you are on the timeline; off, it takes the accent color");
-        if (preferences.playheadOwnColor)
-        {
-            ImGui::SameLine();
-            changed |= EditColor("##playheadColor", preferences.playheadColor);
-        }
-
-        // the shape: corners, spacing, borders and glass (Classic's own: a built-in look has its own of these, so only
+        // The shape: corners, spacing, borders and glass (Classic's own: a built-in look has its own of these, so only
         // a glass one has a wallpaper to choose)
-        const auto glassOn = [&] { return look ? look->glass : preferences.uiGlass; };
-        if (!look || look->glass)
+        void DrawStyle(PreferencesConfiguration& preferences, const Styles::Look* look)
         {
-            ImGui::Dummy(ImVec2(0, 4));
-            ImGui::TextDisabled("Style");
-        }
-        bool styled = false;
-        if (!look)
-        {
-            row("Corners");
-            styled |= ImGui::SliderFloat("##uiRounding", &preferences.uiRounding, 0.0f, 1.0f,
-                                         preferences.uiRounding < 0.01f ? "Square" : "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SetItemTooltip("Square to round corners on buttons, fields, panels and tabs");
-            row("Spacing");
-            constexpr std::array SPACINGS = {"Compact", "Normal", "Roomy"};
-            styled |= ImGui::Combo("##uiSpacing", &preferences.uiSpacing, SPACINGS.data(), static_cast<int>(SPACINGS.size()));
-            styled |= ImGui::Checkbox("Borders round fields and buttons", &preferences.uiBorders);
-            styled |= ImGui::Checkbox("Glass panels", &preferences.uiGlass);
-            ImGui::SetItemTooltip("See-through, frosted panels over a wallpaper");
-        }
-        if (glassOn())
-        {
-            row("Wallpaper");
-            const std::string own = look ? "The look's own" : "The palette's own";
-            const std::string wallpaper = preferences.uiWallpaper.empty()
-                                              ? own
-                                              : PathUtils::ToUtf8(PathUtils::FromUtf8(preferences.uiWallpaper).filename());
-            if (ImGui::BeginCombo("##uiWallpaper", wallpaper.c_str()))
+            // (a built-in look's shape is its own: only a glass one has something to set)
+            if (look && !look->glass)
+                return;
+            Section(look ? "Glass" : "Style");
+            const auto glassOn = [&] { return look ? look->glass : preferences.uiGlass; };
+            bool styled = false;
+            if (!look)
             {
-                if (ImGui::Selectable(own.c_str(), preferences.uiWallpaper.empty()))
+                Row("Corners");
+                styled |= ImGui::SliderFloat("##uiRounding", &preferences.uiRounding, 0.0f, 1.0f,
+                                             preferences.uiRounding < 0.01f ? "Square" : "%.2f",
+                                             ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SetItemTooltip("Square to round corners on buttons, fields, panels and tabs");
+                Row("Spacing");
+                constexpr std::array SPACINGS = {"Compact", "Normal", "Roomy"};
+                styled |= ImGui::Combo("##uiSpacing", &preferences.uiSpacing, SPACINGS.data(),
+                                       static_cast<int>(SPACINGS.size()));
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                styled |= ImGui::Checkbox("Borders round fields and buttons", &preferences.uiBorders);
+                styled |= ImGui::Checkbox("Glass panels", &preferences.uiGlass);
+                ImGui::SetItemTooltip("See-through, frosted panels over a wallpaper");
+            }
+            if (glassOn())
+            {
+                Row("Wallpaper");
+                const std::string own = look ? "The look's own" : "The palette's own";
+                const std::string wallpaper = preferences.uiWallpaper.empty()
+                                                  ? own
+                                                  : PathUtils::ToUtf8(PathUtils::FromUtf8(preferences.uiWallpaper).filename());
+                if (ImGui::BeginCombo("##uiWallpaper", wallpaper.c_str()))
                 {
-                    preferences.uiWallpaper.clear();
-                    changed = true;
-                }
-                if (ImGui::Selectable("An image file..."))
-                {
-                    if (const auto path = PathUtils::OpenFileDialog(
-                            false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
-                            "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.dds\0All Files\0*.*\0", "png"))
+                    if (ImGui::Selectable(own.c_str(), preferences.uiWallpaper.empty()))
                     {
-                        preferences.uiWallpaper = PathUtils::ToUtf8(*path);
+                        preferences.uiWallpaper.clear();
                         changed = true;
+                    }
+                    if (ImGui::Selectable("An image file..."))
+                    {
+                        if (const auto path = PathUtils::OpenFileDialog(
+                                false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                                "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.dds\0All Files\0*.*\0", "png"))
+                        {
+                            preferences.uiWallpaper = PathUtils::ToUtf8(*path);
+                            changed = true;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::SetItemTooltip("The picture behind the glass panels (PNG, JPG, BMP or DDS)");
+                // the liquid gradient's colours, which the editor's own colours come from while it's glass
+                if (!look)
+                {
+                    Row("Gradient");
+                    bool tinted = EditColor("Glow##uiGlassColor", preferences.uiGlassColor);
+                    ImGui::SameLine();
+                    tinted |= EditColor("Deep##uiGlassBase", preferences.uiGlassBase);
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Reset##uiGlassReset"))
+                    {
+                        preferences.uiGlassColor = 0x000000;
+                        preferences.uiGlassBase = 0x000000;
+                        tinted = true;
+                    }
+                    if (tinted)
+                    {
+                        UIManager::Get().ApplyPalette();
+                        changed = true;
+                    }
+                }
+            }
+            if (styled)
+            {
+                UIManager::Get().ApplyPalette();
+                changed = true;
+            }
+        }
+
+        // the font: Rubik, a Windows one, or a file
+        void DrawFont(PreferencesConfiguration& preferences)
+        {
+            Section("Text");
+            Row("Font");
+            const std::string shown = preferences.uiFont.empty() ? "Alte Haas Grotesk (T6Iris)"
+                                      : PathUtils::FromUtf8(preferences.uiFont).has_extension()
+                                          ? PathUtils::ToUtf8(PathUtils::FromUtf8(preferences.uiFont).filename())
+                                          : preferences.uiFont;
+            bool fontChanged = false;
+            if (ImGui::BeginCombo("##uiFont", shown.c_str()))
+            {
+                if (ImGui::Selectable("Alte Haas Grotesk (T6Iris)", preferences.uiFont.empty()))
+                {
+                    preferences.uiFont.clear();
+                    fontChanged = true;
+                }
+                for (const auto& font : Fonts::ALL)
+                {
+                    const std::string name(font.name);
+                    if (ImGui::Selectable(name.c_str(), preferences.uiFont == name))
+                    {
+                        preferences.uiFont = name;
+                        fontChanged = true;
+                    }
+                }
+                if (ImGui::Selectable("A font file..."))
+                {
+                    if (const auto path = PathUtils::OpenFileDialog(false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                                                                    "Fonts\0*.ttf;*.otf\0All Files\0*.*\0", "ttf"))
+                    {
+                        preferences.uiFont = PathUtils::ToUtf8(*path);
+                        fontChanged = true;
                     }
                 }
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip("The picture behind the glass panels (PNG, JPG, BMP or DDS)");
-            // the liquid gradient's colours, which the editor's own colours come from while it's glass
-            if (!look)
+            ImGui::SetItemTooltip("The editor's font. Its size is the UI scale's (View menu)");
+            if (fontChanged)
             {
-                row("Gradient");
-                bool tinted = EditColor("Glow##uiGlassColor", preferences.uiGlassColor);
-                ImGui::SameLine();
-                tinted |= EditColor("Deep##uiGlassBase", preferences.uiGlassBase);
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Reset##uiGlassReset"))
-                {
-                    preferences.uiGlassColor = 0x000000;
-                    preferences.uiGlassBase = 0x000000;
-                    tinted = true;
-                }
-                if (tinted)
-                {
-                    UIManager::Get().ApplyPalette();
-                    changed = true;
-                }
+                UIManager::Get().ReloadFonts();
+                changed = true;
             }
-        }
-        if (styled)
-        {
-            UIManager::Get().ApplyPalette();
-            changed = true;
         }
 
-        // the font: Rubik, a Windows one, or a file
-        ImGui::Dummy(ImVec2(0, 4));
-        ImGui::TextDisabled("Font");
-        row("Font");
-        const std::string shown = preferences.uiFont.empty() ? "Alte Haas Grotesk (T6Iris)"
-                                  : PathUtils::FromUtf8(preferences.uiFont).has_extension()
-                                      ? PathUtils::ToUtf8(PathUtils::FromUtf8(preferences.uiFont).filename())
-                                      : preferences.uiFont;
-        bool fontChanged = false;
-        if (ImGui::BeginCombo("##uiFont", shown.c_str()))
+        // Look: the editor's look (Classic, or a built-in one) with its colors, what it puts over the view, its shape
+        // and wallpaper, and the font
+        void DrawLookPage(PreferencesConfiguration& preferences)
         {
-            if (ImGui::Selectable("Alte Haas Grotesk (T6Iris)", preferences.uiFont.empty()))
+            const auto* look = Styles::Find(preferences.uiStyle);
+            DrawLookPicker(preferences);
+            // (where Classic's corners and spacing are)
+            if (look)
+                Hint(std::format("{} sets its own corners and spacing. Choose Classic to set yours.", look->name));
+            // (the picker and its hints are the page's first part: the next section has room above it)
+            sectionBegun = true;
+
+            Section("Colors");
+            if (look)
+                DrawLookColors(preferences, *look);
+            else
+                DrawPaletteColors(preferences);
+            // the timeline's playhead: a colour of its own, or the palette's accent
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            changed |= ImGui::Checkbox("Timeline marker in its own color", &preferences.playheadOwnColor);
+            ImGui::SetItemTooltip("The line that shows where you are on the timeline; off, it takes the accent color");
+            if (preferences.playheadOwnColor)
             {
-                preferences.uiFont.clear();
-                fontChanged = true;
+                ImGui::SameLine();
+                changed |= EditColor("##playheadColor", preferences.playheadColor);
             }
-            for (const auto& font : Fonts::ALL)
+
+            if (look)
             {
-                const std::string name(font.name);
-                if (ImGui::Selectable(name.c_str(), preferences.uiFont == name))
-                {
-                    preferences.uiFont = name;
-                    fontChanged = true;
-                }
+                Section("Over the view");
+                DrawLookWidgets(preferences);
             }
-            if (ImGui::Selectable("A font file..."))
-            {
-                if (const auto path = PathUtils::OpenFileDialog(false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
-                                                                "Fonts\0*.ttf;*.otf\0All Files\0*.*\0", "ttf"))
-                {
-                    preferences.uiFont = PathUtils::ToUtf8(*path);
-                    fontChanged = true;
-                }
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::SetItemTooltip("The editor's font. Its size is the UI scale's (View menu)");
-        if (fontChanged)
-        {
-            UIManager::Get().ReloadFonts();
-            changed = true;
+            DrawStyle(preferences, look);
+            DrawFont(preferences);
         }
 
-        ImGui::Dummy(ImVec2(0, 4));
-        changed |= ImGui::Checkbox("Blur and lens effects after ReShade's effects", &preferences.effectsAfterReShade);
-        ImGui::SetItemTooltip("Depth of field, blur, flares, lens dirt and the shutter are drawn over ReShade's effects, "
+        // Animation: how the editor moves
+        void DrawAnimationPage(PreferencesConfiguration& preferences)
+        {
+            DrawMotionPicker(preferences);
+            sectionBegun = true;
+        }
+
+        // Picture: what is drawn over the game's picture, and the camera
+        void DrawPicturePage(PreferencesConfiguration& preferences, bool t6)
+        {
+            Section("ReShade");
+            changed |= Toggle("Blur and lens effects after ReShade's effects", preferences.effectsAfterReShade,
+                              "Depth of field, blur, flares and lens dirt draw over ReShade's effects.",
+                              "Depth of field, blur, flares, lens dirt and the shutter are drawn over ReShade's effects, "
                               "not under them. For ReShade effects that read the depth, like MXAO, which shade a "
                               "blurred picture with sharp shadows otherwise. ReShade's grain or sharpening gets blurred "
                               "with it then");
-        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
-        {
-            changed |= ImGui::Checkbox("ReShade depth with anti-aliasing", &preferences.reshadeAntiAliasedDepth);
-            ImGui::SetItemTooltip("ReShade can't read the game's depth with its anti-aliasing (MSAA) on, so effects that "
-                                  "use the depth, like MXAO, depth of field or fog, see none. This gives them the depth "
-                                  "with its samples resolved to one, the one the lens blur reads, as ReShade's depth "
-                                  "texture. Its depth settings (reversed, upside down) are as without anti-aliasing. With "
-                                  "anti-aliasing off it does nothing");
-        }
-        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
-        {
-            changed |= ImGui::Checkbox("Hide the game's sun flare behind things", &preferences.hideGameSunFlare);
-            ImGui::SetItemTooltip("The game draws a flare, a glare and a whiteout of its own for the map's sun, and in the "
-                                  "editor's cameras its own check of what hides the sun didn't (the flare showed through "
-                                  "walls and props). With this on the editor looks at the depth buffer (and the map's "
-                                  "walls) round the sun and fades them out while it's behind something. Off, they're "
-                                  "the game's own. Not the Lens flare of the Camera tab, which has its own Hide behind "
-                                  "things");
-        }
-        changed |= ImGui::Checkbox("Logo animation at start", &preferences.showIntroLogo);
-        ImGui::SetItemTooltip("The logo plays once as the game starts (a click or a key skips it)");
-        if (ReleaseRepository(Mod::GetGameInterface()->GetGame()))
-        {
-            constexpr std::array MODES = {"Ask me", "Check without asking", "Never"};
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
-            changed |= ImGui::Combo("Check for updates at start", &preferences.updateCheck, MODES.data(),
-                                    static_cast<int>(MODES.size()));
-            ImGui::SetItemTooltip("As the game starts, the editor can look on GitHub for a newer release: one request to "
-                                  "github.com, with nothing downloaded or installed (a newer version is only told of, "
-                                  "with a link to its page). Ask me: it asks first, and nothing is sent unless you say "
-                                  "yes. Check without asking: it looks at every start. Never: it doesn't");
-            ImGui::BeginDisabled(UpdateCheck::IsLooking());
-            if (ImGui::Button("Check for updates now"))
-                UpdateCheck::CheckNow();
-            ImGui::EndDisabled();
-            if (const auto status = UpdateCheck::GetStatus(); !status.empty())
-            {
-                ImGui::SameLine();
-                ImGui::TextDisabled("%s", status.c_str());
-            }
-        }
-        if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
-        {
-            changed |= ImGui::Checkbox("Best model detail in demos", &preferences.bestModelDetail);
-            ImGui::SetItemTooltip("Guns, characters and the map's models are drawn at their most detailed however far they "
+            if (!t6)
+                return;
+            changed |= Toggle("ReShade depth with anti-aliasing", preferences.reshadeAntiAliasedDepth,
+                              "Lets depth effects (MXAO, depth of field, fog) work with anti-aliasing on.",
+                              "ReShade can't read the game's depth with its anti-aliasing (MSAA) on, so effects that "
+                              "use the depth, like MXAO, depth of field or fog, see none. This gives them the depth "
+                              "with its samples resolved to one, the one the lens blur reads, as ReShade's depth "
+                              "texture. Its depth settings (reversed, upside down) are as without anti-aliasing. With "
+                              "anti-aliasing off it does nothing");
+
+            Section("Game");
+            changed |= Toggle("Hide the game's sun flare behind things", preferences.hideGameSunFlare,
+                              "Fades the game's own sun flare while something is in front of the sun.",
+                              "The game draws a flare, a glare and a whiteout of its own for the map's sun, and in the "
+                              "editor's cameras its own check of what hides the sun didn't (the flare showed through "
+                              "walls and props). With this on the editor looks at the depth buffer (and the map's "
+                              "walls) round the sun and fades them out while it's behind something. Off, they're "
+                              "the game's own. Not the Lens flare of the Camera tab, which has its own Hide behind "
+                              "things");
+            changed |= Toggle("Best model detail in demos", preferences.bestModelDetail,
+                              "Guns, characters and map models stay fully detailed at any distance.",
+                              "Guns, characters and the map's models are drawn at their most detailed however far they "
                               "are. Off, the game simplifies them with distance, and some guns turn to boxes");
-            changed |= ImGui::Checkbox("More multiplayer characters", &preferences.extraCharacters);
-            ImGui::SetItemTooltip("The other factions' characters (PLA, PMC, SEALs, FBI, ISA and Cordis, with their snow, "
-                                  "wet and sand looks) join the character browser, up to 68 beside the map's "
-                                  "own. They are built a few seconds into a film from T6iris-mp-characters.bin, in "
-                                  "Plugins\\T6iris\\packs. Switched off, none are built; the ones already built stay until "
-                                  "the game closes");
-            changed |= ImGui::Checkbox("Campaign characters", &preferences.campaignCharacters);
-            ImGui::SetItemTooltip("The campaign's named people (Woods, Hudson, Menendez, Harper, Salazar, Briggs, Savimbi "
-                                  "and others, 26 outfits) join the character browser's Campaign section, each named for "
-                                  "its mission. They are built a little after the multiplayer ones from "
-                                  "T6iris-campaign-models.bin, in Plugins\\T6iris\\packs. Switched off, none are built; "
-                                  "the ones already built stay until the game closes");
-            changed |= ImGui::Checkbox("Zombie characters", &preferences.zombieCharacters);
-            ImGui::SetItemTooltip("The zombies maps' zombies join the character browser under Zombies "
-                                  "(Tranzit, Nuketown, Die Rise, Mob of the Dead, Buried and Origins): the regular "
-                                  "zombies with their heads and hats and glowing eyes, 50 models. They are built a "
-                                  "little after the campaign's from T6iris-zombie-models.bin, in Plugins\\T6iris\\packs. "
-                                  "Switched off, none are built; the ones already built stay until the game closes");
-            changed |= ImGui::Checkbox("Moving faces", &preferences.movingFaces);
-            ImGui::SetItemTooltip("Actors' faces move with the game's face animations, as its players' faces do: "
-                                  "idling, alert while they aim or shoot, wincing when hit, dying (the Actors tab's Look "
-                                  "page, Face: Auto, and the Face row under an actor's clips). Off, faces stay still but "
-                                  "for the eyes and the lids' blink");
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
-            ImGui::DragFloat("Camera near clip", &preferences.nearClip, 0.02f, 0.1f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+
+            Section("Camera");
+            Row("Near clip", 6.0f);
+            ImGui::DragFloat("##nearClip", &preferences.nearClip, 0.02f, 0.1f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             changed |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::SetItemTooltip("How close the camera can get to something before cutting into it. Lower for close-ups "
                                   "of a face; the game's own is 4. Right-click for 1");
@@ -965,13 +1031,158 @@ namespace IWXMVM::UI
                 preferences.nearClip = 1.0f;
                 changed = true;
             }
+            Hint("How close the camera can get before cutting into something. Right-click for 1.");
         }
-        changed |= ImGui::Checkbox("Keep each demo's scene and campath inside its file", &preferences.sceneInFilm);
-        ImGui::SetItemTooltip("Anyone with T6Iris who plays a demo you share sees its actors, animations, campath, keys "
+
+        // People (Black Ops II): the characters the editor builds besides the map's own, and their faces
+        void DrawPeoplePage(PreferencesConfiguration& preferences)
+        {
+            Section("Characters");
+            changed |= Toggle("More multiplayer characters", preferences.extraCharacters,
+                              "PLA, PMC, SEALs, FBI, ISA and Cordis outfits: up to 68 beside the map's own.",
+                              "The other factions' characters (PLA, PMC, SEALs, FBI, ISA and Cordis, with their snow, "
+                              "wet and sand looks) join the character browser, up to 68 beside the map's "
+                              "own. They are built a few seconds into a film from T6iris-mp-characters.bin, in "
+                              "Plugins\\T6iris\\packs. Switched off, none are built; the ones already built stay until "
+                              "the game closes");
+            changed |= Toggle("Campaign characters", preferences.campaignCharacters,
+                              "Woods, Hudson, Menendez and the other named people: 26 outfits.",
+                              "The campaign's named people (Woods, Hudson, Menendez, Harper, Salazar, Briggs, Savimbi "
+                              "and others, 26 outfits) join the character browser's Campaign section, each named for "
+                              "its mission. They are built a little after the multiplayer ones from "
+                              "T6iris-campaign-models.bin, in Plugins\\T6iris\\packs. Switched off, none are built; "
+                              "the ones already built stay until the game closes");
+            changed |= Toggle("Zombie characters", preferences.zombieCharacters,
+                              "The zombies maps' zombies, with heads, hats and glowing eyes: 50 models.",
+                              "The zombies maps' zombies join the character browser under Zombies "
+                              "(Tranzit, Nuketown, Die Rise, Mob of the Dead, Buried and Origins): the regular "
+                              "zombies with their heads and hats and glowing eyes, 50 models. They are built a "
+                              "little after the campaign's from T6iris-zombie-models.bin, in Plugins\\T6iris\\packs. "
+                              "Switched off, none are built; the ones already built stay until the game closes");
+            Hint("Built a few seconds into a film. Switched off, none are built.");
+
+            Section("Faces");
+            changed |= Toggle("Moving faces", preferences.movingFaces,
+                              "Faces idle, aim, wince and die as the game's players' do.",
+                              "Actors' faces move with the game's face animations, as its players' faces do: "
+                              "idling, alert while they aim or shoot, wincing when hit, dying (the Actors tab's Look "
+                              "page, Face: Auto, and the Face row under an actor's clips). Off, faces stay still but "
+                              "for the eyes and the lids' blink");
+        }
+
+        // General: the start, updates, demos and developer tools
+        void DrawGeneralPage(PreferencesConfiguration& preferences, bool releases)
+        {
+            Section("Start");
+            changed |= Toggle("Logo animation at start", preferences.showIntroLogo,
+                              "The logo plays once as the game starts (a click or a key skips it).");
+
+            if (releases)
+            {
+                Section("Updates");
+                constexpr std::array MODES = {"Ask me", "Check without asking", "Never"};
+                Row("At start");
+                changed |= ImGui::Combo("##updateCheck", &preferences.updateCheck, MODES.data(),
+                                        static_cast<int>(MODES.size()));
+                ImGui::SetItemTooltip("As the game starts, the editor can look on GitHub for a newer release: one request "
+                                      "to github.com, with nothing downloaded or installed (a newer version is only told "
+                                      "of, with a link to its page). Ask me: it asks first, and nothing is sent unless "
+                                      "you say yes. Check without asking: it looks at every start. Never: it doesn't");
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                ImGui::BeginDisabled(UpdateCheck::IsLooking());
+                if (ImGui::Button("Check for updates now"))
+                    UpdateCheck::CheckNow();
+                ImGui::EndDisabled();
+                if (const auto status = UpdateCheck::GetStatus(); !status.empty())
+                {
+                    ImGui::SameLine();
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextDisabled("%s", status.c_str());
+                }
+            }
+
+            Section("Demos");
+            changed |= Toggle("Keep each demo's scene and campath inside its file", preferences.sceneInFilm,
+                              "Anyone with T6Iris who plays a demo you share sees its scene and campath.",
+                              "Anyone with T6Iris who plays a demo you share sees its actors, animations, campath, keys "
                               "and effects. The demo still plays as before for everyone; its original is kept in "
                               "iris\\film-backups");
-        changed |= ImGui::Checkbox("Developer tools", &preferences.developerTools);
-        ImGui::SetItemTooltip("The ImGui demo and the debug panel, in the Help menu");
+
+            Section("Advanced");
+            changed |= Toggle("Developer tools", preferences.developerTools,
+                              "The ImGui demo and the debug panel, in the Help menu.");
+        }
+
+        // The tabs, and the page of the one shown in a pane that scrolls when it doesn't fit
+        void DrawWindow()
+        {
+            auto& preferences = PreferencesConfiguration::Get();
+            const auto game = Mod::GetGameInterface()->GetGame();
+            const bool t6 = game == Types::Game::T6;
+
+            struct Tab
+            {
+                int page;
+                LookWidgets::TopTab tab;
+            };
+            std::vector<Tab> tabs = {{PageLook, {ICON_FA_PALETTE, "Look"}},
+                                     {PageAnimation, {ICON_FA_WAND_MAGIC_SPARKLES, "Animation"}},
+                                     {PagePicture, {ICON_FA_IMAGE, "Picture"}}};
+            if (t6)
+                tabs.push_back({PagePeople, {ICON_FA_USERS, "People"}});
+            tabs.push_back({PageGeneral, {ICON_FA_GEAR, "General"}});
+            // (a page that isn't there for this game: the first)
+            if (std::ranges::none_of(tabs, [](const Tab& tab) { return tab.page == shownPage; }))
+                shownPage = tabs.front().page;
+
+            std::vector<LookWidgets::TopTab> row;
+            std::size_t selected = 0;
+            for (std::size_t i = 0; i < tabs.size(); ++i)
+            {
+                row.push_back(tabs[i].tab);
+                if (tabs[i].page == shownPage)
+                    selected = i;
+            }
+            const auto result = LookWidgets::DrawTopTabs(row, selected, UIManager::Get().GetIconFont(), {}, TABS_ID);
+            if (result.clicked >= 0)
+                shownPage = tabs[static_cast<std::size_t>(result.clicked)].page;
+
+            const float fontSize = ImGui::GetFontSize();
+            ImGui::Dummy(ImVec2(0.0f, std::floor(fontSize * 0.2f)));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(std::floor(fontSize * 0.2f), std::floor(fontSize * 0.3f)));
+            // (each page keeps where it was scrolled to)
+            if (ImGui::BeginChild(std::format("##preferencesPage{}", shownPage).c_str(), ImVec2(0.0f, 0.0f), false,
+                                  ImGuiWindowFlags_AlwaysUseWindowPadding))
+            {
+                sectionBegun = false;
+                switch (shownPage)
+                {
+                    case PageLook:
+                        DrawLookPage(preferences);
+                        break;
+                    case PageAnimation:
+                        DrawAnimationPage(preferences);
+                        break;
+                    case PagePicture:
+                        DrawPicturePage(preferences, t6);
+                        break;
+                    case PagePeople:
+                        DrawPeoplePage(preferences);
+                        break;
+                    default:
+                        DrawGeneralPage(preferences, ReleaseRepository(game) != nullptr);
+                        break;
+                }
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+        }
+    }  // namespace
+
+    void Preferences::ShowPage(int page)
+    {
+        shownPage = page;
+        visible = true;
     }
 
     void Preferences::Render()
@@ -980,11 +1191,26 @@ namespace IWXMVM::UI
             return;
 
         changed = false;
-        if (ImGui::Begin("Preferences", &visible, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse))
+
+        // A window of a size that fits the screen, which its pages scroll in (not one that grows with them)
+        const float fontSize = ImGui::GetFontSize();
+        const auto display = ImGui::GetIO().DisplaySize;
+        ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(std::min(fontSize * 38.0f, display.x * 0.92f),
+                                        std::min(fontSize * 46.0f, display.y * 0.86f)),
+                                 ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(fontSize * 26.0f, display.x), std::min(fontSize * 20.0f, display.y)),
+                                            ImVec2(display.x, display.y));
+        // the panels' color (the fields are a step off it), and solid enough that the timeline and the strip behind it
+        // don't show through a glass look's see-through windows
+        const auto& palette = Theme::Current();
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, Theme::Vec4(palette.surface, std::max(ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).w, 0.97f)));
+        if (ImGui::Begin("Preferences", &visible, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking))
         {
-            DrawMiscSection();
+            DrawWindow();
         }
         ImGui::End();
+        ImGui::PopStyleColor();
 
         // once an edit is done (a drag let go, a box ticked), rather than every second while the window is open
         if (changed)

@@ -1042,7 +1042,7 @@ namespace IWXMVM::UI::LookWidgets
     }
 
     TopTabsResult DrawTopTabs(std::span<const TopTab> tabs, std::size_t selected, ImFont* icons,
-                              const std::function<void(std::size_t)>& afterItem)
+                              const std::function<void(std::size_t)>& afterItem, std::uint32_t id)
     {
         TopTabsResult result;
         const auto count = tabs.size();
@@ -1091,8 +1091,17 @@ namespace IWXMVM::UI::LookWidgets
 
         // the widths ease to what they should be (so the shown tab's name opens as the mark arrives), and the row's
         // lefts follow from them
-        static std::vector<float> widthNow, hovers, presses;
-        static Motions::Span marker;
+        struct RowState
+        {
+            std::vector<float> widthNow, hovers, presses;
+            Motions::Span marker;
+        };
+        static std::unordered_map<std::uint32_t, RowState> rows;
+        auto& row = rows[id];
+        auto& widthNow = row.widthNow;
+        auto& hovers = row.hovers;
+        auto& presses = row.presses;
+        auto& marker = row.marker;
         const bool first = widthNow.size() != count;
         widthNow.resize(count);
         hovers.resize(count);

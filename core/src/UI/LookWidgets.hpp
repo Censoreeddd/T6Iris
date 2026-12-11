@@ -118,8 +118,9 @@ namespace IWXMVM::UI::LookWidgets
     // all fit; else the shown one has both and the rest their icon alone, where that fits; else all have the icon alone
     // (in the icons font, with the name as its tooltip). afterItem is called with each tab's index once its button is
     // the last item (to record it). Leaves the cursor under the row.
+    // id is the row's own number: each row keeps how its tabs ease and where its mark is by it (0 for the side panel's)
     TopTabsResult DrawTopTabs(std::span<const TopTab> tabs, std::size_t selected, ImFont* icons,
-                              const std::function<void(std::size_t)>& afterItem = {});
+                              const std::function<void(std::size_t)>& afterItem = {}, std::uint32_t id = 0);
 
     // A slider or drag (ImGuiEx::DragSlider) in a look that has its own way (Sliders::Fill is drawn by ImGuiEx itself):
     // its frame, the x range from where the value starts (its origin) to the value, and its number

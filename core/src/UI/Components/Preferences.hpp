@@ -10,6 +10,8 @@ namespace IWXMVM::UI
         void Release() final;
 
         void ToggleVisibility() { visible = !visible; }
+        // opens the window at a page (the tabs' order: Look, Animation, Picture, People, General)
+        void ShowPage(int page);
 
        private:
         void Initialize() final;
