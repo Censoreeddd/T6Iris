@@ -3332,9 +3332,9 @@ namespace IWXMVM::T6::Props
         // can't load at all). Each set is built from a pack (PackFile finds it) in a film, as models of the game, with
         // the textures read from the game's archives. Preferences asks for them (More multiplayer characters, Campaign
         // characters, Zombie characters, Civilian characters: on by default); a pack is read as a film plays, the
-        // campaign's a little after the multiplayer one, the zombies' after that and the civilians' last so that their
-        // pauses don't add up, so switching one on builds it within a few seconds, and switched off nothing more is
-        // built (what was built stays, and is kept up with, till the game closes).
+        // campaign's a little after the multiplayer one, the zombies' after that and the civilians' (two packs) last so
+        // that their pauses don't add up, so switching one on builds it within a few seconds, and switched off nothing
+        // more is built (what was built stays, and is kept up with, till the game closes).
         bool ExtraCharactersWanted()
         {
             return PreferencesConfiguration::Get().extraCharacters;
@@ -3360,11 +3360,12 @@ namespace IWXMVM::T6::Props
             bool gaveUp = false;  // its file isn't there, or the game still had no materials to give it after five tries
             int tries = 0;
         };
-        std::array<CharacterPack, 4> characterPacks{{
+        std::array<CharacterPack, 5> characterPacks{{
             {"T6iris-mp-characters.bin", ExtraCharactersWanted, 180},
             {"T6iris-campaign-models.bin", CampaignCharactersWanted, 300},
             {"T6iris-zombie-models.bin", ZombieCharactersWanted, 420},
             {"T6iris-civilian-models.bin", CivilianCharactersWanted, 540},
+            {"T6iris-civilian-models-2.bin", CivilianCharactersWanted, 660},
         }};
         // (a pack that couldn't be built is tried again three seconds on)
         constexpr int CHARACTER_PACK_RETRY_FRAMES = 180;
@@ -5799,8 +5800,8 @@ namespace IWXMVM::T6::Props
                                                     "(Preferences: Campaign characters)"
                                  : entry.zombie   ? "A zombies model, built from T6iris-zombie-models.bin "
                                                     "(Preferences: Zombie characters)"
-                                 : entry.civilian ? "A civilian model, built from T6iris-civilian-models.bin "
-                                                    "(Preferences: Civilian characters)"
+                                 : entry.civilian ? "A civilian model, built from T6iris-civilian-models.bin or "
+                                                    "T6iris-civilian-models-2.bin (Preferences: Civilian characters)"
                                                   : "Built from T6iris-mp-characters.bin (Preferences: More multiplayer "
                                                     "characters)";
                 if (entry.zombie)

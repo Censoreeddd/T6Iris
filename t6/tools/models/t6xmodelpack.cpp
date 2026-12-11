@@ -18,6 +18,9 @@
 //     face bones that the body hasn't (the civilians' heads are models of their own, with the face's bones, on bodies
 //     that have none) are put on the body's skeleton first, placed by the part's root bone (AddFaceBonesOfParts), so
 //     the head's face keeps its weights and base poses and moves as well.
+//   --refs a.ff,b.ff: the zones that define the materials a gump zone's models only name (karma_gump_club.ff has the
+//     club's people and no materials: its surfaces point to karma.ff's by name). A material no zone defines stays the
+//     game's own by its name (the eyes', the mouth's).
 //   ipaks: the archives (comma apart) the source's images are streamed from (sp.ipak): their pixels aren't in the zone.
 //
 // The campaign's and multiplayer's people are one rig (their bones the same place and way up, but for a few of the
@@ -372,6 +375,29 @@ namespace
         if (at != std::string::npos)
             text.erase(at + 4, 10);
         return text;
+    }
+
+    // --refs: a gump zone (karma_gump_club.ff) holds models but defines no materials: its surfaces name the ones the
+    // mission's own zone (karma.ff) has, as a reference (the name with a comma first, which points to nothing). The zones
+    // the option names are read for them, and a reference they define is written as that material, its images with it; one
+    // they don't is left as it is (the game's own material of that name is used: the eyes', the mouth's).
+    std::vector<std::unique_ptr<Zone>> refZones;
+    std::map<std::string, const Material*> refMaterials;
+    std::set<std::string> refsResolved, refsLeft;
+
+    const Material* Resolved(const Material* material)
+    {
+        if (!material || !material->info.name || material->info.name[0] != ',')
+            return material;
+        const std::string name = material->info.name + 1;
+        const auto found = refMaterials.find(name);
+        if (found == refMaterials.end())
+        {
+            refsLeft.insert(name);
+            return material;
+        }
+        refsResolved.insert(name);
+        return found->second;
     }
 
     void WriteMaterial(const Material& material, const std::string* writtenName = nullptr)
@@ -797,7 +823,7 @@ namespace
         bool tiled = true;
         {
             const auto nameOf = [&](int s) -> std::string {
-                const Material* m = model.materialHandles[s];
+                const Material* m = Resolved(model.materialHandles[s]);
                 return m && m->info.name ? m->info.name : "";
             };
             float eyeZ = 0.0f;
@@ -1046,7 +1072,7 @@ namespace
             // A skinned surface the game's world techsets can't draw (the face-hair cards have the character's hair
             // techset, and the multiplayer game's stand-in for it is a world one, which draws rigid surfaces only): all of
             // its vertices already follow j_head (see "skin"), so it is written as one rigid list on that bone
-            const Material* surfaceMaterial = owner.materialHandles[s];
+            const Material* surfaceMaterial = Resolved(owner.materialHandles[s]);
             const bool asRigid = surface.vertInfo.vertsBlend != nullptr && surfaceMaterial &&
                                  surfaceMaterial->techniqueSet && surfaceMaterial->techniqueSet->name &&
                                  std::strstr(surfaceMaterial->techniqueSet->name, "hair") != nullptr;
@@ -1139,7 +1165,7 @@ namespace
                                   surface.vertInfo.vertCount[2] + surface.vertInfo.vertCount[3];
                 PutBytes(surface.vertInfo.tensionData, 4u * total);
             }
-            const Material* material = owner.materialHandles[s];
+            const Material* material = Resolved(owner.materialHandles[s]);
             const std::string writtenName =
                 material ? MaterialName(material->info.name) + (out.part == 2 ? "__crown" : "") : "";
             PutString(writtenName);
@@ -1246,6 +1272,32 @@ int main(int argc, char** argv)
         const std::string arg = argv[a];
         if (arg == "--zone" && a + 1 < argc)
             groups.push_back({argv[++a], {}});
+        else if (arg == "--refs" && a + 1 < argc)
+        {
+            // (the zones that define the materials a gump zone's models only name: see Resolved)
+            const std::string list = argv[++a];
+            for (std::size_t start = 0; start < list.size();)
+            {
+                const auto end = std::min(list.find(',', start), list.size());
+                const auto path = list.substr(start, end - start);
+                start = end + 1;
+                if (path.empty())
+                    continue;
+                auto refZone = ZoneLoading::LoadZone(path, std::nullopt);
+                if (!refZone)
+                {
+                    std::cerr << path << ": " << refZone.error() << "\n";
+                    return 1;
+                }
+                for (const auto* asset : (*refZone)->m_pools.PoolAssets<AssetMaterial>())
+                {
+                    const Material* material = asset->Asset();
+                    if (material && material->info.name && material->info.name[0] != ',')
+                        refMaterials.emplace(material->info.name, material);
+                }
+                refZones.push_back(std::move(*refZone));
+            }
+        }
         else if (arg == "--whole-heads")
             nowWholeHeads = true;
         else if (arg == "--face-weights")
@@ -1311,6 +1363,14 @@ int main(int argc, char** argv)
     }
     std::ofstream file(argv[1], std::ios::binary);
     file.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    if (!refZones.empty())
+    {
+        std::printf("%zu material references resolved from the --refs zones, %zu left to the game's own:", refsResolved.size(),
+                    refsLeft.size());
+        for (const auto& name : refsLeft)
+            std::printf(" %s", name.c_str());
+        std::printf("\n");
+    }
     std::printf("%zu images with their pixels, %zu without; %zu bytes\n", imagesFound, imagesMissing, out.size());
     return 0;
 }

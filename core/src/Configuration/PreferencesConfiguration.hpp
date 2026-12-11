@@ -123,9 +123,10 @@ namespace IWXMVM
         // Black Ops 2: the zombies maps' zombies (50 models) joining the Actors tab's list under "Zombies", built from
         // T6iris-zombie-models.bin (in Plugins\T6iris\packs) a little after the campaign's
         bool zombieCharacters = true;
-        // Black Ops 2: the campaign's civilians (64 people of Panama, Nicaragua, Pakistan and Karma: villagers, coke
-        // workers, club guests, Red Cross staff) joining the Actors tab's list under "Civilians", built from
-        // T6iris-civilian-models.bin (in Plugins\T6iris\packs) a little after the zombies'
+        // Black Ops 2: the campaign's civilians (142 people of Panama, Nicaragua, Pakistan, Karma and Monsoon: villagers,
+        // coke workers, club guests, hotel and club staff, scientists, Red Cross staff) joining the Actors tab's list under
+        // "Civilians", built from T6iris-civilian-models.bin and T6iris-civilian-models-2.bin (in Plugins\T6iris\packs) a
+        // little after the zombies'
         bool civilianCharacters = true;
         // Black Ops 2: the actors' faces move with the face animations the game has (pf_*), as its players' faces do
         // (the Actors tab's Face: Auto and the Face row); off, they stay still but for the eyes turning and the lids blinking

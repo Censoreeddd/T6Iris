@@ -49,7 +49,7 @@ TEST("civilians: every model is a full body the character list takes, listed onc
         CHECK(CivilianPeople::Find(person.model) == &person);
     }
     CHECK(CivilianPeople::Find("c_usa_mp_seal6_smg_fb") == nullptr);
-    CHECK(CivilianPeople::PEOPLE.size() == 64);
+    CHECK(CivilianPeople::PEOPLE.size() == 142);
     // each place has people, and a place's people are together, in the places' order
     std::size_t at = 0;
     for (const auto& place : CivilianPeople::PLACES)
@@ -62,15 +62,25 @@ TEST("civilians: every model is a full body the character list takes, listed onc
     CHECK(at == CivilianPeople::PEOPLE.size());
 }
 
-TEST("civilians: the arrangement lists those the pack built under one level, by place, and no others")
+TEST("civilians: the arrangement lists those the packs built under one level, by place, and no others")
 {
-    // the film is on a map; the models the game has are its own, and some of the pack are built
+    // the film is on a map; the models the game has are its own, and some of the packs are built
+    const auto firstOf = [](std::string_view place) -> const CivilianPeople::Person& {
+        return *std::ranges::find(CivilianPeople::PEOPLE, place, &CivilianPeople::Person::place);
+    };
+    const auto& nicaragua = CivilianPeople::PEOPLE.front();
+    const auto& panama = firstOf("panama");
+    const auto& karma = firstOf("karma");
+    const auto& monsoon = CivilianPeople::PEOPLE.back();
+    CHECK(nicaragua.place == "nicaragua");
+    CHECK(monsoon.place == "monsoon");
     const std::vector<std::string> bodies{
         "c_usa_mp_seal6_smg_fb",
-        std::string(CivilianPeople::PEOPLE[63].model),  // (a Karma one first, to see the table's order win)
-        std::string(CivilianPeople::PEOPLE[0].model),
-        std::string(CivilianPeople::PEOPLE[20].model),
-        "c_pan_civ_male_body9_9_fb",                    // (not in the table: loose on the film's map)
+        std::string(monsoon.model),  // (the last place's first, to see the table's order win)
+        std::string(karma.model),
+        std::string(nicaragua.model),
+        std::string(panama.model),
+        "c_pan_civ_male_body9_9_fb",  // (not in the table: loose on the film's map)
     };
     const auto arranged = MapCharacters::Arrange(
         bodies, [](std::string_view model) { return model == "c_usa_mp_seal6_smg_fb"; }, "mp_dockside");
@@ -83,11 +93,13 @@ TEST("civilians: the arrangement lists those the pack built under one level, by 
         else if (entry.level.empty() && entry.model.starts_with("c_pan_civ"))
             loose.push_back(entry.model);
     }
-    CHECK(civilians.size() == 3);
+    CHECK(civilians.size() == 4);
     CHECK(loose.size() == 1);
-    // the table's order: Nicaragua's first (the place order), Karma's last
-    CHECK(civilians[0]->model == CivilianPeople::PEOPLE[0].model);
-    CHECK(civilians[2]->model == CivilianPeople::PEOPLE[63].model);
+    // the table's order: Nicaragua's first (the place order), Monsoon's last
+    CHECK(civilians[0]->model == nicaragua.model);
+    CHECK(civilians[1]->model == panama.model);
+    CHECK(civilians[2]->model == karma.model);
+    CHECK(civilians[3]->model == monsoon.model);
     for (const auto* entry : civilians)
     {
         CHECK(entry->level == "civilians");
@@ -101,6 +113,8 @@ TEST("civilians: the arrangement lists those the pack built under one level, by 
     }
     CHECK(civilians[2]->id == "civilians/karma/" + civilians[2]->model);
     CHECK(civilians[2]->civilianPlace == "Karma");
+    CHECK(civilians[3]->id == "civilians/monsoon/" + civilians[3]->model);
+    CHECK(civilians[3]->civilianPlace == "Monsoon");
     // one heading for all of them, listed once
     const auto heading = std::ranges::count_if(arranged.maps, [](const auto& map) { return map.ref == "civilians"; });
     CHECK(heading == 1);
