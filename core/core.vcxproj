@@ -240,6 +240,7 @@
     </ClCompile>
     <ClCompile Include="src\Graphics\Graphics.cpp" />
     <ClCompile Include="src\Graphics\OverlayStyle.cpp" />
+    <ClCompile Include="src\Graphics\WeatherMath.cpp" />
     <ClCompile Include="src\Graphics\Resource.cpp" />
     <ClCompile Include="src\Graphics\ViewLines.cpp" />
     <ClCompile Include="src\Input.cpp" />
@@ -435,6 +436,10 @@
     <ClInclude Include="src\Graphics\Graphics.hpp" />
     <ClInclude Include="src\Graphics\OverlayMath.hpp" />
     <ClInclude Include="src\Graphics\OverlayStyle.hpp" />
+    <ClInclude Include="src\Graphics\Weather.hpp" />
+    <ClInclude Include="src\Graphics\WeatherMath.hpp" />
+    <ClInclude Include="src\Graphics\WeatherPresets.hpp" />
+    <ClInclude Include="src\Graphics\WeatherShader.hpp" />
     <ClInclude Include="src\Graphics\Resource.hpp" />
     <ClInclude Include="src\Graphics\ViewLines.hpp" />
     <ClInclude Include="src\Input.hpp" />
