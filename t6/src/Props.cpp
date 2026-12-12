@@ -5334,8 +5334,16 @@ namespace IWXMVM::T6::Props
     // up to three attachments by their places in the gun's list) and the render options (the camo). As a snapshot
     // goes to the game (CG_SetNextSnap), each player's are changed to what the Players page's loadout gives them
     // (Components::Loadouts::ResolveWeapon, by the catalog's names: the gun's world model, +attachment...), so the
-    // game builds the player with that gun as it would any other. The gun a player has in first person is the
-    // player state's, which this doesn't change.
+    // game builds the player with that gun as it would any other.
+    //
+    // The player the camera follows (the first person view) isn't one of the snapshot's entities: the game builds its
+    // entity from the snapshot's player state (ps, at +0x10), and the gun in its hands from the state's weapon, with
+    // the camo of that weapon's entry in the state's held weapons. So the state is changed as it goes in, and kept
+    // changed (the game reads it from its snapshots every frame): what the film had is remembered beside it, to work
+    // the state out again when the choices change. Every frame the same is done to what the game has already
+    // (CG_SetNextSnap doesn't run while the film waits, nor for the first snapshot of a film), so a change of the
+    // choices shows at once: the states of its two snapshots, its own player state (cg + 0x480A8), and the entities
+    // the game made from them.
     namespace
     {
         constexpr std::uintptr_t SNAPSHOT_ENTITY_COUNT = 0x2A18, SNAPSHOT_ENTITIES = 0x2A24, ENTITY_STATE_SIZE = 0xF8;
@@ -5347,6 +5355,16 @@ namespace IWXMVM::T6::Props
         constexpr std::int32_t MAX_SNAPSHOT_ENTITIES = 512;
         constexpr std::int16_t ENTITY_TYPE_PLAYER = 1;
         constexpr std::uint32_t CAMO_BITS = 0x3F;
+        // (a snapshot's player state, 0x2A08 bytes: the client it is of, the weapon in hand, the one the entity shows
+        // when that is an alternate mode of a gun (under barrel), the one on the back, and the 15 held weapons of 0x1C
+        // bytes: the weapon, then its render options, the camo among them)
+        constexpr std::uintptr_t SNAPSHOT_PLAYER_STATE = 0x10;
+        constexpr std::size_t PLAYER_STATE_SIZE = 0x2A08;
+        constexpr std::uintptr_t PS_CLIENT_NUM = 0x1A0, PS_WEAPON = 0x1B8, PS_PRIMARY_WEAPON = 0x1C0,
+                                 PS_STOWED_WEAPON = 0x1C4, PS_HELD_WEAPONS = 0x248;
+        constexpr std::size_t HELD_WEAPON_SIZE = 0x1C, MAX_HELD_WEAPONS = 15;
+        // (the client game's: its current and next snapshots, and the player state it draws the view from)
+        constexpr std::uintptr_t CG_SNAPSHOT = 0x24, CG_NEXT_SNAPSHOT = 0x28, CG_PLAYER_STATE = 0x480A8;
 
         // the guns by their numbers, read again when the guns are (weaponInfo's size and the catalog's generation)
         struct GunNumbers
@@ -5407,6 +5425,8 @@ namespace IWXMVM::T6::Props
         std::map<std::tuple<std::int32_t, std::uint32_t, std::uint32_t>, ChangedGun> changedGuns;
         std::uint32_t changedGunsGeneration = 0;
         std::size_t changedGunsOf = 0;
+        // (how many lines the log has had of the snapshots and the frames' changes since the guns were last worked out)
+        int snapshotsLogged = 0, reappliedLogged = 0;
 
         ChangedGun ChangeGun(std::int32_t client, std::uint32_t weapon, std::uint32_t camo)
         {
@@ -5481,13 +5501,38 @@ namespace IWXMVM::T6::Props
             return result;
         }
 
+        // The guns of an entity's state (a player's), as one value to compare and put back
+        struct StateGuns
+        {
+            std::uint32_t primary = 0, weapon = 0, stowed = 0, options = 0;
+            std::uint8_t stowedCamo = 0;
+            bool operator==(const StateGuns&) const = default;
+        };
+
+        StateGuns ReadStateGuns(const std::uint8_t* state)
+        {
+            return {*reinterpret_cast<const std::uint32_t*>(state + STATE_PRIMARY_WEAPON),
+                    *reinterpret_cast<const std::uint32_t*>(state + STATE_WEAPON),
+                    *reinterpret_cast<const std::uint32_t*>(state + STATE_STOWED_WEAPON),
+                    *reinterpret_cast<const std::uint32_t*>(state + STATE_RENDER_OPTIONS),
+                    *(state + STATE_STOWED_CAMO)};
+        }
+
+        void WriteStateGuns(std::uint8_t* state, const StateGuns& guns)
+        {
+            *reinterpret_cast<std::uint32_t*>(state + STATE_PRIMARY_WEAPON) = guns.primary;
+            *reinterpret_cast<std::uint32_t*>(state + STATE_WEAPON) = guns.weapon;
+            *reinterpret_cast<std::uint32_t*>(state + STATE_STOWED_WEAPON) = guns.stowed;
+            *reinterpret_cast<std::uint32_t*>(state + STATE_RENDER_OPTIONS) = guns.options;
+            *(state + STATE_STOWED_CAMO) = guns.stowedCamo;
+        }
+
         // What a player's state held before it was changed, put back once the game has copied the state into its
         // entity (the snapshot is the game's, and what is in it stays the film's own)
         struct ChangedState
         {
             std::uint8_t* state;
-            std::uint32_t primary, weapon, stowed, options;
-            std::uint8_t stowedCamo;
+            StateGuns before;
         };
         std::vector<ChangedState> changedStates;
 
@@ -5511,23 +5556,196 @@ namespace IWXMVM::T6::Props
             return known->second;
         }
 
+        // the gun in hand (with the camo of the render options) and the gun on the back (with its own) of an entity's
+        // state, as the loadout has them
+        StateGuns ChangeStateGuns(std::int32_t client, StateGuns guns)
+        {
+            if ((guns.weapon & 0xFF) != 0)
+                if (const auto& held = ChangedGunOf(client, guns.weapon, guns.options & CAMO_BITS); held.changed)
+                {
+                    if (guns.primary == guns.weapon)
+                        guns.primary = held.weapon;
+                    guns.weapon = held.weapon;
+                    guns.options = (guns.options & ~CAMO_BITS) | held.camo;
+                }
+            if ((guns.stowed & 0xFF) != 0)
+                if (const auto& worn = ChangedGunOf(client, guns.stowed, guns.stowedCamo & CAMO_BITS); worn.changed)
+                {
+                    guns.stowed = worn.weapon;
+                    guns.stowedCamo = static_cast<std::uint8_t>((guns.stowedCamo & ~CAMO_BITS) | worn.camo);
+                }
+            return guns;
+        }
+
+        // The weapons of a player state: the one in hand, the one the entity shows when that is an alternate mode,
+        // the one on the back, and the held ones with the render options each has
+        struct HeldGun
+        {
+            std::uint32_t weapon = 0, options = 0;
+            bool operator==(const HeldGun&) const = default;
+        };
+        struct PlayerStateGuns
+        {
+            std::uint32_t weapon = 0, primary = 0, stowed = 0;
+            std::array<HeldGun, MAX_HELD_WEAPONS> held{};
+            bool operator==(const PlayerStateGuns&) const = default;
+        };
+
+        std::uint32_t ReadWord(const std::uint8_t* at)
+        {
+            return *reinterpret_cast<const std::uint32_t*>(at);
+        }
+
+        PlayerStateGuns ReadPlayerStateGuns(const std::uint8_t* ps)
+        {
+            PlayerStateGuns guns;
+            guns.weapon = ReadWord(ps + PS_WEAPON);
+            guns.primary = ReadWord(ps + PS_PRIMARY_WEAPON);
+            guns.stowed = ReadWord(ps + PS_STOWED_WEAPON);
+            for (std::size_t i = 0; i < MAX_HELD_WEAPONS; ++i)
+                guns.held[i] = {ReadWord(ps + PS_HELD_WEAPONS + i * HELD_WEAPON_SIZE),
+                                ReadWord(ps + PS_HELD_WEAPONS + i * HELD_WEAPON_SIZE + 4)};
+            return guns;
+        }
+
+        void WritePlayerStateGuns(std::uint8_t* ps, const PlayerStateGuns& guns)
+        {
+            *reinterpret_cast<std::uint32_t*>(ps + PS_WEAPON) = guns.weapon;
+            *reinterpret_cast<std::uint32_t*>(ps + PS_PRIMARY_WEAPON) = guns.primary;
+            *reinterpret_cast<std::uint32_t*>(ps + PS_STOWED_WEAPON) = guns.stowed;
+            for (std::size_t i = 0; i < MAX_HELD_WEAPONS; ++i)
+            {
+                *reinterpret_cast<std::uint32_t*>(ps + PS_HELD_WEAPONS + i * HELD_WEAPON_SIZE) = guns.held[i].weapon;
+                *reinterpret_cast<std::uint32_t*>(ps + PS_HELD_WEAPONS + i * HELD_WEAPON_SIZE + 4) = guns.held[i].options;
+            }
+        }
+
+        // Each held weapon is changed as a gun in hand is, with the camo of its own entry; the weapons the state names
+        // (in hand, the one the entity shows, on the back) are the entries they were, as the game looks them up by
+        // their value
+        PlayerStateGuns ChangePlayerStateGuns(std::int32_t client, const PlayerStateGuns& film)
+        {
+            auto guns = film;
+            for (auto& entry : guns.held)
+            {
+                if ((entry.weapon & 0xFF) == 0)
+                    continue;
+                if (const auto& changed = ChangedGunOf(client, entry.weapon, entry.options & CAMO_BITS); changed.changed)
+                {
+                    entry.weapon = changed.weapon;
+                    entry.options = (entry.options & ~CAMO_BITS) | changed.camo;
+                }
+            }
+            const auto follow = [&](std::uint32_t weapon)
+            {
+                if ((weapon & 0xFF) != 0)
+                    for (std::size_t i = 0; i < film.held.size(); ++i)
+                        if (film.held[i].weapon == weapon)
+                            return guns.held[i].weapon;
+                return weapon;
+            };
+            guns.weapon = follow(film.weapon);
+            guns.primary = follow(film.primary);
+            guns.stowed = follow(film.stowed);
+            return guns;
+        }
+
+        // A player state the game has, with what the film had in it before this changed it, and what it was changed
+        // to: when it still holds that, the choices may have changed since and it is worked out again from the film's
+        struct SwappedPlayerState
+        {
+            PlayerStateGuns film, applied;
+        };
+        std::map<const std::uint8_t*, SwappedPlayerState> swappedPlayerStates;
+
+        // what the choices and the game's guns were when the guns were last worked out, and what the log said since
+        void UpdateChangedGuns()
+        {
+            ReadGunNumbers();
+            const auto generation = Components::Loadouts::GetGeneration();
+            if (changedGunsGeneration == generation && changedGunsOf == gunNumbers.guns)
+                return;
+            changedGuns.clear();
+            changedGunsGeneration = generation;
+            changedGunsOf = gunNumbers.guns;
+            snapshotsLogged = 0;
+            reappliedLogged = 0;
+        }
+
+        // Changes a player state's guns to the loadout's. A state the game has just filled (fresh) holds the film's;
+        // one it has had since holds what this changed, unless the game filled it again
+        const SwappedPlayerState* ApplyToPlayerState(std::uint8_t* ps, bool fresh)
+        {
+            if (IsBadWritePtr(ps, PLAYER_STATE_SIZE))
+                return nullptr;
+            const auto current = ReadPlayerStateGuns(ps);
+            const auto known = swappedPlayerStates.find(ps);
+            const auto film =
+                !fresh && known != swappedPlayerStates.end() && known->second.applied == current ? known->second.film : current;
+            const auto client = static_cast<std::int32_t>(ReadWord(ps + PS_CLIENT_NUM));
+            const auto applied = ChangePlayerStateGuns(client, film);
+            if (applied != current)
+                WritePlayerStateGuns(ps, applied);
+            auto& swapped = swappedPlayerStates[ps];
+            swapped = {film, applied};
+            return &swapped;
+        }
+
+        // What a state of an entity has of the guns, with the wanted ones in the places they change: the three guns and
+        // the camo of the gun shown and of the one on the back. The rest of the state's options stays what the game
+        // has in it.
+        StateGuns WithGunsOf(StateGuns state, const StateGuns& wanted)
+        {
+            state.primary = wanted.primary;
+            state.weapon = wanted.weapon;
+            state.stowed = wanted.stowed;
+            state.options = (state.options & ~CAMO_BITS) | (wanted.options & CAMO_BITS);
+            state.stowedCamo = static_cast<std::uint8_t>((state.stowedCamo & ~CAMO_BITS) | (wanted.stowedCamo & CAMO_BITS));
+            return state;
+        }
+
+        // The guns the game makes of a player state for its entity (BG_PlayerStateToEntityState): the gun in hand and
+        // on the back, the one shown (the state's weapon, or its other one while that is an alternate mode, which the
+        // entity's own two being apart says), the camo of the one shown and of the one on the back, each of its entry
+        // in the held weapons
+        StateGuns StateGunsOfPlayerState(const PlayerStateGuns& guns, const StateGuns& state)
+        {
+            const auto camoOf = [&](std::uint32_t weapon)
+            {
+                if ((weapon & 0xFF) != 0)
+                    for (const auto& held : guns.held)
+                        if (held.weapon == weapon)
+                            return held.options & CAMO_BITS;
+                return std::uint32_t{0};
+            };
+            StateGuns wanted = state;
+            wanted.weapon = guns.weapon;
+            wanted.primary = state.primary != state.weapon ? guns.primary : guns.weapon;
+            wanted.stowed = guns.stowed;
+            wanted.options = camoOf(wanted.primary);
+            wanted.stowedCamo = static_cast<std::uint8_t>(camoOf(guns.stowed));
+            return WithGunsOf(state, wanted);
+        }
+
+        std::uint8_t* GetCg()
+        {
+            const auto pointer = GetGameAddresses().cgViewPointer();
+            return pointer ? *reinterpret_cast<std::uint8_t* const*>(pointer) : nullptr;
+        }
+
+        std::uint8_t* ReadPointer(const std::uint8_t* at)
+        {
+            return *reinterpret_cast<std::uint8_t* const*>(at);
+        }
+
         void __cdecl CG_SetNextSnap_Hook(int localClientNum, std::uint8_t* snapshot)
         {
             changedStates.clear();
             if (snapshot && !IsBadWritePtr(snapshot + SNAPSHOT_ENTITY_COUNT, sizeof(std::int32_t)))
             {
-                ReadGunNumbers();
-                const auto generation = Components::Loadouts::GetGeneration();
-                // (the log says what the first snapshots after the choices changed hold, for what a film shows)
-                static int snapshotsLogged = 0;
-                if (changedGunsGeneration != generation || changedGunsOf != gunNumbers.guns)
-                {
-                    changedGuns.clear();
-                    changedGunsGeneration = generation;
-                    changedGunsOf = gunNumbers.guns;
-                    snapshotsLogged = 0;
-                }
+                UpdateChangedGuns();
                 const auto count = *reinterpret_cast<const std::int32_t*>(snapshot + SNAPSHOT_ENTITY_COUNT);
+                // (the log says what the first snapshots after the choices changed hold, for what a film shows)
                 if (snapshotsLogged < 2)
                 {
                     ++snapshotsLogged;
@@ -5536,54 +5754,149 @@ namespace IWXMVM::T6::Props
                         players += *reinterpret_cast<const std::int16_t*>(snapshot + SNAPSHOT_ENTITIES +
                                                                          i * ENTITY_STATE_SIZE + STATE_TYPE) ==
                                    ENTITY_TYPE_PLAYER;
-                    LOG_DEBUG("T6: the players' guns: a snapshot of {} entities, {} of them players, {} guns known", count,
-                              players, gunNumbers.numberOf.size());
+                    LOG_DEBUG("T6: the players' guns: a snapshot of {} entities, {} of them players and the followed "
+                              "client {}, {} guns known",
+                              count, players, ReadWord(snapshot + SNAPSHOT_PLAYER_STATE + PS_CLIENT_NUM),
+                              gunNumbers.numberOf.size());
                 }
-                for (std::int32_t i = 0; i < count && i < MAX_SNAPSHOT_ENTITIES && !gunNumbers.numberOf.empty(); ++i)
+                if (!gunNumbers.numberOf.empty())
                 {
-                    const auto state = snapshot + SNAPSHOT_ENTITIES + i * ENTITY_STATE_SIZE;
-                    if (*reinterpret_cast<const std::int16_t*>(state + STATE_TYPE) != ENTITY_TYPE_PLAYER)
-                        continue;
-                    const auto client = *reinterpret_cast<const std::int32_t*>(state);
-                    auto& weapon = *reinterpret_cast<std::uint32_t*>(state + STATE_WEAPON);
-                    auto& primary = *reinterpret_cast<std::uint32_t*>(state + STATE_PRIMARY_WEAPON);
-                    auto& stowed = *reinterpret_cast<std::uint32_t*>(state + STATE_STOWED_WEAPON);
-                    auto& options = *reinterpret_cast<std::uint32_t*>(state + STATE_RENDER_OPTIONS);
-                    auto& stowedCamo = *(state + STATE_STOWED_CAMO);
-                    const ChangedState before{state, primary, weapon, stowed, options, stowedCamo};
-
-                    // the gun in hand, with the camo of the render options
-                    if (const auto& held = ChangedGunOf(client, weapon, options & CAMO_BITS); held.changed)
+                    for (std::int32_t i = 0; i < count && i < MAX_SNAPSHOT_ENTITIES; ++i)
                     {
-                        if (primary == weapon)
-                            primary = held.weapon;
-                        weapon = held.weapon;
-                        options = (options & ~CAMO_BITS) | held.camo;
-                    }
-                    // the gun on the back, with its own camo
-                    if (before.stowed != 0)
-                        if (const auto& worn = ChangedGunOf(client, stowed, stowedCamo & CAMO_BITS); worn.changed)
+                        const auto state = snapshot + SNAPSHOT_ENTITIES + i * ENTITY_STATE_SIZE;
+                        if (*reinterpret_cast<const std::int16_t*>(state + STATE_TYPE) != ENTITY_TYPE_PLAYER)
+                            continue;
+                        const auto before = ReadStateGuns(state);
+                        const auto after = ChangeStateGuns(static_cast<std::int32_t>(ReadWord(state)), before);
+                        if (after != before)
                         {
-                            stowed = worn.weapon;
-                            stowedCamo = static_cast<std::uint8_t>((stowedCamo & ~CAMO_BITS) | worn.camo);
+                            WriteStateGuns(state, after);
+                            changedStates.push_back({state, before});
                         }
-
-                    if (primary != before.primary || weapon != before.weapon || stowed != before.stowed ||
-                        options != before.options || stowedCamo != before.stowedCamo)
-                        changedStates.push_back(before);
+                    }
+                    // (the player the camera follows: its state stays changed, as the game reads it again)
+                    ApplyToPlayerState(snapshot + SNAPSHOT_PLAYER_STATE, true);
                 }
             }
             CG_SetNextSnap_Trampoline(localClientNum, snapshot);
             // (the game has the states in its entities now)
-            for (const auto& before : changedStates)
-            {
-                *reinterpret_cast<std::uint32_t*>(before.state + STATE_PRIMARY_WEAPON) = before.primary;
-                *reinterpret_cast<std::uint32_t*>(before.state + STATE_WEAPON) = before.weapon;
-                *reinterpret_cast<std::uint32_t*>(before.state + STATE_STOWED_WEAPON) = before.stowed;
-                *reinterpret_cast<std::uint32_t*>(before.state + STATE_RENDER_OPTIONS) = before.options;
-                *(before.state + STATE_STOWED_CAMO) = before.stowedCamo;
-            }
+            for (const auto& changed : changedStates)
+                WriteStateGuns(changed.state, changed.before);
             changedStates.clear();
+        }
+
+        // Every frame, the guns of what the game has already: its two snapshots' player states, the player state it
+        // draws from, and the entities it made of the snapshots' players (the film's own states are in the snapshots,
+        // so these are worked out from them). Nothing is written where it is already as the choices have it.
+        void ReapplyPlayersGuns()
+        {
+            if (!playersGunsHooked || Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+                return;
+            const auto cg = GetCg();
+            if (!cg || IsBadReadPtr(cg + CG_PLAYER_STATE, 4))
+                return;
+            UpdateChangedGuns();
+            if (gunNumbers.numberOf.empty())
+                return;
+            const auto snap = ReadPointer(cg + CG_SNAPSHOT);
+            const auto next = ReadPointer(cg + CG_NEXT_SNAPSHOT);
+            // (the entities are the newest snapshot's: the one the game made them from)
+            const auto newest = next ? next : snap;
+            if (!newest)
+                return;
+            if (!GetEntity(0))
+                return;
+
+            std::int32_t written = 0;
+            const SwappedPlayerState* followed = nullptr;
+            std::optional<std::int32_t> followedClient;
+            const std::array<std::uint8_t*, 2> snapshots{snap, next != snap ? next : nullptr};
+            for (const auto snapshot : snapshots)
+            {
+                if (!snapshot)
+                    continue;
+                const auto ps = snapshot + SNAPSHOT_PLAYER_STATE;
+                if (IsBadWritePtr(ps, PLAYER_STATE_SIZE))
+                    continue;
+                const auto before = ReadPlayerStateGuns(ps);
+                const auto swapped = ApplyToPlayerState(ps, false);
+                if (swapped && swapped->applied != before)
+                    ++written;
+                if (snapshot == newest)
+                {
+                    followed = swapped;
+                    followedClient = static_cast<std::int32_t>(ReadWord(ps + PS_CLIENT_NUM));
+                }
+            }
+            if (followed)
+            {
+                // (the state the view is drawn from is a copy of a snapshot's each frame, made before this: it is
+                // written only when it holds the guns of neither)
+                const auto ps = cg + CG_PLAYER_STATE;
+                const auto held = IsBadWritePtr(ps, PLAYER_STATE_SIZE) ? std::nullopt : std::optional(ReadPlayerStateGuns(ps));
+                const auto of = [&](const std::uint8_t* snapshot)
+                {
+                    const auto known = snapshot ? swappedPlayerStates.find(snapshot + SNAPSHOT_PLAYER_STATE)
+                                                : swappedPlayerStates.end();
+                    return known != swappedPlayerStates.end() ? std::optional(known->second.applied) : std::nullopt;
+                };
+                if (held && held != of(snap) && held != of(next))
+                {
+                    WritePlayerStateGuns(ps, followed->applied);
+                    ++written;
+                }
+            }
+            // (the guns of the states the game no longer has are forgotten)
+            std::erase_if(swappedPlayerStates,
+                          [&](const auto& entry)
+                          {
+                              return (!snap || entry.first != snap + SNAPSHOT_PLAYER_STATE) &&
+                                     (!next || entry.first != next + SNAPSHOT_PLAYER_STATE);
+                          });
+
+            const auto count = IsBadReadPtr(newest + SNAPSHOT_ENTITY_COUNT, 4) ? 0 : ReadWord(newest + SNAPSHOT_ENTITY_COUNT);
+            for (std::uint32_t i = 0; i < count && i < static_cast<std::uint32_t>(MAX_SNAPSHOT_ENTITIES); ++i)
+            {
+                const auto state = newest + SNAPSHOT_ENTITIES + i * ENTITY_STATE_SIZE;
+                if (IsBadReadPtr(state, ENTITY_STATE_SIZE) ||
+                    *reinterpret_cast<const std::int16_t*>(state + STATE_TYPE) != ENTITY_TYPE_PLAYER)
+                    continue;
+                const auto number = ReadWord(state);
+                if (number >= static_cast<std::uint32_t>(Structures::MAX_CLIENT_ENTITIES) ||
+                    (followedClient && number == static_cast<std::uint32_t>(*followedClient)))
+                    continue;
+                const auto centity = GetEntity(static_cast<std::int32_t>(number));
+                const auto entity = centity ? reinterpret_cast<std::uint8_t*>(&centity->nextState) : nullptr;
+                if (!entity || IsBadWritePtr(entity, ENTITY_STATE_SIZE) || ReadWord(entity) != number)
+                    continue;
+                const auto held = ReadStateGuns(entity);
+                if (const auto after =
+                        WithGunsOf(held, ChangeStateGuns(static_cast<std::int32_t>(number), ReadStateGuns(state)));
+                    after != held)
+                {
+                    WriteStateGuns(entity, after);
+                    ++written;
+                }
+            }
+            if (const auto centity = followed && followedClient ? GetEntity(*followedClient) : nullptr)
+            {
+                const auto entity = reinterpret_cast<std::uint8_t*>(&centity->nextState);
+                if (!IsBadWritePtr(entity, ENTITY_STATE_SIZE) && ReadWord(entity) == static_cast<std::uint32_t>(*followedClient))
+                {
+                    const auto before = ReadStateGuns(entity);
+                    if (const auto after = StateGunsOfPlayerState(followed->applied, before); after != before)
+                    {
+                        WriteStateGuns(entity, after);
+                        ++written;
+                    }
+                }
+            }
+            if (written > 0 && reappliedLogged < 6)
+            {
+                ++reappliedLogged;
+                LOG_DEBUG("T6: the players' guns: {} of the game's states changed this frame (the followed client {})",
+                          written, followedClient.value_or(-1));
+            }
         }
     }  // namespace
 
@@ -9628,6 +9941,8 @@ namespace IWXMVM::T6::Props
     {
         sceneThread = GetCurrentThreadId();
         EnsurePoseBoneIds();
+        // (the film's players' guns as the Players page has them, for what the game already has of the film)
+        ReapplyPlayersGuns();
         // (a frame much slower than the ones before, for the log: how long since the last, and how long the actors
         // took of the one before)
         const auto startedAt = std::chrono::steady_clock::now();
