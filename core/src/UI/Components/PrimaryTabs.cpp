@@ -51,10 +51,12 @@ namespace IWXMVM::UI
             return Mod::GetGameInterface()->IsHostingLiveGame();
         }
 
-        // (BO2 has no Players page for now: what it changes of a film's players isn't made there yet)
+        // (a game has the Players page when it changes anything of a film's players: BO2's is its Loadout for now)
         bool HasPlayersPage()
         {
-            return Mod::GetGameInterface()->GetGame() != Types::Game::T6;
+            constexpr auto PLAYERS = Types::Features_ChangeAnimations | Types::Features_ChangeLoadouts |
+                                     Types::Features_ChangeLooks;
+            return (Mod::GetGameInterface()->GetSupportedFeatures() & PLAYERS) != 0;
         }
 
         // the pages of a tab that has two; the Scene tab's are others in a game you host

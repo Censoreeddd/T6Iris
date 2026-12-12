@@ -26,7 +26,8 @@ namespace IWXMVM::UI
             std::vector<std::pair<std::int32_t, std::string>> players;
             if (const auto events = Components::KillFinder::GetEvents())
                 for (const auto& [client, player] : events->players)
-                    players.emplace_back(client, player.name);
+                    // (a player the game has no name for is listed by the number, as a chosen one is)
+                    players.emplace_back(client, player.name.empty() ? std::format("Client {}", client) : player.name);
             std::ranges::sort(players, {}, [](const auto& player) { return player.second; });
             return players;
         }
@@ -323,56 +324,38 @@ namespace IWXMVM::UI
             else
             {
                 DrawTargetCombo();
+                // (a game shows the sections of what it changes of the players: BO2's is the Loadout for now)
                 const auto features = Mod::GetGameInterface()->GetSupportedFeatures();
+                const bool looks = (features & Types::Features_ChangeLooks) != 0;
+                const bool animations = (features & Types::Features_ChangeAnimations) != 0;
+                const bool loadouts = (features & Types::Features_ChangeLoadouts) != 0;
 
-                if (Header(ICON_FA_SHIRT "  Look", opening == Section::Look, "players.look",
-                           ImGuiTreeNodeFlags_DefaultOpen))
+                if (looks && Header(ICON_FA_SHIRT "  Look", opening == Section::Look, "players.look",
+                                    ImGuiTreeNodeFlags_DefaultOpen))
+                    DrawLook();
+
+                if (animations && Header(ICON_FA_PERSON_FALLING "  Death animation", opening == Section::DeathAnimation,
+                                         "players.deathAnimation", ImGuiTreeNodeFlags_DefaultOpen))
                 {
-                    if (features & Types::Features_ChangeLooks)
-                        DrawLook();
-                    else
-                        ImGui::TextDisabled("Players' characters can't be changed in this game yet.");
+                    auto animations = UIManager::Get().GetUIComponent<PlayerAnimation>(Component::PlayerAnimation);
+                    animations->SetTarget(target);
+                    animations->RenderContent();
+                    // (a click on a player with their own animation picks them)
+                    target = animations->GetTarget();
                 }
 
-                if (Header(ICON_FA_PERSON_FALLING "  Death animation", opening == Section::DeathAnimation,
-                           "players.deathAnimation", ImGuiTreeNodeFlags_DefaultOpen))
+                // (open as it is, where it is the page's only section)
+                if (loadouts && Header(ICON_FA_PERSON_RIFLE "  Loadout", opening == Section::Loadout, "players.loadout",
+                                       looks || animations ? 0 : ImGuiTreeNodeFlags_DefaultOpen))
                 {
-                    if (features & Types::Features_ChangeAnimations)
-                    {
-                        auto animations = UIManager::Get().GetUIComponent<PlayerAnimation>(Component::PlayerAnimation);
-                        animations->SetTarget(target);
-                        animations->RenderContent();
-                        // (a click on a player with their own animation picks them)
-                        target = animations->GetTarget();
-                    }
-                    else
-                    {
-                        ImGui::TextDisabled("Death animations can't be changed in this game yet.");
-                    }
+                    auto loadouts = UIManager::Get().GetUIComponent<Loadouts>(Component::Loadouts);
+                    loadouts->SetTarget(target);
+                    loadouts->RenderContent();
                 }
 
-                if (Header(ICON_FA_PERSON_RIFLE "  Loadout", opening == Section::Loadout, "players.loadout"))
-                {
-                    if (features & Types::Features_ChangeLoadouts)
-                    {
-                        auto loadouts = UIManager::Get().GetUIComponent<Loadouts>(Component::Loadouts);
-                        loadouts->SetTarget(target);
-                        loadouts->RenderContent();
-                    }
-                    else
-                    {
-                        ImGui::TextDisabled("Loadouts can't be changed in this game yet.");
-                    }
-                }
-
-                if (Header(ICON_FA_USER_PEN "  Look like an actor", opening == Section::LikeAnActor,
-                           "players.likeactor"))
-                {
-                    if (features & Types::Features_ChangeLooks)
-                        DrawLikeAnActor();
-                    else
-                        ImGui::TextDisabled("Players can't be made to look like actors in this game yet.");
-                }
+                if (looks && Header(ICON_FA_USER_PEN "  Look like an actor", opening == Section::LikeAnActor,
+                                    "players.likeactor"))
+                    DrawLikeAnActor();
                 opening.reset();
             }
         }
