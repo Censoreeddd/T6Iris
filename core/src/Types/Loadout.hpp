@@ -20,6 +20,9 @@ namespace IWXMVM::Types
             std::string unbuilt;
             std::uint32_t fireTime = 0;  // ms between its shots, 0 for what the map's weapon files don't say
             float aimedSpread = 0.0f;    // degrees its pellets spread aimed, 0 for a gun that has none
+            // Whether it is a primary or a secondary. A weapon that is neither (a knife, a shield, a killstreak's gun)
+            // is changed by a rule for the weapon itself or for any weapon, not by one for Any primary or secondary.
+            bool inSlot = true;
         };
 
         struct Variant

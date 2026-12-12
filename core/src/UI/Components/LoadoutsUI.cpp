@@ -5,6 +5,7 @@
 #include "Components/Loadouts.hpp"
 #include "IconsFontAwesome6.h"
 #include "Mod.hpp"
+#include "UI/Components/ActorsMenu.hpp"
 #include "UI/Components/PrimaryTabs.hpp"
 #include "UI/ImGuiEx/KeyframeableControls.hpp"
 #include "UI/UIManager.hpp"
@@ -90,6 +91,50 @@ namespace IWXMVM::UI
     {
         return ImVec4(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, 1.0f);
     }
+
+    namespace
+    {
+        // a hint in the disabled colour that wraps at the window's edge, from where the controls start (or from x)
+        void Hint(const std::string& text, float x = LABEL_WIDTH)
+        {
+            ImGui::SetCursorPosX(x);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", text.c_str());
+            ImGui::PopStyleColor();
+        }
+
+        // What the change for a weapon (see WeaponRule::from) doesn't reach because others come first: the change for a
+        // gun is used before one for its slot, and that before the one for any weapon. Empty when nothing is left out.
+        std::string DescribeLeftOut(const Catalog& catalog, const Types::Loadout& loadout, std::string_view from)
+        {
+            if (from != Types::WeaponRule::ANY_PRIMARY && from != Types::WeaponRule::ANY_SECONDARY && !from.empty())
+                return {};
+            const auto has = [&](std::string_view of) {
+                return std::ranges::any_of(loadout.weaponRules, [&](const Types::WeaponRule& rule) { return rule.from == of; });
+            };
+            // (the guns of the slot that have a change of their own, or of any slot for any weapon's)
+            std::size_t guns = 0;
+            for (const auto& rule : loadout.weaponRules)
+            {
+                const auto weapon = catalog.FindWeapon(rule.from);
+                if (!weapon)
+                    continue;
+                if (from.empty() || (from == Types::WeaponRule::ANY_PRIMARY) == weapon->primary)
+                    ++guns;
+            }
+            std::vector<std::string> parts;
+            if (from.empty() && has(Types::WeaponRule::ANY_PRIMARY))
+                parts.emplace_back("primaries (they follow Any primary)");
+            if (from.empty() && has(Types::WeaponRule::ANY_SECONDARY))
+                parts.emplace_back("secondaries (they follow Any secondary)");
+            if (guns > 0)
+                parts.push_back(std::format("{} gun{} with a change of its own", guns, guns == 1 ? "" : "s"));
+            std::string text;
+            for (const auto& part : parts)
+                text += (text.empty() ? "" : ", ") + part;
+            return text.empty() ? text : "Not used for " + text + ".";
+        }
+    }  // namespace
 
     // A combo of model names with a first entry that keeps the model; returns whether the choice changed
     bool ModelCombo(const char* id, std::optional<std::string>& choice, const std::vector<std::string>& models,
@@ -249,6 +294,10 @@ namespace IWXMVM::UI
 
         Label("When holding");
         WeaponCombo("##loadoutFrom", catalog, editedFrom, "Any weapon", true, demoWeapons);
+        ImGui::SetItemTooltip("The change for a gun is used before the one for Any primary or Any secondary, and those\n"
+                              "before the one for Any weapon.");
+        if (const auto left = DescribeLeftOut(catalog, loadout, editedFrom); !left.empty())
+            Hint(left);
 
         // the rule for that weapon, made when something is chosen and dropped once everything keeps the demo's
         auto it = std::ranges::find(loadout.weaponRules, editedFrom, &Types::WeaponRule::from);
@@ -336,6 +385,7 @@ namespace IWXMVM::UI
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Keep the camo");
         }
+        std::size_t withImage = 0, notLoaded = 0;
         for (std::size_t camo = 0; camo < catalog.camos.size(); ++camo)
         {
             ImGui::SameLine();
@@ -345,17 +395,61 @@ namespace IWXMVM::UI
                 ImGui::SetCursorPosX(LABEL_WIDTH);
             }
             const auto start = ImGui::GetCursorScreenPos();
+            const auto& entry = catalog.camos[camo];
             ImGui::PushID(static_cast<int>(camo));
-            if (ImGui::ColorButton("##camo", ToColor(catalog.camos[camo].color),
-                                   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder, ImVec2(size, size)))
+            // the camo's own image where the game has it loaded (else its colour): a corner of it as the swatch
+            const auto texture = GetCamoTexture(catalog, entry);
+            if (texture)
+                ++withImage;
+            else if (entry.texture)
+                ++notLoaded;
+            bool clicked = false;
+            if (texture)
+            {
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+                clicked = ImGui::ImageButton("##camo", texture, ImVec2(size, size), ImVec2(0, 0), ImVec2(0.5f, 0.5f));
+                ImGui::PopStyleVar();
+            }
+            else
+            {
+                clicked = ImGui::ColorButton("##camo", ToColor(entry.color),
+                                             ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
+                                             ImVec2(size, size));
+            }
+            if (clicked)
                 rule.camo = static_cast<std::int32_t>(camo);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", catalog.camos[camo].displayName.c_str());
+            {
+                if (texture)
+                {
+                    // (a bigger look at it)
+                    ImGui::BeginTooltip();
+                    ImGui::TextUnformatted(entry.displayName.c_str());
+                    ImGui::Image(texture, ImVec2(size * 6, size * 6));
+                    ImGui::EndTooltip();
+                }
+                else if (entry.texture)
+                {
+                    ImGui::SetTooltip("%s\nIts image isn't loaded in this game", entry.displayName.c_str());
+                }
+                else
+                {
+                    ImGui::SetTooltip("%s", entry.displayName.c_str());
+                }
+            }
             if (rule.camo == static_cast<std::int32_t>(camo))
                 ImGui::GetWindowDrawList()->AddRect(ImVec2(start.x - 2, start.y - 2),
                                                     ImVec2(start.x + size + 2, start.y + size + 2),
                                                     ImGui::GetColorU32(ImGuiCol_Text), 0.0f, 0, 2.0f);
             ImGui::PopID();
+        }
+        // (said again whenever the counts change: the game loads an image when it first has use for it)
+        static std::tuple<const void*, std::size_t, std::size_t> logged;
+        if (const auto now = std::tuple(static_cast<const void*>(&catalog), withImage, notLoaded); now != logged)
+        {
+            logged = now;
+            LOG_DEBUG("Camo swatches: {} of {} camos show their image, {} have an image the game hasn't loaded", withImage,
+                      catalog.camos.size(), notLoaded);
         }
         ImGui::SameLine();
         ImGui::TextDisabled("%s", rule.camo && static_cast<std::size_t>(*rule.camo) < catalog.camos.size()
@@ -403,6 +497,11 @@ namespace IWXMVM::UI
             if (ImGui::Selectable(text.c_str(), rule.from == editedFrom))
                 editedFrom = rule.from;
             ImGui::PopID();
+        }
+        if (loadout.weaponRules.size() > 1)
+        {
+            Hint("The change for a gun is used before Any primary or Any secondary, and those before Any weapon.",
+                 ImGui::GetCursorPosX());
         }
     }
 

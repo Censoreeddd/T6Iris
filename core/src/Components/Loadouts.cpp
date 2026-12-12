@@ -222,17 +222,23 @@ namespace IWXMVM::Components::Loadouts
     const Types::WeaponRule* FindRule(const Types::Loadout* player, const Types::Loadout* team,
                                       const Types::Loadout& all, const Types::LoadoutCatalog::Weapon& weapon)
     {
-        const auto slot = weapon.primary ? Types::WeaponRule::ANY_PRIMARY : Types::WeaponRule::ANY_SECONDARY;
+        const auto find = [](const Types::Loadout& loadout, std::string_view from) -> const Types::WeaponRule* {
+            const auto it = std::ranges::find(loadout.weaponRules, from, &Types::WeaponRule::from);
+            return it != loadout.weaponRules.end() ? &*it : nullptr;
+        };
         for (const auto loadout : {player, team, &all})
         {
             if (!loadout)
                 continue;
-            for (const std::string_view from : {std::string_view(weapon.name), slot, std::string_view{}})
-            {
-                const auto it = std::ranges::find(loadout->weaponRules, from, &Types::WeaponRule::from);
-                if (it != loadout->weaponRules.end())
-                    return &*it;
-            }
+            if (const auto rule = find(*loadout, weapon.name))
+                return rule;
+            // (a weapon that is in no slot, as a knife, is for the rules of its own and of any weapon alone)
+            if (weapon.inSlot)
+                if (const auto rule = find(*loadout, weapon.primary ? Types::WeaponRule::ANY_PRIMARY
+                                                                    : Types::WeaponRule::ANY_SECONDARY))
+                    return rule;
+            if (const auto rule = find(*loadout, std::string_view{}))
+                return rule;
         }
         return nullptr;
     }

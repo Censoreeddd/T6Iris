@@ -4830,6 +4830,20 @@ namespace IWXMVM::T6::Props
         // every weapon's definition by its variant's name (the killstreaks' too, which have no world model)
         std::map<std::string, const std::uint8_t*, std::less<>> weaponDefs;
 
+        // How much a weapon variant is the gun's own (lower is more): its multiplayer one, dsr50_mp, before its
+        // alternate modes' (sf_, dualoptic_, gl_), those before the campaign's or another mode's from a pack
+        int VariantRank(std::string_view variantName)
+        {
+            const bool mp = variantName.ends_with("_mp");
+            const bool alternate = variantName.find('+') != std::string_view::npos ||
+                                   std::ranges::any_of(std::array<std::string_view, 8>{"sf_", "dualoptic_", "gl_", "ft_",
+                                                                                       "mk_", "is_", "dw_", "upgraded_"},
+                                                       [&](std::string_view prefix) {
+                                                           return variantName.starts_with(prefix);
+                                                       });
+            return mp ? (alternate ? 1 : 0) : (alternate ? 3 : 2);
+        }
+
         void ReadWeapons()
         {
             weaponInfo.clear();
@@ -4856,16 +4870,7 @@ namespace IWXMVM::T6::Props
                 // (the gun's own multiplayer variant, dsr50_mp: not one of its alternate modes' (sf_, dualoptic_,
                 // gl_), nor the campaign's or another mode's from a pack, whose parts and hidden tags differ (they
                 // put a stray scope or sight on it), whichever the game happens to have first)
-                const std::string_view variantName(name);
-                const bool mp = variantName.ends_with("_mp");
-                const bool alternate = variantName.find('+') != std::string_view::npos ||
-                                       std::ranges::any_of(std::array<std::string_view, 8>{"sf_", "dualoptic_", "gl_",
-                                                                                           "ft_", "mk_", "is_", "dw_",
-                                                                                           "upgraded_"},
-                                                           [&](std::string_view prefix) {
-                                                               return variantName.starts_with(prefix);
-                                                           });
-                const int rank = mp ? (alternate ? 1 : 0) : (alternate ? 3 : 2);
+                const int rank = VariantRank(name);
                 auto& info = weaponInfo[modelName];
                 if (!info.attachments.empty() && info.rank <= rank)
                     return;
@@ -5105,15 +5110,21 @@ namespace IWXMVM::T6::Props
             return display;
         }
 
-        // a swatch's colour, near the camo's main one
+        // a swatch's colour, near the camo's main one (for while the game hasn't loaded its image, which the swatch
+        // shows when it has)
         std::uint32_t CamoColor(const std::string& display)
         {
-            constexpr std::array<std::pair<std::string_view, std::uint32_t>, 14> COLORS{{
+            constexpr auto COLORS = std::to_array<std::pair<std::string_view, std::uint32_t>>({
                 {"DEVGRU", 0x6B6B5A}, {"A-TACS", 0x9A8A6A}, {"ERDL", 0x5E6B3C}, {"Siberia", 0xC8CCD0},
                 {"Choco", 0x8A6A44}, {"Blue Tiger", 0x2E4A7A}, {"Bloodshot", 0x8A1E1E}, {"Ghostex", 0x6E7266},
                 {"Kryptek", 0x5A5F5A}, {"Tiger", 0x6A7A3A}, {"Nevada", 0xB49A6E}, {"Sahara", 0xC8A878},
                 {"Urban", 0x7A7A80}, {"Flecktarn", 0x4E5A3A},
-            }};
+                // (those named after what they look like)
+                {"Gold", 0xD4AF37}, {"Diamond", 0xA9E2F3}, {"Carbon Fiber", 0x2B2B2B}, {"Cherry Blossom", 0xE9A3BE},
+                {"Flora", 0x5E7A3A}, {"Bacon", 0xC4573F}, {"Dragon", 0xA33030}, {"Weaponized 115", 0x6CCB3C},
+                {"Aqua", 0x34C3C0}, {"Coyote", 0xA48350}, {"Octane", 0xE0742A}, {"Kawaii", 0xF4A3C8},
+                {"Benjamins", 0x6E8E5E},
+            });
             for (const auto& [name, color] : COLORS)
                 if (display.find(name) != std::string::npos)
                     return color;
@@ -5129,6 +5140,7 @@ namespace IWXMVM::T6::Props
             {
                 std::string_view prefix, category;
                 bool primary;
+                bool inSlot = true;  // else it is neither a primary nor a secondary (see LoadoutCatalog::Weapon)
             };
             constexpr std::array<Kind, 9> KINDS{{
                 {"ar_", "Assault Rifles", true},
@@ -5138,9 +5150,12 @@ namespace IWXMVM::T6::Props
                 {"shotty_", "Shotguns", true},
                 {"pistol_", "Pistols", false},
                 {"launch_", "Launchers", false},
-                {"knife_", "Specials", false},
+                {"knife_", "Specials", false, false},
                 {"", "Specials", false},
             }};
+            // (of the specials, those a player takes as their secondary: the others, an axe or a killstreak's gun, are
+            // equipment, not changed by a rule for Any secondary)
+            constexpr std::array<std::string_view, 3> SECONDARY_SPECIALS{"ballistic_knife", "crossbow", "shield_carry"};
             constexpr std::array<std::pair<std::string_view, std::string_view>, 52> NAMES{{
                 {"ar_an94", "AN-94"}, {"ar_hk416", "M27"}, {"ar_sa58", "FAL OSW"}, {"ar_saritch", "SMR"},
                 {"ar_scarh", "SCAR-H"}, {"ar_sig556", "SWAT-556"}, {"ar_type95", "Type 25"}, {"ar_x95l", "MTAR"},
@@ -5185,10 +5200,13 @@ namespace IWXMVM::T6::Props
                     for (const auto c : gun.substr(start))
                         display += c == '_' ? ' ' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
                 }
-                catalog->weapons.push_back({.name = model,
-                                            .displayName = display,
-                                            .category = std::string(kind->category),
-                                            .primary = kind->primary});
+                catalog->weapons.push_back(
+                    {.name = model,
+                     .displayName = display,
+                     .category = std::string(kind->category),
+                     .primary = kind->primary,
+                     .inSlot = kind->inSlot && (!kind->prefix.empty() || std::ranges::find(SECONDARY_SPECIALS, gun) !=
+                                                                             SECONDARY_SPECIALS.end())});
                 catalog->variants.push_back({.name = model, .weapon = model});
                 // (its attachments, one or two at a time, not two on the same place of the gun)
                 const auto info = weaponInfo.find(model);
@@ -5366,32 +5384,47 @@ namespace IWXMVM::T6::Props
         // (the client game's: its current and next snapshots, and the player state it draws the view from)
         constexpr std::uintptr_t CG_SNAPSHOT = 0x24, CG_NEXT_SNAPSHOT = 0x28, CG_PLAYER_STATE = 0x480A8;
 
-        // the guns by their numbers, read again when the guns are (weaponInfo's size and the catalog's generation)
+        // the guns by their numbers, read again when the guns are (weaponInfo's size, the table's first gun and the
+        // catalog)
         struct GunNumbers
         {
             std::array<std::string, 256> modelOf;                     // a number's gun, by its world model
             std::map<std::string, std::uint32_t, std::less<>> numberOf;  // a gun's own number (its multiplayer variant)
             std::size_t guns = 0;
             const void* first = nullptr;
+            const void* catalog = nullptr;
         };
         GunNumbers gunNumbers;
+
+        // a weapon variant's own name (dsr50_mp), null when it can't be read
+        const char* VariantNameOf(const std::uint8_t* variant)
+        {
+            const auto name = *reinterpret_cast<const char* const*>(variant);
+            return name && !IsBadReadPtr(name, 1) ? name : nullptr;
+        }
 
         void ReadGunNumbers()
         {
             const auto table = reinterpret_cast<const std::uint8_t* const*>(GetGameAddresses().bgWeaponVariantDefs());
             const auto first = table && !IsBadReadPtr(table, 256 * sizeof(void*)) ? table[1] : nullptr;
-            if (gunNumbers.guns == weaponInfo.size() && gunNumbers.first == first)
+            const auto catalog = Components::Loadouts::GetCatalog();
+            if (gunNumbers.guns == weaponInfo.size() && gunNumbers.first == first && gunNumbers.catalog == catalog.get())
                 return;
             gunNumbers = {};
             gunNumbers.guns = weaponInfo.size();
             gunNumbers.first = first;
+            gunNumbers.catalog = catalog.get();
             if (!first)
                 return;
+            // (the rank of the variant a gun with no attachments has its number from: its own before its modes')
+            std::map<std::string, int, std::less<>> ranks;
+            std::vector<std::string> listing;
             for (std::uint32_t number = 1; number < 256; ++number)
             {
                 const auto variant = table[number];
                 if (!variant || IsBadReadPtr(variant, VARIANT_UNIQUES + sizeof(void*)))
                     continue;
+                const auto variantName = VariantNameOf(variant);
                 const auto def = *reinterpret_cast<const std::uint8_t* const*>(variant + VARIANT_WEAPDEF);
                 if (!def || IsBadReadPtr(def, WEAPDEF_WORLD_MODEL + sizeof(void*)))
                     continue;
@@ -5401,18 +5434,43 @@ namespace IWXMVM::T6::Props
                     worldModel && !IsBadReadPtr(worldModel, sizeof(void*)) ? *reinterpret_cast<const char* const*>(worldModel)
                                                                           : nullptr;
                 if (!modelName || IsBadReadPtr(modelName, 1))
+                {
+                    listing.push_back(std::format("{}={} (no model)", number, variantName ? variantName : "?"));
                     continue;
+                }
                 const auto info = weaponInfo.find(std::string_view(modelName));
-                if (info == weaponInfo.end())
+                // (a gun with no attachments is one of the catalog's all the same, by its model: a pistol, a launcher)
+                const bool known = info != weaponInfo.end() || (catalog && catalog->FindWeapon(modelName));
+                listing.push_back(std::format("{}={} ({}{})", number, variantName ? variantName : "?", modelName,
+                                              known ? "" : ", not a gun of the catalog's"));
+                if (!known)
                     continue;
                 gunNumbers.modelOf[number] = modelName;
-                // (the variant the gun's attachments were read from is the gun's own)
-                if (info->second.variant == variant || !gunNumbers.numberOf.contains(modelName))
+                if (info != weaponInfo.end())
+                {
+                    // (the variant the gun's attachments were read from is the gun's own)
+                    if (info->second.variant == variant || !gunNumbers.numberOf.contains(modelName))
+                        gunNumbers.numberOf[modelName] = number;
+                    continue;
+                }
+                const int rank = VariantRank(variantName ? variantName : "");
+                if (const auto at = ranks.find(modelName); at == ranks.end() || rank < at->second)
+                {
+                    ranks[modelName] = rank;
                     gunNumbers.numberOf[modelName] = number;
+                }
             }
-            LOG_DEBUG("T6: {} of the game's weapon numbers are guns of the catalog's ({} guns)",
+            LOG_DEBUG("T6: {} of the game's weapon numbers are guns of the catalog's ({} guns, {} with attachments)",
                       std::ranges::count_if(gunNumbers.modelOf, [](const std::string& m) { return !m.empty(); }),
-                      gunNumbers.numberOf.size());
+                      gunNumbers.numberOf.size(), weaponInfo.size());
+            // (all of them, ten to a line, to tell which are which)
+            for (std::size_t from = 0; from < listing.size(); from += 10)
+            {
+                std::string line;
+                for (std::size_t i = from; i < listing.size() && i < from + 10; ++i)
+                    line += (line.empty() ? "" : "; ") + listing[i];
+                LOG_DEBUG("T6: weapon numbers {}", line);
+            }
         }
 
         // what a weapon and camo of a player's turn into, kept until the choices change
@@ -5433,17 +5491,20 @@ namespace IWXMVM::T6::Props
             namespace Loadouts = Components::Loadouts;
             ChangedGun result{weapon, camo, false};
             const auto& model = gunNumbers.modelOf[weapon & 0xFF];
+            // (a gun the game gives attachments to has them in its info; one without has none to name)
             const auto info = model.empty() ? weaponInfo.end() : weaponInfo.find(model);
             const auto catalog = Loadouts::GetCatalog();
-            if (info == weaponInfo.end() || !catalog)
+            if (model.empty() || !catalog)
                 return result;
             // (its name as the catalog has it: the gun, then its attachments' names in order)
             std::vector<std::string> names;
-            for (const auto shift : {8, 14, 20})
-                if (const auto type = (weapon >> shift) & 0x3F)
-                    if (const auto attachment = std::ranges::find(info->second.attachments, type, &WeaponAttachmentInfo::type);
-                        attachment != info->second.attachments.end())
-                        names.push_back(attachment->name);
+            if (info != weaponInfo.end())
+                for (const auto shift : {8, 14, 20})
+                    if (const auto type = (weapon >> shift) & 0x3F)
+                        if (const auto attachment =
+                                std::ranges::find(info->second.attachments, type, &WeaponAttachmentInfo::type);
+                            attachment != info->second.attachments.end())
+                            names.push_back(attachment->name);
             std::ranges::sort(names);
             std::string variant = model;
             for (const auto& name : names)
@@ -5470,11 +5531,16 @@ namespace IWXMVM::T6::Props
             }
             const auto number = parts.empty() ? gunNumbers.numberOf.end() : gunNumbers.numberOf.find(parts.front());
             const auto gun = parts.empty() ? weaponInfo.end() : weaponInfo.find(parts.front());
-            if (number == gunNumbers.numberOf.end() || gun == weaponInfo.end())
+            if (number == gunNumbers.numberOf.end())
+            {
+                // (a gun of the catalog's the game has no number for: its weapon files aren't in this film)
+                LOG_DEBUG("T6: player {}'s {} would be {}, which the game has no number for", client, variant,
+                          parts.empty() ? "?" : parts.front());
                 return result;
+            }
             // (the attachments by their places in the gun's list, lowest first, as the game names a gun's)
             std::vector<std::uint32_t> types;
-            for (std::size_t i = 1; i < parts.size(); ++i)
+            for (std::size_t i = 1; gun != weaponInfo.end() && i < parts.size(); ++i)
                 if (const auto attachment = std::ranges::find(gun->second.attachments, parts[i], &WeaponAttachmentInfo::name);
                     attachment != gun->second.attachments.end())
                     types.push_back(attachment->type & 0x3F);

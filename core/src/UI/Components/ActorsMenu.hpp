@@ -104,6 +104,11 @@ namespace IWXMVM::UI
     // palette's (UI/Theme.hpp)
     ImVec4 MisfitColor();
 
+    // A camo's own image, for its swatch: the game's texture of it as the UI can draw it, null while the game hasn't
+    // loaded the image (or for a game that doesn't say where it keeps it). The textures are let go when the catalog is
+    // another one. The camo swatches of the Actors and the Players pages are drawn with it.
+    ImTextureID GetCamoTexture(const Types::LoadoutCatalog& loadouts, const Types::LoadoutCatalog::Camo& camo);
+
     // Then...: the items of an open menu or popup of what can follow one of an actor's clips (see
     // Components::Actors::GetChainCandidates): the transitions of its movement set first, then the catalog's others
     // (cover arrivals and exits among them), each with what it does and, where known, how far its first pose is from

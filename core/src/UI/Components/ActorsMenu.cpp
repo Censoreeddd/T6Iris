@@ -5693,6 +5693,11 @@ namespace IWXMVM::UI
         }
     }  // namespace
 
+    ImTextureID GetCamoTexture(const Types::LoadoutCatalog& loadouts, const Types::LoadoutCatalog::Camo& camo)
+    {
+        return CamoTexture(loadouts, camo);
+    }
+
     void ActorsMenu::RenderWeapon(Types::Actor& actor, const char* none, std::string* search)
     {
         const auto loadouts = Components::Loadouts::GetCatalog();
