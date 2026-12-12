@@ -103,36 +103,49 @@ namespace IWXMVM::UI
             ImGui::PopStyleColor();
         }
 
-        // What the change for a weapon (see WeaponRule::from) doesn't reach because others come first: the change for a
-        // gun is used before one for its slot, and that before the one for any weapon. Empty when nothing is left out.
-        std::string DescribeLeftOut(const Catalog& catalog, const Types::Loadout& loadout, std::string_view from)
+        // How many of the catalog's weapons a rule is for, and how many of them it decides (the others follow a rule
+        // that was changed after it); those only actors hold are left out
+        struct RuleUse
         {
-            if (from != Types::WeaponRule::ANY_PRIMARY && from != Types::WeaponRule::ANY_SECONDARY && !from.empty())
-                return {};
-            const auto has = [&](std::string_view of) {
-                return std::ranges::any_of(loadout.weaponRules, [&](const Types::WeaponRule& rule) { return rule.from == of; });
-            };
-            // (the guns of the slot that have a change of their own, or of any slot for any weapon's)
-            std::size_t guns = 0;
-            for (const auto& rule : loadout.weaponRules)
+            std::size_t covered = 0, used = 0;
+        };
+
+        RuleUse CountRuleUse(const Catalog& catalog, const Types::Loadout& loadout, const Types::WeaponRule& rule)
+        {
+            RuleUse use;
+            for (const auto& weapon : catalog.weapons)
             {
-                const auto weapon = catalog.FindWeapon(rule.from);
-                if (!weapon)
+                if (weapon.actorsOnly || !Types::WeaponRuleCovers(rule, weapon))
                     continue;
-                if (from.empty() || (from == Types::WeaponRule::ANY_PRIMARY) == weapon->primary)
-                    ++guns;
+                ++use.covered;
+                use.used += Types::FindWeaponRule(loadout, weapon) == &rule;
             }
-            std::vector<std::string> parts;
-            if (from.empty() && has(Types::WeaponRule::ANY_PRIMARY))
-                parts.emplace_back("primaries (they follow Any primary)");
-            if (from.empty() && has(Types::WeaponRule::ANY_SECONDARY))
-                parts.emplace_back("secondaries (they follow Any secondary)");
-            if (guns > 0)
-                parts.push_back(std::format("{} gun{} with a change of its own", guns, guns == 1 ? "" : "s"));
-            std::string text;
-            for (const auto& part : parts)
-                text += (text.empty() ? "" : ", ") + part;
-            return text.empty() ? text : "Not used for " + text + ".";
+            return use;
+        }
+
+        // what a choice of "When holding" is for
+        std::string DescribeFrom(std::string_view from)
+        {
+            if (from == Types::WeaponRule::ANY_PRIMARY)
+                return "Rifles, SMGs, LMGs, snipers and shotguns.";
+            if (from == Types::WeaponRule::ANY_SECONDARY)
+                return "Pistols, launchers, the crossbow and the ballistic knife. A player holding a primary isn't "
+                       "changed by it.";
+            if (from.empty())
+                return "Every primary and secondary. Knives, grenades and killstreak items keep theirs.";
+            return {};
+        }
+
+        // what a rule's guns that follow another rule instead come to, for a tooltip; empty when it decides them all
+        std::string DescribeUse(const RuleUse& use)
+        {
+            if (use.covered == 0 || use.used == use.covered)
+                return {};
+            if (use.used == 0)
+                return use.covered == 1 ? "Not used: a change above it in the list is for this gun too."
+                                        : "Not used: the changes above it in the list are for all of its guns.";
+            return std::format("Used for {} of its {} guns: the changes above it in the list take the rest.", use.used,
+                               use.covered);
         }
     }  // namespace
 
@@ -294,10 +307,17 @@ namespace IWXMVM::UI
 
         Label("When holding");
         WeaponCombo("##loadoutFrom", catalog, editedFrom, "Any weapon", true, demoWeapons);
-        ImGui::SetItemTooltip("The change for a gun is used before the one for Any primary or Any secondary, and those\n"
-                              "before the one for Any weapon.");
-        if (const auto left = DescribeLeftOut(catalog, loadout, editedFrom); !left.empty())
-            Hint(left);
+        ImGui::SetItemTooltip("Where two changes are for the same gun, the one higher in the list below is used.\n"
+                              "The one you changed last goes to the top.");
+        {
+            auto text = DescribeFrom(editedFrom);
+            if (const auto rule = std::ranges::find(loadout.weaponRules, editedFrom, &Types::WeaponRule::from);
+                rule != loadout.weaponRules.end())
+                if (const auto left = DescribeUse(CountRuleUse(catalog, loadout, *rule)); !left.empty())
+                    text += (text.empty() ? "" : " ") + left + " Move it up with its arrow.";
+            if (!text.empty())
+                Hint(text);
+        }
 
         // the rule for that weapon, made when something is chosen and dropped once everything keeps the demo's
         auto it = std::ranges::find(loadout.weaponRules, editedFrom, &Types::WeaponRule::from);
@@ -459,17 +479,11 @@ namespace IWXMVM::UI
         if (rule == before)
             return;
         const bool empty = !rule.weapon && !rule.attachments && !rule.camo;
+        // (the change made last goes to the end of the list, where it is used first from)
         if (it != loadout.weaponRules.end())
-        {
-            if (empty)
-                loadout.weaponRules.erase(it);
-            else
-                *it = rule;
-        }
-        else if (!empty)
-        {
+            loadout.weaponRules.erase(it);
+        if (!empty)
             loadout.weaponRules.push_back(rule);
-        }
     }
 
     void Loadouts::DrawRules(const Catalog& catalog, Types::Loadout& loadout)
@@ -479,9 +493,13 @@ namespace IWXMVM::UI
 
         ImGui::Spacing();
         ImGui::TextDisabled(target.client ? "This player's weapon changes" : "Weapon changes");
-        for (std::size_t i = 0; i < loadout.weaponRules.size(); ++i)
+        // (the last of the rules is the first one used, so the list is shown from it)
+        const std::size_t count = loadout.weaponRules.size();
+        for (std::size_t shown = 0; shown < count; ++shown)
         {
+            const std::size_t i = count - 1 - shown;
             const auto& rule = loadout.weaponRules[i];
+            const auto use = CountRuleUse(catalog, loadout, rule);
             ImGui::PushID(static_cast<int>(i));
             if (ImGui::SmallButton(ICON_FA_XMARK))
             {
@@ -492,15 +510,35 @@ namespace IWXMVM::UI
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Remove");
             ImGui::SameLine();
+            ImGui::BeginDisabled(shown == 0);
+            const bool up = ImGui::SmallButton(ICON_FA_ARROW_UP);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip(shown == 0 ? "Already the first change used" : "Use this change before the one above it");
+            if (up)
+            {
+                std::swap(loadout.weaponRules[i], loadout.weaponRules[i + 1]);
+                ImGui::PopID();
+                break;
+            }
+            ImGui::SameLine();
+            const bool unused = use.covered > 0 && use.used == 0;
+            if (unused)
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             const auto text = std::format("{}  " ICON_FA_ARROW_RIGHT "  {}", DescribeWeapon(catalog, rule.from),
                                           DescribeRule(catalog, rule));
             if (ImGui::Selectable(text.c_str(), rule.from == editedFrom))
                 editedFrom = rule.from;
+            if (unused)
+                ImGui::PopStyleColor();
+            if (const auto left = DescribeUse(use); !left.empty())
+                ImGui::SetItemTooltip("%s", left.c_str());
             ImGui::PopID();
         }
-        if (loadout.weaponRules.size() > 1)
+        if (count > 1)
         {
-            Hint("The change for a gun is used before Any primary or Any secondary, and those before Any weapon.",
+            Hint("For each gun, the first change in the list that fits it is the one used. The change you made last goes "
+                 "to the top; the arrows move one up.",
                  ImGui::GetCursorPosX());
         }
     }

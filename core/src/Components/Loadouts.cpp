@@ -217,29 +217,16 @@ namespace IWXMVM::Components::Loadouts
         }
     }
 
-    // The rule for a weapon: the player's before those for all players, and a rule for the weapon itself before one
-    // for its slot (primary or secondary), before one for any weapon
+    // The rule for a weapon: the player's before the team's before those for all players, and in each the last that is
+    // for the weapon (see Types::FindWeaponRule)
     const Types::WeaponRule* FindRule(const Types::Loadout* player, const Types::Loadout* team,
                                       const Types::Loadout& all, const Types::LoadoutCatalog::Weapon& weapon)
     {
-        const auto find = [](const Types::Loadout& loadout, std::string_view from) -> const Types::WeaponRule* {
-            const auto it = std::ranges::find(loadout.weaponRules, from, &Types::WeaponRule::from);
-            return it != loadout.weaponRules.end() ? &*it : nullptr;
-        };
+        // (a player's own choices before the team's, those before everyone's; within them, the change made last)
         for (const auto loadout : {player, team, &all})
-        {
-            if (!loadout)
-                continue;
-            if (const auto rule = find(*loadout, weapon.name))
-                return rule;
-            // (a weapon that is in no slot, as a knife, is for the rules of its own and of any weapon alone)
-            if (weapon.inSlot)
-                if (const auto rule = find(*loadout, weapon.primary ? Types::WeaponRule::ANY_PRIMARY
-                                                                    : Types::WeaponRule::ANY_SECONDARY))
+            if (loadout)
+                if (const auto rule = Types::FindWeaponRule(*loadout, weapon))
                     return rule;
-            if (const auto rule = find(*loadout, std::string_view{}))
-                return rule;
-        }
         return nullptr;
     }
 

@@ -67,6 +67,11 @@ namespace IWXMVM::Components::PlayerLookLogic
             return rule;
         }
 
+        // How a loadout's rules are ordered in a scene's file. Until 2 the rule for a weapon was used before one for
+        // its slot, and that before one for any weapon, whatever the order; from 2 the rule changed last is used (see
+        // Types::FindWeaponRule), so the rules of an older file are put in the order that gives what they gave.
+        constexpr int RULE_ORDER = 2;
+
         nlohmann::json LoadoutToJson(const Types::Loadout& loadout)
         {
             nlohmann::json node = nlohmann::json::object();
@@ -86,6 +91,7 @@ namespace IWXMVM::Components::PlayerLookLogic
             for (const auto& rule : loadout.weaponRules)
                 rules.push_back(RuleToJson(rule));
             node["weaponRules"] = std::move(rules);
+            node["ruleOrder"] = RULE_ORDER;
             return node;
         }
 
@@ -106,6 +112,14 @@ namespace IWXMVM::Components::PlayerLookLogic
                 loadout.stowed = node["stowed"].get<std::string>();
             for (const auto& rule : node.value("weaponRules", nlohmann::json::array()))
                 loadout.weaponRules.push_back(RuleFromJson(rule));
+            if (node.value("ruleOrder", 1) < RULE_ORDER)
+            {
+                // (any weapon's first, then a slot's, then a weapon's own: the last, which is used first, is the most
+                // particular)
+                std::ranges::stable_sort(loadout.weaponRules, {}, [](const Types::WeaponRule& rule) {
+                    return rule.from.empty() ? 0 : rule.from.starts_with('*') ? 1 : 2;
+                });
+            }
             return loadout;
         }
 

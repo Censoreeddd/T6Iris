@@ -129,7 +129,7 @@ namespace IWXMVM::T6::Signatures
         // CG_SetNextSnap(localClientNum, snapshot) (0x706500): the snapshot the game goes on to next, its entities'
         // states (the count at +0x2A18, the states from +0x2A24, 0xF8 bytes each) copied into the entities; null as
         // a film starts. A player's weapon and camo are its state's (the weapon at +0xE4 and the one it has out at
-        // +0x60; the render options at +0x8C, the camo their low 6 bits), so what a player holds is changed here.
+        // +0x60; the render options at +0x8C, the camo their low 7 bits), so what a player holds is changed here.
         Sig("?? ?? ?? ?? ?? ?? 53 55 56 57 68 80 00 00 00 8D 44 24 38 6A 00 50 C6 44 24 30 00 C6 44 24 3B 00",
             GAType::Code, 0) > CG_SetNextSnap;
         // the weapons by their number (0x324CD88: 256 WeaponVariantDef pointers), as BG_GetWeaponVariantDef
@@ -137,6 +137,14 @@ namespace IWXMVM::T6::Signatures
         // the attachment in the variant's list
         Sig("8B 44 24 04 25 FF 00 00 00 8B 04 85 ?? ?? ?? ?? C3", GAType::Data, 12, Lambda::DereferenceAddress)
             > bgWeaponVariantDefs;
+        // the camo numbers (0x1151150: the game's camo object, which its camo table is read into at the start: 128
+        // entries of 8 bytes by a camo's number, each a set's place in a weapon's WeaponCamo plus one (-1 for none) and,
+        // as a byte at +4, whether the set is one of materials: what the client's camo drawing (0x437760) reads), from
+        // the call that hands the object on to it (0x44A630, which calls 0x481090 with it)
+        Sig("8B 44 24 1C 8B 4C 24 18 8B 54 24 14 50 8B 44 24 14 51 8B 4C 24 14 52 8B 54 24 14 50 8B 44 24 14 51 52 50 "
+            "B9 ?? ?? ?? ?? E8 ?? ?? ?? ?? C3",
+            GAType::Data, 36, Lambda::DereferenceAddress)
+            > camoNumbers;
         // the dvars' hash table (0x2A1EC48): 1,024 chains by a dvar's hash, each linked by its hashNext, as
         // Dvar_FindMalleableVar (0x8C88E0) walks them
         Sig("8B CE 81 E1 FF 03 00 00 8B 04 8D ?? ?? ?? ?? 85 C0 74", GAType::Data, 11, Lambda::DereferenceAddress)

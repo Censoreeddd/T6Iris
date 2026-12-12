@@ -4807,9 +4807,83 @@ namespace IWXMVM::T6::Props
         }
         // the catalog's camos' sets (its camo 0 none, -1)
         std::vector<std::int32_t> camoSetIndex;
-        // and the camo number the game has for each (a player's render options hold it; none, 0, then each set's place
-        // in the gun's list), -1 for a camo of materials only, which a number can't say
+        // and the camo number the game has for each (a player's render options hold it; none, 0), as ApplyCamoNumbers
+        // finds them; -1 for a camo that no number says
         std::vector<std::int32_t> camoGameNumber;
+        // whether they are the game's own, from its table (else each image set's place in the gun's list, as it was
+        // guessed, and none for the camos of materials)
+        bool camoNumbersFromGame = false;
+
+        // The game's own camo numbers (Signatures.hpp, camoNumbers): for each number from 1 up, the set of a gun's
+        // camo it stands for, as a camoSetIndex has it (a set of materials from CAMO_MATERIAL_SET up); -1 for a number
+        // with none, and for all of them while the table isn't read into the game's object
+        std::vector<std::int32_t> ReadCamoTable()
+        {
+            constexpr std::size_t ENTRIES = 128, ENTRY_SIZE = 8;
+            constexpr std::int32_t MAX_SETS = 64;
+            std::vector<std::int32_t> sets(ENTRIES, -1);
+            const auto table = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().camoNumbers());
+            if (!table || IsBadReadPtr(table, ENTRIES * ENTRY_SIZE))
+                return sets;
+            for (std::size_t number = 1; number < ENTRIES; ++number)
+            {
+                // (the set's place plus one: 0 and less are none)
+                const auto value = *reinterpret_cast<const std::int32_t*>(table + number * ENTRY_SIZE);
+                if (value >= 1 && value <= MAX_SETS)
+                    sets[number] = (table[number * ENTRY_SIZE + 4] ? CAMO_MATERIAL_SET : 0) + value - 1;
+            }
+            return sets;
+        }
+
+        // Each camo of the catalog's by the number the game's table gives it (the lowest, where it has several):
+        // those of materials only as well as those of images
+        void ApplyCamoNumbers(const Types::LoadoutCatalog& catalog)
+        {
+            if (camoNumbersFromGame || camoSetIndex.size() != catalog.camos.size())
+                return;
+            const auto sets = ReadCamoTable();
+            if (std::ranges::none_of(sets, [](std::int32_t set) { return set >= 0; }))
+                return;
+            std::vector<std::int32_t> numbers(camoSetIndex.size(), -1);
+            numbers[0] = 0;
+            for (std::size_t number = 1; number < sets.size(); ++number)
+                for (std::size_t camo = 1; sets[number] >= 0 && camo < camoSetIndex.size(); ++camo)
+                    if (camoSetIndex[camo] == sets[number] && numbers[camo] < 0)
+                        numbers[camo] = static_cast<std::int32_t>(number);
+            // (one the table has no number for keeps what it had)
+            std::size_t found = 0, moved = 0;
+            std::vector<std::string> listing, lost;
+            for (std::size_t camo = 1; camo < numbers.size(); ++camo)
+            {
+                const auto& name = catalog.camos[camo].displayName;
+                if (numbers[camo] >= 0)
+                {
+                    ++found;
+                    moved += numbers[camo] != camoGameNumber[camo];
+                }
+                else
+                {
+                    numbers[camo] = camoGameNumber[camo];
+                    lost.push_back(name);
+                }
+                listing.push_back(std::format("{}={}", name, numbers[camo]));
+            }
+            camoGameNumber = std::move(numbers);
+            camoNumbersFromGame = true;
+            std::string without;
+            for (const auto& name : lost)
+                without += (without.empty() ? "" : ", ") + name;
+            LOG_DEBUG("T6: camo numbers from the game's table: {} of {} camos have one, {} of them not the place of their "
+                      "set; without one: {}",
+                      found, camoSetIndex.size() - 1, moved, without.empty() ? "none" : without);
+            for (std::size_t from = 0; from < listing.size(); from += 12)
+            {
+                std::string line;
+                for (std::size_t i = from; i < listing.size() && i < from + 12; ++i)
+                    line += (line.empty() ? "" : "; ") + listing[i];
+                LOG_DEBUG("T6: camo numbers {}", line);
+            }
+        }
 
         std::vector<std::uint16_t> ReadTags(const std::uint8_t* at)
         {
@@ -4831,11 +4905,14 @@ namespace IWXMVM::T6::Props
         std::map<std::string, const std::uint8_t*, std::less<>> weaponDefs;
 
         // How much a weapon variant is the gun's own (lower is more): its multiplayer one, dsr50_mp, before its
-        // alternate modes' (sf_, dualoptic_, gl_), those before the campaign's or another mode's from a pack
+        // alternate modes' (sf_, dualoptic_, gl_; a pistol's two in hand, fiveseven_dw_mp, and its left hand's,
+        // fiveseven_lh_mp), those before the campaign's or another mode's from a pack
         int VariantRank(std::string_view variantName)
         {
             const bool mp = variantName.ends_with("_mp");
             const bool alternate = variantName.find('+') != std::string_view::npos ||
+                                   variantName.find("_dw_") != std::string_view::npos ||
+                                   variantName.find("_lh_") != std::string_view::npos ||
                                    std::ranges::any_of(std::array<std::string_view, 8>{"sf_", "dualoptic_", "gl_", "ft_",
                                                                                        "mk_", "is_", "dw_", "upgraded_"},
                                                        [&](std::string_view prefix) {
@@ -5342,6 +5419,8 @@ namespace IWXMVM::T6::Props
             std::ranges::sort(catalog->weapons, [&](const auto& a, const auto& b) {
                 return std::pair(order(a), a.displayName) < std::pair(order(b), b.displayName);
             });
+            camoNumbersFromGame = false;
+            ApplyCamoNumbers(*catalog);
             return catalog;
         }
     }  // namespace
@@ -5372,7 +5451,9 @@ namespace IWXMVM::T6::Props
                                  STATE_RENDER_OPTIONS = 0x8C, STATE_TYPE = 0xD8, STATE_WEAPON = 0xE4;
         constexpr std::int32_t MAX_SNAPSHOT_ENTITIES = 512;
         constexpr std::int16_t ENTITY_TYPE_PLAYER = 1;
-        constexpr std::uint32_t CAMO_BITS = 0x3F;
+        // (the camo number's bits, as the client reads them: the low seven of the render options or of the byte of the
+        // stowed gun's, 0x481090)
+        constexpr std::uint32_t CAMO_BITS = 0x7F;
         // (a snapshot's player state, 0x2A08 bytes: the client it is of, the weapon in hand, the one the entity shows
         // when that is an alternate mode of a gun (under barrel), the one on the back, and the 15 held weapons of 0x1C
         // bytes: the weapon, then its render options, the camo among them)
@@ -5496,6 +5577,8 @@ namespace IWXMVM::T6::Props
             const auto catalog = Loadouts::GetCatalog();
             if (model.empty() || !catalog)
                 return result;
+            // (the game's camo numbers, when its table wasn't read into its object as the catalog was made)
+            ApplyCamoNumbers(*catalog);
             // (its name as the catalog has it: the gun, then its attachments' names in order)
             std::vector<std::string> names;
             if (info != weaponInfo.end())

@@ -85,13 +85,15 @@ namespace IWXMVM::Types
         }
     };
 
-    // Changes what one weapon looks like. Each part that is empty keeps what the demo has.
+    // Changes what one weapon looks like. Each part that is empty keeps what the demo has. A loadout's rules are in
+    // the order they were changed in: where two are for the same gun, the one changed last is used.
     struct WeaponRule
     {
         static constexpr std::string_view ANY_PRIMARY = "*primary";
         static constexpr std::string_view ANY_SECONDARY = "*secondary";
 
-        // the base weapon held in the demo, ANY_PRIMARY, ANY_SECONDARY, or empty for any weapon
+        // the base weapon held in the demo, ANY_PRIMARY, ANY_SECONDARY, or empty for any weapon (any primary or
+        // secondary: a weapon that is in neither, as a knife, is changed by a rule for itself only)
         std::string from;
         std::optional<std::string> weapon;
         std::optional<std::vector<std::string>> attachments;  // sorted
@@ -119,6 +121,28 @@ namespace IWXMVM::Types
 
         bool operator==(const Loadout&) const = default;
     };
+
+    // Whether a rule is for a weapon: the one for the weapon itself, for its slot (a primary's or a secondary's) or for
+    // any weapon (any in a slot)
+    inline bool WeaponRuleCovers(const WeaponRule& rule, const LoadoutCatalog::Weapon& weapon)
+    {
+        if (!rule.from.empty() && rule.from == weapon.name)
+            return true;
+        if (!weapon.inSlot)
+            return false;
+        return rule.from.empty() ||
+               rule.from == (weapon.primary ? WeaponRule::ANY_PRIMARY : WeaponRule::ANY_SECONDARY);
+    }
+
+    // The rule of a loadout that a weapon follows: the last of those that are for it, the one changed last. Null when
+    // none is.
+    inline const WeaponRule* FindWeaponRule(const Loadout& loadout, const LoadoutCatalog::Weapon& weapon)
+    {
+        for (auto rule = loadout.weaponRules.rbegin(); rule != loadout.weaponRules.rend(); ++rule)
+            if (WeaponRuleCovers(*rule, weapon))
+                return &*rule;
+        return nullptr;
+    }
 
     // What is chosen for a demo's players, saved with its scene: for all of them, for a team over that, and for a player
     // over both, by team and client number; a death by its animation's name, empty for the demo's own
