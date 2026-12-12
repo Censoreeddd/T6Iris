@@ -327,7 +327,12 @@ namespace IWXMVM::UI
 
                 if (Header(ICON_FA_SHIRT "  Look", opening == Section::Look, "players.look",
                            ImGuiTreeNodeFlags_DefaultOpen))
-                    DrawLook();
+                {
+                    if (features & Types::Features_ChangeLooks)
+                        DrawLook();
+                    else
+                        ImGui::TextDisabled("Players' characters can't be changed in this game yet.");
+                }
 
                 if (Header(ICON_FA_PERSON_FALLING "  Death animation", opening == Section::DeathAnimation,
                            "players.deathAnimation", ImGuiTreeNodeFlags_DefaultOpen))
@@ -362,7 +367,12 @@ namespace IWXMVM::UI
 
                 if (Header(ICON_FA_USER_PEN "  Look like an actor", opening == Section::LikeAnActor,
                            "players.likeactor"))
-                    DrawLikeAnActor();
+                {
+                    if (features & Types::Features_ChangeLooks)
+                        DrawLikeAnActor();
+                    else
+                        ImGui::TextDisabled("Players can't be made to look like actors in this game yet.");
+                }
                 opening.reset();
             }
         }

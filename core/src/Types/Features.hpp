@@ -74,5 +74,9 @@ namespace IWXMVM::Types
         // An actor's Style (whose walks and turns it goes with), Stance and Face paint: the AI's movement sets and
         // the players' face paints BO1 has
         Features_ActorStyles = 1 << 19,
+
+        // The Players page's Look (who a player looks like: character, face paint, the gun on the back) and Look like an
+        // actor change the players, where the game applies them (Components::Loadouts::ResolveCharacter)
+        Features_ChangeLooks = 1 << 20,
     };
 }  // namespace IWXMVM::Types

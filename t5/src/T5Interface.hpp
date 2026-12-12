@@ -894,7 +894,7 @@ namespace IWXMVM::T5
                                                 Types::Features_ChangeLoadouts | Types::Features_Actors |
                                                 Types::Features_ShadowQuality | Types::Features_SurfaceDepth |
                                                 Types::Features_TexturePack | Types::Features_LightShadows |
-                                                Types::Features_ActorStyles);
+                                                Types::Features_ActorStyles | Types::Features_ChangeLooks);
         }
 
         void LoadContentPack(const std::string& name) final

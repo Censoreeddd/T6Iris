@@ -26,6 +26,9 @@ namespace IWXMVM::T6::Props
     void ReleaseAll();
     // DB_LoadXAssets hooked, for the packs to load with the films' maps
     void Install();
+    // Whether the film's players' guns can be changed (the Players page's Loadout): the game's next snapshot is
+    // hooked, which changes what each player holds as the snapshot goes to the game
+    bool CanChangePlayersGuns();
     // A pack of more characters and animations (a zone of the catalog's packs, empty for none) to load with the films
     // from now on, with their maps (any thread); Update takes it, on the game's thread each frame of a film, and the
     // catalog says whether this film has it

@@ -253,13 +253,17 @@ namespace IWXMVM::T6
         Types::Features GetSupportedFeatures() override
         {
             // (actors are the Actors tab's lights alone: see Lights.hpp)
-            return static_cast<Types::Features>(Types::Features_SkyRotation | Types::Features_Actors |
-                                                Types::Features_FilmtweakRanges |
-                                                Types::Features_FilmtweakBrightness | Types::Features_ScreenBlur |
-                                                Types::Features_LensBlur | Types::Features_Shutter |
-                                                Types::Features_CameraShake | Types::Features_LensFlare |
-                                                Types::Features_SkyReplace | Types::Features_RenderSize |
-                                                Types::Features_DemoEvents);
+            auto features = static_cast<Types::Features>(Types::Features_SkyRotation | Types::Features_Actors |
+                                                         Types::Features_FilmtweakRanges |
+                                                         Types::Features_FilmtweakBrightness | Types::Features_ScreenBlur |
+                                                         Types::Features_LensBlur | Types::Features_Shutter |
+                                                         Types::Features_CameraShake | Types::Features_LensFlare |
+                                                         Types::Features_SkyReplace | Types::Features_RenderSize |
+                                                         Types::Features_DemoEvents);
+            // the players' guns, attachments and camos (the Players page's Loadout)
+            if (Props::CanChangePlayersGuns())
+                features = static_cast<Types::Features>(features | Types::Features_ChangeLoadouts);
+            return features;
         }
 
         // a capture's render size, whatever the screen (see RenderSize.hpp)
