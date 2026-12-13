@@ -1,0 +1,34 @@
+# Ray tracing helper (experimental)
+
+`rthelper.exe` is a 64-bit program that does the ray tracing of T6iris's ray traced lighting on the graphics card
+(DXR 1.1 inline ray queries). The game is 32-bit and a 32-bit program can't use DXR, so the plugin sends the camera, the map
+and the moving things to this program through shared memory and reads the lit picture back from shared textures.
+
+Without it the plugin traces with its own pixel shader (slower and noisier, the map only).
+
+## Files
+
+| File | What it is |
+| --- | --- |
+| `helper.cpp` | The program: the DXR device, the acceleration structures, the shared memory and textures |
+| `helper.hlsl` | The compute shaders of the lighting (`main`, `probeUpdate`, `fogScatter`, `fogIntegrate`) |
+| `pathtrace.hlsl` | The path traced picture's passes (`ptTrace`, `ptTemporal`, `ptFilter` compiled four ways, `ptExpose`, `ptFinal`) |
+| `lightgrid.h`, `glassnormals.h` | Helpers for `helper.cpp` |
+
+## Building
+
+`BUILD-T6IRIS-RT.bat` (in the build folder) builds the plugin with the ray tracing compiled in (it sets `IrisRT=1`, which
+defines `IRIS_RT`, and `IrisBuildScratch`, so the objects go to their own `rt-obj` folder and `BUILD-T6IRIS.bat`'s are left
+alone; `build-t6.ps1` is the same one) and then runs `build-rthelper.ps1`, which compiles the twelve shaders with `dxc` (from
+the Windows SDK) and `helper.cpp` with the x64 `cl`, into the game's `Plugins\T6iris\rt` (its log is `build-rthelper.log`).
+`BUILD-RTHELPER.bat` runs only that part.
+
+## Using it
+
+1. Build with `BUILD-T6IRIS-RT.bat`.
+2. Start the game, load a film, open the Look tab and its last panel, Ray Tracing (experimental), and tick Enable ray tracing.
+3. The first time, the picture's shaders compile (about 3 minutes, a bar shows it; they are cached afterwards). Then the plugin exports the map to
+   `Plugins\T6iris\rt\soup-nightclub`, starts `rthelper.exe` there (hidden; its log is `helper.out.txt` beside it) and shows the traced picture.
+4. Hold to compare shows the game's own picture at the same camera.
+
+`IWXMVM.log` has the lines to look at: `RT helper:`, `RT soup`, `Custom shadow geometry`, `RT map lights`, `Actor capture`.

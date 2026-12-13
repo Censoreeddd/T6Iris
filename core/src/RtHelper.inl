@@ -1,0 +1,400 @@
+// Plugin side of the external 64-bit DXR helper (rthelper.exe). Included from RtDenoise.inl.
+// Why a separate program: the game is a 32-bit process and 32-bit processes get no DXR from the driver.
+//   plugin -> helper: named shared memory "Local\BO2RT_Shared" (camera + lighting numbers, frame counter)
+//   helper -> plugin: two shared RGBA16F textures "Local\BO2RT_Light0/1" (rgb = light, a = forward distance of the hit),
+//                     written by the helper, read here. doneFrame / doneIndex / doneCam tell which one is complete and
+//                     which camera it was traced from, so the light can be reprojected into the current frame.
+// When the helper is not running (or sizes differ) rtHelperActive stays false and the in-game D3D11 tracer is used.
+struct RtShared {
+    std::uint32_t magic, version, frameId, doneFrame, doneIndex, width, height, heartbeat;
+    std::uint32_t pluginPid, texHandle[2], pad;   // plugin: its process id; helper: the two texture handles duplicated into that process
+    float cam[16];      // plugin: eye.xyz,width | fwd.xyz,tanX | left.xyz,tanY | up.xyz,height (same as LabConstants)
+    float doneCam[16];  // helper: the cam[] its latest finished texture was traced from
+    float sun[4];       // dir.xyz toward the sun, strength
+    float sunColor[4];  // rgb, sun angular radius (degrees)
+    float sky[4];       // rgb, intensity
+    float misc[4];      // gi rays, sun rays, bounce, 0
+    float envp[8];      // lighting environment: mode (0 none), rotation (rad), scale, tint r g b, version, 0
+    std::uint16_t env[RT_ENV_LOW_W * RT_ENV_LOW_H * 4];   // 64 x 32 linear RGBA16F equirect copy of the environment (Sky Replace mapping)
+    float fog[4];       // volumetric fog: density (0 off), brightness, anisotropy, farthest distance
+    float fogMore[16];  // colour + sun share | lamp share, ambient share, base height, height falloff | noise amount, size, wind, seconds | change mark
+    std::uint32_t pathMode; float pathExposure, pathGlow; std::uint32_t doneMode;   // plugin: draw the whole picture (path tracing); helper: what the finished texture holds
+    std::uint32_t fxCount, fxPad[3]; float fxLights[16][8];   // effect lights of this frame: position, disk area | colour, range
+    std::uint32_t sceneLightCount, sceneLightPad[3];
+    float sceneLights[8][12];   // position/range, axis/outer cone, linear colour/inner cone
+    float cloud[8];   // clouds: cover, altitude (world z), 1/size, opacity | wind offset x, y, on (1), probe light keep (0: the helper default 0.93)
+    float skySh[16];  // the environment copy as L1 spherical harmonics (panorama frame): L0 rgb, valid | L1 x rgb | L1 y rgb | L1 z rgb (helper.hlsl SKY_ENTRY)
+};
+// This frame's effect lights (explosions, muzzle flashes, fire, sparks), filled by FxLights.inl before the helper is asked
+// for the frame. range > 0: one of the game's own effect lights; else a glowing patch of the effect picture with its area.
+constexpr int FX_MAX_LIGHTS = 16;
+struct FxLamp { glm::vec3 at{0}; float area = 0; glm::vec3 colour{0}; float range = 0; };
+std::vector<FxLamp> rtFxLamps;
+bool rtHelperPath = false;   // the helper's newest texture is a finished path-traced picture
+HANDLE rtShMap = nullptr; RtShared* rtSh = nullptr;
+ID3D11Texture2D* rtHelperTex[2] = {}; ID3D11ShaderResourceView* rtHelperSRV[2] = {};
+ID3D11Buffer* rtHelperCb = nullptr;
+ID3D11PixelShader* rtHelperPS = nullptr; std::string rtHelperShaderFor;
+bool rtHelperActive = false; ID3D11ShaderResourceView* rtHelperCurrent = nullptr;
+std::uint32_t rtHelperLastBeat = 0; ULONGLONG rtHelperBeatTick = 0, rtHelperRetry = 0;
+bool rtHelperLogged = false;
+
+#include "RtActors.inl"
+#include "RtEmitters.inl"
+#include "RtTextureExport.inl"
+
+// Posed actor triangles for the helper's dynamic acceleration structure, in shared memory "Local\BO2RT_Actors" (seqlock: seq odd = being written).
+struct ActorShared { std::uint32_t seq, vertexCount, frame, actors; float verts[1]; };
+constexpr std::size_t RT_ACTOR_MAX_VERTS = 1200000;   // 400k triangles, about 30 actors; the helper's MAXV is the same
+HANDLE rtActMap = nullptr; ActorShared* rtAct = nullptr;
+HANDLE rtActNormalMap = nullptr; std::uint32_t* rtActNormals = nullptr;   // one smooth normal per vertex ("Local\BO2RT_ActorNormals")
+void RtActorsPublish()
+{
+    if (!rtSettings.actors) return;
+    if (!rtAct) {
+        rtActMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, static_cast<DWORD>(16 + RT_ACTOR_MAX_VERTS * 12), L"Local\\BO2RT_Actors");
+        if (!rtActMap) return;
+        rtAct = static_cast<ActorShared*>(MapViewOfFile(rtActMap, FILE_MAP_ALL_ACCESS, 0, 0, 16 + RT_ACTOR_MAX_VERTS * 12));
+        if (!rtAct) { CloseHandle(rtActMap); rtActMap = nullptr; return; }
+        rtAct->seq = 0; rtAct->vertexCount = 0; rtAct->frame = 0; rtAct->actors = 0;
+    }
+    if (!rtActNormals) {
+        if (!rtActNormalMap) rtActNormalMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, static_cast<DWORD>(RT_ACTOR_MAX_VERTS * 8), L"Local\\BO2RT_ActorNormals");   // normals, then colours
+        if (rtActNormalMap) rtActNormals = static_cast<std::uint32_t*>(MapViewOfFile(rtActNormalMap, FILE_MAP_ALL_ACCESS, 0, 0, RT_ACTOR_MAX_VERTS * 8));
+    }
+    // The actors are captured every frame the renderer was given some, playing or paused, from those very objects:
+    // measured on the nightclub, that pose is the one in the picture. (An earlier rule kept the held pose while the camera
+    // moved over a paused demo; actors coming into view then had stale poses and flipped between two ways of shading.)
+    LARGE_INTEGER t0, t1, freq; QueryPerformanceFrequency(&freq); QueryPerformanceCounter(&t0);
+    static RtActorFrame captured, next;
+    if (!RtActors::captureAll(captured, RT_ACTOR_MAX_VERTS * 3)) return;
+    if (rtSettings.actorDelay) {   // for comparison only: the capture before
+        std::swap(rtActorFrame, next); std::swap(next, captured);
+        if (rtActorFrame.positions.empty()) rtActorFrame = next;
+    } else std::swap(rtActorFrame, captured);
+    ++rtActorStamp;
+    std::size_t vertices = 0;
+    rtAct->seq = rtAct->seq + 1; MemoryBarrier();
+    for (const auto& d : rtActorFrame.draws) {
+        const auto* look = RtActorLookOf(d.slot);
+        // Thin glass belongs to the transmission layer. Opaque DXR triangles would block what it transmits.
+        if (d.nativePane || d.overlay || RtActorPaneOverride(d, look) || d.count > RT_ACTOR_MAX_VERTS - vertices) continue;
+        std::memcpy(rtAct->verts + vertices * 3, rtActorFrame.positions.data() + d.first * 3, d.count * 12);
+        if (rtActNormals) {
+            float factor[3]{1.0f, 1.0f, 1.0f};
+            if (look)
+                for (int k = 0; k < 3; ++k) factor[k] = std::pow(std::max(look->tint[k] * look->brightness, 0.0f), 1.0f / 2.2f);
+            for (std::size_t i = 0; i < d.count; ++i) {
+                const auto source = d.first + i;
+                const auto colour = rtActorFrame.colours[source];
+                std::uint32_t tinted = 0;
+                for (int k = 0; k < 3; ++k) tinted |= static_cast<std::uint32_t>(std::min(((colour >> (8 * k)) & 255u) * factor[k], 255.0f)) << (8 * k);
+                rtActNormals[vertices + i] = rtActorFrame.vertices[source].normal;
+                rtActNormals[RT_ACTOR_MAX_VERTS + vertices + i] = tinted;
+            }
+        }
+        vertices += d.count;
+    }
+    rtAct->vertexCount = static_cast<std::uint32_t>(vertices); rtAct->actors = rtActorFrame.actors; rtAct->frame = rtAct->frame + 1;
+    MemoryBarrier(); rtAct->seq = rtAct->seq + 1;
+    QueryPerformanceCounter(&t1);
+    static double sumMs = 0; static unsigned frames = 0;
+    sumMs += double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(freq.QuadPart);
+    if (++frames >= 120) { LOG_INFO("Actor capture: {} actors, {} triangles, {} draws, {:.2f} ms per frame (average of {})", rtActorFrame.actors, rtActorFrame.positions.size() / 9, rtActorFrame.draws.size(), sumMs / frames, frames); sumMs = 0; frames = 0; }
+}
+
+// The helper is started by the plugin: when a map's ray-tracing scene exists, the map is exported for it (the export is
+// tied to this run of the game) and rthelper.exe is launched on it, hidden. The folder comes from iris\rt-startup.json
+// ("helper_folder"). A helper left over from an earlier run holds an older map and is closed first.
+void RtHelperCloseOld()
+{
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
+        if (_wcsicmp(entry.szExeFile, L"rthelper.exe") == 0)
+            if (const HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, entry.th32ProcessID)) {
+                TerminateProcess(process, 0); WaitForSingleObject(process, 3000); CloseHandle(process);
+            }
+    CloseHandle(snapshot);
+}
+void RtHelperAutoStart(UINT width, UINT height)
+{
+    static const void* exported = nullptr; static bool waiting = false; static std::uint64_t exportedGeneration = 0;
+    if (!rtSettings.helper || !rtSettings.helperAutoStart || !rtBuiltFrom) return;
+    if (rtHelperFolder.empty()) {   // nobody said where: the folder the helper's build script puts it in, once it's built
+        static ULONGLONG lastLook = 0;
+        if (GetTickCount64() - lastLook < 5000) return;
+        lastLook = GetTickCount64();
+        std::error_code lookError;
+        const auto standard = std::filesystem::path(PathUtils::GetCurrentGameDirectory()) / "Plugins" / "T6iris" / "rt";
+        if (!std::filesystem::exists(standard / "rthelper.exe", lookError)) return;
+        rtHelperFolder = standard.string();
+        LOG_INFO("RT helper: found in {}", rtHelperFolder);
+    }
+    const std::filesystem::path folder(rtHelperFolder), soup = folder / "soup-nightclub", done = soup / "soup-matcolor.bin";
+    std::error_code ec;
+    if (exported != rtBuiltFrom.get() || exportedGeneration != rtSceneGeneration) {   // a new map, or surfaces made glass or solid again
+        if (!std::filesystem::exists(folder / "rthelper.exe", ec)) { LOG_ERROR("RT helper: no rthelper.exe in {}", rtHelperFolder); rtHelperFolder.clear(); return; }
+        RtHelperCloseOld();
+        std::filesystem::remove(done, ec);
+        rtExportSoupPath = soup.string(); exported = rtBuiltFrom.get(); exportedGeneration = rtSceneGeneration; waiting = true; rtHelperPhase = 1;
+        LOG_INFO("RT helper: exporting the map for it");
+        return;
+    }
+    if (!waiting || !std::filesystem::exists(done, ec) || !rtExportMaterialPath.empty()) return;
+    waiting = false;
+    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+    const HANDLE out = CreateFileW((folder / "helper.out.txt").c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+                                   &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const HANDLE input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                     &inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    STARTUPINFOEXW start{};
+    start.StartupInfo.cb = sizeof(STARTUPINFOW);
+    DWORD flags = CREATE_NO_WINDOW;
+    BOOL inheritLogs = FALSE;
+    HANDLE handles[] = {input, out};
+    SIZE_T attributeBytes = 0;
+    std::vector<std::max_align_t> storage;
+    if (out != INVALID_HANDLE_VALUE && input != INVALID_HANDLE_VALUE) {
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeBytes);
+        storage.resize((attributeBytes + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
+        auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        if (attributeBytes && InitializeProcThreadAttributeList(attributes, 1, 0, &attributeBytes)) {
+            start.lpAttributeList = attributes;
+            // Redacted's sockets are inheritable. Limit inheritance to the redirected standard streams.
+            if (UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                          handles, sizeof(handles), nullptr, nullptr)) {
+                start.StartupInfo.cb = sizeof(start);
+                start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+                start.StartupInfo.hStdInput = input;
+                start.StartupInfo.hStdOutput = start.StartupInfo.hStdError = out;
+                flags |= EXTENDED_STARTUPINFO_PRESENT;
+                inheritLogs = TRUE;
+            }
+        }
+    }
+    if (!inheritLogs)
+        LOG_WARN("RT helper: could not redirect its log, launching without inherited handles");
+    const auto executable = folder / "rthelper.exe";
+    std::wstring command = L"\"" + executable.wstring() + L"\" \"" + soup.wstring() + L"\" " +
+                           std::to_wstring(width) + L" " + std::to_wstring(height);
+    PROCESS_INFORMATION info{};
+    if (CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, inheritLogs, flags,
+                       nullptr, folder.c_str(), &start.StartupInfo, &info)) {
+        CloseHandle(info.hThread);
+        CloseHandle(info.hProcess);
+        LOG_INFO("RT helper: started"); rtHelperPhase = 2;
+    } else {
+        LOG_ERROR("RT helper: could not start it ({})", GetLastError());
+    }
+    if (start.lpAttributeList) DeleteProcThreadAttributeList(start.lpAttributeList);
+    if (input != INVALID_HANDLE_VALUE) CloseHandle(input);
+    if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
+}
+
+// Called once per frame before RunRtDenoise.
+// Publishes this frame's camera and numbers; picks the newest finished texture.
+bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
+{
+    rtHelperActive = false; rtHelperCurrent = nullptr; rtHelperPath = false;
+    if (!rtSettings.helper) return false;
+    if (!rtHelperPS || rtHelperShaderFor != labShaderSource) {
+        SafeRelease(rtHelperPS);
+        if (!CompileRtPixel(labShaderSource.data(), labShaderSource.size(), "LabHelperLight", "psHelperLight", &rtHelperPS)) { rtSettings.helper = false; return false; }
+        rtHelperShaderFor = labShaderSource;
+    }
+    if (!rtSh) {
+        rtShMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(RtShared), L"Local\\BO2RT_Shared_v2");
+        if (!rtShMap) return false;
+        rtSh = static_cast<RtShared*>(MapViewOfFile(rtShMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(RtShared)));
+        if (!rtSh) { CloseHandle(rtShMap); rtShMap = nullptr; return false; }
+        rtSh->magic = 0x42325254; rtSh->version = 2;
+        rtSh->texHandle[0] = rtSh->texHandle[1] = 0;   // a helper started earlier may still hold an old game's handles here
+        rtSh->fxPad[0] = 0;
+        MemoryBarrier();
+        rtSh->pluginPid = GetCurrentProcessId();
+    }
+    rtSh->width = w; rtSh->height = h;
+    const ULONGLONG now = GetTickCount64();
+    if (rtSh->heartbeat != rtHelperLastBeat) { rtHelperLastBeat = rtSh->heartbeat; rtHelperBeatTick = now; }
+    const bool alive = rtHelperBeatTick && now - rtHelperBeatTick < 2000;
+    {   // The helper's result arrives a few frames late. Aim its camera where this one is heading and widen its view while
+        // turning, so a pan does not reach surfaces it never traced. Everything reprojects with the camera it reports back.
+        float cam[16]; std::memcpy(cam, &c.eye, sizeof(cam));
+        static glm::vec3 lastEye(0), lastForward(1, 0, 0); static float turning = 0;
+        const glm::vec3 eye(cam[0], cam[1], cam[2]), forward(cam[4], cam[5], cam[6]);
+        const float turn = std::acos(std::clamp(glm::dot(forward, lastForward), -1.0f, 1.0f)), travel = glm::length(eye - lastEye);
+        if (!rtSettings.frameLock && !rtSettings.pathTrace && turn < 0.6f && travel < 300.0f) {   // larger jumps are cuts: nothing to predict
+            const float lead = static_cast<float>(std::clamp<std::uint32_t>(rtSh->frameId - rtSh->doneFrame, 1u, 4u));
+            turning = std::max(turn, turning * 0.85f);
+            const glm::vec3 aimed = eye + (eye - lastEye) * (lead * 0.7f);
+            const glm::vec3 f = glm::normalize(forward + (forward - lastForward) * (lead * 0.7f));
+            glm::vec3 left(cam[8], cam[9], cam[10]), up(cam[12], cam[13], cam[14]);
+            left = glm::normalize(left - f * glm::dot(left, f)); up = glm::normalize(up - f * glm::dot(up, f) - left * glm::dot(up, left));
+            const float widen = 1.04f + std::clamp(turning * lead * 1.2f, 0.0f, 0.34f);
+            cam[0] = aimed.x; cam[1] = aimed.y; cam[2] = aimed.z; cam[4] = f.x; cam[5] = f.y; cam[6] = f.z;
+            cam[8] = left.x; cam[9] = left.y; cam[10] = left.z; cam[12] = up.x; cam[13] = up.y; cam[14] = up.z;
+            cam[7] *= widen; cam[11] *= widen;
+        } else {
+            turning=0;
+            // The exact-frame wait can time out. Leave a fixed margin to reproject
+            // the most recent result when a fast pan exposes the edge of the view.
+            if (rtSettings.frameLock && !rtSettings.pathTrace) {
+                cam[7]*=1.06f;
+                cam[11]*=1.06f;
+            }
+        }
+        lastEye = eye; lastForward = forward;
+        std::memcpy(rtSh->cam, cam, sizeof(cam));
+    }
+    const auto& p = rtLastParams;
+    rtSh->sun[0] = p.sun.x; rtSh->sun[1] = p.sun.y; rtSh->sun[2] = p.sun.z; rtSh->sun[3] = p.sun.w;
+    rtSh->sunColor[0] = p.counts.y; rtSh->sunColor[1] = p.counts.z; rtSh->sunColor[2] = p.counts.w; rtSh->sunColor[3] = p.control.w;
+    rtSh->sky[0] = p.sky.x; rtSh->sky[1] = p.sky.y; rtSh->sky[2] = p.sky.z; rtSh->sky[3] = p.sky.w;
+    rtSh->misc[0] = p.fogp.y; rtSh->misc[1] = p.fogp.z; rtSh->misc[2] = p.fogp.w; rtSh->misc[3] = rtSettings.autoReflect > 0.001f ? 1.0f : 0.0f;   // 1: also trace the mirror reflections
+    // particles are lit from the fog's volume: with the fog off it still has to be filled, with next to no density
+    rtSh->fog[0] = std::max(rtSettings.fogEnabled ? rtSettings.fogDensity : 0.0f, rtSettings.keepEffects && rtSettings.particleLight > 0 ? 1e-7f : 0.0f); rtSh->fog[1] = rtSettings.fogBrightness; rtSh->fog[2] = rtSettings.fogAnisotropy; rtSh->fog[3] = rtSettings.fogDistance;
+    {   // the rest of the fog controls; entry 12 changes whenever one of them does, so the smoothed history catches up at once
+        float more[16] = {rtSettings.fogColor[0], rtSettings.fogColor[1], rtSettings.fogColor[2], rtSettings.fogSunAmount,
+            rtSettings.fogLamps, rtSettings.fogAmbient, rtSettings.fogHeight, rtSettings.fogFalloff,
+            rtSettings.fogNoise, rtSettings.fogNoiseSize, rtSettings.fogWind, static_cast<float>(std::fmod(GetTickCount64() * 0.001, 3600.0)),
+            0, rtSettings.localLights ? 1.0f : 0.0f, 0, 0};   // [13]: lights chosen per surface (helper.hlsl, lightsAt)
+        float mark = rtSh->fog[0] * 7919.0f + rtSettings.fogDistance * 0.013f + rtSettings.fogBrightness + rtSettings.fogAnisotropy * 3.1f;
+        for (int i = 0; i < 11; ++i) mark = std::fmod(mark * 1.618f + more[i], 1000.0f);
+        more[12] = 1.0f + std::fabs(mark);
+        std::memcpy(rtSh->fogMore, more, sizeof(more));
+    }
+    {   // the lighting environment (HDRI / Sky Replace image / learned sky): parameters every frame, the 64x32 pixels when they changed
+        static std::uint32_t sentVersion = 0xffffffffu;
+        rtSh->envp[0] = rtEnvironmentView ? static_cast<float>(rtEnvMode) : 0.0f; rtSh->envp[1] = rtEnvRotation; rtSh->envp[2] = rtEnvScale;
+        rtSh->envp[3] = rtEnvTint.x; rtSh->envp[4] = rtEnvTint.y; rtSh->envp[5] = rtEnvTint.z; rtSh->envp[6] = static_cast<float>(rtEnvVersion); rtSh->envp[7] = 0;
+        if (!rtEnvironmentView) rtSh->skySh[3] = 0.0f;
+        if (rtEnvironmentView && sentVersion != rtEnvVersion) {
+            for (std::size_t i = 0; i < rtEnvLow.size(); ++i) rtSh->env[i] = HdrImage::ToHalf(i % 4 == 3 ? 1.0f : rtEnvLow[i]);
+            // The whole sky as L1 spherical harmonics, radiance(d) ~ L0 + L1.d (least squares; Ramamoorthi & Hanrahan 2001):
+            // the fog's ambient light and the sky light where the probes end take the whole sky from it, not one texel.
+            double sh[4][3]{}; constexpr double PI = 3.14159265358979;
+            for (int y = 0; y < RT_ENV_LOW_H; ++y) {
+                const double pitch = (0.5 - (y + 0.5) / RT_ENV_LOW_H) * PI, solid = std::cos(pitch) * (2 * PI / RT_ENV_LOW_W) * (PI / RT_ENV_LOW_H);
+                for (int x = 0; x < RT_ENV_LOW_W; ++x) {
+                    const double yaw = (0.5 - (x + 0.5) / RT_ENV_LOW_W) * 2 * PI;
+                    const double d[3] = {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
+                    const float* c = &rtEnvLow[(static_cast<std::size_t>(y) * RT_ENV_LOW_W + x) * 4];
+                    for (int k = 0; k < 3; ++k) { sh[0][k] += c[k] * solid; for (int a = 0; a < 3; ++a) sh[1 + a][k] += c[k] * d[a] * solid; }
+                }
+            }
+            for (int k = 0; k < 3; ++k) { rtSh->skySh[k] = static_cast<float>(sh[0][k] / (4 * PI)); for (int a = 0; a < 3; ++a) rtSh->skySh[4 + a * 4 + k] = static_cast<float>(3 * sh[1 + a][k] / (4 * PI)); }
+            rtSh->skySh[3] = 1.0f; rtSh->skySh[7] = rtSh->skySh[11] = rtSh->skySh[15] = 0.0f;
+            sentVersion = rtEnvVersion;
+        }
+    }
+    rtSh->pathMode = rtSettings.pathTrace ? 1u : 0u; rtSh->pathExposure = rtSettings.pathExposure; rtSh->pathGlow = rtSettings.pathGlow;
+    static_assert(sizeof(FxLamp) == sizeof(rtSh->fxLights[0]));
+    rtSh->fxCount = static_cast<std::uint32_t>(std::min<std::size_t>(rtFxLamps.size(), FX_MAX_LIGHTS));
+    for (std::uint32_t i = 0; i < rtSh->fxCount; ++i) std::memcpy(rtSh->fxLights[i], &rtFxLamps[i], sizeof(FxLamp));
+    {   const auto& cp = rtLastParams; const float cl[8] = {cp.cloudA.x, cp.cloudA.y, cp.cloudA.z, cp.cloudA.w, cp.cloudB.x, cp.cloudB.y, cp.cloudB.z, rtProbeLightKeep};
+        std::memcpy(rtSh->cloud, cl, sizeof(cl)); }
+    rtSh->sceneLightCount = c.lights[0].shadow.w > 0.5f ? static_cast<std::uint32_t>(c.options.x) : 0;
+    for (std::uint32_t i = 0; i < rtSh->sceneLightCount; ++i) {
+        float* dst = rtSh->sceneLights[i];
+        std::memcpy(dst, &c.lights[i].positionRadius, sizeof(glm::vec4));
+        std::memcpy(dst + 4, &c.lights[i].directionOuter, sizeof(glm::vec4));
+        std::memcpy(dst + 8, &c.lights[i].colorInner, sizeof(glm::vec4));
+    }
+    MemoryBarrier();
+    rtSh->frameId = rtSh->frameId + 1;
+    if (!alive) return false;
+    if ((rtSettings.frameLock || rtSettings.pathTrace) && rtHelperTex[0]) {   // wait for the light of exactly this frame: nothing trails, at a lower frame rate
+        context->Flush();
+        const ULONGLONG until = GetTickCount64() + 400;
+        while (rtSh->doneFrame != rtSh->frameId && GetTickCount64() < until) SwitchToThread();
+    }
+    static std::uint32_t openedHandle[2] = {};
+    if (rtHelperTex[0] && (openedHandle[0] != rtSh->texHandle[0] || openedHandle[1] != rtSh->texHandle[1]))   // the helper was restarted: reopen its textures
+        for (int i = 0; i < 2; ++i) { SafeRelease(rtHelperSRV[i]); SafeRelease(rtHelperTex[i]); }
+    if (!rtHelperTex[0]) {
+        if (now < rtHelperRetry || !rtSh->texHandle[0] || !rtSh->texHandle[1]) return false;   // the helper duplicates its handles into this process
+        rtHelperRetry = now + 1000;
+        ID3D11Device1* d1 = nullptr;
+        if (FAILED(device->QueryInterface(IID_PPV_ARGS(&d1))) || !d1) return false;
+        bool ok = true;
+        for (int i = 0; i < 2 && ok; ++i) {
+            HRESULT hr = d1->OpenSharedResource1(reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(rtSh->texHandle[i])), IID_PPV_ARGS(&rtHelperTex[i]));
+            if (FAILED(hr)) { LOG_ERROR("RT helper: OpenSharedResource1({}) failed 0x{:08x}", i, static_cast<unsigned>(hr)); ok = false; break; }
+            D3D11_TEXTURE2D_DESC td{}; rtHelperTex[i]->GetDesc(&td);
+            if (td.Width != w || td.Height != h * 4 || td.Format != DXGI_FORMAT_R16G16B16A16_FLOAT) { LOG_ERROR("RT helper: texture {} is {}x{} fmt {}, need {}x{} RGBA16F", i, td.Width, td.Height, static_cast<int>(td.Format), w, h); ok = false; break; }
+            if (FAILED(device->CreateShaderResourceView(rtHelperTex[i], nullptr, &rtHelperSRV[i]))) { ok = false; break; }
+        }
+        d1->Release();
+        if (!ok) { for (int i = 0; i < 2; ++i) { SafeRelease(rtHelperSRV[i]); SafeRelease(rtHelperTex[i]); } return false; }
+        openedHandle[0] = rtSh->texHandle[0]; openedHandle[1] = rtSh->texHandle[1];
+        LOG_INFO("RT helper: connected, shared light textures {}x{}", w, h); rtHelperPhase = 3;
+    }
+    std::uint32_t done=0, idx=0, mode=0;
+    float hc[16];
+    bool coherent=false;
+    auto* sequence=reinterpret_cast<volatile LONG*>(&rtSh->fxPad[1]);
+    for (int attempt=0; attempt<3; ++attempt) {
+        const auto before=InterlockedCompareExchange(sequence,0,0);
+        if ((before&1)==0) {
+            done=rtSh->doneFrame;
+            idx=rtSh->doneIndex&1;
+            mode=rtSh->doneMode;
+            std::memcpy(hc,rtSh->doneCam,sizeof(hc));
+            MemoryBarrier();
+            if (before==InterlockedCompareExchange(sequence,0,0) && done==rtSh->doneFrame) {
+                coherent=true;
+                break;
+            }
+        }
+        SwitchToThread();
+    }
+    if (!coherent || done==0 || !rtHelperSRV[idx]) return false;
+    rtHelperPath=rtSettings.pathTrace && mode==1;
+    if (!rtHelperCb) {
+        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 80; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(device->CreateBuffer(&bd, nullptr, &rtHelperCb))) return false;
+    }
+    D3D11_MAPPED_SUBRESOURCE m{}; if (FAILED(context->Map(rtHelperCb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
+    { float data[20]{}; std::memcpy(data, hc, 64); data[16] = rtHelperPath ? 2.0f : (rtSh->fxPad[0] == 1 ? 1.25f : 1.0f); /* 1.25: it also traces the effect lights */ data[17] = static_cast<float>(std::min(rtSh->frameId - done, 32u)); /* validity and frame age */ data[18] = rtSettings.fogDistance; data[19] = rtSettings.fogSky; std::memcpy(m.pData, data, 80); }
+    context->Unmap(rtHelperCb, 0);
+    rtHelperCurrent = rtHelperSRV[idx];
+    if (!rtHelperLogged) { rtHelperLogged = true; LOG_INFO("RT helper: first finished frame {} used (index {})", done, idx); }
+    rtHelperActive = rtHelperPS != nullptr;
+    return rtHelperActive;
+}
+
+// Writes the material colour table next to an exported soup once the G-buffer pass has built it (one float4 per material).
+void RtHelperExportMaterials()
+{
+    if (rtExportMaterialPath.empty() || !rtMatTex) return;
+    D3D11_TEXTURE2D_DESC td{}; rtMatTex->GetDesc(&td);
+    td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; td.MiscFlags = 0;
+    ID3D11Texture2D* staging = nullptr;
+    if (FAILED(device->CreateTexture2D(&td, nullptr, &staging))) { rtExportMaterialPath.clear(); return; }
+    context->CopyResource(staging, rtMatTex);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (SUCCEEDED(context->Map(staging, 0, D3D11_MAP_READ, 0, &m))) {
+        std::vector<float> colors(static_cast<std::size_t>(td.Width) * 4);
+        const auto* h = static_cast<const std::uint16_t*>(m.pData);
+        for (std::size_t i = 0; i < colors.size(); ++i) colors[i] = RtHalf(h[i]);
+        for (std::size_t i = 0; i < td.Width; ++i) colors[i * 4 + 3] = i < rtMatEmit.size() ? rtMatEmit[i] : 0.0f;   // alpha = emission gain (the helper lights the map from glowing materials)
+        {   // the specular map averages beside it, for checking the reflectivity rules against the game's data
+            std::ofstream spec(std::filesystem::path(rtExportMaterialPath) / "material-spec.csv");
+            spec << "name,spec_r,spec_g,spec_b,gloss,rule_floor,rule_cap\n";
+            const auto* row = reinterpret_cast<const std::uint16_t*>(static_cast<const char*>(m.pData) + m.RowPitch);
+            for (std::size_t i = 0; i < td.Width && i < rtMatNames.size(); ++i) {
+                const glm::vec4 rule = RtMaterialRule(rtMatNames[i]);
+                spec << rtMatNames[i] << ',' << RtHalf(row[i * 4]) << ',' << RtHalf(row[i * 4 + 1]) << ',' << RtHalf(row[i * 4 + 2]) << ',' << RtHalf(row[i * 4 + 3])
+                     << ',' << rule.x << ',' << rule.y << '\n';
+            }
+        }
+        context->Unmap(staging, 0);
+        RtExportHitTextures(std::filesystem::path(rtExportMaterialPath));   // before the colour table: its file marks the export as done
+        std::ofstream f(std::filesystem::path(rtExportMaterialPath) / "soup-matcolor.bin", std::ios::binary);
+        f.write(reinterpret_cast<const char*>(colors.data()), static_cast<std::streamsize>(colors.size() * 4));
+        LOG_INFO("RT soup: wrote {} material colours", td.Width);
+    }
+    staging->Release(); rtExportMaterialPath.clear();
+}

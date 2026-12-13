@@ -10,6 +10,10 @@
 // trace of the map, a new light goes 120 units in front of the camera instead of on the surface it looks at.
 namespace IWXMVM::T6::Lights
 {
+#ifdef IRIS_RT
+    // Once: watches the lights added to the scene, for the ray tracer
+    void Install();
+#endif
     // As a film starts: the Actors tab gets its (empty) catalog, so it can add lights
     void OnFilmStarted();
     // On the client's thread, once a frame of a film, after the view is built

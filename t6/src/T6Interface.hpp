@@ -451,6 +451,16 @@ namespace IWXMVM::T6
             }
             const auto inverseTanY = floats[0x54 / 4];
             Types::DrawnView view{origin, forward, up, glm::degrees(std::atan(1.0f / inverseTan) * 2.0f)};
+#ifdef IRIS_RT
+            // GfxViewParms::projectionMatrix is row-major. After divide by W, Z is A + B / forwardDistance.
+            const float projectionA = floats[0x68 / 4], projectionB = floats[0x78 / 4];
+            if (std::abs(floats[0x6C / 4] - 1.0f) < 1e-4f && std::abs(floats[0x7C / 4]) < 1e-4f &&
+                std::isfinite(projectionA) && std::abs(projectionA) < 0.1f &&
+                std::isfinite(projectionB) && projectionB > 0.0f) {
+                view.depthScale = projectionA;
+                view.depthOffset = projectionB;
+            }
+#endif
             if (std::isfinite(inverseTanY) && inverseTanY > 0.01f)
                 view.tanHalfFovY = 1.0f / inverseTanY;
             // (now and then, to compare it with the camera's)

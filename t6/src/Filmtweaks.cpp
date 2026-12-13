@@ -3,6 +3,10 @@
 
 #include "Addresses.hpp"
 #include "Functions.hpp"
+#ifdef IRIS_RT
+#include "D3D11.hpp"
+#include "Theater.hpp"
+#endif
 #include "Utilities/HookManager.hpp"
 
 namespace IWXMVM::T6::Filmtweaks
@@ -166,6 +170,26 @@ namespace IWXMVM::T6::Filmtweaks
                 mapRows[j] = result[j];
         }
 
+#ifdef IRIS_RT
+        // A grade that changes nothing, in the shape the maps logged have: each range's matrix the identity, the
+        // final gain and blend (1 1 1 0), the final saturation whole.
+        void WriteNeutralGrade(glm::vec4* vectors)
+        {
+            vectors[RANGE_START] = glm::vec4(0.0f, 0.0f, 0.0f, 0.5f);
+            vectors[RANGE_END] = glm::vec4(1.0f, 1.0f, 0.5f, 1.0f);
+            for (const auto range : {SHADOWS, MIDTONES, HIGHLIGHTS})
+                for (int row = 0; row < 3; ++row)
+                {
+                    glm::vec4 identity(0.0f);
+                    identity[row] = 1.0f;
+                    vectors[range + row] = identity;
+                }
+            vectors[FINAL_GAIN] = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
+            vectors[FINAL_SATURATION] = glm::vec4(0.2126f, 0.7152f, 0.0722f, 1.0f);
+            vectors[FINAL_BLEND] = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
+        }
+#endif
+
         void Apply(std::uint8_t* film)
         {
             Types::Filmtweaks f;
@@ -248,6 +272,12 @@ namespace IWXMVM::T6::Filmtweaks
             Compose(&vectors[HIGHLIGHTS], EditorMatrix(f, 2));
         }
 
+#ifdef IRIS_RT
+        // SetupFilm loads the backend view pointer from frame + 0x77c, then writes
+        // the film enable byte at view + 0x24 in both its map and dvar paths.
+        constexpr std::uintptr_t FRAME_VIEW = 0x77c;
+        constexpr std::uintptr_t VIEW_FILM_ENABLE = 0x24;
+#endif
         typedef void(__cdecl* SetupFilm_t)(void* frame, std::uint8_t* refdef, void* other);
         SetupFilm_t SetupFilm_Trampoline = nullptr;
         // the grade copied (0x44 dwords): changed for the call, put back after it, so it's never changed twice
@@ -259,6 +289,30 @@ namespace IWXMVM::T6::Filmtweaks
                 SetupFilm_Trampoline(frame, refdef, other);
                 return;
             }
+#ifdef IRIS_RT
+            // (the ray tracer grades the picture itself: the game's grade is made neutral)
+            if (D3D11::ShouldBypassNativeFilmGrade() && Theater::IsFilmPlaying())
+            {
+                SetupFilm_Trampoline(frame, refdef, other);
+                std::uint8_t* view = nullptr;
+                if (frame)
+                    std::memcpy(&view, static_cast<const std::uint8_t*>(frame) + FRAME_VIEW, sizeof(view));
+                // Clearing the enable byte alone left the grade's values in effect (seen in game 2026-11-26), so the
+                // values the engine just wrote (from the map or the vc_ dvars) are replaced with neutral ones.
+                if (view)
+                {
+                    view[VIEW_FILM_ENABLE] = 1;
+                    WriteNeutralGrade(Vectors(view + VIEW_FILM_ENABLE));
+                    static bool logged = false;
+                    if (!logged)
+                    {
+                        logged = true;
+                        LOG_INFO("T6: native film grade replaced with a neutral one");
+                    }
+                }
+                return;
+            }
+#endif
             std::array<std::uint8_t, FILM_SIZE> original;
             std::memcpy(original.data(), refdef + REFDEF_FILM, FILM_SIZE);
             Apply(refdef + REFDEF_FILM);
