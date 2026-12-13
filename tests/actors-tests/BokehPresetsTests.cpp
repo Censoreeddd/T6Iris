@@ -67,6 +67,7 @@ TEST("a preset leaves the focus, the switch and the Blur section alone")
     dof.focusSmoothing = 0.9f;
     dof.autoFocusArea = 0.8f;
     dof.autoFocusSize = 0.3f;
+    dof.autoFocusPeople = false;
     dof.screenBlur = 1.0f;
     dof.blurStrength = 0.2f;
     dof.farBlur = 4.0f;
@@ -79,6 +80,7 @@ TEST("a preset leaves the focus, the switch and the Blur section alone")
     CHECK(dof.focusSmoothing == 0.9f);
     CHECK(dof.autoFocusArea == 0.8f);
     CHECK(dof.autoFocusSize == 0.3f);
+    CHECK(!dof.autoFocusPeople);
     CHECK(dof.screenBlur == 1.0f);
     CHECK(dof.blurStrength == 0.2f);
     CHECK(dof.farBlur == 4.0f);

@@ -165,6 +165,7 @@
     <ClInclude Include="src\Signatures.hpp" />
     <ClInclude Include="src\Structures.hpp" />
     <ClInclude Include="src\T6Interface.hpp" />
+    <ClInclude Include="src\SeekPlan.hpp" />
     <ClInclude Include="src\Theater.hpp" />
     <ClInclude Include="src\TheaterProbe.hpp" />
   </ItemGroup>

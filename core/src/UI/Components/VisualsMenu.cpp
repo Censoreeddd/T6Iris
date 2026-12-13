@@ -1885,7 +1885,7 @@ namespace IWXMVM::UI
             drawList->AddCircle(at, 11.0f, marker, 0, 2.25f);
             drawList->AddCircleFilled(at, 2.5f, marker);
             // (the distance the focus is at is shown while it differs from the subject's by a few percent)
-            auto label = std::format("subject {:.0f}", found->subject);
+            auto label = std::format("{} {:.0f}", found->person ? "person" : "subject", found->subject);
             if (found->focus > 0.0f && std::abs(found->focus / found->subject - 1.0f) > 0.03f)
                 label += std::format(", focus {:.0f}", found->focus);
             shadowed(ImVec2(at.x + 16.0f, at.y - 7.0f), marker, label);
@@ -2087,6 +2087,14 @@ namespace IWXMVM::UI
                 autoFocusTouchedAt = ImGui::GetTime();
             ImGui::SetItemTooltip("How big a part of what it looks at a thing must be to be the\nsubject: smaller "
                                   "finds smaller and nearer things, larger only big ones");
+            // (a person in that middle, found by where their head and chest are, before the nearest sizeable thing)
+            if (ImGui::Checkbox("Prefer People", &dof.autoFocusPeople))
+                modified = true;
+            if (ImGui::IsItemHovered())
+                autoFocusTouchedAt = ImGui::GetTime();
+            ImGui::SetItemTooltip("Focus on a player or an actor in the middle of the picture (by where their head\nand "
+                                  "chest are) before the nearest sizeable thing, so a gun or a wall in front\ndoesn't "
+                                  "take the focus off them. Off: the nearest sizeable thing only");
             // what it found, so the settings can be seen at work
             if (const auto found = D3D11::GetAutoFocusInfo())
             {
@@ -2094,7 +2102,8 @@ namespace IWXMVM::UI
                                        : found->focus >= 50000.0f ? std::string("far away")
                                                                   : std::format("{:.0f}", found->focus);
                 if (found->subject > 0.0f)
-                    ImGui::TextDisabled("Subject at %.0f, focused at %s", found->subject, focusedAt.c_str());
+                    ImGui::TextDisabled("%s at %.0f, focused at %s", found->person ? "Person" : "Subject",
+                                        found->subject, focusedAt.c_str());
                 else
                     ImGui::TextDisabled("No subject in range, focused at %s", focusedAt.c_str());
             }

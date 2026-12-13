@@ -1258,6 +1258,7 @@ namespace IWXMVM::T6
                                                          static_cast<float>(Types::DoF::FOCUS_FOLLOW_POINT);
                 blur.autoArea = dof.autoFocusArea;
                 blur.autoSize = dof.autoFocusSize;
+                blur.autoPeople = dof.autoFocusPeople;
                 blur.cinematic = dof.IsCinematic();
                 blur.bokehIntensity = dof.cinematicIntensity;
                 blur.bokehEdge = dof.cinematicEdge;
@@ -1293,7 +1294,8 @@ namespace IWXMVM::T6
                 picture.clearRadius,
                 blur.focusDistance, blur.focalLength, blur.aperture, blur.blades, blur.highlights, blur.amount,
                 blur.maxSize, blur.pointX, blur.pointY, blur.followPoint ? " followed" : "",
-                blur.autoFocus ? " auto focus" : "", blur.cinematic ? " cinematic" : "");
+                blur.autoFocus ? (blur.autoPeople ? " auto focus (people first)" : " auto focus") : "",
+                blur.cinematic ? " cinematic" : "");
             if (now != last && GetTickCount64() - lastAt >= 1000)
             {
                 last = now;

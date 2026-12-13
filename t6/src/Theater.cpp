@@ -15,6 +15,7 @@
 #include "UI/UIManager.hpp"
 
 #include "Addresses.hpp"
+#include "SeekPlan.hpp"
 #include "Events.hpp"
 #include "Functions.hpp"
 #include "Structures.hpp"
@@ -272,12 +273,9 @@ namespace IWXMVM::T6::Theater
         constexpr int MAX_LOWER_RETRIES = 5;
         // the film's time below which a seek may be answered with a restart (demo_jumptostart) when a jump back didn't
         // go: demo_back goes to a snapshot, and before the second there is none to go to
-        constexpr std::int32_t RESTART_MAX_MS = 15000;
+        constexpr std::int32_t RESTART_MAX_MS = SeekPlan::RESTART_MAX_MS;
         constexpr std::uint64_t STALL_TIMEOUT_MS = 2000;  // forwarding that doesn't move (the film's end)
-        // (the editor's game view keeps its frame while it plays on fast, Renderer.cpp)
-        constexpr float MAX_SEEK_SPEED = 64.0f;
-        // the film's milliseconds left at which the speed is down to the normal one: speed = left / SLOWDOWN_MS
-        constexpr float SLOWDOWN_MS = 60.0f;
+        // (the editor's game view keeps its frame while it plays on fast, Renderer.cpp; the seek's speed is SeekPlan's)
         // A seek forward jumps to a snapshot already recorded on the way to the target when it's this far ahead (the
         // film played there before), instead of playing all of it fast; given up for the film if demo_back doesn't go
         // forward
@@ -302,6 +300,15 @@ namespace IWXMVM::T6::Theater
         std::uint64_t lastJumpSent = 0;
         // the last jump went to the film's start (demo_jumptostart), which may be after the target
         bool jumpedToStart = false;
+        // Whether demo_back goes to the film's first snapshot when that is all there is before the time (seen in the
+        // game's log, SeekPlan.hpp); false once one didn't, and a jump back to there is a restart again. And whether
+        // the jump sent now relies on it
+        bool firstSnapshotJumps = true;
+        bool jumpsToFirst = false;
+        // how long the slowest of the last frames took, by the wall clock, and when the last frame was: the seek's
+        // speed is held so that a long frame doesn't pass much of the film at once (SeekPlan::ForwardScale)
+        std::uint64_t seekFrameAt = 0;
+        float seekSlowFrameMs = 40.0f;
         // the target while a seek runs, for GetSeekTarget (read by the UI thread)
         std::atomic<std::int32_t> activeTarget = -1;
         // what the seek changed, put back at its end
@@ -1545,6 +1552,7 @@ namespace IWXMVM::T6::Theater
             lastGamePause = savedPause;
             LOG_DEBUG("T6: seek to {} ended at {} ({})", seekTarget, GetFilmTime(), why);
             jumpingForward = false;
+            jumpsToFirst = false;
             seekState = SeekState::Idle;
             activeTarget = -1;
         }
@@ -1556,6 +1564,10 @@ namespace IWXMVM::T6::Theater
             const auto time = GetFilmTime();
             const auto previousTime = seekPrevTime;
             seekPrevTime = time;
+            // (how long the frames take, for the speed of a seek forward)
+            if (seekFrameAt != 0)
+                seekSlowFrameMs = SeekPlan::SlowFrame(seekSlowFrameMs, static_cast<float>(now - seekFrameAt));
+            seekFrameAt = now;
             if (seekState != SeekState::Idle)
             {
                 seekLowest = std::min(seekLowest, time);
@@ -1596,14 +1608,19 @@ namespace IWXMVM::T6::Theater
                         // (the snapshots unreadable for the moment: a time far into the film is gone to by demo_back, not
                         // by a restart of the film)
                         const auto snapshots = GetSnapshotTimes();
-                        jumpedToStart = snapshots.size() > 1 ? backwardJump < snapshots[1] : target < RESTART_MAX_MS;
+                        jumpedToStart = SeekPlan::NeedsRestart(snapshots, backwardJump, target, firstSnapshotJumps);
+                        jumpsToFirst = !jumpedToStart && firstSnapshotJumps &&
+                                       SeekPlan::RestoresFirstOnly(snapshots, backwardJump);
                         {
                             std::string list;
                             for (std::size_t i = 0; i < snapshots.size() && i < 24; ++i)
                                 list += std::format(" {}", snapshots[i]);
                             const auto theater = ReadGlobal<std::uintptr_t>(GetGameAddresses().theater());
                             LOG_DEBUG("T6: seeking back from {} to {} (pre-roll {}), by {}; {} snapshots (next {}):{}",
-                                      time, target, backwardJump, jumpedToStart ? "demo_jumptostart" : "demo_back",
+                                      time, target, backwardJump,
+                                      jumpedToStart   ? "demo_jumptostart"
+                                      : jumpsToFirst ? "demo_back to the first snapshot"
+                                                     : "demo_back",
                                       snapshots.size(),
                                       theater ? ReadGlobal<std::int32_t>(theater + SNAPSHOT_COUNT) : -1, list);
                         }
@@ -1621,6 +1638,8 @@ namespace IWXMVM::T6::Theater
                         seekState = SeekState::Jumping;
                         seekStepStarted = now;
                         seekLastTime = time;
+                        // (the first frames after a jump are long ones: the film's models and effects are made again)
+                        seekSlowFrameMs = std::max(seekSlowFrameMs, SeekPlan::JUMP_FRAME_MS);
                     }
                     else if (seekState != SeekState::Jumping)
                     {
@@ -1685,9 +1704,29 @@ namespace IWXMVM::T6::Theater
                     {
                         if (time < seekLastTime - SEEK_TOLERANCE_MS)
                             jumpWent = true;
-                        seekState = SeekState::Forwarding;
-                        seekStepStarted = now;
-                        seekLastTime = time;
+                        if (!jumpWent && jumpsToFirst)
+                        {
+                            // demo_back to the first snapshot didn't go back, so it can't be relied on: the film
+                            // restarts for this jump, and for the ones after it
+                            firstSnapshotJumps = false;
+                            jumpsToFirst = false;
+                            jumpedToStart = true;
+                            retriedJump = true;
+                            LOG_WARN("T6: demo_back to {} didn't restore the film's first snapshot; a jump back to it "
+                                     "is the film's restart from now on",
+                                     seekTarget);
+                            Functions::Cbuf_AddText("demo_jumptostart");
+                            lastJumpSent = now;
+                            seekStepStarted = now;
+                            seekLastTime = time;
+                            seekSlowFrameMs = std::max(seekSlowFrameMs, SeekPlan::JUMP_FRAME_MS);
+                        }
+                        else
+                        {
+                            seekState = SeekState::Forwarding;
+                            seekStepStarted = now;
+                            seekLastTime = time;
+                        }
                     }
                     SetPause(false);
                     seekScale = 1.0f;
@@ -1725,6 +1764,8 @@ namespace IWXMVM::T6::Theater
                             seekFromTime = time;
                             seekLowest = time;
                             jumpWent = false;
+                            jumpsToFirst = firstSnapshotJumps && SeekPlan::RestoresFirstOnly(GetSnapshotTimes(), earlier);
+                            seekSlowFrameMs = std::max(seekSlowFrameMs, SeekPlan::JUMP_FRAME_MS);
                             seekState = SeekState::Jumping;
                             seekStepStarted = now;
                             seekLastTime = time;
@@ -1748,9 +1789,11 @@ namespace IWXMVM::T6::Theater
                         LOG_WARN("T6: the theater didn't go back to {} (at {}); trying {}", seekTarget, time,
                                  toStart ? "demo_jumptostart" : "demo_back");
                         jumpedToStart = toStart;
+                        jumpsToFirst = false;
                         Functions::Cbuf_AddText(toStart ? std::string("demo_jumptostart")
                                                         : std::format("demo_back {}", backwardJump));
                         lastJumpSent = now;
+                        seekSlowFrameMs = std::max(seekSlowFrameMs, SeekPlan::JUMP_FRAME_MS);
                         seekState = SeekState::Jumping;
                         seekStepStarted = now;
                         seekLastTime = time;
@@ -1770,7 +1813,8 @@ namespace IWXMVM::T6::Theater
                     if (time != seekLastTime)
                     {
                         if (time > seekLastTime && seekScale > 0.0f)
-                            msPerFrame = std::clamp(static_cast<float>(time - seekLastTime) / seekScale, 1.0f, 100.0f);
+                            msPerFrame = std::clamp(static_cast<float>(time - seekLastTime) / seekScale, 1.0f,
+                                                    SeekPlan::MAX_FRAME_MS);
                         seekLastTime = time;
                         seekStepStarted = now;
                     }
@@ -1780,12 +1824,12 @@ namespace IWXMVM::T6::Theater
                         return false;
                     }
 
-                    // fast while far, then down to normal speed for the last SLOWDOWN_MS of film, and the last frame
-                    // slowed to land on the target (a millisecond a frame at least, so the film still moves)
+                    // fast while far, then down to normal speed for the last of the film, and the last frame slowed to
+                    // land on the target; a long frame at a high speed passes much of the film at once, so the speed is
+                    // held by how long the frames have taken (the theater records a snapshot only as a frame ends 10 s
+                    // or more of film past the last, and a step that skipped them all leaves nothing to jump back to)
                     SetPause(false);
-                    seekScale = std::clamp(static_cast<float>(remaining) / SLOWDOWN_MS, 1.0f, MAX_SEEK_SPEED);
-                    if (msPerFrame * seekScale > static_cast<float>(remaining))
-                        seekScale = static_cast<float>(remaining) / msPerFrame;
+                    seekScale = SeekPlan::ForwardScale(remaining, msPerFrame, seekSlowFrameMs);
                     SetTimescale(seekScale);
                     return true;
                 }
@@ -2021,6 +2065,9 @@ namespace IWXMVM::T6::Theater
         {
             UpdateRecording(false, false);
             pendingSeek = -1;
+            // (the frames' own pace is measured again from the film that plays next)
+            seekFrameAt = 0;
+            seekSlowFrameMs = 40.0f;
             if (seekState != SeekState::Idle)
                 FinishSeek("the film stopped");
             return;

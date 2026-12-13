@@ -114,6 +114,9 @@ namespace IWXMVM::D3D11
         bool autoFocus = false;
         float autoArea = 0.5f;
         float autoSize = 0.06f;
+        // auto focus: a player or an actor in the look area (by where its head and chest are on the picture, from the
+        // game's bones) is the subject before the nearest sizeable thing is
+        bool autoPeople = true;
         // lens: the cinematic bokeh, its far lights drawn as discs: how bright they are (0 to 4), how soft their edges
         // (0 crisp to 1) and how much chromatic aberration they have (0 to 1)
         bool cinematic = false;
@@ -319,6 +322,7 @@ namespace IWXMVM::D3D11
         float subject = 0.0f;
         glm::vec2 at{0.5f, 0.5f};
         float focus = 0.0f;
+        bool person = false;  // the subject is a player or an actor, found by its bones
     };
     std::optional<AutoFocusInfo> GetAutoFocusInfo();
     // The depth (the game's units, along the view) at a spot of the picture, read from the depth buffer the lens flare

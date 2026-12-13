@@ -186,6 +186,7 @@
     <ClCompile Include="MotionsTests.cpp" />
     <ClCompile Include="ReadoutMathTests.cpp" />
     <ClCompile Include="SceneListMathTests.cpp" />
+    <ClCompile Include="SeekPlanTests.cpp" />
     <ClCompile Include="PanelLogicTests.cpp" />
     <ClCompile Include="PathChainTests.cpp" />
     <ClCompile Include="WorkflowTests.cpp" />

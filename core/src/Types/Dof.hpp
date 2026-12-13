@@ -103,6 +103,9 @@ namespace IWXMVM::Types
         // part of that a thing must be to count as the subject, 0.02 to 0.4 (smaller finds smaller things)
         float autoFocusArea = 0.5f;
         float autoFocusSize = 0.06f;
+        // Auto focus: a player or an actor in that middle (found by where its head and chest are) is the subject before
+        // the nearest sizeable thing is (not kept with the keys)
+        bool autoFocusPeople = true;
         // The cinematic bokeh's: how bright its discs are (0 to 4), how soft their edges (0 crisp, 1 soft) and how much
         // chromatic aberration they have (0 none, 1 much: red's disc moved out from the picture's middle and blue's in)
         float cinematicIntensity = 1.0f;

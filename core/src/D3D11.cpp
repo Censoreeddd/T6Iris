@@ -178,6 +178,12 @@ namespace IWXMVM::D3D11
         std::optional<AutoFocusInfo> autoInfo;  // (with probeMutex, and when it was read)
         std::uint64_t autoInfoAt = 0;
         std::uint64_t autoInfoLoggedAt = 0;
+        // the players and actors the auto focus looks for (asked again twice a second: the list of actors is a copy of
+        // them all), and how many of them it found on the picture last (for the log, when that changes)
+        std::vector<Types::BoneCameraTarget> peopleTargets;
+        std::uint64_t peopleTargetsAt = 0;
+        int peopleFound = -1;
+        std::uint64_t peopleLoggedAt = 0;
         ID3D11Texture2D* lensHalfTextures[2]{};
         ID3D11RenderTargetView* lensHalfTargets[2]{};
         ID3D11ShaderResourceView* lensHalfViews[2]{};
@@ -1731,7 +1737,8 @@ cbuffer Blur : register(b0)
     float autoSeconds;     // auto focus: the film's time since the last frame, in seconds
     float autoCut;         // auto focus: 1 on its first frame and after a jump in the film (it takes the subject at once)
     float autoRack;        // auto focus: about how long it takes to move to a new subject, in seconds (0 at once)
-    float autoPad;
+    float autoPeople;      // auto focus: how many of autoAnchors there are (0: the depth alone finds the subject)
+    float4 autoAnchors[16];  // auto focus: the people in frame, a head then a chest each: where on the picture (uv), how far along the view, and half their width across (uv)
 };
 Texture2D frame : register(t0);
 Texture2D<float> depth : register(t1);          // linear: each pixel's distance from the camera
@@ -1817,7 +1824,10 @@ float apertureShape(float angle)
     return cos(side * 0.5f) / cos(a);
 }
 )"
-                                                R"(// Auto focus: the subject in frame. The depth at a grid of points over the picture (32 x 18), each counted by how
+                                                R"(// Auto focus: the subject in frame. A person first, when the editor gave one (autoAnchors: where a player's or an
+// actor's head and chest are, from the game's bones): the one nearest the middle with its body drawn there, at the
+// distance the bone is (not hidden behind a nearer thing), is the subject. Else the depth at a grid of points over the
+// picture (32 x 18), each counted by how
 // near the middle it is (a gaussian as wide as autoArea) into bins of depth (each 1.18 times the one before); the sky,
 // what has no depth and the ground are left out (a point whose neighbour below is much nearer is a floor running up
 // the picture, which would otherwise be the nearest thing there is). The subject is the nearest cluster (a bin and the
@@ -1832,8 +1842,57 @@ static const int AUTO_SAMPLES = 576;
 static const int AUTO_BINS = 64;
 static const float AUTO_LN_FIRST = 0.6931f;  // ln 2: the first bin starts at a depth of 2
 static const float AUTO_PER_LN = 6.1555f;    // bins to a unit of ln depth: the last ends at 65500
-float autoSubject(float previous, out float2 place)
+static const int AUTO_ANCHORS = 16;
+static const float AUTO_PEOPLE_MIN = 0.12f;  // the part of the middle's weight (1 at the middle) a person needs to be looked at
+float autoSubject(float previous, out float2 place, out float person)
 {
+    place = float2(0.5f, 0.5f);
+    person = 0.0f;
+    float sigma = max(autoArea, 0.1f) * 0.45f;
+    // The people: each anchor is on the picture where the game puts a head (the even ones) or a chest, and counts when
+    // what is drawn round that point is at its distance (a body's surface is within a hand of its bone, and what is
+    // nearer is in front of it, what is farther is not it). The nearest the middle wins, a head before a chest, and the
+    // one the focus is on already counts half as much again; the depth is the surface found there.
+    float seen = 0.0f;
+    float bestScore = 0.0f;
+    int people = (int)clamp(autoPeople, 0.0f, (float)AUTO_ANCHORS);
+    [loop] for (int a = 0; a < people; ++a)
+    {
+        float4 anchor = autoAnchors[a];
+        float2 offset = (anchor.xy - 0.5f) * float2(aspect, 1.0f);
+        float weight = exp(-0.5f * dot(offset, offset) / (sigma * sigma));
+        if (anchor.z > 1.0f && weight >= AUTO_PEOPLE_MIN)
+        {
+            float nearer = 6.0f + 0.06f * anchor.z;
+            float farther = 4.0f + 0.03f * anchor.z;
+            float spread = max(anchor.w * 0.7f, 0.003f);
+            float hit = 0.0f;
+            [loop] for (int tap = 0; tap < 25; ++tap)
+            {
+                float2 tapAt = anchor.xy + float2(tap % 5 - 2, tap / 5 - 2) * float2(spread, spread * aspect);
+                float d = sceneDepth(clamp(tapAt, 0.001f, 0.999f));
+                if (d >= anchor.z - nearer && d <= anchor.z + farther &&
+                    (hit <= 0.0f || abs(d - anchor.z) < abs(hit - anchor.z)))
+                    hit = d;
+            }
+            if (hit > 0.0f)
+            {
+                bool locked = previous > 0.0f && abs(log(hit / previous)) < 0.3f;
+                float score = weight * (a % 2 == 0 ? 1.25f : 1.0f) * (locked ? 1.5f : 1.0f);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    seen = hit;
+                    place = anchor.xy;
+                }
+            }
+        }
+    }
+    if (seen > 0.0f)
+    {
+        person = 1.0f;
+        return seen;
+    }
     place = float2(0.5f, 0.5f);
     float depths[AUTO_SAMPLES];
     float weights[AUTO_SAMPLES];
@@ -1842,7 +1901,6 @@ float autoSubject(float previous, out float2 place)
         bins[b] = 0.0f;
     [loop] for (int s = 0; s < AUTO_SAMPLES; ++s)
         depths[s] = sceneDepth(float2((s % AUTO_COLUMNS + 0.5f) / AUTO_COLUMNS, (s / AUTO_COLUMNS + 0.5f) / AUTO_ROWS));
-    float sigma = max(autoArea, 0.1f) * 0.45f;
     float total = 0.0f;
     [loop] for (int i = 0; i < AUTO_SAMPLES; ++i)
     {
@@ -2025,10 +2083,12 @@ AUTOFOCUS autoFocusStep(VS_OUTPUT input)
     AUTOFOCUS output;
     float4 previous = smoothedFocus.Load(int3(0, 0, 0));
     float2 place;
-    float target = autoSubject(previous.y, place);
+    float person;
+    float target = autoSubject(previous.y, place, person);
     float4 next = autoFocusNext(previous, target, autoSeconds, autoCut, autoRack);
     output.focus = next;
-    output.info = float4(max(target, 0.0f), place, next.x);
+    // (a person's place is lifted by 2 down the picture, for the editor to tell it from a thing)
+    output.info = float4(max(target, 0.0f), place.x, place.y + person * 2.0f, next.x);
     return output;
 }
 
@@ -2918,9 +2978,11 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             float autoSeconds;
             float autoCut;
             float autoRack;
-            float autoPad;
+            float autoPeople;
+            float autoAnchors[16][4];
         };
         static_assert(sizeof(BlurConstants) % 16 == 0);
+        static_assert(sizeof(BlurConstants) == 26 * 16, "the HLSL's cbuffer: 10 registers and the 16 anchors");
 
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
         {
@@ -3524,6 +3586,76 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             }
         }
 
+        // The people in frame, for the auto focus (the shader's autoAnchors): where each one's head and chest are on the
+        // picture, from the game's bones (the film's players and the scene's actors). The 8 nearest the picture's middle
+        // (weighed as the shader does, by the look area) go in, each as two anchors, the head then the chest (a depth of
+        // 0 for a bone that isn't there). How many anchors that is comes back (an even number, 0 for none).
+        int GatherPeople(float area, float aspect, float (&anchors)[16][4])
+        {
+            std::memset(anchors, 0, sizeof(anchors));
+            const auto view = Components::Tracking::GetView();
+            if (!view)
+                return 0;
+            const auto now = GetTickCount64();
+            if (peopleTargetsAt == 0 || now - peopleTargetsAt >= 500)
+            {
+                peopleTargets = Components::Tracking::GetTargets();
+                peopleTargetsAt = now;
+            }
+
+            static const std::string BONES[2] = {"j_head", "j_spine4"};
+            // (about how big each is, a head's and a chest's radius in the game's units, which are inches)
+            static constexpr float RADII[2] = {5.0f, 9.0f};
+            const float sigma = std::max(area, 0.1f) * 0.45f;
+            struct Person
+            {
+                float anchors[2][4]{};
+                float weight = 0.0f;
+            };
+            std::vector<Person> found;
+            for (const auto& target : peopleTargets)
+            {
+                Person person;
+                for (int part = 0; part < 2; ++part)
+                {
+                    const auto bone = Mod::GetGameInterface()->GetTargetBone(target, BONES[part]);
+                    if (!bone)
+                        continue;
+                    const auto projected = Components::Tracking::Project(bone->position, *view);
+                    if (!projected || projected->uv.x < 0.0f || projected->uv.x > 1.0f || projected->uv.y < 0.0f ||
+                        projected->uv.y > 1.0f)
+                        continue;
+                    person.anchors[part][0] = projected->uv.x;
+                    person.anchors[part][1] = projected->uv.y;
+                    person.anchors[part][2] = projected->depth;
+                    person.anchors[part][3] =
+                        std::clamp(RADII[part] / (projected->depth * 2.0f * view->tanHalfFovX), 0.002f, 0.08f);
+                    const float across = (projected->uv.x - 0.5f) * aspect;
+                    const float down = projected->uv.y - 0.5f;
+                    person.weight = std::max(person.weight, std::exp(-0.5f * (across * across + down * down) /
+                                                                     (sigma * sigma)));
+                }
+                // (a little under the shader's own minimum, for the frame the bones are behind the picture)
+                if (person.weight >= 0.08f)
+                    found.push_back(person);
+            }
+            std::ranges::sort(found, [](const Person& a, const Person& b) { return a.weight > b.weight; });
+            const int count = static_cast<int>(std::min<std::size_t>(found.size(), 8));
+            for (int i = 0; i < count; ++i)
+                for (int part = 0; part < 2; ++part)
+                    std::memcpy(anchors[i * 2 + part], found[static_cast<std::size_t>(i)].anchors[part],
+                                sizeof(float) * 4);
+            // (said when it changes, at most every 2 seconds)
+            if (count != peopleFound && now - peopleLoggedAt >= 2000)
+            {
+                peopleFound = count;
+                peopleLoggedAt = now;
+                LOG_DEBUG("Auto focus: {} of the {} players and actors in the look area (head or chest on the picture)",
+                          count, peopleTargets.size());
+            }
+            return count * 2;
+        }
+
         // What the auto focus found, read back (without waiting) a few frames after it was drawn: kept for the editor
         // (GetAutoFocusInfo), and in the log every 2 seconds with the settings it found it with
         void ReadAutoInfo(float area, float size, float smoothing)
@@ -3544,7 +3676,9 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             const auto fraction = [](float value) { return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.5f; };
             AutoFocusInfo found;
             found.subject = distance(values[0]);
-            found.at = glm::vec2(fraction(values[1]), fraction(values[2]));
+            // (a person's place is lifted by 2 down the picture, see autoFocusStep)
+            found.person = std::isfinite(values[2]) && values[2] > 1.5f;
+            found.at = glm::vec2(fraction(values[1]), fraction(found.person ? values[2] - 2.0f : values[2]));
             found.focus = distance(values[3]);
             {
                 std::lock_guard lock(probeMutex);
@@ -3556,9 +3690,10 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             {
                 autoInfoLoggedAt = GetTickCount64();
                 if (found.subject > 0.0f)
-                    LOG_DEBUG("Auto focus (look area {:.2f}, subject size {:.2f}, smoothing {:.2f} s): subject {:.1f} at "
+                    LOG_DEBUG("Auto focus (look area {:.2f}, subject size {:.2f}, smoothing {:.2f} s): {} {:.1f} at "
                               "({:.2f} {:.2f}), focused at {:.1f}",
-                              area, size, smoothing, found.subject, found.at.x, found.at.y, found.focus);
+                              area, size, smoothing, found.person ? "person" : "subject", found.subject, found.at.x,
+                              found.at.y, found.focus);
                 else
                     LOG_DEBUG("Auto focus (look area {:.2f}, subject size {:.2f}, smoothing {:.2f} s): no subject in "
                               "range, focused at {:.1f}",
@@ -5938,6 +6073,12 @@ float4 ps(VS_OUT input) : SV_Target
                 constants.autoSeconds = std::clamp(seconds, 0.0f, 1.0f);
                 constants.autoCut = jumped ? 1.0f : 0.0f;
                 constants.autoRack = std::clamp(blur.smoothing, 0.0f, 10.0f);
+                // (the people in frame, whose head or chest is the subject while one is there to see; none with Prefer
+                // People off)
+                constants.autoPeople =
+                    autoFocus && blur.autoPeople
+                        ? static_cast<float>(GatherPeople(constants.autoArea, constants.aspect, constants.autoAnchors))
+                        : 0.0f;
             }
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))

@@ -231,4 +231,12 @@ cursor again when it's hidden.
   SessionModeSetOnlineGame; 0 offline, 1 system link, 3 private), and `demo_enabled` (with `demo_recordPrivateMatch`
   too when the party's mode has bit 1). Films started from the Demo tab's lobby (opened from the main menu) had no
   snapshots at all: 0 of them, the next -1. T6iris sets bit 2 and `demo_enabled` for them.
-
+- One is recorded when a frame ends 10 s or more of film after the LAST one recorded, so a big step in one frame
+  (a seek at 64x over a frame that took 1.7 s, which passed 34 s) leaves none, and a snapshot recorded far ahead
+  stops new ones until the film reaches it: a ring that stayed [722, 36228] across ten replays. `demo_back T` goes to
+  the last snapshot at or before T (and the film then runs on to T); `demo_jumptostart` restarts the film, with the
+  black "Preparing" screen. Seen in the log of 2026-12-12: `demo_back 9622` and `demo_back 22258` with the ring
+  [722, 36228] DID restore the first snapshot (722), but an old test (commit 77a196a) found none for times 2 ms
+  after it, so T6iris (SeekPlan.hpp) uses it only for times at least 8 s past it, and falls back to a restart for
+  good if one doesn't go back. Its seek forward holds its speed to how long the frames take, so a long frame
+  doesn't skip the 10 s steps.
