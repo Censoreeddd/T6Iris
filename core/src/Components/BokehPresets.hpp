@@ -7,7 +7,7 @@
 
 namespace IWXMVM::Components::BokehPresets
 {
-    // A bokeh preset is the lens and its bokeh as the Look tab sets them: the kind (the lens, or the cinematic
+    // A bokeh preset is the lens and its bokeh as the Lens tab sets them: the kind (the lens, or the cinematic
     // bokeh) and these settings, each by a name that stays as it is and kept to the range its slider has. It leaves
     // the focus (what the lens is on), the depth of field's switch and the Blur section alone: they are the shot's,
     // not the look's.

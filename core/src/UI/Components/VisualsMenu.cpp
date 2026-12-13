@@ -20,6 +20,7 @@
 #include "Utilities/MathUtils.hpp"
 
 #include "UI/UIManager.hpp"
+#include "UI/Components/CameraMenu.hpp"
 #include "UI/Components/GameView.hpp"
 #include "UI/ImGuiEx/KeyframeableControls.hpp"
 #include "UI/Toasts.hpp"
@@ -215,20 +216,7 @@ namespace IWXMVM::UI
                 return;
             }
 
-            // (an older project's directional or radial blur, kept as the depth of field's type, is the Blur
-            // section's now, when it isn't keyed there: the game's depth of field was off with it, as it stays)
-            auto& keyframeManager = Components::KeyframeManager::Get();
-            if (visuals.dof.HasOlderBlurType() &&
-                keyframeManager
-                    .GetKeyframes(keyframeManager.GetProperty(Types::KeyframeablePropertyType::DepthOfFieldBlurType))
-                    .empty())
-            {
-                visuals.dof.screenBlur = static_cast<float>(visuals.dof.GetScreenBlur());
-                if (visuals.dof.screenBlur != 0.0f)
-                    visuals.dof.enabled = false;
-                visuals.dof.blurType = static_cast<float>(Types::DoF::BLUR_DEPTH);
-                UpdateDof();
-            }
+            UpgradeOlderBlurType();
 
             // what the controls change is an edit, a step to undo
             const auto frameStart = visuals;
@@ -243,9 +231,10 @@ namespace IWXMVM::UI
             RenderLighting();
             RenderWeather();
             RenderQuality();
+            RenderLowPoly();
             RenderFilmtweaks();
             // (no ReShade section: not used here, RenderReShade kept for another build)
-            RenderDOF();
+            // (the Depth of Field is the Lens tab's: RenderLensTab)
             RenderBlur();
             RenderSky();
             RenderFog();
@@ -266,6 +255,8 @@ namespace IWXMVM::UI
         auto& names = PreferencesConfiguration::Get().lookSectionsOpen;
         auto sections = VisualsLogic::ReadOpenSections(names);
         const bool wasOpen = sections.contains(section);
+        // (the Depth of Field is alone among the Look sections in the Lens tab: no others to open with Alt)
+        const bool alone = section == VisualsLogic::Section::DepthOfField;
 
         ImGui::Dummy(ImVec2(0.0f, 1.0f));
         sectionTop = ImGui::GetCursorPosY();
@@ -274,11 +265,11 @@ namespace IWXMVM::UI
                                                   ImGuiTreeNodeFlags_AllowOverlap);
         ImGuiEx::Keyframeable::Record("visuals.section." + name);
         // (late: a band is where the mouse stays after opening one, over the rows)
-        if (ImGui::IsItemHovered() && ImGui::GetCurrentContext()->HoveredIdTimer > 1.0f)
+        if (!alone && ImGui::IsItemHovered() && ImGui::GetCurrentContext()->HoveredIdTimer > 1.0f)
             ImGui::SetTooltip("Alt+click: every section");
         const auto headerMin = ImGui::GetItemRectMin(), headerMax = ImGui::GetItemRectMax();
         // Alt: every section's, as Advanced on the Actors page (a header takes no click with a modifier held)
-        const bool alt = ImGui::GetIO().KeyAlt;
+        const bool alt = ImGui::GetIO().KeyAlt && !alone;
         const bool altClicked = alt && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
         if (open != wasOpen || altClicked)
         {
@@ -370,7 +361,15 @@ namespace IWXMVM::UI
         const auto row = std::exchange(requestedRow, std::nullopt);
         const auto section = row ? VisualsLogic::GetSection(*row) : std::nullopt;
         if (!section)
+        {
+            // (the Lens tab's lens flare: a band of the Camera menu's, open and its row shown)
+            if (row && VisualsLogic::IsLensProperty(*row))
+            {
+                ImGuiEx::Keyframeable::SetPanelSectionOpen("lensflare", true);
+                ImGuiEx::Keyframeable::FlashRow(*row);
+            }
             return;
+        }
         SetSectionOpen(*section, true);
         ImGuiEx::Keyframeable::FlashRow(*row);
         if (*section == VisualsLogic::Section::ReShade)
@@ -1473,6 +1472,59 @@ namespace IWXMVM::UI
         EndSection(Section::Fog);
     }
 
+    // The Low Poly look (a D3D11 game's): small blocky textures and simple models, in the view and in what is recorded
+    void VisualsMenu::RenderLowPoly()
+    {
+        namespace DvarControls = Components::DvarControls;
+        using Components::VisualsLogic::Section;
+        if (Renderer::GetApi() != Types::GraphicsApi::D3D11)
+            return;
+        bool reset = false;
+        const bool open = DrawSection(Section::LowPoly, ICON_FA_CUBES "  Low Poly", "Back to off", &reset);
+        auto state = DvarControls::GetRetro();
+        bool changed = false;
+        if (reset)
+        {
+            const DvarControls::RetroState defaults{};
+            changed = state.on != defaults.on || state.blockyTextures != defaults.blockyTextures ||
+                      state.textureDetail != defaults.textureDetail ||
+                      state.modelSimplicity != defaults.modelSimplicity;
+            state = defaults;
+        }
+        if (open)
+        {
+            const auto x = ImGui::GetWindowWidth() * LOOK_COLUMN;
+            const auto width = ImGui::GetWindowWidth() * (1.0f - LOOK_COLUMN) - ImGui::GetStyle().WindowPadding.x;
+            const auto label = [&](const char* text, const char* tooltip) {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(text);
+                ImGui::SetItemTooltip("%s", tooltip);
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(x);
+                ImGui::SetNextItemWidth(width);
+            };
+            label("Low Poly Look", "Small blocky textures and simple models, as set below");
+            changed |= ImGui::Checkbox("##lowPolyOn", &state.on);
+            ImGui::BeginDisabled(!state.on);
+            label("Blocky Textures", "The textures unfiltered: each of their pixels a square");
+            changed |= ImGui::Checkbox("##lowPolyBlocky", &state.blockyTextures);
+            ImGui::BeginDisabled(!state.blockyTextures);
+            label("Texture Size", "How small the textures are: each step halves them. The same at any distance");
+            const auto size = state.textureDetail == 0 ? std::string("full")
+                                                       : std::format("1/{}", 1 << state.textureDetail);
+            changed |= ImGui::SliderInt("##lowPolyDetail", &state.textureDetail, 0, 6, size.c_str(),
+                                        ImGuiSliderFlags_AlwaysClamp);
+            ImGui::EndDisabled();
+            label("Simple Models", "How much sooner the models turn to their simpler ones (1: as the game does)");
+            changed |= ImGui::SliderFloat("##lowPolyModels", &state.modelSimplicity, 1.0f, 8.0f, "%.1fx",
+                                          ImGuiSliderFlags_AlwaysClamp);
+            ImGui::EndDisabled();
+        }
+        if (changed)
+            DvarControls::SetRetro(state);
+        EndSection(Section::LowPoly);
+    }
+
     // Dvars of the game's the user adds by name, each with a control by what it is
     void VisualsMenu::RenderDvars()
     {
@@ -2337,6 +2389,59 @@ namespace IWXMVM::UI
         ImGui::SetItemTooltip("Tints the picture while this is on: green is sharp, blue nearer, red farther. Not "
                               "recorded.");
         return modified;
+    }
+
+    // (the game's depth of field was off with it, as it stays)
+    void VisualsMenu::UpgradeOlderBlurType()
+    {
+        auto& keyframeManager = Components::KeyframeManager::Get();
+        if (visuals.dof.HasOlderBlurType() &&
+            keyframeManager
+                .GetKeyframes(keyframeManager.GetProperty(Types::KeyframeablePropertyType::DepthOfFieldBlurType))
+                .empty())
+        {
+            visuals.dof.screenBlur = static_cast<float>(visuals.dof.GetScreenBlur());
+            if (visuals.dof.screenBlur != 0.0f)
+                visuals.dof.enabled = false;
+            visuals.dof.blurType = static_cast<float>(Types::DoF::BLUR_DEPTH);
+            UpdateDof();
+        }
+    }
+
+    // The Lens tab: what the picture is seen through. The Lens, the Lens Flare and the Lens Dirt are the Camera menu's
+    // sections, the Depth of Field this menu's (its edits are steps of the undo history as in the Look tab)
+    void VisualsMenu::RenderLensTab()
+    {
+        ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar;
+        // stays behind the tool windows (Preferences, Controls...) when clicked
+        flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
+        if (!ImGui::Begin("Lens", NULL, flags))
+        {
+            ImGui::End();
+            return;
+        }
+        if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
+        {
+            UI::DrawInaccessibleTabWarning();
+            ImGui::End();
+            return;
+        }
+
+        UpgradeOlderBlurType();
+        // what the controls change is an edit, a step to undo
+        const auto frameStart = visuals;
+        const auto presetBefore = currentPreset;
+        ShowRequestedRow();
+        CameraMenu::RenderLensSection();
+        {
+            const ImGuiEx::Keyframeable::LabelColumn labels(LOOK_COLUMN);
+            RenderDOF();
+        }
+        CameraMenu::RenderLensFlareSection();
+        CameraMenu::RenderLensDirtSection();
+        TrackEdit(frameStart, presetBefore);
+        EndEditWhenIdle();
+        ImGui::End();
     }
 
     void VisualsMenu::RenderDOF()
@@ -4117,6 +4222,8 @@ namespace IWXMVM::UI
             marks.changed = WeatherChanged();
         else if (section == Section::Quality)
             marks.changed = marks.changed || quality != QualityLogic::Settings{};
+        else if (section == Section::LowPoly)
+            marks.changed = Components::DvarControls::GetRetro().on;
         else if (section == Section::ReShade)
             marks.keyed = !GetKeyedReShadeIds().empty();
         else if (section == Section::MapEffects)

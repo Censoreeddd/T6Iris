@@ -433,6 +433,19 @@ namespace ImGuiEx::Keyframeable
         return open;
     }
 
+    void SetPanelSectionOpen(const std::string& name, bool open)
+    {
+        auto& closed = PreferencesConfiguration::Get().panelSectionsClosed;
+        const auto found = std::ranges::find(closed, name);
+        if (open == (found == closed.end()))
+            return;
+        if (open)
+            closed.erase(found);
+        else
+            closed.push_back(name);
+        Configuration::Get().Write(true);
+    }
+
     LabelColumn::LabelColumn(float fraction) : before(labelColumn)
     {
         labelColumn = fraction;

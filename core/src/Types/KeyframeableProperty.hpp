@@ -99,7 +99,7 @@ namespace IWXMVM::Types
         CameraShakeRotation,
         CameraShakePosition,
 
-        // the Camera tab's Lens Flare (Components::LensFlare): its intensity
+        // the Lens tab's Lens Flare (Components::LensFlare): its intensity
         LensFlareIntensity,
 
         // the Look tab's Blur section (Features_ScreenBlur, Types::DoF::screenBlur): which of the mod's blurs over the

@@ -10,6 +10,7 @@ namespace IWXMVM::UI::PanelLogic
     {
         Demo,    // the demo's moments (its kills) and the demos to load
         Camera,  // the camera's mode and settings, the campath
+        Lens,    // the lens: its focal length and bend, the depth of field, the lens flare and the lens dirt
         Look,    // the visuals
         Scene,   // the actors and the demo's players
         ReShade, // ReShade's effects: on and off, their values and keys
@@ -45,12 +46,14 @@ namespace IWXMVM::UI::PanelLogic
     Page GetShownPage(Page page, bool live);
 
     // what is picked: a campath node, a key of a property (the Look tab's), a key of the bone camera's (the Camera
-    // tab's), an actor, or one of its clips, events or keys, or a marker
+    // tab's), a key of the depth of field's or the lens flare's (the Lens tab's), an actor, or one of its clips,
+    // events or keys, or a marker
     enum class Kind : std::uint8_t
     {
         Node,
         Key,
         CameraKey,
+        LensKey,
         Actor,
         Clip,
         Event,
@@ -59,8 +62,9 @@ namespace IWXMVM::UI::PanelLogic
         Marker,
     };
 
-    // The place that shows what is picked: nodes and the bone camera's keys the Camera tab, keys the Look tab, actors and their clips, events and
-    // keys the Scene tab's actors; none for markers, nothing, or a mix of those that show in different places
+    // The place that shows what is picked: nodes and the bone camera's keys the Camera tab, the depth of field's and
+    // the lens flare's keys the Lens tab, other keys the Look tab, actors and their clips, events and keys the Scene
+    // tab's actors; none for markers, nothing, or a mix of those that show in different places
     std::optional<Place> GetPlace(std::span<const Kind> kinds);
 
     // the pages of the Scene tab's actor

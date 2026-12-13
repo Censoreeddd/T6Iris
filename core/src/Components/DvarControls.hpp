@@ -17,7 +17,7 @@ namespace IWXMVM::Components::DvarControls
     };
     const FogState& GetFog();
     void SetFog(const FogState& state);
-    // The Look tab's Retro section: an old console's look, kept with the dvars and put in place each frame while on
+    // The Look tab's Low Poly section: an old console's look, kept with the dvars and put in place each frame while on
     struct RetroState
     {
         bool on = false;

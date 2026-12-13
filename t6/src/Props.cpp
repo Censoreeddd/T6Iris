@@ -2890,7 +2890,7 @@ namespace IWXMVM::T6::Props
             R_AddBrushModelToScene_Trampoline(model, origin, angles, entnum, flags);
         }
 
-        // The Look tab's Retro look's simple models: each model as the simpler version it would be this many times
+        // The Look tab's Low Poly look's simple models: each model as the simpler version it would be this many times
         // farther away, and its simplest from where that would be too far to draw it at all up to where the game
         // itself stops drawing it (so nothing goes out of the picture sooner). 1: as the game picks.
         std::atomic<float> modelSimplicity = 1.0f;

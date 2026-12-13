@@ -176,7 +176,7 @@ namespace IWXMVM
         std::vector<std::string> actorsAdvancedOpen;
         // the Look tab's sections open (Components::VisualsLogic::ReadOpenSections), none at first
         std::vector<std::string> lookSectionsOpen;
-        // the Camera and Record tabs' sections closed, none at first
+        // the Camera, Lens and Record tabs' sections closed, none at first
         std::vector<std::string> panelSectionsClosed;
         // presets of actors' looks and clips by name: {"looks": {name: look}, "clips": {name: clips}}, see
         // Components::Actors

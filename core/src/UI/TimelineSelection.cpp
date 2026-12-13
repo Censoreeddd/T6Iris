@@ -10,6 +10,7 @@
 #include "Components/Props.hpp"
 #include "Components/RuntimeProperties.hpp"
 #include "Components/UndoHistory.hpp"
+#include "Components/VisualsLogic.hpp"
 #include "UI/Toasts.hpp"
 
 namespace IWXMVM::UI::TimelineSelection
@@ -459,6 +460,8 @@ namespace IWXMVM::UI::TimelineSelection
                 if (Components::RuntimeProperties::IsActorProperty(
                         static_cast<Types::KeyframeablePropertyType>(item.owner)))
                     return PanelLogic::Kind::LightKey;
+                if (Components::VisualsLogic::IsLensProperty(static_cast<Types::KeyframeablePropertyType>(item.owner)))
+                    return PanelLogic::Kind::LensKey;
                 return Components::BoneCameraLogic::IsKeyedProperty(
                            static_cast<Types::KeyframeablePropertyType>(item.owner))
                            ? PanelLogic::Kind::CameraKey

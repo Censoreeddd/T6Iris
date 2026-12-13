@@ -40,6 +40,9 @@ namespace IWXMVM::UI
         void ShowRow(Types::KeyframeablePropertyType type);
         // the ReShade tab: whether ReShade is there and has its effects loaded, and its effects (RenderReShade)
         void RenderReShadeTab();
+        // The Lens tab: the Lens (a focal length, how it bends the picture), the Depth of Field, the Lens Flare and the
+        // Lens Dirt, each a section (the Camera menu draws the Lens, the Flare and the Dirt)
+        void RenderLensTab();
         // opens or closes a section, saved in config.json
         void SetSectionOpen(Components::VisualsLogic::Section section, bool open);
         // The depth of field's settings as the project saves them ({dvar: [values]}), and set from a project's once
@@ -75,6 +78,8 @@ namespace IWXMVM::UI
         void RenderMapEffects();
         void SetHiddenMapEffects(const std::string& level, const std::set<std::string>& hidden);
         void RenderDOF();
+        // An older project's directional or radial blur, kept as the depth of field's type, is the Blur section's now
+        void UpgradeOlderBlurType();
         void RenderBlur();
         bool RenderLens();
         // the Lens's bokeh presets: a combo that applies one and a button that saves the lens and bokeh as a new one
@@ -121,6 +126,9 @@ namespace IWXMVM::UI
         void RenderSurfaceRows(float x, float width);
         void RenderTextureRow(float x, float width);
         void RenderFilmtweaks();
+        // The Low Poly section (a D3D11 game's), under Quality: small blocky textures and simple models, in the view
+        // and in what is recorded (Components::DvarControls' retro look)
+        void RenderLowPoly();
         // The ReShade section (under Filmtweaks): ReShade's effects as folds, each with its
         // on/off and its values as rows, keyed as the other rows are; the effects on or keyed first, then All effects
         void RenderReShade();

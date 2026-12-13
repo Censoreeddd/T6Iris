@@ -32,6 +32,7 @@ namespace IWXMVM::UI
         constexpr std::array<TabButton, static_cast<std::size_t>(Tab::Count)> TABS = {{
             {Tab::Demo, ICON_FA_FILM, "Demo", "demo"},
             {Tab::Camera, ICON_FA_VIDEO, "Camera", "camera"},
+            {Tab::Lens, ICON_FA_CIRCLE_DOT, "Lens", "lens"},
             {Tab::Look, ICON_FA_SLIDERS, "Look", "look"},
             {Tab::Scene, ICON_FA_PERSON, "Scene", "scene"},
             {Tab::ReShade, ICON_FA_WAND_MAGIC_SPARKLES, "ReShade", "reshade"},
@@ -108,6 +109,13 @@ namespace IWXMVM::UI
                        static_cast<Types::KeyframeablePropertyType>(item.owner));
         }
 
+        // a key of the depth of field's or the lens flare's (shown on the Lens tab, not the Look tab)
+        bool IsLensKey(const TimelineSelection::Item& item)
+        {
+            return item.kind == TimelineSelection::Kind::Key &&
+                   Components::VisualsLogic::IsLensProperty(static_cast<Types::KeyframeablePropertyType>(item.owner));
+        }
+
 
         // FNV-1a over numbers, for an id of what is picked (0 for nothing)
         void Mix(std::uint64_t& hash, std::uint64_t value)
@@ -150,8 +158,8 @@ namespace IWXMVM::UI
         }
 
         // The path over what a tab shows: the nodes selected on the Camera tab ("Campath > Node 3 at 0:41.20"), the
-        // keys on the Look tab ("Filmtweak Brightness > Key at 0:12.00"), the actor and what of it is picked on the
-        // Scene tab's actors ("Reznov > Clip > ai_walk_f")
+        // keys on the Lens tab ("Focus Distance > Key at 0:12.00") and the Look tab ("Filmtweak Brightness > Key at
+        // 0:12.00"), the actor and what of it is picked on the Scene tab's actors ("Reznov > Clip > ai_walk_f")
         std::string GetPath(Tab tab, Page page)
         {
             using TimelineSelection::Item;
@@ -170,11 +178,18 @@ namespace IWXMVM::UI
                                                         DescribeKeys(nodes, GetCampathProperty(), "Node", "nodes")};
                 return PanelLogic::JoinPath(parts);
             }
+            if (tab == Tab::Lens)
+            {
+                std::vector<Item> keys;
+                std::ranges::copy_if(selection, std::back_inserter(keys), IsLensKey);
+                return keys.empty() ? std::string() : DescribePropertyKeys(keys, "Lens");
+            }
             if (tab == Tab::Look)
             {
                 std::vector<Item> keys;
                 std::ranges::copy_if(selection, std::back_inserter(keys), [](const Item& item) {
                     return item.kind == TimelineSelection::Kind::Key && !IsNode(item) && !IsBoneCameraKey(item) &&
+                           !IsLensKey(item) &&
                            !Components::RuntimeProperties::IsActorProperty(
                                static_cast<Types::KeyframeablePropertyType>(item.owner));
                 });
@@ -300,6 +315,11 @@ namespace IWXMVM::UI
             case Tab::Camera:
                 UIManager::Get().GetUIComponent(UI::Component::CameraMenu)->Render();
                 break;
+            case Tab::Lens:
+                // (the Lens, Lens Flare and Lens Dirt are the Camera menu's sections, the Depth of Field the Look
+                // menu's: drawn together here)
+                UIManager::Get().GetUIComponent<VisualsMenu>(UI::Component::VisualsMenu)->RenderLensTab();
+                break;
             case Tab::Look:
                 UIManager::Get().GetUIComponent(UI::Component::VisualsMenu)->Render();
                 break;
@@ -373,7 +393,7 @@ namespace IWXMVM::UI
         {
             UIManager::Get().SelectTab(place->tab, place->page);
             // (a key: its section opens, and its row shows)
-            if (place->tab == Tab::Look)
+            if (place->tab == Tab::Look || place->tab == Tab::Lens)
             {
                 const auto row = static_cast<Types::KeyframeablePropertyType>(selection.begin()->owner);
                 UIManager::Get().GetUIComponent<VisualsMenu>(Component::VisualsMenu)->ShowRow(row);

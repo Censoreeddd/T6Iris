@@ -124,7 +124,7 @@ namespace IWXMVM::Components::LensFlare
     void SetGameSunInTheOpen(std::optional<float> fraction);
     std::optional<float> GameSunInTheOpen();
     // Whether the flare can tell what's in front of its light: the frame's drawing says (no readable depth buffer:
-    // it can't, and shows over anything), for the Camera tab to say so beside Hide behind things
+    // it can't, and shows over anything), for the Lens tab to say so beside Hide behind things
     void SetHideBehindWorks(bool works);
     bool HideBehindWorks();
     // How much of the light the flare's own shader found in the open (not behind anything) a moment ago, 0 to 1, as

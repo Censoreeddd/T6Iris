@@ -73,9 +73,10 @@ namespace IWXMVM::Components::VisualsLogic
         Lighting,  // ambient occlusion and volumetric light (D3D11 passes: Black Ops II)
         Weather,   // rain, snow and the like, and the air they fall in (a D3D11 pass: Black Ops II)
         Quality,
+        LowPoly,  // small blocky textures and simple models (a D3D11 game's; Components::DvarControls' retro look)
         Filmtweaks,
         ReShade,
-        DepthOfField,
+        DepthOfField,  // shown by the Lens tab, with the Lens, the Lens Flare and the Lens Dirt
         Sky,
         Blur,  // the mod's directional and radial blur (Features_ScreenBlur)
         Fog,   // the game's fog by its dvars (GameInterface::HasFogControls)
@@ -83,13 +84,16 @@ namespace IWXMVM::Components::VisualsLogic
     };
     inline constexpr std::array SECTIONS = {Section::Hud,          Section::MapEffects, Section::Sun,
                                             Section::Lighting,     Section::Weather,    Section::Quality,
-                                            Section::Filmtweaks,
+                                            Section::LowPoly,      Section::Filmtweaks,
                                             Section::ReShade,      Section::DepthOfField, Section::Blur,
                                             Section::Sky,          Section::Fog,        Section::Dvars};
     // as config.json keeps it and the harness names it (visuals.section.<name>)
     std::string_view GetSectionName(Section section);
     // the section that shows a property's row, none for a property that isn't the tab's
     std::optional<Section> GetSection(Types::KeyframeablePropertyType property);
+    // Whether the Lens tab shows a property's row: the Depth of Field section's (not the Blur's, which the Look tab
+    // keeps), and the Lens Flare's intensity (a key of these picked on the timeline shows in the Lens tab)
+    bool IsLensProperty(Types::KeyframeablePropertyType property);
     // The sections open, as config.json's lookSectionsOpen has them; unknown names are dropped
     std::set<Section> ReadOpenSections(std::span<const std::string> names);
     std::vector<std::string> WriteOpenSections(const std::set<Section>& sections);

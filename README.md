@@ -23,9 +23,10 @@ It's built on [Iris Studio](https://github.com/yerbisonline/IrisStudio), a fork 
 
 ## Features
 
-- **Cameras:** first person, third person, free, dolly (campaths with keyframes) and a bone camera. Lenses, depth of
-  field with bokeh, camera shake, lens flares and lens dirt.
-- **Look:** colour grading, sky and fog, and running your own game `.cfg` files (with a way back to the defaults).
+- **Cameras:** first person, third person, free, dolly (campaths with keyframes) and a bone camera, with camera shake.
+- **Lens:** focal lengths and fisheye, depth of field with bokeh, lens flares and lens dirt.
+- **Look:** colour grading, sky and fog, a Low Poly look, and running your own game `.cfg` files (with a way back to
+  the defaults).
 - **Actors:** any multiplayer character, with the multiplayer and campaign animations, paths to walk, guns with their
   attachments and camos, shots with muzzle flashes and hits, and an actor that **shoots at** another actor.
 - **Killstreaks:** RC-XD, A.G.R., Sentry Gun, Guardian, Care Package, dogs and the air killstreaks, with their moving
@@ -42,7 +43,7 @@ It's built on [Iris Studio](https://github.com/yerbisonline/IrisStudio), a fork 
 
 **Actors, killstreaks and the sun.** Soldiers and dogs placed as actors with their animations, and a Lightning Strike's Warthogs flying over, all on the film's timeline. The Look tab's **Sun** sets the light's colour, temperature, strength, elevation and rotation, here a low warm sunset; it can be aimed on the picture, taken from the camera or put behind it.
 
-![The same soldiers lit only by coloured lights in the dark, with the Camera tab's lens, lens flare and lens dirt](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/camera.webp)
+![The same soldiers lit only by coloured lights in the dark, with the Lens tab's lens, lens flare and lens dirt](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/camera.webp)
 
 **Lens, flares and dirt.** The dolly camera through a 22 mm lens with barrel distortion, a **lens flare** streaking from the green light and **lens dirt** from an image catching the glow. The lens also offers fisheye, focal lengths from 14 to 135 mm, colour fringing and a vignette, and depth of field can follow it.
 

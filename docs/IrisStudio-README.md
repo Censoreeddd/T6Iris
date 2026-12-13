@@ -60,8 +60,9 @@ actor is in the same place on the same frame as the demo's players, every time.
   or one player.
 - **Maps:** load the campaign's levels and the Zombies maps from Change Map, with their effects and fog, and make
   scenes on them with actors.
-- **Look:** sun, depth of field, filmtweaks, fog, shadow quality, map effects, HUD switches, lights you place and key,
+- **Look:** sun, filmtweaks, fog, shadow quality, map effects, HUD switches, lights you place and key,
   keys for your own ReShade's effects, and texture packs built from your game's textures.
+- **Lens:** depth of field, with the lens, lens flares and lens dirt where the game has them.
 - **Live games:** host a LAN game and add bots where you look; they take the same pages as actors.
 - **Capture:** ProRes 4444 XQ / 4444 / 422 HQ / 422 / 422 LT, image sequences or camera data. Render above your
   window's size and output smaller, and capture depth, normal, world-only, players-only and gun-only passes that line up

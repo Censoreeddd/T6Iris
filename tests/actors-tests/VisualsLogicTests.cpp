@@ -418,6 +418,15 @@ TEST("Visuals: the Look tab's sections are saved by name, none open at first")
     // (in the tab's order)
     CHECK(names == std::vector<std::string>({"sun", "dof"}));
     CHECK(Logic::ReadOpenSections(names) == sections);
+    // the Low Poly section, after Quality
+    const std::set lowPoly = {Logic::Section::LowPoly, Logic::Section::Quality, Logic::Section::Filmtweaks};
+    const auto lowPolyNames = Logic::WriteOpenSections(lowPoly);
+    CHECK(lowPolyNames == std::vector<std::string>({"quality", "lowpoly", "filmtweaks"}));
+    CHECK(Logic::ReadOpenSections(lowPolyNames) == lowPoly);
+    // (every section has its own name)
+    std::set<std::string> seen;
+    for (const auto section : Logic::SECTIONS)
+        CHECK(seen.insert(std::string(Logic::GetSectionName(section))).second);
     // what an older or newer version wrote is dropped
     const std::vector<std::string> unknown = {"sun", "nothing"};
     CHECK(Logic::ReadOpenSections(unknown).size() == 1);
@@ -437,6 +446,32 @@ TEST("Visuals: a key's row is in its section")
     CHECK(Logic::GetSection(Property::BumpStrength) == Logic::Section::Quality);
     // (not the tab's)
     CHECK(!Logic::GetSection(Property::CampathCamera).has_value());
+}
+
+TEST("Visuals: the Lens tab shows the depth of field's rows and the lens flare's intensity")
+{
+    namespace Logic = VisualsLogic;
+    CHECK(Logic::IsLensProperty(Property::DepthOfFieldEnabled));
+    CHECK(Logic::IsLensProperty(Property::DepthOfFieldFarBlur));
+    CHECK(Logic::IsLensProperty(Property::DepthOfFieldBias));
+    CHECK(Logic::IsLensProperty(Property::DepthOfFieldBlurType));
+    CHECK(Logic::IsLensProperty(Property::DepthOfFieldFocusDistance));
+    CHECK(Logic::IsLensProperty(Property::DepthOfFieldFocalLength));
+    CHECK(Logic::IsLensProperty(Property::DepthOfFieldAperture));
+    CHECK(Logic::IsLensProperty(Property::DepthOfFieldBokehBlades));
+    CHECK(Logic::IsLensProperty(Property::DepthOfFieldFocusMode));
+    CHECK(Logic::IsLensProperty(Property::DepthOfFieldFocusSmoothing));
+    CHECK(Logic::IsLensProperty(Property::LensFlareIntensity));
+    // the Blur section stays in the Look tab, though its rows are kept in the depth of field's settings
+    CHECK(!Logic::IsLensProperty(Property::ScreenBlurType));
+    CHECK(!Logic::IsLensProperty(Property::DepthOfFieldBlurAngle));
+    CHECK(!Logic::IsLensProperty(Property::DepthOfFieldBlurStrength));
+    // and the rest of the Look tab, the camera's and the campath's
+    CHECK(!Logic::IsLensProperty(Property::SunLightBrightness));
+    CHECK(!Logic::IsLensProperty(Property::FilmtweakTintMid));
+    CHECK(!Logic::IsLensProperty(Property::ShadowDistance));
+    CHECK(!Logic::IsLensProperty(Property::CampathCamera));
+    CHECK(!Logic::IsLensProperty(Property::CameraShakeIntensity));
 }
 
 TEST("Visuals: a closed section marks its keys and what isn't at its default")

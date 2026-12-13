@@ -283,6 +283,8 @@ namespace IWXMVM::Components::VisualsLogic
                 return "weather";
             case Section::Quality:
                 return "quality";
+            case Section::LowPoly:
+                return "lowpoly";
             case Section::Filmtweaks:
                 return "filmtweaks";
             case Section::ReShade:
@@ -307,6 +309,12 @@ namespace IWXMVM::Components::VisualsLogic
             return RuntimeProperties::IsActorProperty(property) ? std::nullopt : std::optional(Section::ReShade);
         const auto setting = FindSetting(property);
         return setting ? std::optional(GetSection(*setting)) : std::nullopt;
+    }
+
+    bool IsLensProperty(Types::KeyframeablePropertyType property)
+    {
+        return property == Types::KeyframeablePropertyType::LensFlareIntensity ||
+               GetSection(property) == Section::DepthOfField;
     }
 
     std::set<Section> ReadOpenSections(std::span<const std::string> names)

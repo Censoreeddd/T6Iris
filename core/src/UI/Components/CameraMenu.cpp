@@ -1684,7 +1684,7 @@ namespace IWXMVM::UI
         ImGui::SetItemTooltip("Lights nearer than 500 units get bigger flares, farther ones smaller (to 2x and a "
                               "quarter): the flare grows as the camera comes closer");
         ImGui::Checkbox("Blurred by Depth of Field##lensFlare", &settings.blurredByDepthOfField);
-        ImGui::SetItemTooltip("The Look tab's depth of field blurs the flare as it blurs what's around the light");
+        ImGui::SetItemTooltip("The depth of field in this tab blurs the flare as it blurs what's around the light");
 
         heading("Glow");
         slider("Amount", "##flareGlow", &settings.glow, 0, 2);
@@ -1789,15 +1789,28 @@ namespace IWXMVM::UI
             }
         }
 
-        DrawLens();
+        // (the Lens, Lens Flare and Lens Dirt are the Lens tab's, with the depth of field)
         DrawCameras();
         DrawCampath();
         DrawAutoEase();
         DrawCameraShake();
-        DrawLensFlare();
-        DrawLensDirt();
 
         ImGui::End();
+    }
+
+    void CameraMenu::RenderLensSection()
+    {
+        DrawLens();
+    }
+
+    void CameraMenu::RenderLensFlareSection()
+    {
+        DrawLensFlare();
+    }
+
+    void CameraMenu::RenderLensDirtSection()
+    {
+        DrawLensDirt();
     }
 
     void CameraMenu::Release()

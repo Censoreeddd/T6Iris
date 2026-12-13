@@ -30,6 +30,11 @@ TEST("what is picked opens the tab that shows it")
     CHECK(PlaceOf({Kind::CameraKey}) == Place{Tab::Camera});
     CHECK(PlaceOf({Kind::CameraKey, Kind::Node}) == Place{Tab::Camera});
     CHECK(!PlaceOf({Kind::CameraKey, Kind::Key}));
+    // the depth of field's and the lens flare's keys are the Lens tab's, not the Look tab's
+    CHECK(PlaceOf({Kind::LensKey}) == Place{Tab::Lens});
+    CHECK(PlaceOf({Kind::LensKey, Kind::LensKey}) == Place{Tab::Lens});
+    CHECK(!PlaceOf({Kind::LensKey, Kind::Key}));
+    CHECK(!PlaceOf({Kind::LensKey, Kind::CameraKey}));
     CHECK(PlaceOf({Kind::Actor}) == (Place{Tab::Scene, Page::Actors}));
     CHECK(PlaceOf({Kind::Clip}) == (Place{Tab::Scene, Page::Actors}));
     // an actor's clips, events and keys together are all shown on its page
