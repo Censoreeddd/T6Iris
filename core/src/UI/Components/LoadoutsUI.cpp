@@ -131,8 +131,6 @@ namespace IWXMVM::UI
             if (from == Types::WeaponRule::ANY_SECONDARY)
                 return "Pistols, launchers, the crossbow and the ballistic knife. A player holding a primary isn't "
                        "changed by it.";
-            if (from.empty())
-                return "Every primary and secondary. Knives, grenades and killstreak items keep theirs.";
             return {};
         }
 
@@ -199,8 +197,8 @@ namespace IWXMVM::UI
         ModelCombo("##loadoutHead", loadout.head, catalog.heads, keep);
     }
 
-    // The weapons by category, with a first entry for no weapon (empty) labelled firstLabel, and with slots for any
-    // primary or secondary. Weapons used in the demo are marked and listed first.
+    // The weapons by category, with a first entry for no weapon (empty) labelled firstLabel unless it has slots, which
+    // are for any primary or secondary instead. Weapons used in the demo are marked and listed first.
     bool WeaponCombo(const char* id, const Catalog& catalog, std::string& choice, const char* firstLabel, bool slots,
                      const std::set<std::string>& demoWeapons)
     {
@@ -230,7 +228,8 @@ namespace IWXMVM::UI
                 }
             }
 
-            if (ImGui::Selectable(firstLabel, choice.empty()))
+            // (the choice of no weapon, for the one a rule shows; "when holding" has the slots instead)
+            if (!slots && ImGui::Selectable(firstLabel, choice.empty()))
             {
                 choice.clear();
                 changed = true;
@@ -305,8 +304,11 @@ namespace IWXMVM::UI
     {
         SectionHeader(ICON_FA_GUN "  Weapons");
 
+        // (there is no change for any weapon: a slot's, or a gun's)
+        if (editedFrom.empty())
+            editedFrom = Types::WeaponRule::ANY_PRIMARY;
         Label("When holding");
-        WeaponCombo("##loadoutFrom", catalog, editedFrom, "Any weapon", true, demoWeapons);
+        WeaponCombo("##loadoutFrom", catalog, editedFrom, "Any primary", true, demoWeapons);
         ImGui::SetItemTooltip("Where two changes are for the same gun, the one higher in the list below is used.\n"
                               "The one you changed last goes to the top.");
         {

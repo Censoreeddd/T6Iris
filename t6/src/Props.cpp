@@ -4841,9 +4841,58 @@ namespace IWXMVM::T6::Props
         {
             if (camoNumbersFromGame || camoSetIndex.size() != catalog.camos.size())
                 return;
+            // (each said once for a catalog: the table is read into the game's object as a film starts, and looked at
+            // again)
+            static const Types::LoadoutCatalog *saidEmpty = nullptr, *saidDisagrees = nullptr;
             const auto sets = ReadCamoTable();
             if (std::ranges::none_of(sets, [](std::int32_t set) { return set >= 0; }))
+            {
+                if (saidEmpty != &catalog)
+                {
+                    saidEmpty = &catalog;
+                    const auto address = GetGameAddresses().camoNumbers();
+                    const auto table = reinterpret_cast<const std::uint8_t*>(address);
+                    std::size_t filled = 0;
+                    std::string first;
+                    if (table && !IsBadReadPtr(table, 128 * 8))
+                    {
+                        for (std::size_t number = 0; number < 128; ++number)
+                            filled += *reinterpret_cast<const std::int32_t*>(table + number * 8) > 0;
+                        for (std::size_t number = 1; number <= 4; ++number)
+                            first += std::format(" {}={}/{}", number,
+                                                 *reinterpret_cast<const std::int32_t*>(table + number * 8),
+                                                 table[number * 8 + 4]);
+                    }
+                    else
+                        first = " (not readable)";
+                    LOG_DEBUG("T6: the game's camo table at {:#x} has no usable entry yet ({} of 128 numbers have a "
+                              "set; the first:{}), it is looked at again",
+                              address, filled, first);
+                }
                 return;
+            }
+            // The camos' numbers that are known to work in the game (an image camo's is the place of its set) against
+            // what the table says: if most differ, the table isn't read right (or isn't whole yet), and isn't used
+            std::size_t images = 0, agree = 0;
+            for (std::size_t camo = 1; camo < camoSetIndex.size(); ++camo)
+            {
+                const auto number = camoGameNumber[camo];
+                if (camoSetIndex[camo] >= CAMO_MATERIAL_SET || number < 0 || static_cast<std::size_t>(number) >= sets.size())
+                    continue;
+                ++images;
+                agree += sets[number] == camoSetIndex[camo];
+            }
+            if (images > 0 && agree * 2 < images)
+            {
+                if (saidDisagrees != &catalog)
+                {
+                    saidDisagrees = &catalog;
+                    LOG_DEBUG("T6: the game's camo table says the same as the numbers of only {} of the {} image "
+                              "camos, so it is not used (yet)",
+                              agree, images);
+                }
+                return;
+            }
             std::vector<std::int32_t> numbers(camoSetIndex.size(), -1);
             numbers[0] = 0;
             for (std::size_t number = 1; number < sets.size(); ++number)

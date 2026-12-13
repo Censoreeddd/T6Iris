@@ -95,6 +95,36 @@ namespace IWXMVM::Components::PlayerLookLogic
             return node;
         }
 
+        // There is no change for any weapon any more: one that a file has is made for any primary and for any
+        // secondary, which is what it came to. Where the loadout has a change for the slot that is used after it (made
+        // later), that one stays as it is; one made before it is replaced.
+        void SplitAnyWeaponRules(std::vector<Types::WeaponRule>& rules)
+        {
+            if (std::ranges::none_of(rules, [](const Types::WeaponRule& rule) { return rule.from.empty(); }))
+                return;
+            std::vector<Types::WeaponRule> result;
+            for (std::size_t i = 0; i < rules.size(); ++i)
+            {
+                if (!rules[i].from.empty())
+                {
+                    result.push_back(rules[i]);
+                    continue;
+                }
+                for (const std::string_view slot : {Types::WeaponRule::ANY_PRIMARY, Types::WeaponRule::ANY_SECONDARY})
+                {
+                    const auto later = std::ranges::any_of(
+                        rules.begin() + static_cast<std::ptrdiff_t>(i) + 1, rules.end(),
+                        [&](const Types::WeaponRule& other) { return other.from == slot; });
+                    if (later)
+                        continue;
+                    std::erase_if(result, [&](const Types::WeaponRule& other) { return other.from == slot; });
+                    result.push_back(rules[i]);
+                    result.back().from = std::string(slot);
+                }
+            }
+            rules = std::move(result);
+        }
+
         Types::Loadout LoadoutFromJson(const nlohmann::json& node)
         {
             Types::Loadout loadout;
@@ -120,6 +150,7 @@ namespace IWXMVM::Components::PlayerLookLogic
                     return rule.from.empty() ? 0 : rule.from.starts_with('*') ? 1 : 2;
                 });
             }
+            SplitAnyWeaponRules(loadout.weaponRules);
             return loadout;
         }
 
