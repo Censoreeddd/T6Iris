@@ -1728,10 +1728,14 @@ cbuffer Blur : register(b0)
     float autoFocus;       // lens: 1 the focus on the subject in frame (its own step, autoFocusStep)
     float autoArea;        // auto focus: how much of the picture's middle it looks at, 0.2 to 1
     float autoSize;        // auto focus: how big a part of that a thing must be to be the subject, 0.02 to 0.4
+    float autoSeconds;     // auto focus: the film's time since the last frame, in seconds
+    float autoCut;         // auto focus: 1 on its first frame and after a jump in the film (it takes the subject at once)
+    float autoRack;        // auto focus: about how long it takes to move to a new subject, in seconds (0 at once)
+    float autoPad;
 };
 Texture2D frame : register(t0);
 Texture2D<float> depth : register(t1);          // linear: each pixel's distance from the camera
-Texture2D<float> smoothedFocus : register(t2);  // Follow Pin's focus, 1 x 1
+Texture2D<float4> smoothedFocus : register(t2);  // the focus (x), 1 x 1: Follow Pin's, or Auto's with its state (autoFocusNext)
 Texture2D<float> hardwareDepth : register(t3);  // the depth buffer
 SamplerState clampSampler : register(s0);
 SamplerState pointSampler : register(s1);
@@ -1920,39 +1924,111 @@ float autoSubject(float previous, out float2 place)
 }
 // Follow Pin's focus, a step towards the depth under the pin each frame (in 1 / depth, as a lens's focus moves); none
 // before (0) or a step of 1 takes it at once
-float focusStep(VS_OUTPUT input) : SV_Target
+float4 focusStep(VS_OUTPUT input) : SV_Target
 {
     // (point sampled: a blend across an edge is neither thing; nothing there, 0, keeps the focus)
     float target = sceneDepth(pin);
-    float previous = smoothedFocus.Load(int3(0, 0, 0));
-    if (target <= 0.0f)
-        return previous > 0.0f ? previous : 100000.0f;
-    if (previous <= 0.0f || follow >= 1.0f)
-        return target;
-    return 1.0f / lerp(1.0f / previous, 1.0f / target, follow);
+    float previous = smoothedFocus.Load(int3(0, 0, 0)).x;
+    float next = previous > 0.0f ? previous : 100000.0f;
+    if (target > 0.0f)
+        next = previous <= 0.0f || follow >= 1.0f ? target : 1.0f / lerp(1.0f / previous, 1.0f / target, follow);
+    return float4(next, 0.0f, 0.0f, 0.0f);
 }
-// Auto focus's step, its own shader (Follow Pin's is as it was): the same, towards the subject in frame instead of what
-// is under the pin (a hair's change isn't followed, so the focus doesn't creep). It writes a readout too, for the
-// editor: the subject's distance (0 when there's none), where it is (uv) and the focus now
+)"
+                                                R"(// Auto focus's step, its own shader (Follow Pin's is as it was). The texture's four numbers: the focus (x, for the
+// lens), the subject it follows (y, 0 for none yet), the seconds a thing other than the subject has stood (z) and how
+// fast the focus is moving to the subject (w, in ln of the distance a second)
+static const float AUTO_SAME = 0.3f;     // a target within this (ln 1.35) of the subject is the subject, moved
+static const float AUTO_HOLD = 0.15f;    // seconds another thing must stand before it is the subject
+static const float AUTO_TRACK = 0.1f;    // seconds a subject that moves is followed in
+static const float AUTO_SETTLE = 4.74f;  // the spring's rate times the seconds to within 5% of there (no overshoot)
+float4 autoFocusNext(float4 previous, float target, float seconds, float cut, float rack)
+{
+    float at = previous.x > 0.0f ? min(previous.x, 1000000.0f) : 0.0f;
+    float subject = previous.y > 0.0f ? min(previous.y, 1000000.0f) : 0.0f;
+    float age = previous.z > 0.0f ? min(previous.z, 1.0f) : 0.0f;
+    float speed = abs(previous.w) < 1000.0f ? previous.w : 0.0f;
+    float dt = max(seconds, 0.0f);
+    // where the focus is from the subject, in ln of the distance
+    float away = at > 0.0f && subject > 0.0f ? clamp(log(at / subject), -12.0f, 12.0f) : 0.0f;
+    if (target > 0.0f)
+    {
+        if (cut > 0.5f)
+        {
+            // the first frame, or after a jump in the film: on it at once
+            subject = target;
+            away = 0.0f;
+            speed = 0.0f;
+            age = 0.0f;
+        }
+        else if (subject <= 0.0f)
+        {
+            // nothing followed yet: the focus, wherever it was, moves to it
+            away = at > 0.0f ? clamp(log(at / target), -12.0f, 12.0f) : 0.0f;
+            subject = target;
+            speed = 0.0f;
+            age = 0.0f;
+        }
+        else if (abs(log(target / subject)) < AUTO_SAME)
+        {
+            // the subject, moved: followed closely, the focus keeping where it is from it (a hair's change isn't
+            // followed, so the focus doesn't creep)
+            float goal = abs(target / subject - 1.0f) < 0.015f ? subject : target;
+            float lag = min(AUTO_TRACK, rack);
+            float gain = lag > 0.0f ? 1.0f - exp(-dt / lag) : 1.0f;
+            subject = 1.0f / lerp(1.0f / subject, 1.0f / goal, gain);
+            age = 0.0f;
+        }
+        else
+        {
+            // another thing: not the subject until it has stood a moment (what passes in front, or the pick going
+            // back and forth between two, doesn't pull the focus about), then the focus moves to it from where it is
+            age += dt;
+            if (age >= min(AUTO_HOLD, rack))
+            {
+                away = clamp(log(max(at, 0.001f) / target), -12.0f, 12.0f);
+                subject = target;
+                speed = 0.0f;
+                age = 0.0f;
+            }
+        }
+    }
+    else
+        age = max(age - dt, 0.0f);
+    if (subject <= 0.0f)
+        return float4(at > 0.0f ? at : 100000.0f, 0.0f, 0.0f, 0.0f);
+    // what is left of the way from the subject, taken out by a spring with no overshoot in about rack seconds: it starts
+    // and ends gently, and goes on while the subject moves
+    if (rack > 0.0f)
+    {
+        float rate = AUTO_SETTLE / rack;
+        float carried = speed + rate * away;
+        float kept = exp(-rate * dt);
+        away = (away + carried * dt) * kept;
+        speed = (speed - rate * carried * dt) * kept;
+    }
+    else
+    {
+        away = 0.0f;
+        speed = 0.0f;
+    }
+    return float4(min(subject * exp(away), 1000000.0f), subject, age, speed);
+}
+// (the editor's readout, a second target: the subject found now (0 when none), where it is (uv) and the focus now)
 struct AUTOFOCUS
 {
-    float focus : SV_Target0;
+    float4 focus : SV_Target0;
     float4 info : SV_Target1;
 };
 AUTOFOCUS autoFocusStep(VS_OUTPUT input)
 {
     AUTOFOCUS output;
-    float previous = smoothedFocus.Load(int3(0, 0, 0));
+    float4 previous = smoothedFocus.Load(int3(0, 0, 0));
     float2 place;
-    float target = autoSubject(previous, place);
-    float next = previous > 0.0f ? previous : 100000.0f;
-    if (target > 0.0f)
-    {
-        float goal = previous > 0.0f && abs(target / previous - 1.0f) < 0.015f ? previous : target;
-        next = previous <= 0.0f || follow >= 1.0f ? goal : 1.0f / lerp(1.0f / previous, 1.0f / goal, follow);
-    }
+    float target = autoSubject(previous.y, place);
+    float4 next = autoFocusNext(previous, target, autoSeconds, autoCut, autoRack);
     output.focus = next;
-    output.info = float4(max(target, 0.0f), place, next);
+    output.info = float4(max(target, 0.0f), place, next.x);
     return output;
 }
 
@@ -1995,7 +2071,7 @@ Texture2D<float4> excessLayer : register(t8);  // the discs' vertex shader's: th
 
 float focusNow()
 {
-    return followPoint > 0.5f ? max(smoothedFocus.Load(int3(0, 0, 0)), 0.001f) : focus;
+    return followPoint > 0.5f ? max(smoothedFocus.Load(int3(0, 0, 0)).x, 0.001f) : focus;
 }
 
 // the blur's radius (full size pixels), negative nearer than the focus: grows with the depth, so farther is more
@@ -2839,6 +2915,10 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             float autoFocus;
             float autoArea;
             float autoSize;
+            float autoSeconds;
+            float autoCut;
+            float autoRack;
+            float autoPad;
         };
         static_assert(sizeof(BlurConstants) % 16 == 0);
 
@@ -2913,7 +2993,7 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                 D3D11_TEXTURE2D_DESC focusDesc{};
                 focusDesc.Width = focusDesc.Height = 1;
                 focusDesc.MipLevels = focusDesc.ArraySize = 1;
-                focusDesc.Format = DXGI_FORMAT_R32_FLOAT;
+                focusDesc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
                 focusDesc.SampleDesc.Count = 1;
                 focusDesc.Usage = D3D11_USAGE_DEFAULT;
                 focusDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
@@ -5853,6 +5933,11 @@ float4 ps(VS_OUT input) : SV_Target
                 constants.autoFocus = autoFocus ? 1.0f : 0.0f;
                 constants.autoArea = std::clamp(blur.autoArea, 0.2f, 1.0f);
                 constants.autoSize = std::clamp(blur.autoSize, 0.02f, 0.4f);
+                // (Auto's own: the film's time of this frame, whether it took the subject at once, and its Smoothing as
+                // the time a move to a new subject takes; a subject that moves is followed closely whatever that is)
+                constants.autoSeconds = std::clamp(seconds, 0.0f, 1.0f);
+                constants.autoCut = jumped ? 1.0f : 0.0f;
+                constants.autoRack = std::clamp(blur.smoothing, 0.0f, 10.0f);
             }
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(blurConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))

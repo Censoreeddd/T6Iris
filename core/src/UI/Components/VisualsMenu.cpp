@@ -2069,8 +2069,8 @@ namespace IWXMVM::UI
                        modified;
             if (ImGui::IsItemHovered() || ImGui::IsItemActive())
                 autoFocusTouchedAt = ImGui::GetTime();
-            ImGui::SetItemTooltip("About how long the focus takes to move to a new subject, in the\nfilm's time (0 at "
-                                  "once)");
+            ImGui::SetItemTooltip("How long the focus takes to move to a new subject, in the film's time\n(0 at once). A "
+                                  "subject that moves is followed closely whatever this is");
             modified = ImGuiEx::Keyframeable::SliderFloat("Look Area", &dof.autoFocusArea, 0.2f, 1,
                                                           Property::DepthOfFieldAutoFocusArea, "%.2f",
                                                           {.resetValue = defaults.autoFocusArea}) ||

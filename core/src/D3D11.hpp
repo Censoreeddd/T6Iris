@@ -102,7 +102,9 @@ namespace IWXMVM::D3D11
         float pointX = 0.5f;
         float pointY = 0.5f;
         bool followPoint = false;
-        float smoothing = 0.0f;  // followPoint: seconds of the film the focus takes to follow (0 at once)
+        // followPoint: seconds of the film the focus takes to follow (0 at once); with autoFocus, how long a move to
+        // a new subject takes (a subject that moves is followed closely whatever it is)
+        float smoothing = 0.0f;
         bool showFocus = false;
         // lens: the focus on what Components::Tracking's focus track follows: its distance along the view each frame,
         // the pin on it

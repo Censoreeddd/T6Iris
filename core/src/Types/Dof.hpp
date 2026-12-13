@@ -96,7 +96,8 @@ namespace IWXMVM::Types
         float focusMode = static_cast<float>(FOCUS_DISTANCE);
         float focusPointX = 0.5f;
         float focusPointY = 0.5f;
-        // Follow Pin: about how many seconds of the film the focus takes to get to what's under the pin (0 at once)
+        // Follow Pin: about how many seconds of the film the focus takes to get to what's under the pin (0 at once).
+        // Auto: how long a move to a new subject takes (a subject that moves is followed closely whatever it is)
         float focusSmoothing = 0.3f;
         // Auto focus: how much of the picture's middle it looks at, 0.2 (a small middle) to 1 (all of it), and how big a
         // part of that a thing must be to count as the subject, 0.02 to 0.4 (smaller finds smaller things)
