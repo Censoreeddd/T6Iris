@@ -378,6 +378,7 @@ int wmain(int argc,wchar_t** argv){
     uint32_t dupFor=0; sh->texHandle[0]=sh->texHandle[1]=0; sh->fxPad[0]=0;
     uint32_t actorCountStat=0;
     uint32_t lastFrame=sh->frameId, produced=0; ULONGLONG lastBeat=0, statTick=GetTickCount64(); unsigned statFrames=0; double statGpu=0, statWall=0;
+    auto lastTraceStart=std::chrono::steady_clock::now();   // for the plugin's limit on traces a second
     for(;;){
         const ULONGLONG now=GetTickCount64();
         if(now-lastBeat>100){ sh->heartbeat=sh->heartbeat+1; lastBeat=now; }
@@ -396,8 +397,11 @@ int wmain(int argc,wchar_t** argv){
         }
         const uint32_t f=sh->frameId;
         if(f==lastFrame||sh->width!=W||sh->height!=H){ Sleep(1); continue; }
+        // The plugin may ask for at most so many traces a second (fxPad[2], 0: every frame it publishes). The frames in between
+        // are left out, and the newest one is taken when the time is up: the GPU is shared with the game, and this is its share.
+        if(const uint32_t rate=sh->fxPad[2]; rate>0 && rate<=240 && std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-lastTraceStart).count()<1000.0/rate){ Sleep(1); continue; }
         lastFrame=f;
-        auto wall0=std::chrono::steady_clock::now();
+        auto wall0=std::chrono::steady_clock::now(); lastTraceStart=wall0;
         float cam[16],sun[4],sunColor[4],sky[4],misc[4];
         std::memcpy(cam,sh->cam,64); std::memcpy(sun,sh->sun,16); std::memcpy(sunColor,sh->sunColor,16); std::memcpy(sky,sh->sky,16); std::memcpy(misc,sh->misc,16);
         const UINT idx=(++produced)&1;

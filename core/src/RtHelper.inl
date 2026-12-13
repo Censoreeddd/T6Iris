@@ -42,6 +42,8 @@ HANDLE rtHelperProcess = nullptr;   // the helper this plugin started, kept to n
 ULONGLONG rtHelperStartedAt = 0; bool rtHelperSlowLogged = false;   // when it was started; whether "not connected after a minute" has been logged
 std::string rtHelperProblem;        // why it is not running: the end of its own log (helper.out.txt); shown in the panel
 bool rtHelperRestart = false;       // the panel's "start again": launch it on the map that is already exported
+float rtHelperGpuMs = 0, rtHelperRate = 0;   // what the helper last said of itself (its log, every 2 s): GPU ms for each trace, traces a second
+ULONGLONG rtHelperStatsAt = 0, rtHelperStatsLoggedAt = 0;
 
 #include "RtActors.inl"
 #include "RtEmitters.inl"
@@ -113,7 +115,7 @@ void RtActorsPublish()
 void RtHelperCloseOld()
 {
     if (rtHelperProcess) { CloseHandle(rtHelperProcess); rtHelperProcess = nullptr; }   // closed on purpose: not a helper that quit by itself
-    rtHelperProblem.clear();
+    rtHelperProblem.clear(); rtHelperGpuMs = rtHelperRate = 0;
     const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return;
     PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry);
@@ -218,12 +220,44 @@ std::string RtHelperLogTail(std::size_t count)
     return joined;
 }
 
+// The helper writes "28.00 frames/s, GPU 30.29 ms, wall 34.30 ms per frame, ..." to its log every 2 seconds: the Performance
+// panel shows the numbers, and the game's log keeps them (so a log alone tells what the helper cost).
+void RtHelperReadStats(ULONGLONG now)
+{
+    if (now - rtHelperStatsAt < 2000) return;
+    rtHelperStatsAt = now;
+    std::ifstream log(std::filesystem::path(rtHelperFolder) / "helper.out.txt", std::ios::binary | std::ios::ate);
+    if (!log) return;
+    const auto size = static_cast<std::streamoff>(log.tellg());
+    const auto from = std::max<std::streamoff>(0, size - 600);
+    log.seekg(from);
+    std::string tail(static_cast<std::size_t>(size - from), '\0');
+    if (!log.read(tail.data(), static_cast<std::streamsize>(tail.size()))) return;
+    const auto at = tail.rfind(" frames/s, GPU ");
+    if (at == std::string::npos) return;
+    const auto lineStart = tail.rfind('\n', at);
+    const char* line = tail.c_str() + (lineStart == std::string::npos ? 0 : lineStart + 1);
+    char* end = nullptr;
+    const float rate = std::strtof(line, &end);
+    if (end == line) return;
+    const char* gpu = std::strstr(end, "GPU ");
+    if (!gpu) return;
+    const float ms = std::strtof(gpu + 4, &end);
+    if (end == gpu + 4) return;
+    rtHelperRate = rate; rtHelperGpuMs = ms;
+    if (now - rtHelperStatsLoggedAt >= 30000) {
+        rtHelperStatsLoggedAt = now;
+        LOG_INFO("RT helper: {:.1f} traces a second, {:.2f} ms of the GPU for each (limit {})", rate, ms,
+                 rtSettings.frameLock || rtSettings.helperRate <= 0 ? std::string("none") : std::format("{} a second", rtSettings.helperRate));
+    }
+}
+
 // The helper this plugin started has quit by itself (it was not closed on purpose): its own log ends with the reason.
 // Without this the panel kept saying "Starting the DXR helper" for as long as the game ran.
 void RtHelperQuit()
 {
     DWORD code = 0; GetExitCodeProcess(rtHelperProcess, &code);
-    CloseHandle(rtHelperProcess); rtHelperProcess = nullptr;
+    CloseHandle(rtHelperProcess); rtHelperProcess = nullptr; rtHelperGpuMs = rtHelperRate = 0;
     const auto last = RtHelperLogTail(2);
     rtHelperProblem = std::format("exit code 0x{:X}: {}", code, last.empty() ? std::string("it wrote no message") : last);
     LOG_ERROR("RT helper: it quit ({}). Plugins\\T6iris\\rt\\helper.out.txt has all of what it said", rtHelperProblem);
@@ -345,6 +379,7 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
         std::memcpy(dst + 4, &c.lights[i].directionOuter, sizeof(glm::vec4));
         std::memcpy(dst + 8, &c.lights[i].colorInner, sizeof(glm::vec4));
     }
+    rtSh->fxPad[2] = rtSettings.frameLock ? 0u : static_cast<std::uint32_t>(std::clamp(rtSettings.helperRate, 0, 240));   // at most so many traces a second (0: every frame); the frame lock needs every one
     MemoryBarrier();
     rtSh->frameId = rtSh->frameId + 1;
     if (!alive) return false;
@@ -405,6 +440,7 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
     rtHelperCurrent = rtHelperSRV[idx];
     if (!rtHelperLogged) { rtHelperLogged = true; LOG_INFO("RT helper: first finished frame {} used (index {})", done, idx); }
     rtHelperActive = rtHelperPS != nullptr;
+    RtHelperReadStats(now);
     return rtHelperActive;
 }
 

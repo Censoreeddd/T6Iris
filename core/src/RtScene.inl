@@ -253,9 +253,20 @@ bool UpdateRtScene()
         }
         // the video card has the texture coordinates now, and nothing on the CPU reads them: 38 MB of the game's address space on the nightclub
         std::vector<glm::vec2>().swap(const_cast<RtBuilt&>(*built).texcoords);
+        const auto nodeCount = built->nodes.size();
+        const double megabytes = (built->nodes.size() * sizeof(RtNode) + built->tris.size() * 16) / 1048576.0;
+        // The video card has the BVH now. The copy in the game's memory is read by one thing: the LED screens' sound (is a wall
+        // between the screen and the camera?). It is 105 MB of the 32-bit game's address space on the nightclub, where the
+        // game ran out of memory with it: with the helper doing the lighting it is let go, and that sound is not blocked by walls.
+        const bool releaseCopy = rtSettings.helper;
+        if (releaseCopy) {
+            auto& copy = const_cast<RtBuilt&>(*built);
+            std::vector<RtNode>().swap(copy.nodes); std::vector<glm::vec4>().swap(copy.tris);
+        }
         rtCpu = built; rtBuiltFrom = rtPendingFor; rtPendingFor.reset(); builtGlass = pendingGlass; ++rtSceneGeneration;
-        rtStatus = std::format("BVH ready: {} triangles, {} nodes, built in {:.0f} ms, {:.1f} MB", built->triangleCount, built->nodes.size(), built->buildMs,
-            (built->nodes.size() * sizeof(RtNode) + built->tris.size() * 16) / 1048576.0);
+        rtStatus = std::format("BVH ready: {} triangles, {} nodes, built in {:.0f} ms, {:.1f} MB{}", built->triangleCount, nodeCount, built->buildMs, megabytes,
+            releaseCopy ? " (on the video card only)" : "");
+        LOG_INFO("RT scene: {}; {}", rtStatus, Faults::DescribeMemory());
     }
     return rtBuiltFrom && rtBuiltFrom == mesh && rtNodeSRV && rtTriSRV;
 }
@@ -412,6 +423,7 @@ extern ID3D11ShaderResourceView* rtReflectSRV;
 extern bool rtHelperActive;
 extern std::string rtHelperProblem;   // RtHelper.inl: why the helper quit, empty while it has not
 extern bool rtHelperRestart;
+extern float rtHelperGpuMs, rtHelperRate;   // what the helper says of itself: GPU ms for each trace, traces a second
 int rtHelperPhase = 0;   // set in RtHelper.inl: 0 not started, 1 exporting the map, 2 starting the helper, 3 connected
 
 // Where switching ray tracing on has got to: a stage name and 0..1 for the bar, or -1 once the picture is ready.
@@ -749,6 +761,12 @@ void DrawRtSceneControls()
     if (ImGui::TreeNode("Performance")) {
         ImGui::Text("Viewport  %.0f FPS", ImGui::GetIO().Framerate);
         ImGui::SetItemTooltip("The quality buttons at the top of this section set the ray counts below.");
+        if (rtHelperActive && rtHelperGpuMs > 0) {
+            ImGui::Text("DXR helper  %.1f ms of the GPU for each trace, %.0f traces a second", rtHelperGpuMs, rtHelperRate);
+            ImGui::SetItemTooltip("The helper shares the video card with the game. Its share is about this many ms times the traces a second.");
+        }
+        saved(ImGui::SliderInt("Most helper traces a second", &rtSettings.helperRate, 0, 120, rtSettings.helperRate == 0 ? "every frame" : "%d"));
+        ImGui::SetItemTooltip("The helper traces a new picture of the light for every frame the game draws, as fast as the video card allows, which can take most of it. A limit (30 is plenty for looking around) leaves the rest to the game; the picture of the light then trails the camera a little more. Not used while the frame lock is on.");
         if (rtFrameShown && rtSettings.debugView == 8 && labDenoiseTimer.averageMs > 0) {
             const double reflections = rtReflectSRV ? labReflectionTimer.averageMs : 0;
             ImGui::Text("Lighting and denoise  %.1f ms", std::max(0.0, labDenoiseTimer.averageMs - reflections));

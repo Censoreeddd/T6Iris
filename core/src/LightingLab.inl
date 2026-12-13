@@ -199,6 +199,7 @@ struct RtSettings
     float shadowDarkness = 0.75f;
     bool helper = true;         // use the external 64-bit DXR helper for the raw lighting (request key "rt_helper")
     bool helperAutoStart = true; // the plugin exports the map and starts the helper itself ("rt_helper_autostart")
+    int helperRate = 0;         // the helper traces at most this many frames a second; 0: every frame the game draws ("rt_helper_rate")
 };
 RtSettings rtSettings;
 float rtAdaptedEV = 0.0f;
@@ -218,6 +219,7 @@ template <class Each> void RtLookValues(Each each)
     each("rt_fog_height", r.fogHeight); each("rt_fog_falloff", r.fogFalloff);
     each("rt_fog_noise", r.fogNoise); each("rt_fog_noise_size", r.fogNoiseSize); each("rt_fog_wind", r.fogWind); each("rt_fog_sky", r.fogSky);
     each("rt_frame_lock", r.frameLock);
+    each("rt_helper_rate", r.helperRate);
     each("rt_adaptive_exposure", r.adaptiveExposure);
     each("rt_use_native_lights", r.useNativeLights);
     each("rt_sun_from_map", r.sunFromMap);
@@ -246,6 +248,7 @@ void ReadRtLookValues(const nlohmann::json& from)
     RtLookValues([&](const char* key, auto& value) { try { value = from.value(key, value); } catch (const std::exception&) {} });
     rtSettings.fogDensity = std::clamp(rtSettings.fogDensity, 0.0f, 0.004f); rtSettings.fogDistance = std::clamp(rtSettings.fogDistance, 200.0f, 12000.0f);
     rtSettings.fogAnisotropy = std::clamp(rtSettings.fogAnisotropy, -0.8f, 0.8f);
+    rtSettings.helperRate = std::clamp(rtSettings.helperRate, 0, 240);
 }
 void LoadRtLookSettings()
 {
@@ -453,6 +456,7 @@ void PollLightingLabRequest()
         rtSettings.actorDelay = request.value("rt_actor_delay", rtSettings.actorDelay);
         rtSettings.cleanPicture = request.value("rt_clean_picture", rtSettings.cleanPicture);
         rtSettings.helperAutoStart = request.value("rt_helper_autostart", rtSettings.helperAutoStart);
+        rtSettings.helperRate = std::clamp(request.value("rt_helper_rate", rtSettings.helperRate), 0, 240);
         rtSettings.actorGBuffer = request.value("rt_actor_gbuffer", rtSettings.actorGBuffer);
         rtSettings.actorMaterials = request.value("rt_actor_materials", rtSettings.actorMaterials);
         rtSettings.viewmodel = request.value("rt_viewmodel", rtSettings.viewmodel);
