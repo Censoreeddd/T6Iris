@@ -3,6 +3,7 @@
 #include "CaptureManager.hpp"
 #include "ExrSequence.hpp"
 #include "CaptureOutputDirectory.hpp"
+#include "CaptureFileName.hpp"
 #include "FFmpegLog.hpp"
 #include "TakeRecipe.hpp"
 #include "Components/Actors.hpp"
@@ -1161,10 +1162,10 @@ namespace IWXMVM::Components
         return places.back();
     }
 
-    // a pass's files by its number (from 1) and stream: "Pass 2 - Green screen", or "pass2_green_screen" with "_"; a
-    // single pass's "Pass 0" ("output_0") as before
-    std::string PassFileStem(const Components::CaptureSettings& captureSettings, std::size_t passIndex,
-                             const char* separator, std::size_t streamOrdinal)
+    // a pass's own name for its files, by its number (from 1) and stream: "Pass 2 - Green screen", or
+    // "pass2_green_screen" with "_"; a single pass's "Pass 0" ("output_0") as before
+    static std::string PassOwnStem(const Components::CaptureSettings& captureSettings, std::size_t passIndex,
+                                   const char* separator, std::size_t streamOrdinal)
     {
         const bool underscores = std::string_view(separator) == "_";
         if (captureSettings.passes.empty() || passIndex >= captureSettings.passes.size())
@@ -1188,6 +1189,48 @@ namespace IWXMVM::Components
         while (!name.empty() && name.back() == ' ')
             name.pop_back();
         return std::format("Pass {} - {}", streamOrdinal + 1, name);
+    }
+
+    // a pass's files' stem with a name typed: its own name, or the name (with the pass's own after it where there are
+    // several: CaptureFileName.hpp)
+    static std::string PassNamedStem(const Components::CaptureSettings& captureSettings, std::string_view name,
+                                     std::size_t passIndex, const char* separator, std::size_t streamOrdinal)
+    {
+        return CaptureFileStem(name, PassOwnStem(captureSettings, passIndex, separator, streamOrdinal),
+                               captureSettings.passes.size() > 1, std::string_view(separator) == "_");
+    }
+
+    // a pass's files' stem, by the name typed for the capture
+    std::string PassFileStem(const Components::CaptureSettings& captureSettings, std::size_t passIndex,
+                             const char* separator, std::size_t streamOrdinal)
+    {
+        return PassNamedStem(captureSettings, captureSettings.fileName, passIndex, separator, streamOrdinal);
+    }
+
+    std::string GetFirstCaptureFileStem(const CaptureSettings& settings, std::string_view name)
+    {
+        const bool sequence = settings.outputFormat == OutputFormat::ImageSequence ||
+                              settings.outputFormat == OutputFormat::PngSequence ||
+                              settings.outputFormat == OutputFormat::ExrSequence;
+        return PassNamedStem(settings, name, 0, sequence ? "_" : " ", 0);
+    }
+
+    std::string GetFirstCaptureFileName(const CaptureSettings& settings, std::string_view name)
+    {
+        switch (settings.outputFormat)
+        {
+            case OutputFormat::Video:
+                return GetFirstCaptureFileStem(settings, name) + ".mov";
+            case OutputFormat::ImageSequence:
+                return GetFirstCaptureFileStem(settings, name) + "_000001.tga";
+            case OutputFormat::PngSequence:
+                return GetFirstCaptureFileStem(settings, name) + "_000001.png";
+            case OutputFormat::ExrSequence:
+                // (a take's streams are folders of their own, as the After Effects tool of HLAE has them)
+                return settings.hlaeTake ? std::string() : GetFirstCaptureFileStem(settings, name) + "_000001.exr";
+            default:
+                return {};
+        }
     }
 
     std::string GetFFmpegCommand(const Components::CaptureSettings& captureSettings, const std::filesystem::path& outputDirectory, const Resolution screenDimensions, std::size_t passIndex,

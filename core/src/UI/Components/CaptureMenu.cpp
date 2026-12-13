@@ -10,6 +10,7 @@
 #include "Mod.hpp"
 #include "UI/UIManager.hpp"
 #include "Components/CaptureManager.hpp"
+#include "Components/CaptureFileName.hpp"
 #include "Components/CameraManager.hpp"
 #include "Utilities/PathUtils.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
@@ -1229,6 +1230,50 @@ namespace IWXMVM::UI
                     }
                 }
                 ImGui::EndDisabled();
+
+                // What the files are called: the name typed in place of "Pass 0" (or the passes' own), and below it what
+                // that makes of the first file. Left empty they are named as they always were. Not shown for what has no
+                // such files (a T6GR recording, an HLAE take's folders), nor while a stream is being re-recorded (by
+                // its own name).
+                if (!captureManager.IsRerendering() &&
+                    !GetFirstCaptureFileName(captureSettings, captureSettings.fileName).empty())
+                {
+                    const char* tip =
+                        "What the recorded files are called, in place of \"Pass 0\". A video is \"<name>.mov\"; with "
+                        "several passes each file has its pass after the name (\"<name> - Pass 2 - Green screen.mov\"), "
+                        "and an image sequence's frames are \"<name>_000001.png\" in the take's folder. A video that is "
+                        "already there is never written over: (1), (2)... is added to the new one's name. Letters, "
+                        "digits, spaces and _ - . ( ) [ ] + , = # @ ' only: what Windows and the command that writes the "
+                        "file can take. Empty: named as before";
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted("Name");
+                    ImGui::SetItemTooltip("%s", tip);
+                    ImGui::SameLine();
+                    ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    ImGui::BeginDisabled(captureManager.IsCapturing() || captureManager.IsRestarting());
+                    char typed[Components::MAX_CAPTURE_FILE_NAME + 1];
+                    std::snprintf(typed, sizeof(typed), "%s", captureSettings.fileName.c_str());
+                    const auto automatic = GetFirstCaptureFileStem(captureSettings, {});
+                    if (ImGui::InputTextWithHint("##captureFileName", automatic.c_str(), typed, sizeof(typed),
+                                                 ImGuiInputTextFlags_CallbackCharFilter,
+                                                 [](ImGuiInputTextCallbackData* data) -> int {
+                                                     // (1 leaves the character out: what can't be in the name isn't typed)
+                                                     return Components::IsCaptureFileNameCharacter(data->EventChar) ? 0 : 1;
+                                                 }))
+                        captureSettings.fileName = typed;
+                    ImGui::EndDisabled();
+                    ImGui::SetItemTooltip("%s", tip);
+
+                    const auto first = GetFirstCaptureFileName(captureSettings, captureSettings.fileName);
+                    const auto passes = captureSettings.passes.size();
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                    if (passes > 1)
+                        ImGui::TextWrapped("%s  (and %zu more, one for each pass)", first.c_str(), passes - 1);
+                    else
+                        ImGui::TextWrapped("%s", first.c_str());
+                    ImGui::PopStyleColor();
+                }
             }
 
             // The Low Poly look (a D3D11 game's): small blocky textures and simple models, in the view and in what

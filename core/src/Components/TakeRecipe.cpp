@@ -184,6 +184,8 @@ namespace IWXMVM::Components
         recipe.camera = mode;
         recipe.sceneRevision = std::move(revision);
         recipe.settings = original;
+        // (the name typed for the files is this capture's: a take's streams are re-recorded by their own names)
+        recipe.settings.fileName.clear();
         for (auto& pass : recipe.settings.passes)
             pass.pipe = nullptr;
         recipe.actualRender = render;

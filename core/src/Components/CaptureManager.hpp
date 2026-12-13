@@ -213,7 +213,20 @@ namespace IWXMVM::Components
         bool customOutputSize = false;
         bool saveCameraRecording = false;
         bool recordImportedCharacters = false;
+
+        // what the files of the capture are called, as typed (CaptureFileName.hpp makes it fit, and joins it with each
+        // pass's own name); nothing typed leaves them as they were named before there was a name to type. Not kept in
+        // a take's recipe, which re-records its streams by their own names.
+        std::string fileName;
     };
+
+    // The name of the first file a capture with these settings writes with the name typed (the settings' own, or one
+    // being typed), before a file that is there makes it different: "Pass 0.mov", "Kitchen.mov", "Kitchen - Pass 1 - Full
+    // frame.mov", or an image sequence's first frame. Empty where the files don't take the name typed (a camera
+    // recording, or an HLAE take's folders).
+    std::string GetFirstCaptureFileName(const CaptureSettings& settings, std::string_view name);
+    // and that one's stem alone (with no name typed: what a name is typed in place of)
+    std::string GetFirstCaptureFileStem(const CaptureSettings& settings, std::string_view name);
 
     // the FFmpeg captures are written with (Setup::FFmpegPlaces)
     std::filesystem::path GetFFmpegPath();

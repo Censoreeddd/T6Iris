@@ -330,6 +330,7 @@
     <ClInclude Include="src\Components\ExternalPropPath.hpp" />
     <ClInclude Include="src\Components\ExternalMesh.hpp" />
     <ClInclude Include="src\Components\CaptureOutputDirectory.hpp" />
+    <ClInclude Include="src\Components\CaptureFileName.hpp" />
     <ClInclude Include="src\Components\DollyAim.hpp" />
     <ClInclude Include="src\Components\ShotRanges.hpp" />
     <ClInclude Include="src\UI\SavedLayouts.hpp" />
