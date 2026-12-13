@@ -38,6 +38,10 @@ ID3D11PixelShader* rtHelperPS = nullptr; std::string rtHelperShaderFor;
 bool rtHelperActive = false; ID3D11ShaderResourceView* rtHelperCurrent = nullptr;
 std::uint32_t rtHelperLastBeat = 0; ULONGLONG rtHelperBeatTick = 0, rtHelperRetry = 0;
 bool rtHelperLogged = false;
+HANDLE rtHelperProcess = nullptr;   // the helper this plugin started, kept to notice when it quits (null: it was closed on purpose, or has been reported)
+ULONGLONG rtHelperStartedAt = 0; bool rtHelperSlowLogged = false;   // when it was started; whether "not connected after a minute" has been logged
+std::string rtHelperProblem;        // why it is not running: the end of its own log (helper.out.txt); shown in the panel
+bool rtHelperRestart = false;       // the panel's "start again": launch it on the map that is already exported
 
 #include "RtActors.inl"
 #include "RtEmitters.inl"
@@ -108,6 +112,8 @@ void RtActorsPublish()
 // ("helper_folder"). A helper left over from an earlier run holds an older map and is closed first.
 void RtHelperCloseOld()
 {
+    if (rtHelperProcess) { CloseHandle(rtHelperProcess); rtHelperProcess = nullptr; }   // closed on purpose: not a helper that quit by itself
+    rtHelperProblem.clear();
     const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return;
     PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry);
@@ -134,6 +140,7 @@ void RtHelperAutoStart(UINT width, UINT height)
     }
     const std::filesystem::path folder(rtHelperFolder), soup = folder / "soup-nightclub", done = soup / "soup-matcolor.bin";
     std::error_code ec;
+    if (std::exchange(rtHelperRestart, false) && exported == rtBuiltFrom.get() && exportedGeneration == rtSceneGeneration) { waiting = true; rtHelperProblem.clear(); }
     if (exported != rtBuiltFrom.get() || exportedGeneration != rtSceneGeneration) {   // a new map, or surfaces made glass or solid again
         if (!std::filesystem::exists(folder / "rthelper.exe", ec)) { LOG_ERROR("RT helper: no rthelper.exe in {}", rtHelperFolder); rtHelperFolder.clear(); return; }
         RtHelperCloseOld();
@@ -183,7 +190,9 @@ void RtHelperAutoStart(UINT width, UINT height)
     if (CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, inheritLogs, flags,
                        nullptr, folder.c_str(), &start.StartupInfo, &info)) {
         CloseHandle(info.hThread);
-        CloseHandle(info.hProcess);
+        if (rtHelperProcess) CloseHandle(rtHelperProcess);
+        rtHelperProcess = info.hProcess; rtHelperProblem.clear();
+        rtHelperStartedAt = GetTickCount64(); rtHelperSlowLogged = false;
         LOG_INFO("RT helper: started"); rtHelperPhase = 2;
     } else {
         LOG_ERROR("RT helper: could not start it ({})", GetLastError());
@@ -193,12 +202,46 @@ void RtHelperAutoStart(UINT width, UINT height)
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
 }
 
+// The last lines the helper wrote to its own log (helper.out.txt), joined with " | ".
+std::string RtHelperLogTail(std::size_t count)
+{
+    std::vector<std::string> tail;
+    std::ifstream log(std::filesystem::path(rtHelperFolder) / "helper.out.txt");
+    for (std::string line; std::getline(log, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty()) continue;
+        tail.push_back(line);
+        if (tail.size() > count) tail.erase(tail.begin());
+    }
+    std::string joined;
+    for (const auto& line : tail) joined += (joined.empty() ? "" : " | ") + line;
+    return joined;
+}
+
+// The helper this plugin started has quit by itself (it was not closed on purpose): its own log ends with the reason.
+// Without this the panel kept saying "Starting the DXR helper" for as long as the game ran.
+void RtHelperQuit()
+{
+    DWORD code = 0; GetExitCodeProcess(rtHelperProcess, &code);
+    CloseHandle(rtHelperProcess); rtHelperProcess = nullptr;
+    const auto last = RtHelperLogTail(2);
+    rtHelperProblem = std::format("exit code 0x{:X}: {}", code, last.empty() ? std::string("it wrote no message") : last);
+    LOG_ERROR("RT helper: it quit ({}). Plugins\\T6iris\\rt\\helper.out.txt has all of what it said", rtHelperProblem);
+    rtHelperPhase = 0;
+}
+
 // Called once per frame before RunRtDenoise.
 // Publishes this frame's camera and numbers; picks the newest finished texture.
 bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
 {
     rtHelperActive = false; rtHelperCurrent = nullptr; rtHelperPath = false;
+    rtSettings.pathTrace = false;   // the helper has no path tracer in this version (helper.cpp, kPathTracing)
     if (!rtSettings.helper) return false;
+    if (rtHelperProcess && WaitForSingleObject(rtHelperProcess, 0) == WAIT_OBJECT_0) RtHelperQuit();
+    else if (rtHelperProcess && rtHelperPhase == 2 && !rtHelperSlowLogged && GetTickCount64() - rtHelperStartedAt > 60000) {   // running, but silent: say so once, with its last words
+        rtHelperSlowLogged = true;
+        LOG_WARN("RT helper: not connected a minute after it started. Its last words: {}", RtHelperLogTail(3));
+    }
     if (!rtHelperPS || rtHelperShaderFor != labShaderSource) {
         SafeRelease(rtHelperPS);
         if (!CompileRtPixel(labShaderSource.data(), labShaderSource.size(), "LabHelperLight", "psHelperLight", &rtHelperPS)) { rtSettings.helper = false; return false; }

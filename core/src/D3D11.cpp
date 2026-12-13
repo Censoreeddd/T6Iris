@@ -64,7 +64,7 @@ struct D2D1_PIXEL_FORMAT
 #include "UI/Components/DemoLoader.hpp"
 #include "LightingLabShader.hpp"
 #include <intrin.h>
-#include <xaudio2.h>
+#include "XAudio2Abi.hpp"   // not <xaudio2.h>: see the note in that file
 #include <wrl/client.h>
 #include <bit>
 #include <chrono>

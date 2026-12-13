@@ -12,7 +12,7 @@ Without it the plugin traces with its own pixel shader (slower and noisier, the 
 | --- | --- |
 | `helper.cpp` | The program: the DXR device, the acceleration structures, the shared memory and textures |
 | `helper.hlsl` | The compute shaders of the lighting (`main`, `probeUpdate`, `fogScatter`, `fogIntegrate`) |
-| `pathtrace.hlsl` | The path traced picture's passes (`ptTrace`, `ptTemporal`, `ptFilter` compiled four ways, `ptExpose`, `ptFinal`) |
+| `pathtrace.hlsl` | The path traced picture's passes (`ptTrace`, `ptTemporal`, `ptFilter` compiled four ways, `ptExpose`, `ptFinal`). **Not used yet**: the helper leaves the path tracer out (`kPathTracing` in `helper.cpp`) because `ptTrace` reads a grid of lights per cell that nothing builds; it is still compiled so the file stays in step |
 | `lightgrid.h`, `glassnormals.h` | Helpers for `helper.cpp` |
 
 ## Building
@@ -32,3 +32,8 @@ the Windows SDK) and `helper.cpp` with the x64 `cl`, into the game's `Plugins\T6
 4. Hold to compare shows the game's own picture at the same camera.
 
 `IWXMVM.log` has the lines to look at: `RT helper:`, `RT soup`, `Custom shadow geometry`, `RT map lights`, `Actor capture`.
+
+If the helper quits (it can not find the graphics card, a shader is refused, ...) the panel says so, in red, with the last lines of
+`helper.out.txt`, and offers "Start the helper again"; the slower in-game tracer draws meanwhile. The same text is in `IWXMVM.log`
+(`RT helper: it quit`). A helper that runs but is still not connected a minute after it started is logged once
+(`RT helper: not connected a minute after it started`).

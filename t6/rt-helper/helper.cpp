@@ -146,7 +146,14 @@ int wmain(int argc,wchar_t** argv){
     // glowing triangle in an alias table weighted by its power, so any of them can be drawn in one step.
     struct LightTriangle { uint32_t tri; float keep; uint32_t other; float chance; };
     ComPtr<ID3D12Resource> specMaps, matRules, lightBuf; uint32_t lightCount=0;
-    if(uvAt){ std::error_code ec; const auto specPath=folder/"soup-spec.bin", rulePath=folder/"soup-matrules.bin";
+    // The path tracer is left out until it is finished. pathtrace.hlsl reads a grid of lights per cell (t12 lightCells, t13
+    // cellEntries) that nothing here builds, and the root signature below has no slot for them, so Windows refuses the
+    // "pt_trace" pipeline (0x80070057) and the whole helper used to quit with it, before it had drawn a frame. Everything the
+    // real-time passes need is loaded above; what follows (shine maps, material rules, the light list, the path tracer's
+    // images and pipelines) only serves the path tracer, and without it the helper starts sooner and holds less video memory.
+    constexpr bool kPathTracing=false;
+    if(!kPathTracing) std::cout<<"Path tracing is not part of this build: the real-time passes run on their own\n";
+    if(uvAt && kPathTracing){ std::error_code ec; const auto specPath=folder/"soup-spec.bin", rulePath=folder/"soup-matrules.bin";
         uint64_t perMaterial=0; for(uint32_t m=0;m<9;++m){ const uint64_t w=std::max<uint32_t>(256u>>m,1u); perMaterial+=w*w*4; }
         if(std::filesystem::exists(specPath,ec) && std::filesystem::file_size(specPath,ec)==perMaterial*texHead[1] && std::filesystem::exists(rulePath,ec) && std::filesystem::file_size(rulePath,ec)==16ull*texHead[1]){
             texFile.open(specPath,std::ios::binary); specMaps=textureArray(256,9,texHead[1],DXGI_FORMAT_R8G8B8A8_UNORM); texFile.close();

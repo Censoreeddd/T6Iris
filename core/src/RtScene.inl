@@ -410,6 +410,8 @@ bool UploadRtParams()
 
 extern ID3D11ShaderResourceView* rtReflectSRV;
 extern bool rtHelperActive;
+extern std::string rtHelperProblem;   // RtHelper.inl: why the helper quit, empty while it has not
+extern bool rtHelperRestart;
 int rtHelperPhase = 0;   // set in RtHelper.inl: 0 not started, 1 exporting the map, 2 starting the helper, 3 connected
 
 // Where switching ray tracing on has got to: a stage name and 0..1 for the bar, or -1 once the picture is ready.
@@ -477,6 +479,13 @@ void DrawRtSceneControls()
     else if (rtHelperActive) ImGui::TextUnformatted("Ready · DXR");
     else if (rtSettings.helper) ImGui::TextUnformatted("D3D11 fallback · DXR helper unavailable");
     else ImGui::TextUnformatted("Ready · D3D11");
+    if (enabled && rtSettings.helper && !rtHelperProblem.empty()) {   // the helper quit by itself: why, and a way to start it again
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.62f, 0.45f, 1.0f));
+        ImGui::TextWrapped("The DXR helper quit: %s", rtHelperProblem.c_str());
+        ImGui::PopStyleColor();
+        ImGui::TextDisabled("The slower in-game tracer draws the picture until it runs again.");
+        if (ImGui::Button("Start the helper again")) rtHelperRestart = true;
+    }
 
     {   // quality in one click: the preset in use is highlighted
         struct Quality { int gi, sun, shadows; bool lock; };
@@ -774,11 +783,7 @@ void DrawRtSceneControls()
         ImGui::SetItemTooltip("The separate 64-bit ray tracer. Off: the slower, noisier in-game tracer.");
         saved(ImGui::Checkbox("No game HUD, sun flare, glare or bloom", &rtSettings.cleanPicture));
         ImGui::Checkbox("Preview ambient occlusion", &rtSettings.occlusionPreview);
-        ImGui::Checkbox("Path-traced picture (new renderer, early)", &rtSettings.pathTrace);
-        if (rtSettings.pathTrace) {
-            ImGui::SliderFloat("Exposure (stops)", &rtSettings.pathExposure, -4.0f, 4.0f, "%.2f");
-            ImGui::SliderFloat("Lamp and screen brightness", &rtSettings.pathGlow, 0.0f, 6.0f, "%.2f");
-        }
+        ImGui::TextDisabled("Path-traced picture: left out of this version (it is unfinished)");
         ImGui::Combo("Debug view", &rtSettings.debugView, "Off\0Alignment: camera ray vs depth (green = match, red = off, blue = miss)\0Sun visibility\0Sun lighting + soft shadows\0Ray-traced reflections (selected materials)\0G-buffer albedo\0G-buffer normals\0Ray-traced lighting (static map)\0Ray-traced lighting, denoised\0Relighting coverage (green = shaded, red = depth mismatch, purple = missing)\0Static motion vectors (orange = rejected, purple = actors)\0");
         ImGui::TextWrapped("%s", rtStatus.c_str());
         ImGui::TreePop();

@@ -23,7 +23,7 @@ bool InitRtLedAudio()
     const auto create = rtLedAudioDll
         ? reinterpret_cast<MakeEngine>(GetProcAddress(rtLedAudioDll, "XAudio2Create")) : nullptr;
     if (!create || FAILED(create(&rtLedAudio, 0, XAUDIO2_DEFAULT_PROCESSOR)) ||
-        FAILED(rtLedAudio->CreateMasteringVoice(&rtLedMaster, 2, rtLedSampleRate))) {
+        FAILED(rtLedAudio->CreateMasteringVoice(&rtLedMaster, 2, rtLedSampleRate)) || !rtLedMaster) {   // (a "success" that made no voice is no success)
         LOG_WARN("LED Screens: XAudio2 could not open the playback device");
         return false;
     }
@@ -82,7 +82,7 @@ bool StartRtLedVoice(RtLedPlayer& p, std::uint64_t at)
 {
     StopRtLedVoice(p);
     WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, rtLedSampleRate, rtLedSampleRate * 2, 2, 16, 0};
-    if (FAILED(rtLedAudio->CreateSourceVoice(&p.voice, &format, XAUDIO2_VOICE_USEFILTER, 4.0f))) return false;
+    if (FAILED(rtLedAudio->CreateSourceVoice(&p.voice, &format, XAUDIO2_VOICE_USEFILTER, 4.0f)) || !p.voice) return false;
     XAUDIO2_BUFFER buffer{};
     buffer.AudioBytes = static_cast<UINT32>(p.pcm.size() * sizeof(std::int16_t));
     buffer.pAudioData = reinterpret_cast<const BYTE*>(p.pcm.data());

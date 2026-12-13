@@ -459,7 +459,7 @@ void PollLightingLabRequest()
         rtSettings.playerViewGuns = request.value("rt_player_view_guns", rtSettings.playerViewGuns);
         rtSettings.unseenLights = request.value("rt_unseen_lights", rtSettings.unseenLights);
         rtSettings.frameLock = request.value("rt_frame_lock", rtSettings.frameLock);
-        rtSettings.pathTrace = request.value("rt_path", rtSettings.pathTrace);
+        rtSettings.pathTrace = false;   // the helper has no path tracer in this version
         rtSettings.pathExposure = std::clamp(request.value("rt_path_exposure", rtSettings.pathExposure), -6.0f, 6.0f);
         rtSettings.pathGlow = std::clamp(request.value("rt_path_glow", rtSettings.pathGlow), 0.0f, 16.0f);
         ReadRtLookValues(request);
