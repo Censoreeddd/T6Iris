@@ -125,6 +125,25 @@ TEST("a preset's numbers are kept to the sliders' ranges, and what isn't a numbe
     CHECK(dof.bokehBlades == 4.0f);
 }
 
+TEST("a preset's shape may be the aperture image's (10 blades), and no more than that")
+{
+    Types::DoF dof;
+    auto preset = Presets::ToJson(MadeLook());
+    preset["bokehShape"] = 10;
+    Presets::Apply(dof, preset);
+    CHECK(dof.bokehBlades == 10.0f);
+    CHECK(Presets::Matches(dof, preset));
+    preset["bokehShape"] = 11.0;
+    Presets::Apply(dof, preset);
+    CHECK(dof.bokehBlades == 10.0f);
+    preset["bokehShape"] = 9.6;
+    Presets::Apply(dof, preset);
+    CHECK(dof.bokehBlades == 10.0f);
+    preset["bokehShape"] = 3;
+    Presets::Apply(dof, preset);
+    CHECK(dof.bokehBlades == 3.0f);
+}
+
 TEST("a preset that lacks settings, or isn't one, leaves the others as they are")
 {
     nlohmann::json partial = nlohmann::json::object();

@@ -10,6 +10,7 @@
 #include "Components/VisualsLogic.hpp"
 #include "Components/QualityLogic.hpp"
 #include "Components/ReShadeLogic.hpp"
+#include "Components/LensTypes.hpp"
 
 namespace IWXMVM::UI
 {
@@ -46,6 +47,11 @@ namespace IWXMVM::UI
         // A key of the depth of field's or the lens flare's picked on the timeline: the Lens section and the band of
         // its row open and the row flashes (the Camera menu calls it as it starts the Lens section)
         void ShowRequestedLensRow();
+        // The Lens Type picker (the Camera menu draws it, with the lens's rows): the kind of lens the lens and the
+        // Depth of Field's bokeh are (Components::LensTypes), or none; and a kind (by its place in TYPES) put on the
+        // bokeh when the Depth of Field section draws next, a step of the undo history as a bokeh preset's is
+        const Components::LensTypes::Type* GetLensType(const Components::Lens::Settings& lens) const;
+        void RequestLensType(std::size_t type);
         // opens or closes a section, saved in config.json
         void SetSectionOpen(Components::VisualsLogic::Section section, bool open);
         // The depth of field's settings as the project saves them ({dvar: [values]}), and set from a project's once
@@ -85,6 +91,12 @@ namespace IWXMVM::UI
         void UpgradeOlderBlurType();
         void RenderBlur();
         bool RenderLens();
+        // The Lens's tilt shift (a band kept sharp, the picture blurring away from it) and split diopter (a second
+        // sharp distance on one side of a line), keyed as the other rows are
+        bool RenderLensBands();
+        // The aperture image's rows, with the Bokeh Shape on Image: its picture, how it's turned, and Invert (not
+        // keyed: the picture is the project's, Components::ApertureImage)
+        void RenderApertureImage();
         // the Lens's bokeh presets: a combo that applies one and a button that saves the lens and bokeh as a new one
         bool RenderBokehPresets();
         void RenderSky();
@@ -98,6 +110,7 @@ namespace IWXMVM::UI
         void DrawAutoFocusView(ImVec2 position, ImVec2 size);
         double autoFocusTouchedAt = -100.0;  // when (ImGui's time) one of those three was last hovered or dragged
         int lensRowsShownAt = -100;  // the frame the Lens rows were drawn last
+        std::optional<std::size_t> requestedLensType;  // the Lens Type picked, for the section to put on the bokeh
         bool pickingFocus = false;
         bool applyPickedDistance = false;
         int pickedAtFrame = 0;

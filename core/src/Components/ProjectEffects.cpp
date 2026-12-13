@@ -1,6 +1,7 @@
 #include "StdInclude.hpp"
 #include "ProjectEffects.hpp"
 
+#include "ApertureImage.hpp"
 #include "CameraShake.hpp"
 #include "Lens.hpp"
 #include "LensDirt.hpp"
@@ -149,6 +150,13 @@ namespace IWXMVM::Components::ProjectEffects
             FIELD(flareSpread);
         }
 
+        void ApertureFields(json& j, bool reading, ApertureImage::Settings& s)
+        {
+            FIELD(imagePath);
+            FIELD(rotation);
+            FIELD(invert);
+        }
+
         void SkyFields(json& j, bool reading, SkyReplace::Settings& s)
         {
             FIELD(enabled);
@@ -205,6 +213,10 @@ namespace IWXMVM::Components::ProjectEffects
             DirtFields(effects["lensDirt"], false, s);
         }
         {
+            auto s = ApertureImage::GetSettings();
+            ApertureFields(effects["apertureImage"], false, s);
+        }
+        {
             auto s = SkyReplace::GetSettings();
             SkyFields(effects["sky"], false, s);
         }
@@ -241,6 +253,12 @@ namespace IWXMVM::Components::ProjectEffects
             auto s = LensDirt::GetSettings();
             DirtFields(effects["lensDirt"], true, s);
             LensDirt::SetSettings(s);
+        }
+        if (effects.contains("apertureImage"))
+        {
+            auto s = ApertureImage::GetSettings();
+            ApertureFields(effects["apertureImage"], true, s);
+            ApertureImage::SetSettings(s);
         }
         if (effects.contains("sky"))
         {

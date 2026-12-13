@@ -1263,6 +1263,16 @@ namespace IWXMVM::T6
                 blur.bokehIntensity = dof.cinematicIntensity;
                 blur.bokehEdge = dof.cinematicEdge;
                 blur.bokehFringe = dof.cinematicFringe;
+                blur.tiltBlur = dof.tiltBlur;
+                blur.tiltPosition = dof.tiltPosition;
+                blur.tiltAngle = dof.tiltAngle;
+                blur.tiltWidth = dof.tiltWidth;
+                blur.tiltSoftness = dof.tiltSoftness;
+                blur.diopter = dof.diopter;
+                blur.diopterPosition = dof.diopterPosition;
+                blur.diopterAngle = dof.diopterAngle;
+                blur.diopterSoftness = dof.diopterSoftness;
+                blur.diopterDistance = dof.diopterDistance;
                 blur.smoothing = dof.focusSmoothing;
                 blur.trackFocus = std::round(dof.focusMode) == static_cast<float>(Types::DoF::FOCUS_TRACK);
                 blur.showFocus = dof.showFocus;
@@ -1288,14 +1298,22 @@ namespace IWXMVM::T6
             const auto now = std::format(
                 "game's {}, far blur {:.2f} from {:.0f} to {:.0f}, near blur {:.2f} from {:.0f} to {:.0f}, bias {:.2f}; "
                 "screen blur {} strength {:.3f} angle {:.0f} centre ({:.2f} {:.2f}) clear {:.2f}; lens focus {:.0f} "
-                "{:.0f} mm f/{:.1f} blades {:.0f} highlights {:.2f} amount {:.2f} size {:.3f} pin ({:.2f} {:.2f}){}{}{}",
+                "{:.0f} mm f/{:.1f} blades {:.0f} highlights {:.2f} amount {:.2f} size {:.3f} pin ({:.2f} {:.2f}){}{}{}{}{}",
                 dof.enabled, dof.farBlur, dof.farStart, dof.farEnd, dof.nearBlur, dof.nearStart, dof.nearEnd, dof.bias,
                 static_cast<int>(picture.type), picture.strength, picture.angle, picture.centerX, picture.centerY,
                 picture.clearRadius,
                 blur.focusDistance, blur.focalLength, blur.aperture, blur.blades, blur.highlights, blur.amount,
                 blur.maxSize, blur.pointX, blur.pointY, blur.followPoint ? " followed" : "",
                 blur.autoFocus ? (blur.autoPeople ? " auto focus (people first)" : " auto focus") : "",
-                blur.cinematic ? " cinematic" : "");
+                blur.cinematic ? " cinematic" : "",
+                blur.tiltBlur > 0.0f
+                    ? std::format(" tilt shift {:.2f} at {:.2f} angle {:.0f} width {:.2f} soft {:.2f}", blur.tiltBlur,
+                                  blur.tiltPosition, blur.tiltAngle, blur.tiltWidth, blur.tiltSoftness)
+                    : std::string(),
+                blur.diopter
+                    ? std::format(" split diopter {:.0f} at {:.2f} angle {:.0f} soft {:.2f}", blur.diopterDistance,
+                                  blur.diopterPosition, blur.diopterAngle, blur.diopterSoftness)
+                    : std::string());
             if (now != last && GetTickCount64() - lastAt >= 1000)
             {
                 last = now;

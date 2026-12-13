@@ -134,6 +134,7 @@
     <ClCompile Include="src\Components\Tracking.cpp" />
     <ClCompile Include="src\Components\SkyReplace.cpp" />
     <ClCompile Include="src\Components\LensDirt.cpp" />
+    <ClCompile Include="src\Components\ApertureImage.cpp" />
     <ClCompile Include="src\Components\Lens.cpp" />
     <ClCompile Include="src\Components\ProjectEffects.cpp" />
     <ClCompile Include="src\Components\ExrSequence.cpp">
@@ -343,6 +344,10 @@
     <ClInclude Include="src\Components\Tracking.hpp" />
     <ClInclude Include="src\Components\SkyReplace.hpp" />
     <ClInclude Include="src\Components\LensDirt.hpp" />
+    <ClInclude Include="src\Components\ApertureImage.hpp" />
+    <ClInclude Include="src\Components\ApertureSamples.hpp" />
+    <ClInclude Include="src\Components\LensBand.hpp" />
+    <ClInclude Include="src\Components\LensTypes.hpp" />
     <ClInclude Include="src\Components\Lens.hpp" />
     <ClInclude Include="src\Components\ProjectEffects.hpp" />
     <ClInclude Include="src\Components\ExrSequence.hpp" />

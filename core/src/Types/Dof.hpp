@@ -67,7 +67,8 @@ namespace IWXMVM::Types
 
         // the lens: what's sharp, in the game's units; the lens's focal length in mm (on a full frame camera) and
         // its aperture's f-number, which say how fast the blur grows away from the focus; the bokeh's shape (0 round,
-        // else the number of aperture blades) and how much bright spots stand out in it
+        // else the number of aperture blades, 10 for the shape of the picture the Aperture Image has) and how much
+        // bright spots stand out in it
         float focusDistance = 300.0f;
         float focalLength = 50.0f;
         float aperture = 2.8f;
@@ -111,6 +112,26 @@ namespace IWXMVM::Types
         float cinematicIntensity = 1.0f;
         float cinematicEdge = 0.2f;
         float cinematicFringe = 0.4f;
+        // The lens's tilt shift: a band across the picture kept sharp, the blur growing away from it up to tiltBlur of
+        // the most the lens blurs (Bokeh Size), whatever the depth (0: none). The band's middle is at tiltPosition (0 to
+        // 1 across the picture, 0.5 the middle) and turned tiltAngle degrees (0 level, above 0 rising to the right); it
+        // is tiltWidth wide, and the blur takes tiltSoftness to grow to its most past its edges, both as a part of the
+        // picture's height
+        float tiltBlur = 0.0f;
+        float tiltPosition = 0.5f;
+        float tiltAngle = 0.0f;
+        float tiltWidth = 0.2f;
+        float tiltSoftness = 0.3f;
+        // The lens's split diopter: a second focus distance on one side of a line across the picture, as a half lens
+        // held in front of the lens gives, with a soft seam between the two. The line is at diopterPosition (0 to 1
+        // across the picture) and diopterAngle degrees: 0 it is level and the lower side has the second focus, 90 it is
+        // upright and the right side has it, -90 the left side, 180 the upper. The seam is diopterSoftness of the
+        // picture's height wide
+        bool diopter = false;
+        float diopterPosition = 0.5f;
+        float diopterAngle = 90.0f;
+        float diopterSoftness = 0.1f;
+        float diopterDistance = 80.0f;
         // (not a setting: the picture shows what's in focus while the section is open with it on)
         bool showFocus = false;
     };

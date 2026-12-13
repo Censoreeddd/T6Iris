@@ -84,8 +84,8 @@ namespace IWXMVM::D3D11
         float clearRadius = 0.0f;  // radial: how far out stays sharp, as a part of the frame's height
 
         // lens: what's sharp, in the depth's units; the focal length (mm, full frame) and f-number; the bokeh's blades
-        // (under 3 round) and how much bright spots stand out; the picture tinted by focus instead (not while a
-        // capture runs)
+        // (under 3 round, 10 the shape of Components::ApertureImage's picture) and how much bright spots stand out;
+        // the picture tinted by focus instead (not while a capture runs)
         float focusDistance = 300.0f;
         float focalLength = 50.0f;
         float aperture = 2.8f;
@@ -123,6 +123,19 @@ namespace IWXMVM::D3D11
         float bokehIntensity = 1.0f;
         float bokehEdge = 0.2f;
         float bokehFringe = 0.4f;
+        // lens: the tilt shift (Types::DoF's: tiltBlur 0 none to 1 as much as the lens may blur, its band across the
+        // picture) and the split diopter (a second focus distance, in the depth's units, on one side of a line across
+        // the picture, with a soft seam)
+        float tiltBlur = 0.0f;
+        float tiltPosition = 0.5f;
+        float tiltAngle = 0.0f;
+        float tiltWidth = 0.2f;
+        float tiltSoftness = 0.3f;
+        bool diopter = false;
+        float diopterPosition = 0.5f;
+        float diopterAngle = 90.0f;
+        float diopterSoftness = 0.1f;
+        float diopterDistance = 80.0f;
         // where the game keeps the view of its linear depth (each pixel's distance from the camera, in its units),
         // read each frame (the game makes it again with its renderer)
         ID3D11ShaderResourceView* const* depth = nullptr;

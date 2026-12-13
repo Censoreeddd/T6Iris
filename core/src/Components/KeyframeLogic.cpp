@@ -491,7 +491,8 @@ namespace IWXMVM::KeyframeLogic
             return runtime->steps != Components::RuntimeProperties::Steps::None;
         return type == Type::FilmtweakEnabled || type == Type::FilmtweakInvert || type == Type::DepthOfFieldEnabled ||
                type == Type::DepthOfFieldBlurType || type == Type::DepthOfFieldBokehBlades ||
-               type == Type::DepthOfFieldFocusMode || type == Type::ScreenBlurType || type == Type::CameraCut;
+               type == Type::DepthOfFieldFocusMode || type == Type::DepthOfFieldDiopterEnabled ||
+               type == Type::ScreenBlurType || type == Type::CameraCut;
     }
 
     float GetStepValue(float value)
@@ -516,9 +517,9 @@ namespace IWXMVM::KeyframeLogic
         // (a camera's number)
         if (type == Types::KeyframeablePropertyType::CameraCut)
             return std::clamp(std::round(value), 1.0f, static_cast<float>(MAX_CAMERAS));
-        // (the bokeh's blades: none for round, or 3 to 9)
+        // (the bokeh's blades: none for round, 3 to 9, or 10 for the aperture image's shape)
         if (type == Types::KeyframeablePropertyType::DepthOfFieldBokehBlades)
-            return std::clamp(std::round(value), 0.0f, 9.0f);
+            return std::clamp(std::round(value), 0.0f, 10.0f);
         return GetStepValue(value);
     }
 

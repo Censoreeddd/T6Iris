@@ -12,6 +12,7 @@
 #include "Components/OpticalFlaresPreset.hpp"
 #include "Components/LensDirt.hpp"
 #include "Components/Lens.hpp"
+#include "Components/LensTypes.hpp"
 #include "Utilities/PathUtils.hpp"
 #include "Components/Tracking.hpp"
 #include "UI/TrackTarget.hpp"
@@ -1229,8 +1230,9 @@ namespace IWXMVM::UI
         ImGui::PopTextWrapPos();
     }
 
-    // The lens, at the top of the Lens section (with Features_LensFlare): a lens to start from (a fisheye, 14 to 135
-    // mm), its focal length and how it bends the picture, its fringes and corners
+    // The lens, at the top of the Lens section (with Features_LensFlare): a kind of lens to start from (with the bokeh
+    // it gives), a lens to start from (a fisheye, 14 to 135 mm), its focal length and how it bends the picture, its
+    // fringes and corners
     void DrawLensControls()
     {
         if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare))
@@ -1249,6 +1251,38 @@ namespace IWXMVM::UI
             label(text);
             ImGui::SliderFloat(id, value, min, max, format, ImGuiSliderFlags_AlwaysClamp | flags);
         };
+
+        // the kind of lens: the lens and the bokeh it gives, picked together (the bokeh is the Depth of Field's, which
+        // puts it on as it draws next, below this; picking one turns the lens on)
+        {
+            namespace LensTypes = Components::LensTypes;
+            const auto visualsMenu = UIManager::Get().GetUIComponent<VisualsMenu>(Component::VisualsMenu);
+            const auto* current = visualsMenu->GetLensType(settings);
+            label("Lens Type");
+            if (ImGui::BeginCombo("##lensType", current ? current->name : "Choose...", ImGuiComboFlags_HeightLarge))
+            {
+                for (std::size_t i = 0; i < LensTypes::TYPES.size(); ++i)
+                {
+                    const auto& type = LensTypes::TYPES[i];
+                    if (ImGui::Selectable(type.name, current == &type))
+                    {
+                        settings = LensTypes::ApplyToLens(settings, type);
+                        visualsMenu->RequestLensType(i);
+                    }
+                    ImGui::SetItemTooltip("%s", type.about);
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("A kind of lens to start from: its focal length, bend, fringes and corners, and the "
+                                  "bokeh it gives (the Depth of Field's aperture, discs and tilt shift), put on "
+                                  "together. Its name shows while both are as it has them");
+            if (!visualsMenu->GetSettings().dof.enabled)
+            {
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextDisabled("Its bokeh shows once Depth of Field below is on.");
+                ImGui::PopTextWrapPos();
+            }
+        }
 
         ImGui::Checkbox("Enable##lens", &settings.enabled);
         ImGui::SetItemTooltip("The editor's cameras see through this lens (not the game's own view)");

@@ -511,3 +511,82 @@ TEST("Visuals: the Sun's Brightness bar holds the map's own")
     // (a dim map keeps a bar to drag on)
     CHECK(VisualsLogic::GetSunBrightnessMax(1.0f) == 4.0f);
 }
+
+TEST("Visuals: the lens's tilt shift and split diopter are depth of field settings, each animated by its own property")
+{
+    namespace Logic = VisualsLogic;
+    constexpr std::array NEW = {Property::DepthOfFieldTiltBlur,      Property::DepthOfFieldTiltPosition,
+                                Property::DepthOfFieldTiltAngle,     Property::DepthOfFieldTiltWidth,
+                                Property::DepthOfFieldTiltSoftness,  Property::DepthOfFieldDiopterEnabled,
+                                Property::DepthOfFieldDiopterPosition, Property::DepthOfFieldDiopterAngle,
+                                Property::DepthOfFieldDiopterSoftness, Property::DepthOfFieldDiopterDistance};
+    for (const auto property : NEW)
+    {
+        CHECK(std::ranges::count(Logic::GetSettings(), std::optional(property), &Logic::Setting::property) == 1);
+        CHECK(Logic::GetSection(property) == Logic::Section::DepthOfField);
+        CHECK(Logic::IsLensProperty(property));
+        const auto* setting = Logic::FindSetting(property);
+        CHECK(setting != nullptr);
+        if (setting)
+        {
+            // (a project saves each by its dvar's name with the depth of field's, not the Blur section's)
+            CHECK(setting->dvar.starts_with("r_dof_iris_"));
+            CHECK(!setting->dvar.starts_with("r_dof_iris_blur"));
+            CHECK(Logic::FindSetting(setting->dvar) == setting);
+        }
+        // only in a game with the mod's lens blur
+        constexpr auto LENS = static_cast<Types::Features>(Types::Features_ScreenBlur | Types::Features_LensBlur);
+        CHECK(Logic::IsUsed(property, LENS));
+        CHECK(!Logic::IsUsed(property, Types::Features_None));
+        CHECK(!Logic::IsUsed(property, Types::Features_ScreenBlur));
+        CHECK(!Logic::IsUsed(property, Types::Features_LensBlur));
+    }
+
+    // none is on to begin with: a project from before has the lens as it was
+    const auto fresh = MakeSettings();
+    CHECK(fresh.dof.tiltBlur == 0.0f);
+    CHECK(!fresh.dof.diopter);
+
+    auto settings = fresh;
+    CHECK(Logic::SetValue(settings, Property::DepthOfFieldTiltBlur, Types::KeyframeValue(0.7f)));
+    CHECK(Logic::SetValue(settings, Property::DepthOfFieldTiltPosition, Types::KeyframeValue(0.3f)));
+    CHECK(Logic::SetValue(settings, Property::DepthOfFieldTiltAngle, Types::KeyframeValue(-20.0f)));
+    CHECK(Logic::SetValue(settings, Property::DepthOfFieldTiltWidth, Types::KeyframeValue(0.15f)));
+    CHECK(Logic::SetValue(settings, Property::DepthOfFieldTiltSoftness, Types::KeyframeValue(0.4f)));
+    CHECK(Logic::SetValue(settings, Property::DepthOfFieldDiopterPosition, Types::KeyframeValue(0.6f)));
+    CHECK(Logic::SetValue(settings, Property::DepthOfFieldDiopterAngle, Types::KeyframeValue(-90.0f)));
+    CHECK(Logic::SetValue(settings, Property::DepthOfFieldDiopterSoftness, Types::KeyframeValue(0.25f)));
+    CHECK(Logic::SetValue(settings, Property::DepthOfFieldDiopterDistance, Types::KeyframeValue(35.0f)));
+    CHECK(settings.dof.tiltBlur == 0.7f);
+    CHECK(settings.dof.tiltPosition == 0.3f);
+    CHECK(settings.dof.tiltAngle == -20.0f);
+    CHECK(settings.dof.tiltWidth == 0.15f);
+    CHECK(settings.dof.tiltSoftness == 0.4f);
+    CHECK(settings.dof.diopterPosition == 0.6f);
+    CHECK(settings.dof.diopterAngle == -90.0f);
+    CHECK(settings.dof.diopterSoftness == 0.25f);
+    CHECK(settings.dof.diopterDistance == 35.0f);
+    CHECK(Logic::GetValue(settings, Property::DepthOfFieldTiltAngle)->floatingPoint == -20.0f);
+    CHECK(Logic::GetValue(settings, Property::DepthOfFieldDiopterDistance)->floatingPoint == 35.0f);
+
+    // the split diopter's switch is on from a half up, as the others' are
+    CHECK(Logic::SetValue(settings, Property::DepthOfFieldDiopterEnabled, Types::KeyframeValue(0.6f)));
+    CHECK(settings.dof.diopter);
+    CHECK(Logic::GetValue(settings, Property::DepthOfFieldDiopterEnabled)->floatingPoint == 1.0f);
+    CHECK(Logic::SetValue(settings, Property::DepthOfFieldDiopterEnabled, Types::KeyframeValue(0.4f)));
+    CHECK(!settings.dof.diopter);
+
+    // each shows as a change from the defaults, and only its own
+    const auto changed = Logic::GetChanged(fresh, settings, {});
+    CHECK(changed.size() == 9);
+    // and every one is in the section's marks
+    CHECK(Logic::GetMarks(Logic::Section::DepthOfField, settings, fresh, {}).changed);
+    CHECK(!Logic::GetMarks(Logic::Section::Sun, settings, fresh, {}).changed);
+
+    // a preset names them, and a preset that doesn't (from a version before) leaves them as they are
+    auto copy = fresh;
+    for (const auto index : changed)
+        Logic::GetSettings()[index].read(copy, std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f}.data());
+    CHECK(copy.dof.tiltBlur == 1.0f);
+    CHECK(copy.dof.diopterDistance == 1.0f);
+}

@@ -137,6 +137,9 @@
     <ClCompile Include="BoneCameraTests.cpp" />
     <ClCompile Include="CameraSwitchTests.cpp" />
     <ClCompile Include="BokehPresetsTests.cpp" />
+    <ClCompile Include="ApertureSamplesTests.cpp" />
+    <ClCompile Include="LensBandTests.cpp" />
+    <ClCompile Include="LensTypesTests.cpp" />
     <ClCompile Include="CharacterLogicTests.cpp" />
     <ClCompile Include="CharacterBrowserTests.cpp" />
     <ClCompile Include="CivilianPeopleTests.cpp" />

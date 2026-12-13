@@ -150,6 +150,30 @@ namespace IWXMVM::Components::VisualsLogic
             MakeSetting("r_dof_iris_cinematicfringe", "Chromatic Aberration", Kind::Number,
                         Property::DepthOfFieldCinematicFringe,
                         [](Settings& s) -> float& { return s.dof.cinematicFringe; }),
+            // (the lens's tilt shift and split diopter)
+            MakeSetting("r_dof_iris_tiltblur", "Tilt Shift", Kind::Number, Property::DepthOfFieldTiltBlur,
+                        [](Settings& s) -> float& { return s.dof.tiltBlur; }),
+            MakeSetting("r_dof_iris_tiltposition", "Tilt Position", Kind::Number, Property::DepthOfFieldTiltPosition,
+                        [](Settings& s) -> float& { return s.dof.tiltPosition; }),
+            MakeSetting("r_dof_iris_tiltangle", "Tilt Angle", Kind::Number, Property::DepthOfFieldTiltAngle,
+                        [](Settings& s) -> float& { return s.dof.tiltAngle; }),
+            MakeSetting("r_dof_iris_tiltwidth", "Tilt Width", Kind::Number, Property::DepthOfFieldTiltWidth,
+                        [](Settings& s) -> float& { return s.dof.tiltWidth; }),
+            MakeSetting("r_dof_iris_tiltsoftness", "Tilt Softness", Kind::Number, Property::DepthOfFieldTiltSoftness,
+                        [](Settings& s) -> float& { return s.dof.tiltSoftness; }),
+            MakeSetting("r_dof_iris_diopter", "Split Diopter", Kind::Switch, Property::DepthOfFieldDiopterEnabled,
+                        [](Settings& s) -> bool& { return s.dof.diopter; }),
+            MakeSetting("r_dof_iris_diopterposition", "Diopter Position", Kind::Number,
+                        Property::DepthOfFieldDiopterPosition,
+                        [](Settings& s) -> float& { return s.dof.diopterPosition; }),
+            MakeSetting("r_dof_iris_diopterangle", "Diopter Angle", Kind::Number, Property::DepthOfFieldDiopterAngle,
+                        [](Settings& s) -> float& { return s.dof.diopterAngle; }),
+            MakeSetting("r_dof_iris_diopterseamsoftness", "Diopter Softness", Kind::Number,
+                        Property::DepthOfFieldDiopterSoftness,
+                        [](Settings& s) -> float& { return s.dof.diopterSoftness; }),
+            MakeSetting("r_dof_iris_diopterdistance", "Diopter Distance", Kind::Number,
+                        Property::DepthOfFieldDiopterDistance,
+                        [](Settings& s) -> float& { return s.dof.diopterDistance; }),
 
             // SUN
             MakeSetting("r_lighttweaksuncolor", "Sun Color", Kind::Color, Property::SunLightColor,
@@ -530,6 +554,16 @@ namespace IWXMVM::Components::VisualsLogic
             case Property::DepthOfFieldCinematicIntensity:
             case Property::DepthOfFieldCinematicEdge:
             case Property::DepthOfFieldCinematicFringe:
+            case Property::DepthOfFieldTiltBlur:
+            case Property::DepthOfFieldTiltPosition:
+            case Property::DepthOfFieldTiltAngle:
+            case Property::DepthOfFieldTiltWidth:
+            case Property::DepthOfFieldTiltSoftness:
+            case Property::DepthOfFieldDiopterEnabled:
+            case Property::DepthOfFieldDiopterPosition:
+            case Property::DepthOfFieldDiopterAngle:
+            case Property::DepthOfFieldDiopterSoftness:
+            case Property::DepthOfFieldDiopterDistance:
                 return (features & Types::Features_ScreenBlur) && (features & Types::Features_LensBlur);
             case Property::SurfaceDepth:
             case Property::BumpStrength:

@@ -124,6 +124,20 @@ namespace IWXMVM::Types
         DepthOfFieldCinematicEdge,
         DepthOfFieldCinematicFringe,
 
+        // the lens blur's tilt shift (how much it blurs away from its band, where the band is, its angle, its width and
+        // how softly the blur grows) and split diopter (on or off, where its line is, its angle, how soft the seam is
+        // and the second focus distance)
+        DepthOfFieldTiltBlur,
+        DepthOfFieldTiltPosition,
+        DepthOfFieldTiltAngle,
+        DepthOfFieldTiltWidth,
+        DepthOfFieldTiltSoftness,
+        DepthOfFieldDiopterEnabled,
+        DepthOfFieldDiopterPosition,
+        DepthOfFieldDiopterAngle,
+        DepthOfFieldDiopterSoftness,
+        DepthOfFieldDiopterDistance,
+
         // Properties made at run time (Components::RuntimeProperties): ReShade's values and
         // effects, ReShade and up, one type each. Past magic_enum's range, so they have no enum name and aren't among
         // its values; keyframe files name them by their id.

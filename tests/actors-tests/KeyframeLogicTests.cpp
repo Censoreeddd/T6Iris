@@ -600,7 +600,8 @@ TEST("a switch's keys hold it on or off until the next key, whatever a key says 
 {
     using Types::KeyframeablePropertyType;
     for (const auto type : {KeyframeablePropertyType::FilmtweakEnabled, KeyframeablePropertyType::FilmtweakInvert,
-                            KeyframeablePropertyType::DepthOfFieldEnabled})
+                            KeyframeablePropertyType::DepthOfFieldEnabled,
+                            KeyframeablePropertyType::DepthOfFieldDiopterEnabled})
     {
         CHECK(KeyframeLogic::IsStepped(type));
         CHECK(KeyframeLogic::GetDefaultInterpolation(type) == KeyInterpolation::Hold);
@@ -609,6 +610,10 @@ TEST("a switch's keys hold it on or off until the next key, whatever a key says 
         CHECK(KeyframeLogic::GetNewKeyInterpolation(smooth, 1500, type) == KeyInterpolation::Hold);
     }
     CHECK(!KeyframeLogic::IsStepped(KeyframeablePropertyType::FilmtweakBrightness));
+    // (the tilt shift's and the split diopter's other rows slide: only the diopter's switch is held)
+    CHECK(!KeyframeLogic::IsStepped(KeyframeablePropertyType::DepthOfFieldTiltBlur));
+    CHECK(!KeyframeLogic::IsStepped(KeyframeablePropertyType::DepthOfFieldDiopterPosition));
+    CHECK(!KeyframeLogic::IsStepped(KeyframeablePropertyType::DepthOfFieldDiopterDistance));
     CHECK(!KeyframeLogic::IsStepped(KeyframeablePropertyType::FilmtweakTemperatureRanges));
     CHECK(!KeyframeLogic::IsStepped(KeyframeablePropertyType::CampathCamera));
     CHECK(KeyframeLogic::GetDefaultInterpolation(KeyframeablePropertyType::FilmtweakMidStart) ==
@@ -635,6 +640,22 @@ TEST("a switch's keys hold it on or off until the next key, whatever a key says 
     CHECK(At(keys, 2999) == 1.0f);
     CHECK(At(keys, 3000) == 0.0f);
     CHECK(At(keys, 500) == 0.0f);
+}
+
+TEST("a key of the bokeh's shape is a whole number from round (0) up to the aperture image's shape (10)")
+{
+    using Type = Types::KeyframeablePropertyType;
+    CHECK(KeyframeLogic::IsStepped(Type::DepthOfFieldBokehBlades));
+    CHECK(KeyframeLogic::GetStepValue(Type::DepthOfFieldBokehBlades, 6.4f) == 6.0f);
+    CHECK(KeyframeLogic::GetStepValue(Type::DepthOfFieldBokehBlades, 9.4f) == 9.0f);
+    // the image: 10, and not 9 as the polygons end
+    CHECK(KeyframeLogic::GetStepValue(Type::DepthOfFieldBokehBlades, 9.6f) == 10.0f);
+    CHECK(KeyframeLogic::GetStepValue(Type::DepthOfFieldBokehBlades, 10.0f) == 10.0f);
+    // nothing past it, nothing under round
+    CHECK(KeyframeLogic::GetStepValue(Type::DepthOfFieldBokehBlades, 14.0f) == 10.0f);
+    CHECK(KeyframeLogic::GetStepValue(Type::DepthOfFieldBokehBlades, -2.0f) == 0.0f);
+    auto key = FloatKeys({{1000, 10.3f}}, KeyInterpolation::Smooth).front();
+    CHECK(KeyframeLogic::Normalize(key, Type::DepthOfFieldBokehBlades).value.floatingPoint == 10.0f);
 }
 
 TEST("Auto Ease eases a new campath's ends, and the ends as nodes are added and deleted")

@@ -215,7 +215,7 @@ namespace IWXMVM::Components
                                             22);
     Types::KeyframeableProperty dofBokehBlades(Types::KeyframeablePropertyType::DepthOfFieldBokehBlades,
                                                ICON_FA_CAMERA " DOF Bokeh Blades",
-                                               Types::KeyframeValueType::FloatingPoint, 0, 9);
+                                               Types::KeyframeValueType::FloatingPoint, 0, 10);
     Types::KeyframeableProperty dofBokehHighlights(Types::KeyframeablePropertyType::DepthOfFieldBokehHighlights,
                                                    ICON_FA_CAMERA " DOF Bokeh Highlights",
                                                    Types::KeyframeValueType::FloatingPoint, 0, 4);
@@ -264,6 +264,36 @@ namespace IWXMVM::Components
     Types::KeyframeableProperty dofCinematicFringe(Types::KeyframeablePropertyType::DepthOfFieldCinematicFringe,
                                                    ICON_FA_CAMERA " DOF Chromatic Aberration",
                                                    Types::KeyframeValueType::FloatingPoint, 0, 1);
+    Types::KeyframeableProperty dofTiltBlur(Types::KeyframeablePropertyType::DepthOfFieldTiltBlur,
+                                            ICON_FA_CAMERA " DOF Tilt Shift", Types::KeyframeValueType::FloatingPoint,
+                                            0, 1);
+    Types::KeyframeableProperty dofTiltPosition(Types::KeyframeablePropertyType::DepthOfFieldTiltPosition,
+                                                ICON_FA_CAMERA " DOF Tilt Position",
+                                                Types::KeyframeValueType::FloatingPoint, 0, 1);
+    Types::KeyframeableProperty dofTiltAngle(Types::KeyframeablePropertyType::DepthOfFieldTiltAngle,
+                                             ICON_FA_CAMERA " DOF Tilt Angle", Types::KeyframeValueType::FloatingPoint,
+                                             -90, 90);
+    Types::KeyframeableProperty dofTiltWidth(Types::KeyframeablePropertyType::DepthOfFieldTiltWidth,
+                                             ICON_FA_CAMERA " DOF Tilt Width", Types::KeyframeValueType::FloatingPoint,
+                                             0, 1);
+    Types::KeyframeableProperty dofTiltSoftness(Types::KeyframeablePropertyType::DepthOfFieldTiltSoftness,
+                                                ICON_FA_CAMERA " DOF Tilt Softness",
+                                                Types::KeyframeValueType::FloatingPoint, 0, 1);
+    Types::KeyframeableProperty dofDiopterEnabled(Types::KeyframeablePropertyType::DepthOfFieldDiopterEnabled,
+                                                  ICON_FA_CAMERA " DOF Split Diopter",
+                                                  Types::KeyframeValueType::FloatingPoint, 0, 1);
+    Types::KeyframeableProperty dofDiopterPosition(Types::KeyframeablePropertyType::DepthOfFieldDiopterPosition,
+                                                   ICON_FA_CAMERA " DOF Diopter Position",
+                                                   Types::KeyframeValueType::FloatingPoint, 0, 1);
+    Types::KeyframeableProperty dofDiopterAngle(Types::KeyframeablePropertyType::DepthOfFieldDiopterAngle,
+                                                ICON_FA_CAMERA " DOF Diopter Angle",
+                                                Types::KeyframeValueType::FloatingPoint, -180, 180);
+    Types::KeyframeableProperty dofDiopterSoftness(Types::KeyframeablePropertyType::DepthOfFieldDiopterSoftness,
+                                                   ICON_FA_CAMERA " DOF Diopter Softness",
+                                                   Types::KeyframeValueType::FloatingPoint, 0, 1);
+    Types::KeyframeableProperty dofDiopterDistance(Types::KeyframeablePropertyType::DepthOfFieldDiopterDistance,
+                                                   ICON_FA_CAMERA " DOF Diopter Distance",
+                                                   Types::KeyframeValueType::FloatingPoint, 0, 5000);
     Types::KeyframeableProperty dofBlurStrength(Types::KeyframeablePropertyType::DepthOfFieldBlurStrength,
                                                 ICON_FA_WIND " Blur Strength",
                                                 Types::KeyframeValueType::FloatingPoint, 0, 0.3f);
@@ -373,6 +403,16 @@ namespace IWXMVM::Components
         InitializeProperty(dofCinematicIntensity);
         InitializeProperty(dofCinematicEdge);
         InitializeProperty(dofCinematicFringe);
+        InitializeProperty(dofTiltBlur);
+        InitializeProperty(dofTiltPosition);
+        InitializeProperty(dofTiltAngle);
+        InitializeProperty(dofTiltWidth);
+        InitializeProperty(dofTiltSoftness);
+        InitializeProperty(dofDiopterEnabled);
+        InitializeProperty(dofDiopterPosition);
+        InitializeProperty(dofDiopterAngle);
+        InitializeProperty(dofDiopterSoftness);
+        InitializeProperty(dofDiopterDistance);
         InitializeProperty(cameraShakeIntensity);
         InitializeProperty(cameraShakeRotation);
         InitializeProperty(cameraShakePosition);

@@ -48,6 +48,9 @@ struct D2D1_PIXEL_FORMAT
 #include "Components/SkyReplace.hpp"
 #include "Components/LensDirt.hpp"
 #include "Components/Lens.hpp"
+#include "Components/ApertureImage.hpp"
+#include "Components/ApertureSamples.hpp"
+#include "Components/LensBand.hpp"
 #include "Components/Rendering.hpp"
 #include "Utilities/Faults.hpp"
 #include "Utilities/HdrImage.hpp"
@@ -397,6 +400,22 @@ namespace IWXMVM::D3D11
         ID3D11ShaderResourceView* dirtImageView = nullptr;
         std::string dirtImagePath;
         UINT dirtImageWidth = 0, dirtImageHeight = 0;
+
+        // The lens blur's aperture image (Components::ApertureImage): its picture as read (at most 256 across, kept to
+        // make the shape again when its turn or Invert changes), the shape made of it as a 128 x 128 picture with its
+        // mips (what the shader's apertureImage reads, t9) and the table of its places the gather takes its taps from
+        ID3D11ShaderResourceView* apertureView = nullptr;
+        std::string aperturePath;
+        std::vector<std::uint8_t> apertureSource;
+        int apertureSourceWidth = 0, apertureSourceHeight = 0;
+        float apertureRotation = 0.0f;
+        bool apertureInvert = false;
+        bool apertureTried = false;  // the shape was made as of the two just above...
+        bool apertureMade = false;   // ...and it is on the card
+        std::array<Components::ApertureSamples::Tap, Components::ApertureSamples::TAPS> apertureTaps{};
+        // the lens's tilt shift, split diopter and aperture image didn't compile: left out from then on, the lens
+        // blur as it was before them
+        std::atomic<bool> lensExtrasFailed = false;
 
         // The lens flare (Components::LensFlare): drawn added to the frame
         bool flareTried = false;
@@ -1153,6 +1172,115 @@ namespace IWXMVM::D3D11
             }
         }
 
+        // An image file's first frame as 8 bit RGBA pixels at no more than `maxSide` across (WIC makes it smaller as it
+        // decodes it, so a photograph of any size takes room for the small copy), or why not (`problem`, for the editor).
+        // Nothing is thrown.
+        bool ReadSmallImage(const std::string& path, UINT maxSide, std::vector<std::uint8_t>& pixels, int& width,
+                            int& height, std::string& problem)
+        {
+            problem.clear();
+            pixels.clear();
+            width = height = 0;
+            try
+            {
+                const auto file = PathUtils::FromUtf8(path);
+                std::error_code error;
+                const auto size = std::filesystem::file_size(file, error);
+                if (error)
+                {
+                    problem = "the file couldn't be opened";
+                    return false;
+                }
+                if (size == 0)
+                {
+                    problem = "the file is empty";
+                    return false;
+                }
+                // (a shape for a bokeh is small: a file of many megabytes is no such picture)
+                constexpr std::uintmax_t MAX_APERTURE_FILE_BYTES = 64ull << 20;
+                if (size > MAX_APERTURE_FILE_BYTES)
+                {
+                    problem = std::format("the file is {} MB, and the most it takes is {} MB", size >> 20,
+                                          MAX_APERTURE_FILE_BYTES >> 20);
+                    return false;
+                }
+                std::ifstream stream(file, std::ios::binary);
+                if (!stream)
+                {
+                    problem = "the file couldn't be opened";
+                    return false;
+                }
+                std::vector<char> bytes(static_cast<std::size_t>(size));
+                stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+                if (static_cast<std::size_t>(stream.gcount()) != bytes.size())
+                {
+                    problem = "the file couldn't be read all the way through";
+                    return false;
+                }
+                Fault fault;
+                D3DX11_IMAGE_INFO info{};
+                const auto infoResult = ImageInfoCatching(bytes.data(), bytes.size(), &info, &fault);
+                if (fault.happened)
+                {
+                    problem = "the game's image reader failed on it";
+                    LOG_ERROR("D3DX11 faulted on the header of the aperture image {} ({}); {}", path,
+                              DescribeFault(fault), Faults::DescribeMemory());
+                    return false;
+                }
+                if (FAILED(infoResult) || info.Width == 0 || info.Height == 0)
+                {
+                    problem = std::format("it isn't a picture the game can read ({:#x})",
+                                          static_cast<std::uint32_t>(infoResult));
+                    return false;
+                }
+                const double scale = std::min(1.0, static_cast<double>(maxSide) / std::max(info.Width, info.Height));
+                const UINT targetWidth = std::max<UINT>(1, static_cast<UINT>(std::lround(info.Width * scale)));
+                const UINT targetHeight = std::max<UINT>(1, static_cast<UINT>(std::lround(info.Height * scale)));
+                pixels.assign(static_cast<std::size_t>(targetWidth) * targetHeight * 4, 0);
+                const auto decoded = DecodeCatching(bytes.data(), bytes.size(), targetWidth, targetHeight, pixels.data(),
+                                                    &fault);
+                if (fault.happened)
+                {
+                    pixels.clear();
+                    problem = "the game's image reader failed on it";
+                    LOG_ERROR("WIC faulted reading the aperture image {} ({}); {}", path, DescribeFault(fault),
+                              Faults::DescribeMemory());
+                    return false;
+                }
+                if (FAILED(decoded))
+                {
+                    pixels.clear();
+                    problem = std::format("it isn't a picture the game can read ({:#x})",
+                                          static_cast<std::uint32_t>(decoded));
+                    return false;
+                }
+                width = static_cast<int>(targetWidth);
+                height = static_cast<int>(targetHeight);
+                return true;
+            }
+            catch (const std::bad_alloc&)
+            {
+                pixels.clear();
+                problem = "the game is out of memory for it: restart the game";
+                LOG_ERROR("Out of memory reading the aperture image {}; {}", path, Faults::DescribeMemory());
+                ToastMemory("T6Iris can't read that image, the game hasn't the memory for it: restart the game");
+                return false;
+            }
+            catch (const std::exception& exception)
+            {
+                pixels.clear();
+                problem = std::format("it couldn't be read ({})", exception.what());
+                return false;
+            }
+            catch (...)
+            {
+                pixels.clear();
+                problem = "it couldn't be read";
+                LOG_ERROR("The aperture image {} couldn't be read: {}", path, Faults::DescribeLast());
+                return false;
+            }
+        }
+
         // The format a view of a back buffer of this format reads it in: a typeless one has none of its own
         DXGI_FORMAT ViewFormat(DXGI_FORMAT format)
         {
@@ -1229,8 +1357,25 @@ namespace IWXMVM::D3D11
             autoInfoAt = 0;
         }
 
+        // The aperture image's shape on the card let go (made again from its picture when it is next wanted)
+        void ReleaseAperture()
+        {
+            SafeRelease(apertureView);
+            apertureTried = apertureMade = false;
+        }
+
+        // and its picture too
+        void ForgetAperture()
+        {
+            ReleaseAperture();
+            aperturePath.clear();
+            apertureSource = {};
+            apertureSourceWidth = apertureSourceHeight = 0;
+        }
+
         void ReleaseScreenBlur()
         {
+            ReleaseAperture();
             ReleaseCinematic();
             SafeRelease(blurVertexShader);
             SafeRelease(blurPixelShader);
@@ -1541,6 +1686,7 @@ namespace IWXMVM::D3D11
             ReleaseLensRain();
             ReleaseParticles();
             ReleaseDirt();
+            ForgetAperture();
             ReleaseLens();
             SafeRelease(opaqueBlendState);
             SafeRelease(gameViewShader);
@@ -1700,7 +1846,7 @@ namespace IWXMVM::D3D11
         // The screen blur: one triangle over the frame, taking many taps along a line through each pixel (centred on it
         // for the directional blur, towards the centre for the radial one), each pixel's taps moved a little by a
         // noise so few taps don't show as copies
-        constexpr char SCREEN_BLUR_SHADER[] = R"(
+        constexpr char SCREEN_BLUR_SHADER_A[] = R"(
 cbuffer Blur : register(b0)
 {
     float2 direction;  // directional: the smear, in uv
@@ -1739,11 +1885,18 @@ cbuffer Blur : register(b0)
     float autoRack;        // auto focus: about how long it takes to move to a new subject, in seconds (0 at once)
     float autoPeople;      // auto focus: how many of autoAnchors there are (0: the depth alone finds the subject)
     float4 autoAnchors[16];  // auto focus: the people in frame, a head then a chest each: where on the picture (uv), how far along the view, and half their width across (uv)
+    float4 tiltLine;       // lens tilt shift: its band's line (x, y: the way it faces, z: how far along that from the picture's middle, in picture heights) and half its width
+    float4 tiltInfo;       // lens tilt shift: x the most it blurs (pixels, 0 none), y how far past the band's edge it takes to get there (picture heights)
+    float4 diopterLine;    // lens split diopter: its line (as the tilt shift's) and half its seam's width
+    float4 diopterInfo;    // lens split diopter: x 1 on, y its second focus distance
+    float4 apertureInfo;   // lens: x 1 the bokeh is the aperture image's (apertureImage, apertureTable)
+    float4 apertureTable[128];  // the aperture image's 256 taps, two to a register (x0 y0 x1 y1): places in its unit disc, y down
 };
 Texture2D frame : register(t0);
 Texture2D<float> depth : register(t1);          // linear: each pixel's distance from the camera
 Texture2D<float4> smoothedFocus : register(t2);  // the focus (x), 1 x 1: Follow Pin's, or Auto's with its state (autoFocusNext)
 Texture2D<float> hardwareDepth : register(t3);  // the depth buffer
+Texture2D<float> apertureImage : register(t9);  // the lens's aperture image: how much light each place of its unit disc lets through (128 x 128, with mips)
 SamplerState clampSampler : register(s0);
 SamplerState pointSampler : register(s1);
 
@@ -2141,23 +2294,72 @@ float signedCoc(float d, float s, float scale)
     return clamp(scale * (d - s) / d, -maxRadius, maxRadius);
 }
 
-// the blur at depth d, the focus being s (scale: lensScale(s)): that of the focus, or of the second focus where that is
-// less, so both stay sharp
-float lensCocAt(float d, float s, float scale)
+#ifdef IRIS_LENS_EXTRAS
+// The tilt shift and the split diopter each have a line across the picture (a unit normal in picture heights, and how far
+// its middle is along that from the picture's middle). How far a point is from it, in picture heights: above 0 on the
+// side the normal points to
+float bandDistance(float2 uv, float3 band)
+{
+    return (uv.x - 0.5f) * aspect * band.x + (uv.y - 0.5f) * band.y - band.z;
+}
+// the tilt shift's blur at uv (pixels): none in its band, a smooth step up to the most past its edges, whatever the depth
+float tiltBlurAt(float2 uv)
+{
+    if (tiltInfo.x <= 0.0f)
+        return 0.0f;
+    float away = max(abs(bandDistance(uv, tiltLine.xyz)) - tiltLine.w, 0.0f);
+    float t = saturate(away / tiltInfo.y);
+    return tiltInfo.x * t * t * (3.0f - 2.0f * t);
+}
+// how much of the second focus uv has, 0 to 1: all on the side its line's normal points to, none on the other
+float diopterAt(float2 uv)
+{
+    float t = saturate((bandDistance(uv, diopterLine.xyz) + diopterLine.w) / (2.0f * diopterLine.w));
+    return t * t * (3.0f - 2.0f * t);
+}
+#else
+float tiltBlurAt(float2 uv)
+{
+    return 0.0f;
+}
+float diopterAt(float2 uv)
+{
+    return 0.0f;
+}
+#endif
+
+// the blur at depth d (at uv), the focus being s (scale: lensScale(s)): that of the focus, or of the second focus where
+// that is less, so both stay sharp. The split diopter has its second focus distance on its side of its line, and across
+// its seam a mix of the two blurs' sizes (a mix of their signs would be sharp where they cross). The tilt shift's blur is
+// the least there is, on whichever side of the focus the depth is (the far side at the focus itself)
+float lensCocAt(float d, float s, float scale, float2 uv)
 {
     float c = signedCoc(d, s, scale);
+    if (diopterInfo.x > 0.5f)
+    {
+        float m = diopterAt(uv);
+        if (m > 0.0f)
+        {
+            float second = signedCoc(d, diopterInfo.y, lensScale(diopterInfo.y));
+            float size = lerp(abs(c), abs(second), m);
+            c = (m < 0.5f ? c : second) < 0.0f ? -size : size;
+        }
+    }
     if (focus2 > 0.0f)
     {
         float other = signedCoc(d, focus2, lensScale(focus2));
         if (abs(other) < abs(c))
             c = other;
     }
+    float tilt = tiltBlurAt(uv);
+    if (tilt > abs(c))
+        c = c < 0.0f ? -tilt : tilt;
     return c;
 }
-float lensCoc(float d)
+float lensCoc(float d, float2 uv)
 {
     float s = focusNow();
-    return lensCocAt(d, s, lensScale(s));
+    return lensCocAt(d, s, lensScale(s), uv);
 }
 
 // Highlights: a small bright spot (a light, a glint: brighter than everything a few pixels round it) made brighter for
@@ -2250,7 +2452,7 @@ void fringeTap(int i, float2 uv, float2 reach, float s, float scale, float own, 
     float r;
     float2 way;
     float2 at = fringeAt(i, uv, reach, r, way);
-    float c = abs(lensCocAt(sceneDepth(at), s, scale));
+    float c = abs(lensCocAt(sceneDepth(at), s, scale, at));
     float thing = fringeThing(c, low, high);
     float3 colour = frame.SampleLevel(pointSampler, at, 0).rgb;
     float rimWeight = r <= nearest + 0.25f ? thing : 0.0f;
@@ -2287,7 +2489,7 @@ float fringeBlur(float2 uv, float own, float3 colour)
         float r;
         float2 way;
         float2 at = fringeAt(i, uv, reach, r, way);
-        float c = abs(lensCocAt(sceneDepth(at), s, scale));
+        float c = abs(lensCocAt(sceneDepth(at), s, scale, at));
         float thing = fringeThing(c, low, high);
         cover += thing;
         if (thing > 0.5f && r < nearest)
@@ -2347,7 +2549,7 @@ float3 prepareTaps(float2 uv, out float nearest, out float raw)
     nearest = 1000000.0f;
     [unroll] for (int i = 0; i < 4; ++i)
     {
-        cocs[i] = lensCoc(sceneDepth(uv + offsets[i]));
+        cocs[i] = lensCoc(sceneDepth(uv + offsets[i]), uv + offsets[i]);
         colors[i] = frame.SampleLevel(pointSampler, uv + offsets[i], 0).rgb;
         nearest = min(nearest, cocs[i]);
     }
@@ -2372,10 +2574,14 @@ float nearestBlur(float2 uv)
     float2 half_ = pixel * 0.5f;
     float s = focusNow();
     float scale = lensScale(s);
-    float nearest = lensCocAt(sceneDepth(uv + float2(-half_.x, -half_.y)), s, scale);
-    nearest = min(nearest, lensCocAt(sceneDepth(uv + float2(half_.x, -half_.y)), s, scale));
-    nearest = min(nearest, lensCocAt(sceneDepth(uv + float2(-half_.x, half_.y)), s, scale));
-    return min(nearest, lensCocAt(sceneDepth(uv + float2(half_.x, half_.y)), s, scale));
+    float2 corner0 = uv + float2(-half_.x, -half_.y);
+    float2 corner1 = uv + float2(half_.x, -half_.y);
+    float2 corner2 = uv + float2(-half_.x, half_.y);
+    float2 corner3 = uv + float2(half_.x, half_.y);
+    float nearest = lensCocAt(sceneDepth(corner0), s, scale, corner0);
+    nearest = min(nearest, lensCocAt(sceneDepth(corner1), s, scale, corner1));
+    nearest = min(nearest, lensCocAt(sceneDepth(corner2), s, scale, corner2));
+    return min(nearest, lensCocAt(sceneDepth(corner3), s, scale, corner3));
 }
 float4 lensPrepare(VS_OUTPUT input) : SV_Target
 {
@@ -2437,8 +2643,11 @@ float lensTileDilate(VS_OUTPUT input) : SV_Target
     return most;
 }
 
-)"
-                                                R"(// The gather: rings of taps shaped as the aperture, out to the most blur that can reach this pixel, in three lots.
+)";
+
+        // (the shader's second half: a string joined from literals may be 65,535 bytes at most, so the shader is in two
+        // and joined when it's compiled: BlurShaderSource)
+        constexpr char SCREEN_BLUR_SHADER_B[] = R"(// The gather: rings of taps shaped as the aperture, out to the most blur that can reach this pixel, in three lots.
 // Those of this pixel's own layer or behind a far pixel count as much as their blur covers it (softly, at its edge; a
 // farther one's no more than twice this pixel's own: what's behind doesn't spread over a sharper thing in front).
 // Those nearer than it (a near blur over this pixel) are a layer in front: its colour, and how much of this pixel it
@@ -2464,6 +2673,136 @@ float bokehShape(float2 offset, float2 eyeAxis, float size, float rims)
     rim *= rim;
     return inside * lerp(1.0f, 0.3f + 2.1f * rim * rim, rims);
 }
+#ifdef IRIS_LENS_EXTRAS
+// The aperture image (Bokeh Shape: Image): the light a place of a disc of this radius lets through, q pixels from its
+// middle, 0 to 1 (y down). A smaller mip the smaller the disc, so its edge is soft by about a pixel, as the rings'
+float apertureAt(float2 q, float size)
+{
+    float lod = clamp(log2(64.0f / max(size, 1.0f)), 0.0f, 6.0f);
+    return apertureImage.SampleLevel(clampSampler, 0.5f + 0.5f * q / max(size, 0.5f), lod);
+}
+// tap n of the image's table (of 256, spread over the shape as its light is): a place in its unit disc
+float2 apertureTap(int n)
+{
+    float4 pair = apertureTable[(n & 255) >> 1];
+    return (n & 1) != 0 ? pair.zw : pair.xy;
+}
+// how much a tap counts, from how much of its disc is over this pixel (tapDisc: the disc is the tap's, its middle the
+// tap, and this pixel is at minus offset in it; else this pixel's own is, and the tap is at offset in it), against the
+// rings' (the ring's radius against the disc's) or the aperture image's (the picture at that place, its cat's eye and
+// brighter rim as bokehShape's)
+float tapCover(float2 offset, bool tapDisc, float2 eyeAxis, float size, float rims, float ringRadius)
+{
+    if (apertureInfo.x > 0.5f)
+    {
+        float2 q = tapDisc ? -offset : offset;
+        float2 half_ = eyeAxis * size * 0.5f;
+        float inside = apertureAt(q, size);
+        if (swirl > 0.0f)
+            inside = min(apertureAt(q + half_, size), apertureAt(q - half_, size));
+        if (rims <= 0.0f)
+            return inside;
+        float farthest = max(length(q + half_), length(q - half_));
+        float rim = saturate(farthest / max(size, 1.0f));
+        rim *= rim;
+        return inside * lerp(1.0f, 0.3f + 2.1f * rim * rim, rims);
+    }
+    return saturate((size - ringRadius) * 0.5f + 0.5f) * bokehShape(offset, eyeAxis, size, rims);
+}
+float4 lensGather(VS_OUTPUT input) : SV_Target
+{
+    float4 centre = halfSize.Load(int3(input.pos.xy, 0));
+    float own = abs(centre.w);
+    float search = max(own, tiles.Load(int3(int2(input.pos.xy) / 8, 0)));
+    if (search < 1.5f)
+        return float4(centre.rgb, 0.0f);
+
+    // (rings about 2 half size pixels apart, at most 10: 440 taps, on a quarter of the pixels. The aperture image's taps
+    // go through the same loops, 7 rings at most: 224 taps, each the next of the image's table from a place of this
+    // pixel's own)
+    bool image = apertureInfo.x > 0.5f;
+    int rings = image ? (int)clamp(ceil(search / 2.5f), 3.0f, 7.0f) : (int)clamp(ceil(search / 4.0f), 2.0f, 10.0f);
+    int tapIndex = image ? (int)(noise(input.pos.xy + 31.0f) * 256.0f) : 0;
+    float jitter = noise(input.pos.xy) * 6.28318531f;
+    float shift = noise(input.pos.yx + 17.0f) - 0.5f;
+    bool nearCentre = centre.w < -1.0f;
+    float3 back = centre.rgb;
+    float backTotal = 1.0f;
+    float3 front = 0.0f;
+    float frontTotal = 0.0f;
+    float3 behind = 0.0f;
+    float behindTotal = 0.0f;
+    float behindCover = 0.0f;
+    float taps = 1.0f;
+    float behindReach = own * 0.15f + 3.0f;
+    // Swirl: towards the picture's edges a lens's barrel cuts into its aperture, so a blur's disc is what two discs
+    // share, the second moved along the line from the picture's middle (a cat's eye lying across that line, which
+    // is the swirl); as far as the blur's radius times this, and that much less of a whole disc (as much brighter)
+    float2 fromMiddle = (input.uv - 0.5f) / pixel;
+    float eyeShift = swirl * 1.7f * saturate(length(fromMiddle) / (0.4f * length(1.0f / pixel)));
+    float2 eyeAxis = fromMiddle / max(length(fromMiddle), 0.001f) * eyeShift;
+    float eyeArea = max(0.63661977f * (acos(eyeShift * 0.5f) - eyeShift * 0.5f * sqrt(1.0f - eyeShift * eyeShift * 0.25f)), 0.1f);
+    [loop] for (int ringIndex = 1; ringIndex <= rings; ++ringIndex)
+    {
+        int count = ringIndex * 8;
+        float ringRadius = search * (ringIndex + shift * 0.5f) / rings;
+        [loop] for (int i = 0; i < count; ++i)
+        {
+            float angle = (i + 0.5f * (ringIndex & 1)) * 6.28318531f / count + jitter;
+            float distance = ringRadius * apertureShape(angle);
+            float2 offset = float2(cos(angle), sin(angle)) * distance;
+            float tapRing = ringRadius;
+            if (image)
+            {
+                // (a tap of the image: a light there has this pixel in its disc where the shape is, so the tap is at
+                // minus that place from this pixel. None is turned, which would turn the shape)
+                float2 place = apertureTap(tapIndex);
+                tapIndex += 1;
+                offset = -place * search;
+                tapRing = length(place) * search;
+            }
+            float2 uv = input.uv + offset * bokehScale * pixel;
+            // (its colour blended between the pixels about it, so a small light isn't missed between taps; its blur
+            // the one pixel's: a blend of two blurs is neither)
+            float4 tap = float4(halfSize.SampleLevel(clampSampler, uv, 0).rgb, halfSize.SampleLevel(pointSampler, uv, 0).w);
+            float size = abs(tap.w);
+            taps += 1.0f;
+            // (against the ring's radius, not the tap's distance: the aperture's corners are its own)
+            if (tap.w < centre.w - 1.0f && tap.w < -1.0f)
+            {
+                // (the taps are spread over the search's disc, its blur over its own: so many times a tap each)
+                float covers = tapCover(offset, true, eyeAxis, size, 0.0f, tapRing) / eyeArea;
+                float w = covers * min(search * search / max(size * size, 1.0f), 16.0f);
+                front += tap.rgb * w;
+                frontTotal += w;
+            }
+            else if (nearCentre && tap.w > centre.w + 1.0f)
+            {
+                float covers = tapCover(offset, false, eyeAxis, own, 0.0f, tapRing);
+                float w = covers / (1.0f + ringRadius * ringRadius / (behindReach * behindReach));
+                behind += tap.rgb * w;
+                behindTotal += w;
+                behindCover += covers;
+            }
+            else
+            {
+                if (tap.w > centre.w)
+                    size = min(size, own * 2.0f);
+                float covers = tapCover(offset, true, eyeAxis, size, nearCentre ? 0.0f : ring, tapRing);
+                back += tap.rgb * covers;
+                backTotal += covers;
+            }
+        }
+    }
+    float3 color = back / backTotal;
+    if (behindTotal > 0.0f)
+        color = lerp(behind / behindTotal, color, backTotal / (backTotal + behindCover));
+    float alpha = saturate(frontTotal / taps);
+    if (frontTotal > 0.0f)
+        color = lerp(color, front / frontTotal, alpha);
+    return float4(color, alpha);
+}
+#else
 float4 lensGather(VS_OUTPUT input) : SV_Target
 {
     float4 centre = halfSize.Load(int3(input.pos.xy, 0));
@@ -2544,13 +2883,14 @@ float4 lensGather(VS_OUTPUT input) : SV_Target
         color = lerp(color, front / frontTotal, alpha);
     return float4(color, alpha);
 }
+#endif
 
 )"
                                                 R"(float4 lensComposite(VS_OUTPUT input) : SV_Target
 {
     float3 sharp = frame.SampleLevel(clampSampler, input.uv, 0).rgb;
     float centreDepth = sceneDepth(input.uv);
-    float signedRadius = lensCoc(centreDepth);
+    float signedRadius = lensCoc(centreDepth, input.uv);
     float radius = abs(signedRadius);
     if (showFocus > 0.5f)
     {
@@ -2705,6 +3045,57 @@ DISC discVs(uint id : SV_VertexID)
     output.info = float4(radius, where_, 0.0f);
     return output;
 }
+#ifdef IRIS_LENS_EXTRAS
+// the aperture image's light at p (pixels from a disc's middle) of a disc of this radius, through a cat's eye: the two
+// copies of it, each moved by the eye, share what lets light through (lod: the mip, for a soft edge)
+float apertureDisc(float2 p, float2 eye, float radius, float lod)
+{
+    return min(apertureImage.SampleLevel(clampSampler, 0.5f + 0.5f * (p + eye) / radius, lod),
+               apertureImage.SampleLevel(clampSampler, 0.5f + 0.5f * (p - eye) / radius, lod));
+}
+float4 discPs(DISC input) : SV_Target
+{
+    float radius = input.info.x;
+    float2 p = input.local * (radius + discMargin(radius));
+    float far_ = length(p);
+    float edge = max(1.5f, bokehEdge * radius * 0.5f);
+    // (Swirl's cat's eye, from where the light is: two discs, each moved half the way off along the line from the
+    // picture's middle, share the disc)
+    float2 fromMiddle = (input.info.yz - 0.5f) / pixel;
+    float2 outward = fromMiddle / max(length(fromMiddle), 0.001f);
+    float towardsEdge = saturate(length(fromMiddle) / (0.4f * length(1.0f / pixel)));
+    float2 eye = outward * (swirl * 1.7f * towardsEdge) * radius * 0.5f;
+    // (the chromatic aberration, a lens's: red's disc moved out from the picture's middle and blue's in, green's
+    // where it is, by a part of the disc's size that grows towards the picture's edges; a light is what its colours
+    // reach, so one side of it is edged red and the other blue)
+    float2 split = outward * (bokehFringe * radius * 0.12f * (0.3f + 0.7f * towardsEdge));
+    float3 farthest = float3(discFar(p - split, eye), discFar(p, eye), discFar(p + split, eye));
+    float3 inside;
+    if (apertureInfo.x > 0.5f)
+    {
+        // (the aperture image's shape: the picture through the cat's eye's two copies, for each colour's place, a smaller
+        // mip as the edge is softer)
+        float lod = clamp(log2(max(64.0f * edge / max(radius, 1.0f), 1.0f)), 0.0f, 6.0f);
+        inside = float3(apertureDisc(p - split, eye, radius, lod), apertureDisc(p, eye, radius, lod),
+                        apertureDisc(p + split, eye, radius, lod));
+    }
+    else
+    {
+        float3 reach = radius * float3(apertureShape(atan2(p.y - split.y, p.x - split.x)), apertureShape(atan2(p.y, p.x)),
+                                       apertureShape(atan2(p.y + split.y, p.x + split.x)));
+        inside = saturate((reach - farthest) / edge + 0.5f);
+    }
+    float rim = saturate(farthest.y / max(radius, 1.0f));
+    rim *= rim;
+    float rims = lerp(1.0f, 0.3f + 2.1f * rim * rim, ring);
+    // (the half size pixel here: sharper than the light, so nearer, it takes the disc no farther than twice its blur)
+    float halfWidth, halfHeight;
+    preparedHalf.GetDimensions(halfWidth, halfHeight);
+    float own = abs(nearestBlur((input.pos.xy + 0.5f) / float2(halfWidth, halfHeight)));
+    float seen = saturate((own * 2.0f + 1.5f - far_) * 0.5f + 0.5f);
+    return float4(input.color.rgb * inside * rims * seen, 1.0f);
+}
+#else
 float4 discPs(DISC input) : SV_Target
 {
     float radius = input.info.x;
@@ -2735,6 +3126,7 @@ float4 discPs(DISC input) : SV_Target
     float seen = saturate((own * 2.0f + 1.5f - far_) * 0.5f + 0.5f);
     return float4(input.color.rgb * inside * rims * seen, 1.0f);
 }
+#endif
 // A multi-pass capture's Depth pass: white near, black at focus (the pass's distance) and beyond, black where nothing is
 float4 depthPass(VS_OUTPUT input) : SV_Target
 {
@@ -2980,16 +3372,65 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             float autoRack;
             float autoPeople;
             float autoAnchors[16][4];
+            // the lens's tilt shift and split diopter (Components::LensBand: the shader's tiltBlurAt and diopterAt do
+            // what it does), and the aperture image's taps, two to a register (x0 y0 x1 y1)
+            float tiltLine[4];
+            float tiltInfo[4];
+            float diopterLine[4];
+            float diopterInfo[4];
+            float apertureInfo[4];
+            float apertureTable[Components::ApertureSamples::TAPS / 2][4];
         };
         static_assert(sizeof(BlurConstants) % 16 == 0);
-        static_assert(sizeof(BlurConstants) == 26 * 16, "the HLSL's cbuffer: 10 registers and the 16 anchors");
+        static_assert(Components::ApertureSamples::TAPS == 256, "the HLSL's apertureTable and its mask");
+        static_assert(sizeof(BlurConstants) == (26 + 5 + 128) * 16,
+                      "the HLSL's cbuffer: 10 registers, the 16 anchors, 5 for the tilt shift, split diopter and aperture "
+                      "image, and the aperture's 128 of taps");
+
+        // the shader's source, its two halves joined (once)
+        const std::string& BlurShaderSource()
+        {
+            static const std::string source = std::string(SCREEN_BLUR_SHADER_A, sizeof(SCREEN_BLUR_SHADER_A) - 1) +
+                                              std::string(SCREEN_BLUR_SHADER_B, sizeof(SCREEN_BLUR_SHADER_B) - 1);
+            return source;
+        }
+
+        // The lens blur was made before the extras (the tilt shift, the split diopter and the aperture image) didn't
+        // compile: it is made again, all of it, without them
+        std::atomic<bool> lensExtrasRebuild = false;
 
         bool CompileBlurShader(const char* entry, const char* target, ID3DBlob*& code)
         {
+            const auto& source = BlurShaderSource();
             ID3DBlob* errors = nullptr;
             const auto refusals = compileRefusals.load();
-            const auto result = GuardedCompile(SCREEN_BLUR_SHADER, sizeof(SCREEN_BLUR_SHADER) - 1, "ScreenBlur", nullptr,
-                                                nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+            const auto faults = compilerFaults.load();
+            HRESULT result = E_FAIL;
+            if (!lensExtrasFailed)
+            {
+                // (the shader has the lens's tilt shift, split diopter and aperture image where this is defined)
+                const D3D_SHADER_MACRO extras[] = {{"IRIS_LENS_EXTRAS", "1"}, {nullptr, nullptr}};
+                result = GuardedCompile(source.data(), source.size(), "ScreenBlur", extras, nullptr, entry, target,
+                                        D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                // (not one left alone for want of memory, or faulted: the shader itself didn't compile, which the
+                // extras may be why. The lens goes on without them, as it was before them)
+                if (FAILED(result) && compileRefusals == refusals && compilerFaults == faults)
+                {
+                    LOG_ERROR("Couldn't compile the screen blur's {} with the lens's tilt shift, split diopter and "
+                              "aperture image ({}): the lens is made without them from now on",
+                              entry, errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+                    lensExtrasFailed = true;
+                    lensExtrasRebuild = true;
+                    ToastMemory("T6Iris couldn't prepare the lens's tilt shift, split diopter and aperture image: the "
+                                "rest of the lens blur works (the log says why)");
+                }
+            }
+            if (lensExtrasFailed)
+            {
+                SafeRelease(errors);
+                result = GuardedCompile(source.data(), source.size(), "ScreenBlur", nullptr, nullptr, entry, target,
+                                        D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+            }
             // (one left alone for want of memory was said so already)
             if (FAILED(result) && compileRefusals == refusals)
                 LOG_ERROR("Couldn't compile the screen blur's {} ({})", entry,
@@ -5904,9 +6345,102 @@ float4 ps(VS_OUT input) : SV_Target
             state.Restore();
         }
 
+        // The aperture image ready to draw with: its picture read (again when its file changes) and made a shape (again
+        // when its turn or Invert does) and put on the card. False when there is none to use, and why is said in the
+        // editor: the bokeh is round then.
+        bool PrepareAperture()
+        {
+            namespace Samples = Components::ApertureSamples;
+            const auto wanted = Components::ApertureImage::GetSettings();
+            if (wanted.imagePath.empty())
+            {
+                // (none chosen: nothing to say, and nothing kept)
+                if (!aperturePath.empty())
+                    ForgetAperture();
+                return false;
+            }
+            if (wanted.imagePath != aperturePath)
+            {
+                ForgetAperture();
+                aperturePath = wanted.imagePath;
+                Components::ApertureImage::SetImageError(wanted.imagePath, std::string());
+                std::string problem;
+                if (!ReadSmallImage(wanted.imagePath, Samples::MAX_SOURCE_SIDE, apertureSource, apertureSourceWidth,
+                                    apertureSourceHeight, problem))
+                {
+                    LOG_ERROR("Couldn't read the aperture image {}: {}", wanted.imagePath, problem);
+                    Components::ApertureImage::SetImageError(wanted.imagePath, problem);
+                    return false;
+                }
+                LOG_INFO("Read the aperture image {} ({}x{})", wanted.imagePath, apertureSourceWidth,
+                         apertureSourceHeight);
+            }
+            // (one that couldn't be read is said so, and not tried again until another is chosen)
+            if (apertureSource.empty())
+                return false;
+            if (apertureTried && apertureRotation == wanted.rotation && apertureInvert == wanted.invert)
+                return apertureMade && apertureView;
+
+            SafeRelease(apertureView);
+            apertureTried = true;
+            apertureMade = false;
+            apertureRotation = wanted.rotation;
+            apertureInvert = wanted.invert;
+            std::string problem;
+            const auto shape = Samples::Make(apertureSource.data(), apertureSourceWidth, apertureSourceHeight,
+                                             wanted.rotation, wanted.invert, problem);
+            if (!shape)
+            {
+                LOG_ERROR("The aperture image {} makes no shape: {}", wanted.imagePath, problem);
+                Components::ApertureImage::SetImageError(wanted.imagePath, problem);
+                return false;
+            }
+            Components::ApertureImage::SetImageError(wanted.imagePath, std::string());
+            const auto mips = Samples::MakeMips(shape->picture);
+            static_assert((Samples::SIDE >> (Samples::MIP_LEVELS - 1)) == 1, "the mips go down to one texel");
+            D3D11_SUBRESOURCE_DATA data[Samples::MIP_LEVELS]{};
+            UINT side = Samples::SIDE;
+            for (std::size_t level = 0; level < mips.size() && level < std::size(data); ++level)
+            {
+                data[level].pSysMem = mips[level].data();
+                data[level].SysMemPitch = side;
+                side = std::max(side / 2, 1u);
+            }
+            D3D11_TEXTURE2D_DESC description{};
+            description.Width = description.Height = Samples::SIDE;
+            description.MipLevels = Samples::MIP_LEVELS;
+            description.ArraySize = 1;
+            description.Format = DXGI_FORMAT_R8_UNORM;
+            description.SampleDesc.Count = 1;
+            description.Usage = D3D11_USAGE_IMMUTABLE;
+            description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            ID3D11Texture2D* texture = nullptr;
+            HRESULT result = device->CreateTexture2D(&description, data, &texture);
+            if (SUCCEEDED(result))
+                result = device->CreateShaderResourceView(texture, nullptr, &apertureView);
+            SafeRelease(texture);
+            if (FAILED(result) || !apertureView)
+            {
+                SafeRelease(apertureView);
+                const auto text = std::format("it couldn't be made a texture ({:#x})", static_cast<std::uint32_t>(result));
+                LOG_ERROR("The aperture image {}: {}", wanted.imagePath, text);
+                Components::ApertureImage::SetImageError(wanted.imagePath, text);
+                return false;
+            }
+            apertureTaps = shape->taps;
+            apertureMade = true;
+            LOG_INFO("Made the aperture image {} a bokeh shape ({:.0f}% of the disc lets light through, turned {:.0f} degrees{})",
+                     wanted.imagePath, shape->lightFraction * 100.0f, wanted.rotation, wanted.invert ? ", inverted" : "");
+            return true;
+        }
+
         // The screen blur drawn into the frame's back buffer, when it's on
         void DrawScreenBlur(IDXGISwapChain* swapChain, bool picture = false)
         {
+            // (the lens blur made again, all of it, once its extras didn't compile: none of it with them and the rest
+            // without)
+            if (lensExtrasRebuild.exchange(false))
+                ReleaseScreenBlur();
             ScreenBlur blur;
             {
                 std::lock_guard lock(screenBlurMutex);
@@ -6004,6 +6538,7 @@ float4 ps(VS_OUT input) : SV_Target
             const float height = static_cast<float>(blurFrameDesc.Height);
             const float aspect = width / std::max(height, 1.0f);
             BlurConstants constants{};
+            bool apertureReady = false;
             // (the smear's length as a part of the height, in uv: across is shorter by the aspect)
             const float angle = blur.angle * 3.14159265f / 180.0f;
             constants.direction[0] = std::cos(angle) * blur.strength / aspect;
@@ -6050,7 +6585,47 @@ float4 ps(VS_OUT input) : SV_Target
                                        ? 1.0f
                                        : 1.0f - std::exp(-std::max(seconds, 0.0f) / blur.smoothing);
                 constants.maxRadius = height * std::clamp(blur.maxSize, 0.001f, 0.2f);
-                constants.blades = std::round(blur.blades);
+                // (the aperture image's shape, Bokeh Shape: Image, when it can be made: else a round bokeh)
+                const bool imageShape = blur.type == ScreenBlur::LENS && std::lround(blur.blades) >= 10;
+                apertureReady = imageShape && PrepareAperture();
+                constants.blades = imageShape ? 0.0f : std::round(blur.blades);
+                if (apertureReady)
+                {
+                    constants.apertureInfo[0] = 1.0f;
+                    for (std::size_t i = 0; i < apertureTaps.size(); ++i)
+                    {
+                        constants.apertureTable[i / 2][(i % 2) * 2] = apertureTaps[i].x;
+                        constants.apertureTable[i / 2][(i % 2) * 2 + 1] = apertureTaps[i].y;
+                    }
+                }
+                // the tilt shift and the split diopter (LensBand's maths, which the shader's is the twin of)
+                if (blur.type == ScreenBlur::LENS)
+                {
+                    const auto tilt = Components::LensBand::MakeTilt(blur.tiltBlur, blur.tiltPosition, blur.tiltAngle,
+                                                                     blur.tiltWidth, blur.tiltSoftness,
+                                                                     constants.maxRadius, aspect);
+                    if (tilt.blur > 0.0f)
+                    {
+                        constants.tiltLine[0] = tilt.line.x;
+                        constants.tiltLine[1] = tilt.line.y;
+                        constants.tiltLine[2] = tilt.line.offset;
+                        constants.tiltLine[3] = tilt.halfWidth;
+                        constants.tiltInfo[0] = tilt.blur;
+                        constants.tiltInfo[1] = tilt.softness;
+                    }
+                    const auto diopter = Components::LensBand::MakeDiopter(
+                        blur.diopter, blur.diopterPosition, blur.diopterAngle, blur.diopterSoftness,
+                        blur.diopterDistance, aspect);
+                    if (diopter.on)
+                    {
+                        constants.diopterLine[0] = diopter.line.x;
+                        constants.diopterLine[1] = diopter.line.y;
+                        constants.diopterLine[2] = diopter.line.offset;
+                        constants.diopterLine[3] = diopter.halfSeam;
+                        constants.diopterInfo[0] = 1.0f;
+                        constants.diopterInfo[1] = diopter.distance;
+                    }
+                }
                 constants.swirl = std::clamp(blur.swirl, 0.0f, 1.0f);
                 constants.ring = std::clamp(blur.ring, 0.0f, 1.0f);
                 constants.bokehScale[0] = std::clamp(blur.bokehScaleX, 0.1f, 1.0f);
@@ -6166,6 +6741,9 @@ float4 ps(VS_OUT input) : SV_Target
             // gather (not for Show Focus's tint)
             if (blur.type == ScreenBlur::LENS && !blur.showFocus)
             {
+                // (the aperture image's shape, where the gather and the discs read it: t9, left bound to the end)
+                if (apertureReady)
+                    context->PSSetShaderResources(9, 1, &apertureView);
                 D3D11_VIEWPORT halfViewport{0.0f, 0.0f, static_cast<float>(lensHalfWidth),
                                             static_cast<float>(lensHalfHeight), 0.0f, 1.0f};
                 D3D11_VIEWPORT tileViewport{0.0f, 0.0f, static_cast<float>(lensTileWidth),
@@ -6255,6 +6833,11 @@ float4 ps(VS_OUT input) : SV_Target
 
             // (the copy isn't left bound, which the game's next frame could otherwise find)
             context->PSSetShaderResources(0, 8, none);
+            if (apertureReady)
+            {
+                ID3D11ShaderResourceView* noAperture = nullptr;
+                context->PSSetShaderResources(9, 1, &noAperture);
+            }
             state.Restore();
         }
 

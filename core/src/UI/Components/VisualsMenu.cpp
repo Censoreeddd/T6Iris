@@ -17,6 +17,8 @@
 #include "Components/Lens.hpp"
 #include "Components/LensFlare.hpp"
 #include "Components/BokehPresets.hpp"
+#include "Components/LensTypes.hpp"
+#include "Components/ApertureImage.hpp"
 #include "Utilities/MathUtils.hpp"
 
 #include "UI/UIManager.hpp"
@@ -2045,6 +2047,143 @@ namespace IWXMVM::UI
         return modified;
     }
 
+    // The aperture image's rows: the picture (a light shape on black, or one cut out of a transparent picture), how it is
+    // turned and Invert. What the renderer says of the picture is shown under it (it draws a round bokeh till it can use
+    // one). The picture is a project's (Components::ApertureImage), not a key's, so these rows have no diamonds.
+    void VisualsMenu::RenderApertureImage()
+    {
+        namespace Aperture = Components::ApertureImage;
+        auto settings = Aperture::GetSettings();
+        const auto x = ImGui::GetWindowWidth() * LOOK_COLUMN;
+        const auto width = ImGui::GetWindowWidth() * (1.0f - LOOK_COLUMN) - ImGui::GetStyle().WindowPadding.x;
+        // (a label past the diamond's room, as the keyed rows have it, and the control in their column)
+        const auto label = [&](const char* text) {
+            ImGui::Dummy(ImVec2(ImGui::GetFontSize() * 1.5f, ImGui::GetFrameHeight()));
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(text);
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(x);
+            ImGui::SetNextItemWidth(width);
+        };
+
+        label("Aperture Image");
+        const auto name = settings.imagePath.empty()
+                              ? std::string("Choose...")
+                              : PathUtils::ToUtf8(PathUtils::FromUtf8(settings.imagePath).filename());
+        if (ImGui::Button(std::format("{}##apertureImage", name).c_str(), ImVec2(width, 0)))
+        {
+            if (const auto path = PathUtils::OpenFileDialog(
+                    false, OFN_EXPLORER | OFN_FILEMUSTEXIST,
+                    "Images\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds\0All Files\0*.*\0", "png"))
+                settings.imagePath = PathUtils::ToUtf8(*path);
+        }
+        ImGui::SetItemTooltip("%s", settings.imagePath.empty()
+                                        ? "The shape every out of focus light is blurred into: a light shape on black "
+                                          "(a heart, a star, a logo), or a shape cut out of a transparent picture"
+                                        : settings.imagePath.c_str());
+        ImGui::PushTextWrapPos(0.0f);
+        if (settings.imagePath.empty())
+        {
+            ImGui::TextDisabled("Until one is chosen the bokeh is round.");
+        }
+        else if (const auto problem = Aperture::GetImageError(settings.imagePath); !problem.empty())
+        {
+            ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.4f, 1.0f), "Not used, the bokeh is round: %s", problem.c_str());
+        }
+        ImGui::PopTextWrapPos();
+
+        label("Image Rotation");
+        ImGuiEx::DragSlider("##apertureRotation", &settings.rotation, -180, 180, "%.0f\xC2\xB0", {.resetValue = 0.0f});
+        ImGui::SetItemTooltip("Turns the shape, counter-clockwise about its middle");
+        label("Invert Image");
+        ImGui::Checkbox("##apertureInvert", &settings.invert);
+        ImGui::SetItemTooltip("The dark of the picture is the shape, the light round it is not: for a dark shape on a "
+                              "light picture");
+        Aperture::SetSettings(settings);
+    }
+
+    // The Lens's tilt shift and its split diopter: two ways to put the sharpness in a part of the picture, whatever the
+    // depth. Both are the lens blur's: the tilt shift's blur grows away from its band, and the split diopter has a
+    // second sharp distance on one side of its line.
+    bool VisualsMenu::RenderLensBands()
+    {
+        auto& dof = visuals.dof;
+        const auto& defaults = defaultVisuals.dof;
+        bool modified = false;
+        constexpr auto DEGREES = "%.0f\xC2\xB0";
+
+        ImGui::Dummy(ImVec2(0.0f, 5.0f));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Tilt Shift");
+        ImGui::SetItemTooltip("A band across the picture stays sharp, whatever the depth, and the rest blurs more the "
+                              "farther it is from the band: how a tilted lens makes a scene look like a miniature "
+                              "model's");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Tilt Amount", &dof.tiltBlur, 0, 1,
+                                                      Property::DepthOfFieldTiltBlur, "%.2f",
+                                                      {.resetValue = defaults.tiltBlur}) ||
+                   modified;
+        ImGui::SetItemTooltip("How much it blurs away from the band, as a part of the Bokeh Size (0 is off). It "
+                              "joins the depth of field's blur, the larger of the two where they meet: with Blur "
+                              "Amount at 0 the tilt shift is all there is");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Tilt Position", &dof.tiltPosition, 0, 1,
+                                                      Property::DepthOfFieldTiltPosition, "%.2f",
+                                                      {.resetValue = defaults.tiltPosition}) ||
+                   modified;
+        ImGui::SetItemTooltip("Where the band is, across the way it faces: 0 at one edge of the picture, 1 at the "
+                              "other, 0.5 in the middle");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Tilt Angle", &dof.tiltAngle, -90, 90,
+                                                      Property::DepthOfFieldTiltAngle, DEGREES,
+                                                      {.resetValue = defaults.tiltAngle}) ||
+                   modified;
+        ImGui::SetItemTooltip("How the band is turned: 0 is level across the picture, 90 upright; above 0 it rises to "
+                              "the right");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Tilt Width", &dof.tiltWidth, 0, 1,
+                                                      Property::DepthOfFieldTiltWidth, "%.2f",
+                                                      {.resetValue = defaults.tiltWidth}) ||
+                   modified;
+        ImGui::SetItemTooltip("How wide the sharp band is, as a part of the picture's height");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Tilt Softness", &dof.tiltSoftness, 0.01f, 1,
+                                                      Property::DepthOfFieldTiltSoftness, "%.2f",
+                                                      {.resetValue = defaults.tiltSoftness}) ||
+                   modified;
+        ImGui::SetItemTooltip("How far past the band's edge it takes to reach the most blur, as a part of the "
+                              "picture's height: low is a quick change, high a gentle one");
+
+        ImGui::Dummy(ImVec2(0.0f, 5.0f));
+        modified = ImGuiEx::Keyframeable::Checkbox("Split Diopter", &dof.diopter,
+                                                   Property::DepthOfFieldDiopterEnabled, "Split Diopter") ||
+                   modified;
+        ImGui::SetItemTooltip("Splits the picture along a line, with a second distance sharp on one side of it (a "
+                              "half lens in front of the camera does that): a near thing on one side and a far one on "
+                              "the other both sharp. Needs a Diopter Distance above 0");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Diopter Distance", &dof.diopterDistance, 0, 5000,
+                                                      Property::DepthOfFieldDiopterDistance, "%.0f",
+                                                      {.resetValue = defaults.diopterDistance}) ||
+                   modified;
+        ImGui::SetItemTooltip("How far away is sharp on the second side, in the game's units (about an inch each); "
+                              "the Focus is sharp on the other");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Diopter Position", &dof.diopterPosition, 0, 1,
+                                                      Property::DepthOfFieldDiopterPosition, "%.2f",
+                                                      {.resetValue = defaults.diopterPosition}) ||
+                   modified;
+        ImGui::SetItemTooltip("Where the split is, across the way it faces: 0 at one edge of the picture, 1 at the "
+                              "other, 0.5 in the middle");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Diopter Angle", &dof.diopterAngle, -180, 180,
+                                                      Property::DepthOfFieldDiopterAngle, DEGREES,
+                                                      {.resetValue = defaults.diopterAngle}) ||
+                   modified;
+        ImGui::SetItemTooltip("Which side has the second distance: 90 the right, -90 the left, 0 the bottom, 180 the "
+                              "top, and a slanted split between");
+        modified = ImGuiEx::Keyframeable::SliderFloat("Diopter Softness", &dof.diopterSoftness, 0.01f, 1,
+                                                      Property::DepthOfFieldDiopterSoftness, "%.2f",
+                                                      {.resetValue = defaults.diopterSoftness}) ||
+                   modified;
+        ImGui::SetItemTooltip("How wide the seam between the two sides is, as a part of the picture's height: low is "
+                              "a sharp line, high a blend");
+        return modified;
+    }
+
     bool VisualsMenu::RenderLens()
     {
         auto& dof = visuals.dof;
@@ -2312,9 +2451,10 @@ namespace IWXMVM::UI
         ImGui::Dummy(ImVec2(0.0f, 5.0f));
         // the bokeh's shape, kept as the number of the aperture's blades (0 round)
         {
-            constexpr std::array SHAPES = {"Round", "Triangle", "Square", "Pentagon", "Hexagon", "Heptagon", "Octagon",
-                                           "Nonagon"};
-            constexpr std::array BLADES = {0, 3, 4, 5, 6, 7, 8, 9};
+            constexpr std::array SHAPES = {"Round", "Triangle", "Square", "Pentagon", "Hexagon",
+                                           "Heptagon", "Octagon", "Nonagon", "Image"};
+            // (10: the shape of the aperture image's picture)
+            constexpr std::array BLADES = {0, 3, 4, 5, 6, 7, 8, 9, 10};
             Types::KeyframeValue value(dof.bokehBlades);
             modified = ImGuiEx::Keyframeable::Row(
                            "Bokeh Shape", Property::DepthOfFieldBokehBlades, value,
@@ -2333,7 +2473,12 @@ namespace IWXMVM::UI
                            "Bokeh Shape") ||
                        modified;
             dof.bokehBlades = std::round(value.floatingPoint);
+            ImGui::SetItemTooltip("Round, or the corners of an aperture of that many blades. Image: a picture of "
+                                  "your own, a heart or a star or a logo, that every out of focus light is blurred "
+                                  "into");
         }
+        if (std::lround(dof.bokehBlades) >= 10)
+            RenderApertureImage();
         modified = ImGuiEx::Keyframeable::SliderFloat("Bokeh Size", &dof.bokehSize, 0.01f, 0.1f,
                                                       Property::DepthOfFieldBokehSize, "%.3f",
                                                       {.resetValue = defaults.bokehSize}) ||
@@ -2385,6 +2530,8 @@ namespace IWXMVM::UI
                                   "a glitch's");
         }
 
+        modified = RenderLensBands() || modified;
+
         ImGui::Dummy(ImVec2(0.0f, 5.0f));
         if (ImGui::Checkbox("Show Focus", &dof.showFocus))
             UpdateDof();
@@ -2417,12 +2564,32 @@ namespace IWXMVM::UI
         UpgradeOlderBlurType();
         const auto frameStart = visuals;
         const auto presetBefore = currentPreset;
+        // (a Lens Type picked above, in the lens's rows: its bokeh goes on as a preset's does, for a game that has it)
+        if (const auto picked = std::exchange(requestedLensType, std::nullopt);
+            picked && *picked < Components::LensTypes::TYPES.size() &&
+            (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensBlur))
+        {
+            const auto& type = Components::LensTypes::TYPES[*picked];
+            Components::LensTypes::ApplyToDof(visuals.dof, type);
+            NameChange(std::format("apply lens type {}", type.name), std::format("Lens type {} applied", type.name));
+            UpdateDof();
+        }
         {
             const ImGuiEx::Keyframeable::LabelColumn labels(LOOK_COLUMN);
             RenderDOF();
         }
         TrackEdit(frameStart, presetBefore);
         EndEditWhenIdle();
+    }
+
+    const Components::LensTypes::Type* VisualsMenu::GetLensType(const Components::Lens::Settings& lens) const
+    {
+        return Components::LensTypes::Find(lens, visuals.dof);
+    }
+
+    void VisualsMenu::RequestLensType(std::size_t type)
+    {
+        requestedLensType = type;
     }
 
     // A key of the depth of field's or the lens flare's picked on the timeline: its bands open and its row flashes.
