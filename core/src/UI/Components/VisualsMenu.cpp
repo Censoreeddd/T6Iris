@@ -2408,8 +2408,9 @@ namespace IWXMVM::UI
         }
     }
 
-    // The Lens tab: what the picture is seen through. The Lens, the Lens Flare and the Lens Dirt are the Camera menu's
-    // sections, the Depth of Field this menu's (its edits are steps of the undo history as in the Look tab)
+    // The Lens tab: the Depth of Field, the Lens Flare and the Lens Dirt. The Lens Flare and the Lens Dirt are the
+    // Camera menu's sections, the Depth of Field this menu's (its edits are steps of the undo history as in the Look
+    // tab)
     void VisualsMenu::RenderLensTab()
     {
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar;
@@ -2432,7 +2433,6 @@ namespace IWXMVM::UI
         const auto frameStart = visuals;
         const auto presetBefore = currentPreset;
         ShowRequestedRow();
-        CameraMenu::RenderLensSection();
         {
             const ImGuiEx::Keyframeable::LabelColumn labels(LOOK_COLUMN);
             RenderDOF();

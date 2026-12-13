@@ -76,7 +76,7 @@ namespace IWXMVM::Components::VisualsLogic
         LowPoly,  // small blocky textures and simple models (a D3D11 game's; Components::DvarControls' retro look)
         Filmtweaks,
         ReShade,
-        DepthOfField,  // shown by the Lens tab, with the Lens, the Lens Flare and the Lens Dirt
+        DepthOfField,  // shown by the Lens tab, with the Lens Flare and the Lens Dirt
         Sky,
         Blur,  // the mod's directional and radial blur (Features_ScreenBlur)
         Fog,   // the game's fog by its dvars (GameInterface::HasFogControls)

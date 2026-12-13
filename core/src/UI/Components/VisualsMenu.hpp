@@ -40,8 +40,8 @@ namespace IWXMVM::UI
         void ShowRow(Types::KeyframeablePropertyType type);
         // the ReShade tab: whether ReShade is there and has its effects loaded, and its effects (RenderReShade)
         void RenderReShadeTab();
-        // The Lens tab: the Lens (a focal length, how it bends the picture), the Depth of Field, the Lens Flare and the
-        // Lens Dirt, each a section (the Camera menu draws the Lens, the Flare and the Dirt)
+        // The Lens tab: the Depth of Field, the Lens Flare and the Lens Dirt, each a section (the Camera menu draws the
+        // Flare and the Dirt)
         void RenderLensTab();
         // opens or closes a section, saved in config.json
         void SetSectionOpen(Components::VisualsLogic::Section section, bool open);

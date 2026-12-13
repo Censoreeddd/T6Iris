@@ -1789,18 +1789,14 @@ namespace IWXMVM::UI
             }
         }
 
-        // (the Lens, Lens Flare and Lens Dirt are the Lens tab's, with the depth of field)
+        DrawLens();
         DrawCameras();
         DrawCampath();
         DrawAutoEase();
         DrawCameraShake();
+        // (the Lens Flare and Lens Dirt are the Lens tab's, with the depth of field)
 
         ImGui::End();
-    }
-
-    void CameraMenu::RenderLensSection()
-    {
-        DrawLens();
     }
 
     void CameraMenu::RenderLensFlareSection()

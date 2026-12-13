@@ -10,7 +10,7 @@ namespace IWXMVM::UI::PanelLogic
     {
         Demo,    // the demo's moments (its kills) and the demos to load
         Camera,  // the camera's mode and settings, the campath
-        Lens,    // the lens: its focal length and bend, the depth of field, the lens flare and the lens dirt
+        Lens,    // the depth of field, the lens flare and the lens dirt
         Look,    // the visuals
         Scene,   // the actors and the demo's players
         ReShade, // ReShade's effects: on and off, their values and keys

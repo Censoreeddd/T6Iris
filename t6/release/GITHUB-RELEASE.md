@@ -19,8 +19,8 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 
 ## What's in it
 
-- **Cameras:** free, dolly (campaths with keyframes) and bone cameras, with camera shake.
-- **Lens:** a tab of its own for the lens (focal lengths, fisheye), depth of field with bokeh, lens flares and lens dirt.
+- **Cameras:** free, dolly (campaths with keyframes) and bone cameras; lenses (focal lengths, fisheye) and camera shake.
+- **Lens:** a tab of its own for depth of field with bokeh, lens flares and lens dirt.
 - **Look:** colour grading, sky and fog (with presets of your own), a **Low Poly** look, any of the game's dvars with a control of its own, your own game `.cfg` files, and ReShade's effects keyed in a tab of their own.
 - **Scene:** actors (any multiplayer character, the campaign's named people and the Zombies maps' zombies) with animations, guns, shots and hits; killstreaks with moving parts, lights, exhaust and blasts; props and effects (dragged in from their browsers) and pictures of your own. An actor can **shoot at** another.
 - **Record:** ProRes or video straight from the game, and multi-pass streams: Full frame, **Green screen**, World only, Depth, Normals and **Wireframe**.
@@ -33,7 +33,7 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 
 **Actors, killstreaks and the sun.** Soldiers and dogs placed as actors with their animations, and a Lightning Strike's Warthogs flying over, all on the film's timeline. The Look tab's **Sun** sets the light's colour, temperature, strength, elevation and rotation, here a low warm sunset; it can be aimed on the picture, taken from the camera or put behind it.
 
-![The same soldiers lit only by coloured lights in the dark, with the Lens tab's lens, lens flare and lens dirt](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/camera.webp)
+![The same soldiers lit only by coloured lights in the dark, with the Camera tab's lens and the Lens tab's lens flare and lens dirt](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/camera.webp)
 
 **Lens, flares and dirt.** The dolly camera through a 22 mm lens with barrel distortion, a **lens flare** streaking from the green light and **lens dirt** from an image catching the glow. The lens also offers fisheye, focal lengths from 14 to 135 mm, colour fringing and a vignette, and depth of field can follow it.
 

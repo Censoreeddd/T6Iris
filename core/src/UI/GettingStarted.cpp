@@ -144,11 +144,10 @@ namespace IWXMVM::UI::GettingStarted
         const std::array<Feature, 7> features = {{
             {ICON_FA_FILM, "Demo", "Pick a film and press Play.", Tab::Demo},
             {ICON_FA_VIDEO, "Camera",
-             std::format("Free, Dolly and Bone cameras. Fly, then press {} to add campath nodes. Camera shake.",
+             std::format("Free, Dolly and Bone cameras. Fly, then press {} to add campath nodes. Lens, shake.",
                          key("campath.addNode")),
              Tab::Camera},
-            {ICON_FA_CIRCLE_DOT, "Lens", "Focal length and fisheye, depth of field, lens flares and lens dirt.",
-             Tab::Lens},
+            {ICON_FA_CIRCLE_DOT, "Lens", "Depth of field, lens flares and lens dirt.", Tab::Lens},
             {ICON_FA_SLIDERS, "Look", "Colour, sky and fog, the Low Poly look, and your own game .cfg files.",
              Tab::Look},
             {ICON_FA_PERSON, "Scene", "Actors, killstreaks, props and effects, with animations and shots. An actor's Animation section can add Call of "
