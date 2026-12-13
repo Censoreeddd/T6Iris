@@ -333,7 +333,7 @@ bool CompileRtPixel(const char* source, std::size_t size, const char* name, cons
         return true;
     const auto started = GetTickCount64();
     ID3DBlob *code = nullptr, *errors = nullptr;
-    if (FAILED(D3DCompile(source, size, name, nullptr, nullptr, entry, "ps_4_1", D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &errors))) {
+    if (FAILED(RtCompile(source, size, name, nullptr, nullptr, entry, "ps_4_1", D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &errors))) {
         if (errors) { LOG_ERROR("RT denoise shader {}: {}", entry, static_cast<const char*>(errors->GetBufferPointer())); errors->Release(); }
         return false;
     }

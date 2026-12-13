@@ -119,6 +119,8 @@
   <ItemDefinitionGroup Condition="'$(IrisRT)'=='1'">
     <ClCompile>
       <PreprocessorDefinitions>IRIS_RT=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- (/bigobj: D3D11.cpp with the ray tracing in it is a very large unit) -->
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>

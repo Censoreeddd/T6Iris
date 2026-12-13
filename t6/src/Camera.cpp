@@ -11,6 +11,8 @@
 #include "Functions.hpp"
 #ifdef IRIS_RT
 #include "D3D11.hpp"
+#include <array>
+#include <cstring>
 #endif
 #include "Components/CameraManager.hpp"
 #include "Components/CameraShake.hpp"
@@ -25,6 +27,39 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Utilities/HookManager.hpp"
 #include "Utilities/MathUtils.hpp"
+
+#ifdef IRIS_RT
+// Com_Frame (0x88CBC0), the start of the game's next frame: the one before is handed to the renderer with all its bones
+// computed, and none of this one's are written yet (they go into the same memory, filled anew each frame), so the ray
+// tracer's copy of the actors' bones is taken here. In assembly, to leave every register and the stack as the caller set
+// them. (What the assembly names are at global scope with C linkage, as in Theater.cpp's hooks.)
+extern "C"
+{
+    std::uintptr_t t6irisComFrameTrampoline = 0;
+    void __cdecl T6irisSealSceneBones()
+    {
+        IWXMVM::D3D11::SealSceneObjects();
+    }
+}
+#if defined(_MSC_VER)
+static __declspec(naked) void Com_Frame_Hook()
+{
+    __asm {
+        pushad
+        pushfd
+        call T6irisSealSceneBones
+        popfd
+        popad
+        jmp dword ptr [t6irisComFrameTrampoline]
+    }
+}
+#else
+// (only for syntax checks with other compilers; the plugin is built with MSVC)
+static void Com_Frame_Hook()
+{
+}
+#endif
+#endif
 
 namespace IWXMVM::T6::Camera
 {
@@ -995,30 +1030,6 @@ namespace IWXMVM::T6::Camera
                 Lights::AddToScene(FirstPersonClient());
         }
 
-#ifdef IRIS_RT
-        // Com_Frame (0x88CBC0), the start of the game's next frame: the one before is handed to the renderer with all
-        // its bones computed, and none of this one's are written yet (they go into the same memory, filled anew each
-        // frame), so the ray tracer's copy of the actors' bones is taken here. In assembly, to leave every register and
-        // the stack as the caller set them.
-        std::uintptr_t Com_Frame_Trampoline = 0;
-        void __cdecl SealSceneBones()
-        {
-            D3D11::SealSceneObjects();
-        }
-        __declspec(naked) void Com_Frame_Hook()
-        {
-            __asm
-            {
-                pushad
-                pushfd
-                call SealSceneBones
-                popfd
-                popad
-                jmp dword ptr [Com_Frame_Trampoline]
-            }
-        }
-#endif
-
         // The theater's camera writes the view again after CG_CalcViewValues (in its third person, free and dolly
         // modes), so the editor's is written after it too: the last writer before the frame copies the refdef out
         // for the renderer (0x4F7E70). With the editor's camera following the game's, it follows the theater's.
@@ -1054,7 +1065,7 @@ namespace IWXMVM::T6::Camera
         constexpr std::uintptr_t comFrame = 0x88CBC0;
         constexpr std::array<std::uint8_t, 7> comFrameStart{0x83, 0xEC, 0x0C, 0x53, 0x55, 0x56, 0x57};
         if (std::memcmp(reinterpret_cast<const void*>(comFrame), comFrameStart.data(), comFrameStart.size()) == 0)
-            HookManager::CreateHook(comFrame, reinterpret_cast<std::uintptr_t>(Com_Frame_Hook), &Com_Frame_Trampoline);
+            HookManager::CreateHook(comFrame, reinterpret_cast<std::uintptr_t>(Com_Frame_Hook), &t6irisComFrameTrampoline);
         else
             LOG_WARN("T6: Com_Frame isn't the game's as known: the ray tracer gets no actors");
 

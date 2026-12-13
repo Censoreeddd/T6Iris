@@ -15,8 +15,15 @@
 #include "Mod.hpp"
 #include "SceneSampler43.hpp"
 #ifdef IRIS_RT
+#include <cmath>
+#include <cstring>
+#include <format>
 #include <fstream>
+#include <limits>
+#include <map>
+#include <mutex>
 #include <set>
+#include <tuple>
 #include "Utilities/HookManager.hpp"
 #include "Utilities/MathUtils.hpp"
 #endif

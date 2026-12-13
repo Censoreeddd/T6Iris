@@ -6,6 +6,9 @@
 #ifdef IRIS_RT
 #include "D3D11.hpp"
 #include "Theater.hpp"
+#include <array>
+#include <cmath>
+#include <cstring>
 #endif
 #include "Utilities/HookManager.hpp"
 

@@ -2,6 +2,12 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 #ifdef IRIS_RT
 #include "D3D11.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <limits>
+#include <string_view>
 #endif
 #include "Props.hpp"
 #include "CampaignModels.hpp"

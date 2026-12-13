@@ -229,7 +229,8 @@ POut gbPS(VOut i) {
     // decal draws (drawInfo.z = -1) are alpha-blended over the surface already drawn: alpha = the decal texture's alpha
     o.albedo=float4(c*cavity, drawInfo.z<-0.5 ? texAlpha : 1+drawInfo.w);
     o.normal=float4(nrm,dot(i.world-eye.xyz,forwardAxis.xyz));
-    // reflectivity from the material itself: F0 (specular map colour) mapped to a 0..1 reflection mask, kept inside the name rules' floor / cap; roughness from the gloss
+)HLSL"
+R"HLSL(    // reflectivity from the material itself: F0 (specular map colour) mapped to a 0..1 reflection mask, kept inside the name rules' floor / cap; roughness from the gloss
     int id=(int)floor(drawInfo2.y+0.5);   // -1: a player or weapon, whose reflection rule comes with the draw (pomRelief)
     float4 spec=float4(0.04,0.04,0.04,0.35), rule=pomRelief;
     if(id>=0) { spec=matTable.Load(int3(id,1,0)); rule=matTable.Load(int3(id,2,0)); }
@@ -861,11 +862,11 @@ bool MakeRtGBufferResources(UINT w, UINT h)
 {
     if (!rtGbVS) {
         ID3DBlob *vsCode = nullptr, *psCode = nullptr, *errors = nullptr;
-        if (FAILED(D3DCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "gbVS", "vs_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &vsCode, &errors))) {
+        if (FAILED(RtCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "gbVS", "vs_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &vsCode, &errors))) {
             if (errors) { LOG_ERROR("RT G-buffer VS: {}", static_cast<const char*>(errors->GetBufferPointer())); errors->Release(); }
             return false;
         }
-        if (FAILED(D3DCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "gbPS", "ps_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &psCode, &errors))) {
+        if (FAILED(RtCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "gbPS", "ps_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &psCode, &errors))) {
             if (errors) { LOG_ERROR("RT G-buffer PS: {}", static_cast<const char*>(errors->GetBufferPointer())); errors->Release(); }
             vsCode->Release(); return false;
         }
@@ -881,15 +882,15 @@ bool MakeRtGBufferResources(UINT w, UINT h)
         CompileRtPixel(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER)-1, "RtLedOverlay", "ledOverlayPS", &rtLedOverlayPS);
         {
             ID3DBlob *fv = nullptr, *ap = nullptr, *er = nullptr;
-            if (SUCCEEDED(D3DCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "fsVS", "vs_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &fv, &er))
-                && SUCCEEDED(D3DCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "avgPS", "ps_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &ap, &er))) {
+            if (SUCCEEDED(RtCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "fsVS", "vs_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &fv, &er))
+                && SUCCEEDED(RtCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "avgPS", "ps_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &ap, &er))) {
                 {   ID3DBlob* gl = nullptr;
-                    if (SUCCEEDED(D3DCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "glassPS", "ps_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &gl, &er))) {
+                    if (SUCCEEDED(RtCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "glassPS", "ps_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &gl, &er))) {
                         device->CreatePixelShader(gl->GetBufferPointer(), gl->GetBufferSize(), nullptr, &rtGbGlassPS); gl->Release();
                     } else if (er) { LOG_ERROR("RT glass shader: {}", static_cast<const char*>(er->GetBufferPointer())); er->Release(); er = nullptr; }
                 }
                 ID3DBlob* as = nullptr;
-                if (SUCCEEDED(D3DCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "avgSpecPS", "ps_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &as, &er))) {
+                if (SUCCEEDED(RtCompile(RT_GBUFFER_SHADER, sizeof(RT_GBUFFER_SHADER) - 1, "RtGBuffer", nullptr, nullptr, "avgSpecPS", "ps_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &as, &er))) {
                     device->CreatePixelShader(as->GetBufferPointer(), as->GetBufferSize(), nullptr, &rtAvgSpecPS); as->Release();
                 } else if (er) { LOG_ERROR("RT specular shader: {}", static_cast<const char*>(er->GetBufferPointer())); er->Release(); er = nullptr; }
                 ok = ok && SUCCEEDED(device->CreateVertexShader(fv->GetBufferPointer(), fv->GetBufferSize(), nullptr, &rtFsVS))

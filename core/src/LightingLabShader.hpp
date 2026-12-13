@@ -260,7 +260,8 @@ float3 cinematicClarity(int2 pixel,int2 dimensions) {
     float strength=smoothstep(0.035,0.21,y)*(1-smoothstep(0.62,0.99,y))*saturate(weights*0.25);
     float detail=sign(difference)*max(abs(difference)-0.005,0);
     float shift=clamp(detail*1.45,-0.085,0.085)*strength*rtGradeDetail.x;
-    float peak=max(center.r,max(center.g,center.b));
+)HLSL"
+R"HLSL(    float peak=max(center.r,max(center.g,center.b));
     return center*min(1+shift/y,1/peak);
 }
 float4 psClarity(VOut input) : SV_Target {
@@ -754,7 +755,8 @@ float3 reflectionTerm(float3 p,float3 n,float3 rd,float3 material,float2 pixel,f
     strength=saturate(material.x*reflection.x*(0.35+0.65*fresnel));
     // automatic reflections: physical reflectance for the material (material.x carries mask x the strength slider; 1 = physical).
     // Roughness widens the reflection (blur); how much it reflects follows the table.
-    if(autoFlag>0.5) strength=saturate(autoReflectance(saturate(material.x/max(rtEnvironment2.w,1e-4)),roughness,saturate(dot(n,-rd)))*rtEnvironment2.w);
+)HLSL"
+R"HLSL(    if(autoFlag>0.5) strength=saturate(autoReflectance(saturate(material.x/max(rtEnvironment2.w,1e-4)),roughness,saturate(dot(n,-rd)))*rtEnvironment2.w);
     reflectionStrengthNow=strength;
     if(!doTrace || strength<=0.002)return float3(0,0,0);
     float3 reflected=reflect(rd,n);
@@ -967,7 +969,8 @@ float3 foggy(float3 colour,float3 p) {
     return colour*saturate(air.a)+max(air.rgb,0);
 }float3 fogGameColour(float3 displayColour,float3 at) {
     float3 linearColour=pow(max(displayColour,0),2.2);
-    return cinematicGameColor(pow(max(foggy(linearColour,at),0),1/2.2));
+)HLSL"
+R"HLSL(    return cinematicGameColor(pow(max(foggy(linearColour,at),0),1/2.2));
 }
 float4 helperActorMirror(float3 p) {
     float3 v=p-hEye.xyz; float z=dot(v,hFwd.xyz);
@@ -1185,7 +1188,8 @@ ReflectOut psHelperReflect(VOut input) {
                         radiance=lerp(radiance,pow(max(image.SampleLevel(pointClamp,tuv,0).rgb,0),2.2),screenWeight);
                 }
                 else {
-                    float4 a=gAlbedo.SampleLevel(pointClamp,tuv,0), sn=gNormal.SampleLevel(pointClamp,tuv,0);
+)HLSL"
+R"HLSL(                    float4 a=gAlbedo.SampleLevel(pointClamp,tuv,0), sn=gNormal.SampleLevel(pointClamp,tuv,0);
                     if(a.a>0.9 && a.a<1.5 && abs(sn.w-tz)<max(6,tz*0.02) && abs(seenDepth-tz)<max(8,tz*0.03) && gProps.SampleLevel(pointClamp,tuv,0).a>0.75) {
                         float4 lit=denoised.SampleLevel(pointClamp,tuv,0);
                         float depthError=max(abs(sn.w-tz),abs(seenDepth-tz));
@@ -1612,7 +1616,8 @@ float effectDepthAt(float2 uv,float sceneDepth,bool mirror,bool additive,out flo
     else fxDepth.GetDimensions(w,h,samples);
     confidence=0;
     if(w==0 || h==0 || samples==0) return sceneDepth;
-    int2 pixel=min(int2(saturate(uv)*float2(w,h)),int2(w,h)-1);
+)HLSL"
+R"HLSL(    int2 pixel=min(int2(saturate(uv)*float2(w,h)),int2(w,h)-1);
     float weights=0, total=0, coveredSamples=0;
     float mode=options.y>=3 ? options.y-3 : options.y;
     [loop] for(uint sampleIdx=0;sampleIdx<samples;sampleIdx++) {
@@ -1854,7 +1859,8 @@ float4 psViewmodel(VOut input) : SV_Target {
         uint lightsW=0, lightsH=0; fxLights.GetDimensions(lightsW,lightsH);
         [loop] for(uint k=0;k<lightsW && k<16;k++) {
             float3 toLight; float4 where; float3 arrive=fxArrive(k,p,toLight,where);
-            flash+=arrive*saturate(dot(n,toLight*rsqrt(max(dot(toLight,toLight),1))));
+)HLSL"
+R"HLSL(            flash+=arrive*saturate(dot(n,toLight*rsqrt(max(dot(toLight,toLight),1))));
         }
     }
     float3 scene=pow(max(image.Load(int3(pixel,0)).rgb,0),2.2);
@@ -2039,7 +2045,8 @@ float4 psSurface(VOut input) {
             }
             float3 p7, n7, alb7, in7=1;
             float3 under=game;   // the effects are not in the game's picture here: compose() lays them in at the end
-            bool fromHelper7=false, foliage7=false, actorLit=false, nativeFallback=false; float actorConfidence=0; float3 leafExtra=0;
+)HLSL"
+R"HLSL(            bool fromHelper7=false, foliage7=false, actorLit=false, nativeFallback=false; float actorConfidence=0; float3 leafExtra=0;
             if(depthMatches) {
                 p7=eye.xyz+ray*gn.w; n7=normalize(gn.xyz); alb7=ga.a>=0.97 && ga.a<0.99 ? min(withoutOldShine(pow(max(game,0),2.2),uv,image)/bakedLightNear(uv),1.0) : ga.rgb;
                 float4 light=rtControl.x>7.5?denoised.SampleLevel(pointClamp,uv,0):float4(0,0,0,0);
@@ -2210,7 +2217,8 @@ float4 psSurface(VOut input) {
                 float3 mirrored=0;
                 [branch] if(rtEnvironment2.w>0) mirrored=paneMirror(at,glassNormal,at+glassNormal,mirrorDir,saturate(max(share.x,max(share.y,share.z))));
                 if(glassLook.y>=0) mirrored=lerp(mirrored,in7,smoothstep(0.12,0.9,glassLook.y));
-                hdr=lerp(hdr,mirrored,saturate(share));
+)HLSL"
+R"HLSL(                hdr=lerp(hdr,mirrored,saturate(share));
                 if(glassGlow.w>0) hdr+=glassGlow.rgb;
             }
             [branch] if(depthMatches && gp7.x>0.03 && emit7<0.5 && rtEnvironment2.w>0.001) {

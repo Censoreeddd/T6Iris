@@ -1,4 +1,101 @@
 // Included inside D3D11.cpp's private namespace to reuse its state backup and frame copy.
+// ---- the ray tracing's shader compiler and its shader cache files ----
+// Its shaders were written and tried with the Windows SDK's compiler (d3dcompiler_47.dll, which Windows 10 and 11 carry).
+// This project's headers and import library are the DirectX SDK (June 2010)'s, whose compiler is the old d3dcompiler_43.dll
+// (and whose d3dcompiler.h has no D3DReadFileToBlob or D3DWriteBlobToFile). So the ray tracing asks for the newer compiler
+// itself and, if the machine hasn't it, goes on with the old one through GuardedCompile. Same arguments, same results.
+using RtCompileFunction = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR,
+                                           UINT, UINT, ID3DBlob**, ID3DBlob**);
+
+// (a function with __try has no C++ objects to unwind)
+HRESULT RtCompileCatching(RtCompileFunction compile, LPCVOID source, SIZE_T size, LPCSTR name,
+                          const D3D_SHADER_MACRO* defines, ID3DInclude* include, LPCSTR entry, LPCSTR target,
+                          UINT flags1, UINT flags2, ID3DBlob** code, ID3DBlob** errors, Fault* fault)
+{
+    __try
+    {
+        return compile(source, size, name, defines, include, entry, target, flags1, flags2, code, errors);
+    }
+    __except (NoteFault(GetExceptionInformation(), fault))
+    {
+        *code = nullptr;
+        *errors = nullptr;
+        return E_FAIL;
+    }
+}
+
+RtCompileFunction RtNewerCompiler()
+{
+    static const RtCompileFunction function = []() -> RtCompileFunction {
+        const HMODULE module = LoadLibraryW(L"d3dcompiler_47.dll");
+        const auto found = module ? reinterpret_cast<RtCompileFunction>(GetProcAddress(module, "D3DCompile")) : nullptr;
+        if (found)
+            LOG_INFO("Ray tracing: its shaders are compiled by d3dcompiler_47.dll");
+        else
+            LOG_WARN("Ray tracing: d3dcompiler_47.dll isn't here, its shaders are compiled by the old d3dcompiler_43.dll");
+        return found;
+    }();
+    return function;
+}
+
+HRESULT RtCompile(LPCVOID source, SIZE_T size, LPCSTR name, const D3D_SHADER_MACRO* defines, ID3DInclude* include,
+                  LPCSTR entry, LPCSTR target, UINT flags1, UINT flags2, ID3DBlob** code, ID3DBlob** errors)
+{
+    const auto newer = RtNewerCompiler();
+    if (!newer || !code || !errors)
+        return GuardedCompile(source, size, name, defines, include, entry, target, flags1, flags2, code, errors);
+    *code = nullptr;
+    *errors = nullptr;
+    const char* const shader = name ? name : "a shader";
+    const auto started = GetTickCount64();
+    Fault fault;
+    const auto result =
+        RtCompileCatching(newer, source, size, name, defines, include, entry, target, flags1, flags2, code, errors, &fault);
+    const auto took = GetTickCount64() - started;
+    if (fault.happened) {
+        LOG_ERROR("The shader compiler faulted compiling the {}'s {} after {} ms ({})", shader, entry, took, DescribeFault(fault));
+        return E_FAIL;
+    }
+    if (took >= 1000 || FAILED(result))
+        LOG_INFO("Compiled the {}'s {} in {} ms{}", shader, entry, took, FAILED(result) ? ": it failed" : "");
+    return result;
+}
+
+// A shader's bytecode read back from a cache file: the blob the compiler would have made (D3DCreateBlob's and
+// D3DReadFileToBlob's work, with no call into the compiler's library)
+class RtFileBlob final : public ID3DBlob
+{
+public:
+    explicit RtFileBlob(std::vector<char> bytes) : bytes(std::move(bytes)) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override
+    {
+        if (!out)
+            return E_POINTER;
+        *out = nullptr;
+        if (id == __uuidof(IUnknown) || id == __uuidof(ID3DBlob)) {
+            *out = static_cast<ID3DBlob*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG left = --references;
+        if (!left)
+            delete this;
+        return left;
+    }
+    LPVOID STDMETHODCALLTYPE GetBufferPointer() override { return bytes.data(); }
+    SIZE_T STDMETHODCALLTYPE GetBufferSize() override { return bytes.size(); }
+
+private:
+    ~RtFileBlob() = default;
+    std::vector<char> bytes;
+    std::atomic<ULONG> references{1};
+};
+
 struct LabSettings
 {
     bool enabled = false /* (off until Enable ray tracing is ticked in the Ray Tracing panel) */, fixtures = false, diagnostic = false, shadows = true, shadowDiagnostic = false, materialDiagnostic=false, depthProbe=false;
@@ -613,8 +710,13 @@ bool ReadLabShaderCache(const std::filesystem::path& path, ID3DBlob** out)
 {
     std::error_code error;
     const auto size=std::filesystem::file_size(path,error);
-    return !error && size>=32 && size<=4*1024*1024 &&
-        SUCCEEDED(D3DReadFileToBlob(path.c_str(),out));
+    if(error || size<32 || size>4*1024*1024) return false;
+    std::ifstream file(path,std::ios::binary);
+    if(!file) return false;
+    std::vector<char> bytes(static_cast<size_t>(size));
+    if(!file.read(bytes.data(),static_cast<std::streamsize>(bytes.size()))) return false;
+    *out=new RtFileBlob(std::move(bytes));
+    return true;
 }
 
 void SaveLabShaderCache(const std::filesystem::path& path, ID3DBlob* code)
@@ -624,7 +726,15 @@ void SaveLabShaderCache(const std::filesystem::path& path, ID3DBlob* code)
     if(error) return;
     auto pending=path;
     pending+=std::format(".{}.tmp",GetCurrentProcessId());
-    if(FAILED(D3DWriteBlobToFile(code,pending.c_str(),TRUE))) return;
+    {
+        std::ofstream file(pending,std::ios::binary | std::ios::trunc);
+        file.write(static_cast<const char*>(code->GetBufferPointer()),static_cast<std::streamsize>(code->GetBufferSize()));
+        file.close();
+        if(!file) {
+            std::filesystem::remove(pending,error);
+            return;
+        }
+    }
     if(!MoveFileExW(pending.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING))
         std::filesystem::remove(pending,error);
 }
@@ -663,7 +773,7 @@ bool MakeLightingLab()
             LOG_INFO("Lighting lab: compiling scene shaders in the background");
             auto compile = [&](const char* entry,const char* target,ID3DBlob** out) {
                 Microsoft::WRL::ComPtr<ID3DBlob> errors;
-                const auto hr=D3DCompile(source.data(),source.size(),"LightingLab",nullptr,nullptr,entry,
+                const auto hr=RtCompile(source.data(),source.size(),"LightingLab",nullptr,nullptr,entry,
                     target,D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,0,out,errors.GetAddressOf());
                 if(FAILED(hr))
                     result.error=errors ? static_cast<const char*>(errors->GetBufferPointer()) : "Shader compilation failed";
@@ -719,7 +829,7 @@ bool MakeLabShadows()
     sr.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;sr.Texture2DArray.MipLevels=1;sr.Texture2DArray.ArraySize=4;
     if(FAILED(device->CreateShaderResourceView(labShadowTexture,&sr,&labShadowSRV)))return false;
     ID3DBlob *code=nullptr,*errors=nullptr;
-    auto hr=D3DCompile(labShaderSource.data(),labShaderSource.size(),"LabShadow",nullptr,nullptr,"shadowVS","vs_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,&code,&errors);
+    auto hr=RtCompile(labShaderSource.data(),labShaderSource.size(),"LabShadow",nullptr,nullptr,"shadowVS","vs_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,&code,&errors);
     if(FAILED(hr)) {LOG_ERROR("Custom shadow VS: {}",errors?static_cast<const char*>(errors->GetBufferPointer()):"failed");SafeRelease(errors);return false;}
     SafeRelease(errors);
     const D3D11_INPUT_ELEMENT_DESC element{"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0};
@@ -801,7 +911,7 @@ bool MakeLabReceivers(UINT width,UINT height)
     if(!labReceiverVS || !labReceiverPS || !labReceiverBuffer) {
         auto compile=[&](const char* entry,const char* target,ID3DBlob** code) {
             ID3DBlob* errors=nullptr;
-            const auto hr=D3DCompile(labShaderSource.data(),labShaderSource.size(),"LabReceivers",nullptr,nullptr,entry,target,D3DCOMPILE_ENABLE_STRICTNESS|D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code,&errors);
+            const auto hr=RtCompile(labShaderSource.data(),labShaderSource.size(),"LabReceivers",nullptr,nullptr,entry,target,D3DCOMPILE_ENABLE_STRICTNESS|D3DCOMPILE_OPTIMIZATION_LEVEL3,0,code,&errors);
             if(FAILED(hr))LOG_ERROR("Material receiver shader: {}",errors?static_cast<const char*>(errors->GetBufferPointer()):"compile failed");
             SafeRelease(errors);return SUCCEEDED(hr);
         };
