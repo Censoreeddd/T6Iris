@@ -124,6 +124,8 @@ std::shared_ptr<const RtBuilt> rtCpu;
 std::future<std::shared_ptr<const RtBuilt>> rtPending;
 std::shared_ptr<const LabGeometry> rtPendingFor;
 std::string rtStatus = "Off";
+std::string rtOffReason;   // why the ray tracing switched itself off (the game ran out of memory): told where the switch is
+std::shared_ptr<const LabGeometry> rtBuildFailedFor; std::uint64_t rtBuildFailedGlass = 0;   // a scene build that did not fit in memory is not started again for the same map
 
 #include "RtLedAudio.inl"
 #include "RtLedEditor.inl"
@@ -152,6 +154,14 @@ bool MakeRtBuffer(const void* data, std::size_t bytes, ID3D11Buffer** buffer, ID
     D3D11_SHADER_RESOURCE_VIEW_DESC sr{}; sr.Format = format;
     sr.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; sr.Buffer.FirstElement = 0; sr.Buffer.NumElements = static_cast<UINT>(bytes / (format == DXGI_FORMAT_R32G32_FLOAT ? 8 : 16));
     return SUCCEEDED(device->CreateShaderResourceView(*buffer, &sr, view));
+}
+
+// The ray tracing switched on again by the user: what failed before is tried anew.
+void RtForgetFailures()
+{
+    rtBuildFailedFor.reset();
+    rtGeomFailedFor.reset(); rtGbFailed = false;
+    rtOffReason.clear();
 }
 
 std::uint64_t rtSceneGeneration = 0;   // counts finished scene builds (a new map, or surfaces made glass): the helper re-exports on a change
@@ -206,7 +216,8 @@ bool UpdateRtScene()
         }
         learnedOnWorld = mesh->world; rtLastWorldName = mesh->world;
     }
-    if ((rtBuiltFrom != mesh || builtGlass != rtWorldGlassRevision) && !rtPending.valid()) {
+    if ((rtBuiltFrom != mesh || builtGlass != rtWorldGlassRevision) && !rtPending.valid() &&
+        !(rtBuildFailedFor == mesh && rtBuildFailedGlass == rtWorldGlassRevision)) {
         rtPendingFor = mesh; pendingGlass = rtWorldGlassRevision;
         auto seeThrough = RtSeeThroughRanges(mesh);   // read here, on the game's thread: the worker must not touch the looks
         auto triMat = std::make_shared<std::vector<float>>(BuildRtMaterialIds(mesh));
@@ -219,13 +230,20 @@ bool UpdateRtScene()
         }
         rtPending = std::async(std::launch::async, [mesh,triMat,emission=std::move(emission),seeThrough=std::move(seeThrough)] {
             const auto scene = RtCompactScene(mesh, *triMat, emission, seeThrough);   // decals are overlays, not geometry
-            return std::make_shared<const RtBuilt>(BuildRtBvh(scene.soup, scene.triMat, scene.emission, scene.uvs));
+            return std::shared_ptr<const RtBuilt>(std::make_shared<RtBuilt>(BuildRtBvh(scene.soup, scene.triMat, scene.emission, scene.uvs)));
         });
         rtStatus = std::format("Building BVH for {} triangles", mesh->triangles.size() / 3);
     }
     if (rtPending.valid()) {
         if (rtPending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return rtBuiltFrom != nullptr && rtBuiltFrom == mesh;
-        auto built = rtPending.get();
+        std::shared_ptr<const RtBuilt> built;
+        try { built = rtPending.get(); }
+        catch (const std::exception& e) {   // the build did not fit in memory (the worker's std::bad_alloc comes out here): not started again every frame
+            rtBuildFailedFor = rtPendingFor; rtBuildFailedGlass = pendingGlass; rtPendingFor.reset();
+            rtStatus = std::format("The map's ray tracing data could not be built: {}", e.what());
+            LOG_ERROR("RT scene: {}", rtStatus);
+            return false;
+        }
         SafeRelease(rtNodeSRV); SafeRelease(rtTriSRV); SafeRelease(rtNodeBuffer); SafeRelease(rtTriBuffer); SafeRelease(rtUvSRV); SafeRelease(rtUvBuffer);
         rtBuiltFrom.reset();
         if (built->nodes.empty() || !MakeRtBuffer(built->nodes.data(), built->nodes.size() * sizeof(RtNode), &rtNodeBuffer, &rtNodeSRV)
@@ -233,6 +251,8 @@ bool UpdateRtScene()
             || !MakeRtBuffer(built->texcoords.data(), built->texcoords.size() * sizeof(glm::vec2), &rtUvBuffer, &rtUvSRV, DXGI_FORMAT_R32G32_FLOAT)) {
             rtStatus = "BVH upload failed"; rtPendingFor.reset(); return false;
         }
+        // the video card has the texture coordinates now, and nothing on the CPU reads them: 38 MB of the game's address space on the nightclub
+        std::vector<glm::vec2>().swap(const_cast<RtBuilt&>(*built).texcoords);
         rtCpu = built; rtBuiltFrom = rtPendingFor; rtPendingFor.reset(); builtGlass = pendingGlass; ++rtSceneGeneration;
         rtStatus = std::format("BVH ready: {} triangles, {} nodes, built in {:.0f} ms, {:.1f} MB", built->triangleCount, built->nodes.size(), built->buildMs,
             (built->nodes.size() * sizeof(RtNode) + built->tris.size() * 16) / 1048576.0);
@@ -425,6 +445,7 @@ void DrawRtSceneControls()
     bool enabled = labSettings.enabled && rtSettings.enabled;
     if (ImGui::Checkbox("Enable ray tracing", &enabled)) {
         rtSettings.enabled = labSettings.enabled = enabled;
+        if (enabled) RtForgetFailures();
         if (enabled && rtSettings.debugView == 0) rtSettings.debugView = 8;
     }
     ImGui::SameLine();
@@ -438,7 +459,7 @@ void DrawRtSceneControls()
     std::string stage; double stageSeconds = 0;
     const float progress = enabled && Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo && rtSettings.debugView != 0
         ? RtStartupProgress(stage, stageSeconds) : -1.0f;
-    if (!enabled) ImGui::TextUnformatted("Off");
+    if (!enabled) { if (rtOffReason.empty()) ImGui::TextUnformatted("Off"); else ImGui::TextWrapped("Switched off: %s. Tick the box to try again.", rtOffReason.c_str()); }
     else if (rtCompareActive) ImGui::TextUnformatted("Showing native BO2");
     else if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo) ImGui::TextUnformatted("Waiting for a demo");
     else if (labStatus.starts_with("No usable") || labStatus.starts_with("No camera") || (labTried && !labPS))

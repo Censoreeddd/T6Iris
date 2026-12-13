@@ -12355,7 +12355,8 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                     ProbeRequestedDepth();
                 DrawSky(swapChain);
 #ifdef IRIS_RT
-                DrawLightingLab(swapChain);
+                try { DrawLightingLab(swapChain); }
+                catch (const std::bad_alloc&) { RtSwitchOff("the game ran out of memory"); }   // (not every frame again: it is a 32-bit game)
 #endif
                 DrawOcclusion(swapChain);
                 DrawShine(swapChain);

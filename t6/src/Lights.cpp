@@ -704,6 +704,12 @@ namespace IWXMVM::T6::Lights
             LOG_INFO("Custom shadow geometry: {} world triangles + {} prop triangles from {} instances in {}; animated casters not implemented",
                      worldTriangles,mesh->triangles.size()/3-worldTriangles,mesh->staticProps,mesh->world);
             geometryCaptured=true;
+            // The vectors grew as triangles were pushed, so each holds up to a third more room than it uses. The game's address
+            // space is small (the nightclub's three arrays are 142 MB), so what is not used goes back.
+            {
+                const auto trim=[](auto& v){ try { v.shrink_to_fit(); } catch(...) {} };
+                trim(mesh->triangles); trim(mesh->uvs); trim(mesh->normals); trim(mesh->layerWeights); trim(mesh->materialRanges);
+            }
             D3D11::SetLabGeometry(std::move(mesh));
         }
 #endif  // IRIS_RT

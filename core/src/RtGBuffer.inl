@@ -803,7 +803,11 @@ RtCompact RtCompactScene(const std::shared_ptr<const LabGeometry>& mesh, const s
     std::vector<char> keep(n, 1);
     for (std::size_t ri = 0; ri < mesh->materialRanges.size(); ++ri) if (const auto& r = mesh->materialRanges[ri]; (RtIsDecal(r) && !RtIsEmissiveDecal(r)) || RtIsPaintedGlow(r) || RtIsGlass(r) || r.cutout > 0 || (ri < seeThrough.size() && seeThrough[ri])) for (std::size_t t = r.first / 3; t < (r.first + r.count) / 3 && t < n; ++t) keep[t] = 0;   // leaf cards would shadow and mirror as solid squares
     RtCompact out; const bool haveUv = mesh->uvs.size() == mesh->triangles.size();
-    out.soup.reserve(mesh->triangles.size()); out.triMat.reserve(n); out.emission.reserve(n); if (haveUv) out.uvs.reserve(mesh->triangles.size());
+    // Room for exactly what is kept, and no growing: each of these is one large block, and the game's address space is small
+    // (the nightclub: 57 MB of positions, 38 MB of texture coordinates, 19 MB of normals, the largest free piece 74 MB).
+    std::size_t kept = 0; for (const char k : keep) kept += k ? 1 : 0;
+    const bool keepNormals = mesh->normals.size() == mesh->triangles.size();
+    out.soup.reserve(kept * 3); out.triMat.reserve(kept); out.emission.reserve(kept); if (haveUv) out.uvs.reserve(kept * 3); if (keepNormals) out.normals.reserve(kept * 3);
     for (std::size_t t = 0; t < n; ++t) {
         if (!keep[t]) continue;
         for (int k = 0; k < 3; ++k) { out.soup.push_back(mesh->triangles[t * 3 + k]); if (haveUv) out.uvs.push_back(mesh->uvs[t * 3 + k]); if (mesh->normals.size() == mesh->triangles.size()) out.normals.push_back(mesh->normals[t * 3 + k]); }
@@ -822,6 +826,8 @@ ID3D11RenderTargetView *rtGbAlbedoRTV = nullptr, *rtGbNormalRTV = nullptr; ID3D1
 ID3D11ShaderResourceView *rtGbAlbedoSRV = nullptr, *rtGbNormalSRV = nullptr;
 UINT rtGbW = 0, rtGbH = 0;
 std::string rtGbStatus = "G-buffer idle";
+bool rtGbFailed = false;   // the map's vertices could not be made for the G-buffer (rtGbStatus says why): the next frame does not try again for the same map
+std::shared_ptr<const LabGeometry> rtGeomFailedFor; std::size_t rtGeomFailedLed = 0; std::uint64_t rtGeomFailedPart = 0;
 
 #include "RtLedVideo.inl"
 
@@ -834,6 +840,7 @@ bool rtLedOverlayReady = false;
 void ReleaseRtGBuffer()
 {
     SafeRelease(rtGeomVB); rtDraws.clear(); rtGeomFor.reset();
+    rtGeomFailedFor.reset(); rtGbFailed = false;
     ReleaseRtLedVideo();
     SafeRelease(rtLedOverlayPS);
     SafeRelease(rtLedOverlayRTV);
@@ -940,8 +947,37 @@ bool MakeRtGBufferResources(UINT w, UINT h)
     rtGbW = w; rtGbH = h; return true;
 }
 
+// The map's vertices go to the video card in pieces. The whole map as one array is 165 MB on the nightclub: more than the
+// largest free piece of the 32-bit game's address space (74 MB there), so the single array could never be made.
+struct RtVertexSink
+{
+    static constexpr std::size_t STRIDE = 7 * sizeof(float);   // position, UV, packed normal, layer weight
+    static constexpr std::size_t PIECE = 262144;               // vertices per piece: 7 MB
+    ID3D11Buffer* buffer = nullptr;
+    std::vector<float> piece;
+    std::size_t sent = 0, capacity = 0;   // vertices already in the buffer, and the room it has
+    std::size_t Count() const { return sent + piece.size() / 7; }
+    void Push(float a, float b, float c, float d, float e, float f, float g)
+    {
+        if (piece.empty()) piece.reserve(PIECE * 7);
+        piece.insert(piece.end(), {a, b, c, d, e, f, g});
+        if (piece.size() >= PIECE * 7) Flush();
+    }
+    void Flush()
+    {
+        if (piece.empty()) return;
+        const std::size_t vertices = piece.size() / 7;
+        if (buffer && sent + vertices <= capacity) {
+            const D3D11_BOX box{static_cast<UINT>(sent * STRIDE), 0, 0, static_cast<UINT>((sent + vertices) * STRIDE), 1, 1};
+            context->UpdateSubresource(buffer, 0, &box, piece.data(), 0, 0);
+        }
+        sent += vertices;
+        piece.clear();
+    }
+};
+
 // Interleaved (position, uv) vertices ordered by colour texture, so one draw covers every surface that shares a texture view.
-bool UploadRtGeometry(const std::shared_ptr<const LabGeometry>& mesh)
+bool UploadRtGeometryNow(const std::shared_ptr<const LabGeometry>& mesh)
 {
     static std::uint64_t partRevision = 0;
     LoadRtWorldLooks();
@@ -982,7 +1018,25 @@ bool UploadRtGeometry(const std::shared_ptr<const LabGeometry>& mesh)
         groups[{pass, orderedBlend, range.colorSrv, RtRangeEmission(range), decal ? nullptr : range.specSrv, decal ? nullptr : range.normalSrv, range.cutout, player, RtIsPatioStone(range.material), range.layerMode, range.material, RtWorldLookKey(range, mesh->world)}].push_back(r);
     }
     const bool haveNormals = mesh->normals.size() == mesh->triangles.size();
-    std::vector<float> verts; verts.reserve(mesh->triangles.size() * 7);   // position, UV, packed normal, layer weight
+    // How many vertices there will be: every range once, again for a video's own copy, and the screens of the LED editor.
+    std::size_t capacity = 6 * (rtLedTalentScreens.size() + rtLedManualScreens.size());
+    for (const auto& [material, ranges] : groups) {
+        std::size_t part = 0;
+        for (const auto r : ranges) part += mesh->materialRanges[r].count;
+        capacity += part;
+        if (const auto player = std::get<7>(material); player && rtLedPlayers.at(player).panel.remapCurve) capacity += part;
+    }
+    RtVertexSink sink;
+    sink.capacity = capacity;
+    {
+        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = static_cast<UINT>(std::max<std::size_t>(capacity, 1) * RtVertexSink::STRIDE); bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        if (static_cast<std::uint64_t>(capacity) * RtVertexSink::STRIDE > 0x7fffffffull || FAILED(device->CreateBuffer(&bd, nullptr, &rtGeomVB))) {
+            rtGbStatus = std::format("G-buffer geometry: the video card could not make room for {} vertices ({} MB)", capacity, capacity * RtVertexSink::STRIDE >> 20);
+            LOG_ERROR("RT {}", rtGbStatus);
+            rtDraws.clear(); SafeRelease(rtGeomVB); return false;
+        }
+        sink.buffer = rtGeomVB;
+    }
     std::map<void*, int> matIds; for (std::size_t i = 0; i < rtMatSrvs.size(); ++i) matIds[rtMatSrvs[i]] = static_cast<int>(i);
     auto matIdOf = [&](ID3D11ShaderResourceView* s) { auto it = matIds.find(s); return it == matIds.end() ? 0.0f : static_cast<float>(it->second); };
     unsigned withTexture = 0, withoutTexture = 0;
@@ -994,17 +1048,17 @@ bool UploadRtGeometry(const std::shared_ptr<const LabGeometry>& mesh)
                 const glm::vec2 uv = remapped ? remapped->Uv(p) : (haveUv ? mesh->uvs[i] : glm::vec2(0));
                 float normal; const std::uint32_t packed = haveNormals ? mesh->normals[i] : 512u | (512u << 10) | (512u << 20); std::memcpy(&normal, &packed, 4);
                 const float weight=range.layerMode ? mesh->layerWeights[range.layerWeightStart+i-range.first]/255.0f : 1.0f;
-                verts.insert(verts.end(), {p.x, p.y, p.z, uv.x, uv.y, normal, weight});
+                sink.Push(p.x, p.y, p.z, uv.x, uv.y, normal, weight);
             }
         }
     };
     for (auto& [material, ranges] : groups) {
-        const UINT first = static_cast<UINT>(verts.size() / 7);
+        const UINT first = static_cast<UINT>(sink.Count());
         append(ranges, nullptr);
-        const UINT count = static_cast<UINT>(verts.size() / 7) - first;
+        const UINT count = static_cast<UINT>(sink.Count()) - first;
         UINT videoFirst = first;
         if (const auto player = std::get<7>(material); player && rtLedPlayers.at(player).panel.remapCurve) {
-            videoFirst = static_cast<UINT>(verts.size() / 7);
+            videoFirst = static_cast<UINT>(sink.Count());
             append(ranges, &rtLedPlayers.at(player).panel);
         }
         float notSrgb = 0;
@@ -1031,8 +1085,8 @@ bool UploadRtGeometry(const std::shared_ptr<const LabGeometry>& mesh)
             const glm::vec3 bottomRight = area.topRight + area.bottomLeft - area.topLeft;
             const glm::vec3 points[6] = {area.topLeft, area.bottomLeft, area.topRight,
                 area.topRight, area.bottomLeft, bottomRight};
-            const auto first = static_cast<UINT>(verts.size() / 7);
-            for (const auto p : points) verts.insert(verts.end(), {p.x,p.y,p.z,0,0,0,1});
+            const auto first = static_cast<UINT>(sink.Count());
+            for (const auto p : points) sink.Push(p.x,p.y,p.z,0,0,0,1);
             auto& instance = rtLedPlayers[++id];
             instance.panel = std::move(panel);
             instance.binding = std::move(binding);
@@ -1044,15 +1098,38 @@ bool UploadRtGeometry(const std::shared_ptr<const LabGeometry>& mesh)
             rtDraws.insert(rtDraws.begin(),draw);
         }
     }
-    D3D11_BUFFER_DESC bd{}; bd.ByteWidth = static_cast<UINT>(verts.size() * 4); bd.Usage = D3D11_USAGE_IMMUTABLE; bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-    D3D11_SUBRESOURCE_DATA init{verts.data(), 0, 0};
-    if (FAILED(device->CreateBuffer(&bd, &init, &rtGeomVB))) { rtDraws.clear(); return false; }
+    sink.Flush();
+    if (sink.sent > sink.capacity) {   // more vertices than were counted: the buffer would be missing the end of the map
+        rtGbStatus = std::format("G-buffer geometry: {} vertices were made, {} counted", sink.sent, sink.capacity);
+        LOG_ERROR("RT {}", rtGbStatus);
+        rtDraws.clear(); SafeRelease(rtGeomVB); return false;
+    }
     rtGeomFor = mesh;
     rtLedGeometryRevision = rtLedRevision;
     partRevision = rtWorldPartRevision;
     rtGbStatus = std::format("G-buffer geometry: {} draws, {} triangles textured, {} untextured, uv {}", rtDraws.size(), withTexture, withoutTexture, haveUv ? "yes" : "NO");
     LOG_INFO("{}", rtGbStatus);
     return true;
+}
+
+// The upload above, that does not start again every frame for a map it could not make (the failed upload took 140 ms each
+// time, 7 times a second, on the nightclub). The map, the surfaces or the LED screens changing, or the ray tracing being
+// switched on again, make it try anew.
+bool UploadRtGeometry(const std::shared_ptr<const LabGeometry>& mesh)
+{
+    if (mesh && rtGeomFailedFor == mesh && rtGeomFailedLed == rtLedRevision && rtGeomFailedPart == rtWorldPartRevision) return false;
+    bool ok = false;
+    try { ok = UploadRtGeometryNow(mesh); }
+    catch (const std::bad_alloc&) {
+        rtGbStatus = std::format("G-buffer geometry: the game ran out of memory ({} triangles)", mesh ? mesh->triangles.size() / 3 : 0);
+        LOG_ERROR("RT {}", rtGbStatus);
+    }
+    if (ok) { rtGbFailed = false; rtGeomFailedFor.reset(); return true; }
+    if (mesh && !mesh->triangles.empty()) {
+        SafeRelease(rtGeomVB); rtDraws.clear(); rtGeomFor.reset();
+        rtGbFailed = true; rtGeomFailedFor = mesh; rtGeomFailedLed = rtLedRevision; rtGeomFailedPart = rtWorldPartRevision;
+    }
+    return false;
 }
 
 // One texel per material: its average colour (smallest mip of the colour map). Rebuilt when the map's geometry changes.

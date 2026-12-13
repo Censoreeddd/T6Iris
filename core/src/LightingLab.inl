@@ -177,11 +177,11 @@ struct RtSettings
     bool useNativeLights = false; // optional BO2 light sources for compatibility with older shots
     bool mapVisibleOnly = true;
     float mapGain = 1.0f, mapSoftness = 1.0f;
-    int mapSamples = 2;
+    int mapSamples = 1;
     std::map<unsigned,float> mapSourceOverrides;
     float fogSun = 0.0f;        // sun shafts in the volumetric fog, 0 = off
     int gbSkip = 0;             // debug: 1 = skip G-buffer clears, 2 = skip G-buffer draws, 4 = skip G-buffer pass entirely
-    int giRays = 4;             // hemisphere (sky + bounce) rays per pixel
+    int giRays = 2;             // hemisphere (sky + bounce) rays per pixel (the "60 FPS preview" counts: the lightest that looks right)
     int sunRays = 1;            // soft-sun shadow rays per pixel
     float bounce = 1.35f;       // strength of the one-bounce indirect light
     float exposureEV = 0.0f;    // stops
@@ -1092,6 +1092,19 @@ ID3D11ShaderResourceView* DrawRtViewmodel(UINT width, UINT height, bool multisam
     return rtViewmodelLit.Get();
 }
 
+// The ray tracing off, its memory given back, and the reason shown where its switch is. For a map or a game that cannot hold
+// it: left on, every frame would try again and fail again (140 ms each, 7 times a second, on the nightclub).
+void RtSwitchOff(const std::string& reason)
+{
+    LOG_ERROR("Ray tracing switched off: {} ({})", reason, Faults::DescribeMemory(Faults::ReadMemory()));
+    labSettings.enabled = false; rtSettings.enabled = false;
+    rtOffReason = reason;
+    rtFrameShown = false; rtHaveHistory = false; rtRfHave = false;
+    fxWanted = false; fxHide = false; fxOnlyLayer = false;
+    try { RtHelperCloseOld(); ReleaseRtScene(); } catch (...) {}
+    ToastMemory("T6Iris switched ray tracing off: " + reason);
+}
+
 void DrawLightingLab(IDXGISwapChain* swapChain)
 {
     // Publish only after a usable cinematic composite. Failed, diagnostic,
@@ -1133,6 +1146,10 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
         rtRfHave = false;
     }
     if (std::exchange(rtWeaponReportWanted, false)) RtActors::WeaponReport();
+    if (labSettings.enabled && rtSettings.enabled) {   // what could not be made in memory is not tried again every frame: off, with the reason
+        if (rtGbFailed) RtSwitchOff(rtGbStatus);
+        else if (rtBuildFailedFor) RtSwitchOff(rtStatus);
+    }
     RtCleanPicture(inDemo && labSettings.enabled && rtSettings.enabled && !compare);
     if (!labSettings.enabled || !inDemo || compare) { fxWanted=false; fxHide=false; fxOnlyLayer=false; return; }
     auto camera = Components::Tracking::GetView();
