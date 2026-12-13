@@ -49,6 +49,8 @@ namespace IWXMVM::Types
             // where the game keeps its image's texture, for a swatch of the camo itself: a pointer to an
             // IDirect3DTexture9, null while the image isn't loaded (none for a game that doesn't say)
             void* const* texture = nullptr;
+            // kept in the list, where the places of the others are, but not offered
+            bool hidden = false;
         };
 
         std::vector<Weapon> weapons;

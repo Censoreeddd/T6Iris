@@ -4808,10 +4808,10 @@ namespace IWXMVM::T6::Props
         // the catalog's camos' sets (its camo 0 none, -1)
         std::vector<std::int32_t> camoSetIndex;
         // and the camo number the game has for each (a player's render options hold it; none, 0), as ApplyCamoNumbers
-        // finds them; -1 for a camo that no number says
+        // finds them in its table; -1 for a camo that no number says. Until it has them they are each image set's place
+        // in the gun's list (a guess, which the game's numbers aren't), and none for the camos of materials.
         std::vector<std::int32_t> camoGameNumber;
-        // whether they are the game's own, from its table (else each image set's place in the gun's list, as it was
-        // guessed, and none for the camos of materials)
+        // whether they are the game's own
         bool camoNumbersFromGame = false;
 
         // The game's own camo numbers (Signatures.hpp, camoNumbers): for each number from 1 up, the set of a gun's
@@ -4835,15 +4835,17 @@ namespace IWXMVM::T6::Props
             return sets;
         }
 
-        // Each camo of the catalog's by the number the game's table gives it (the lowest, where it has several):
-        // those of materials only as well as those of images
+        // Each camo of the catalog's by the number the game's own table gives it (the lowest, where it has several),
+        // those of materials as well as those of images. The game draws a number with the set its table says, and that
+        // isn't the place of the set (the numbers count the camos of materials among the others), so that is the only
+        // place to take it from. A camo the table has no number for has none (-1): the player's own stays.
         void ApplyCamoNumbers(const Types::LoadoutCatalog& catalog)
         {
             if (camoNumbersFromGame || camoSetIndex.size() != catalog.camos.size())
                 return;
             // (each said once for a catalog: the table is read into the game's object as a film starts, and looked at
             // again)
-            static const Types::LoadoutCatalog *saidEmpty = nullptr, *saidDisagrees = nullptr;
+            static const Types::LoadoutCatalog *saidEmpty = nullptr, *saidUnused = nullptr;
             const auto sets = ReadCamoTable();
             if (std::ranges::none_of(sets, [](std::int32_t set) { return set >= 0; }))
             {
@@ -4871,36 +4873,13 @@ namespace IWXMVM::T6::Props
                 }
                 return;
             }
-            // The camos' numbers that are known to work in the game (an image camo's is the place of its set) against
-            // what the table says: if most differ, the table isn't read right (or isn't whole yet), and isn't used
-            std::size_t images = 0, agree = 0;
-            for (std::size_t camo = 1; camo < camoSetIndex.size(); ++camo)
-            {
-                const auto number = camoGameNumber[camo];
-                if (camoSetIndex[camo] >= CAMO_MATERIAL_SET || number < 0 || static_cast<std::size_t>(number) >= sets.size())
-                    continue;
-                ++images;
-                agree += sets[number] == camoSetIndex[camo];
-            }
-            if (images > 0 && agree * 2 < images)
-            {
-                if (saidDisagrees != &catalog)
-                {
-                    saidDisagrees = &catalog;
-                    LOG_DEBUG("T6: the game's camo table says the same as the numbers of only {} of the {} image "
-                              "camos, so it is not used (yet)",
-                              agree, images);
-                }
-                return;
-            }
             std::vector<std::int32_t> numbers(camoSetIndex.size(), -1);
             numbers[0] = 0;
             for (std::size_t number = 1; number < sets.size(); ++number)
                 for (std::size_t camo = 1; sets[number] >= 0 && camo < camoSetIndex.size(); ++camo)
                     if (camoSetIndex[camo] == sets[number] && numbers[camo] < 0)
                         numbers[camo] = static_cast<std::int32_t>(number);
-            // (one the table has no number for keeps what it had)
-            std::size_t found = 0, moved = 0;
+            std::size_t found = 0, differ = 0;
             std::vector<std::string> listing, lost;
             for (std::size_t camo = 1; camo < numbers.size(); ++camo)
             {
@@ -4908,29 +4887,51 @@ namespace IWXMVM::T6::Props
                 if (numbers[camo] >= 0)
                 {
                     ++found;
-                    moved += numbers[camo] != camoGameNumber[camo];
+                    differ += numbers[camo] != camoGameNumber[camo];
                 }
                 else
-                {
-                    numbers[camo] = camoGameNumber[camo];
                     lost.push_back(name);
-                }
                 listing.push_back(std::format("{}={}", name, numbers[camo]));
+            }
+            // (a table that has a number for hardly any of the camos isn't the one that was meant: not used, yet)
+            if (found * 2 < numbers.size() - 1)
+            {
+                if (saidUnused != &catalog)
+                {
+                    saidUnused = &catalog;
+                    LOG_DEBUG("T6: the game's camo table has a number for only {} of the {} camos, so it is not used "
+                              "(yet)",
+                              found, numbers.size() - 1);
+                }
+                return;
             }
             camoGameNumber = std::move(numbers);
             camoNumbersFromGame = true;
             std::string without;
             for (const auto& name : lost)
                 without += (without.empty() ? "" : ", ") + name;
-            LOG_DEBUG("T6: camo numbers from the game's table: {} of {} camos have one, {} of them not the place of their "
-                      "set; without one: {}",
-                      found, camoSetIndex.size() - 1, moved, without.empty() ? "none" : without);
+            LOG_DEBUG("T6: camo numbers from the game's table: {} of {} camos have one, {} of them not what they were "
+                      "before; without one: {}",
+                      found, camoSetIndex.size() - 1, differ, without.empty() ? "none" : without);
             for (std::size_t from = 0; from < listing.size(); from += 12)
             {
                 std::string line;
                 for (std::size_t i = from; i < listing.size() && i < from + 12; ++i)
                     line += (line.empty() ? "" : "; ") + listing[i];
                 LOG_DEBUG("T6: camo numbers {}", line);
+            }
+            // (and the table itself, each number's set: an m after it where the set is of materials)
+            std::vector<std::string> entries;
+            for (std::size_t number = 1; number < sets.size(); ++number)
+                if (sets[number] >= 0)
+                    entries.push_back(std::format("{}={}{}", number, sets[number] % CAMO_MATERIAL_SET,
+                                                  sets[number] >= CAMO_MATERIAL_SET ? "m" : ""));
+            for (std::size_t from = 0; from < entries.size(); from += 16)
+            {
+                std::string line;
+                for (std::size_t i = from; i < entries.size() && i < from + 16; ++i)
+                    line += (line.empty() ? "" : " ") + entries[i];
+                LOG_DEBUG("T6: camo table (number=set) {}", line);
             }
         }
 
@@ -5223,6 +5224,17 @@ namespace IWXMVM::T6::Props
             {"dragon", "Dragon"}, {"toxic", "Weaponized 115"}, {"mystic", "Afterlife"},
         });
 
+        // a camo that is left out of the lists ("3layer", by whatever case and separators its name has): it stays in
+        // the catalog, in its place, so the places of the others don't move, but isn't offered
+        bool CamoIsHidden(std::string_view name)
+        {
+            std::string plain;
+            for (const auto c : name)
+                if (c != '_' && c != ' ')
+                    plain += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return plain.starts_with("3layer");
+        }
+
         std::string CamoDisplayName(const std::string& name)
         {
             const auto named = std::ranges::find(CAMO_NAMES, name, &std::pair<std::string_view, std::string_view>::first);
@@ -5418,6 +5430,7 @@ namespace IWXMVM::T6::Props
                     for (const auto part : {"t6_camo_", "_pattern", "_solid"})
                         if (const auto at = display.find(part); at != std::string::npos)
                             display.erase(at, std::string_view(part).size());
+                    const bool hidden = CamoIsHidden(display);
                     display = CamoDisplayName(display);
                     // (one whose images the game has none of, only their names, is a camo of materials under
                     // another name: Day of the Dead's is "muertos")
@@ -5445,7 +5458,8 @@ namespace IWXMVM::T6::Props
                     camoSetIndex.push_back(index);
                     camoGameNumber.push_back(static_cast<std::int32_t>(set));
                     // (GfxImage's texture at +0, streamed: null until the game loads it)
-                    catalog->camos.push_back({.displayName = display, .color = CamoColor(display), .texture = texture});
+                    catalog->camos.push_back(
+                        {.displayName = display, .color = CamoColor(display), .texture = texture, .hidden = hidden});
                 }
                 // (and the camos that are materials of their own, after them: gold, diamond and the rest)
                 for (std::size_t m = 0; m < materialSets.size(); ++m)
@@ -5456,8 +5470,10 @@ namespace IWXMVM::T6::Props
                     const auto display = CamoDisplayName(materialSets[m].key);
                     camoSetIndex.push_back(CAMO_MATERIAL_SET + static_cast<std::int32_t>(m));
                     camoGameNumber.push_back(-1);
-                    catalog->camos.push_back(
-                        {.displayName = display, .color = CamoColor(display), .texture = materialSets[m].texture});
+                    catalog->camos.push_back({.displayName = display,
+                                              .color = CamoColor(display),
+                                              .texture = materialSets[m].texture,
+                                              .hidden = CamoIsHidden(materialSets[m].key)});
                 }
             }
             // by category in the kinds' order, then by name

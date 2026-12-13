@@ -410,6 +410,8 @@ namespace IWXMVM::UI
         std::size_t withImage = 0, notLoaded = 0;
         for (std::size_t camo = 0; camo < catalog.camos.size(); ++camo)
         {
+            if (catalog.camos[camo].hidden)
+                continue;
             ImGui::SameLine();
             if (ImGui::GetCursorPosX() + size > right)
             {

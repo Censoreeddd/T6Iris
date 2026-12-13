@@ -5645,6 +5645,8 @@ namespace IWXMVM::UI
             const float swatchesLeft = ImGui::GetCursorPosX();
             for (std::size_t camo = 0; camo < loadouts.camos.size(); ++camo)
             {
+                if (loadouts.camos[camo].hidden)
+                    continue;
                 if (camo > 0)
                 {
                     ImGui::SameLine();
