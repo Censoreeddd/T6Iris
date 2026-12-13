@@ -45,7 +45,7 @@ It's built on [Iris Studio](https://github.com/yerbisonline/IrisStudio), a fork 
 
 ![The same soldiers lit only by coloured lights in the dark, with the Camera tab's lens, lens flare and lens dirt](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/camera.webp)
 
-**Lens, flares and dirt.** The dolly camera through a 22 mm lens with barrel distortion, a **lens flare** streaking from the green light and **lens dirt** from an image catching the glow. The lens also offers fisheye, focal lengths from 14 to 135 mm and chromatic aberration, and depth of field can follow it.
+**Lens, flares and dirt.** The dolly camera through a 22 mm lens with barrel distortion, a **lens flare** streaking from the green light and **lens dirt** from an image catching the glow. The lens also offers fisheye, any focal length from 8 to 300 mm, kinds of lens to start from and chromatic aberration, and depth of field can follow it.
 
 ![Three coloured spot lights on the actors, with the Light settings: kind, colour, intensity, radius, cone, softness, placement and flicker](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/lights.webp)
 

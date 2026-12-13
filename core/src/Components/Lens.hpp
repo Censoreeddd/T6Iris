@@ -31,17 +31,6 @@ namespace IWXMVM::Components::Lens
     Settings GetSettings();
     void SetSettings(const Settings& settings);
 
-    struct Preset
-    {
-        const char* name;
-        Projection projection;
-        float focalLength;
-        float distortion;
-        float chromatic;
-    };
-    std::span<const Preset> GetPresets();
-    Settings ApplyPreset(Settings settings, std::size_t preset);
-
     // the horizontal field of view (degrees) of a rectilinear lens of this focal length
     float FovOf(float focalLength);
     // the focal length (mm) the depth of field takes for these settings (a fisheye's by its field of view)

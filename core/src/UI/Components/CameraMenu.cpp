@@ -1292,26 +1292,6 @@ namespace IWXMVM::UI
         ImGui::SetItemTooltip("The editor's cameras see through this lens (not the game's own view)");
         ImGui::BeginDisabled(!settings.enabled);
 
-        // the lenses as buttons, two rows
-        const auto presets = Lens::GetPresets();
-        const float spacing = ImGui::GetStyle().ItemSpacing.x;
-        const int perRow = 5;
-        const float buttonWidth = (ImGui::GetContentRegionAvail().x - spacing * (perRow - 1)) / perRow;
-        for (std::size_t i = 0; i < presets.size(); ++i)
-        {
-            if (i % perRow != 0)
-                ImGui::SameLine();
-            const bool chosen = presets[i].projection == settings.projection &&
-                                (presets[i].projection == Lens::Projection::Fisheye ||
-                                 std::abs(presets[i].focalLength - settings.focalLength) < 0.5f);
-            if (chosen)
-                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            if (ImGui::Button(std::format("{}##lensPreset{}", presets[i].name, i).c_str(), ImVec2(buttonWidth, 0)))
-                settings = Lens::ApplyPreset(settings, i);
-            if (chosen)
-                ImGui::PopStyleColor();
-        }
-
         label("Kind");
         constexpr std::array PROJECTIONS = {"Rectilinear", "Fisheye"};
         int projection = static_cast<int>(settings.projection);

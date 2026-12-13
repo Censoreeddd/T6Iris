@@ -9,18 +9,6 @@ namespace IWXMVM::Components::Lens
         std::mutex mutex;
         Settings current;
 
-        constexpr std::array<Preset, 9> PRESETS = {{
-            {"Fisheye", Projection::Fisheye, 8.0f, 0.0f, 0.35f},
-            {"14 mm", Projection::Rectilinear, 14.0f, 0.25f, 0.25f},
-            {"18 mm", Projection::Rectilinear, 18.0f, 0.15f, 0.2f},
-            {"24 mm", Projection::Rectilinear, 24.0f, 0.08f, 0.15f},
-            {"35 mm", Projection::Rectilinear, 35.0f, 0.03f, 0.1f},
-            {"50 mm", Projection::Rectilinear, 50.0f, 0.0f, 0.05f},
-            {"75 mm", Projection::Rectilinear, 75.0f, -0.03f, 0.05f},
-            {"85 mm", Projection::Rectilinear, 85.0f, -0.04f, 0.05f},
-            {"135 mm", Projection::Rectilinear, 135.0f, -0.06f, 0.03f},
-        }};
-
         // the picture's shape (its height / its width) as the game draws it, the common 16:9 before there is a view
         float CurrentAspect()
         {
@@ -45,22 +33,6 @@ namespace IWXMVM::Components::Lens
     {
         std::lock_guard lock(mutex);
         current = settings;
-    }
-
-    std::span<const Preset> GetPresets()
-    {
-        return PRESETS;
-    }
-
-    Settings ApplyPreset(Settings settings, std::size_t preset)
-    {
-        const auto& p = PRESETS[std::min(preset, PRESETS.size() - 1)];
-        settings.projection = p.projection;
-        if (p.projection == Projection::Rectilinear)
-            settings.focalLength = p.focalLength;
-        settings.distortion = p.distortion;
-        settings.chromatic = p.chromatic;
-        return settings;
     }
 
     float FovOf(float focalLength)
