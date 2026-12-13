@@ -20,7 +20,6 @@
 #include "Utilities/MathUtils.hpp"
 
 #include "UI/UIManager.hpp"
-#include "UI/Components/CameraMenu.hpp"
 #include "UI/Components/GameView.hpp"
 #include "UI/ImGuiEx/KeyframeableControls.hpp"
 #include "UI/Toasts.hpp"
@@ -234,7 +233,7 @@ namespace IWXMVM::UI
             RenderLowPoly();
             RenderFilmtweaks();
             // (no ReShade section: not used here, RenderReShade kept for another build)
-            // (the Depth of Field is the Lens tab's: RenderLensTab)
+            // (the Depth of Field is in the Camera tab's Lens section: RenderDepthOfFieldSection)
             RenderBlur();
             RenderSky();
             RenderFog();
@@ -255,7 +254,7 @@ namespace IWXMVM::UI
         auto& names = PreferencesConfiguration::Get().lookSectionsOpen;
         auto sections = VisualsLogic::ReadOpenSections(names);
         const bool wasOpen = sections.contains(section);
-        // (the Depth of Field is alone among the Look sections in the Lens tab: no others to open with Alt)
+        // (the Depth of Field is alone among the Look sections in the Camera tab: no others to open with Alt)
         const bool alone = section == VisualsLogic::Section::DepthOfField;
 
         ImGui::Dummy(ImVec2(0.0f, 1.0f));
@@ -359,10 +358,13 @@ namespace IWXMVM::UI
     {
         namespace VisualsLogic = Components::VisualsLogic;
         const auto row = std::exchange(requestedRow, std::nullopt);
+        // (a row of the Camera tab's Lens section: the section opens first)
+        if (row && VisualsLogic::IsLensProperty(*row))
+            ImGuiEx::Keyframeable::SetPanelSectionOpen("lens", true);
         const auto section = row ? VisualsLogic::GetSection(*row) : std::nullopt;
         if (!section)
         {
-            // (the Lens tab's lens flare: a band of the Camera menu's, open and its row shown)
+            // (the lens flare's: a band of the Camera menu's, open and its row shown)
             if (row && VisualsLogic::IsLensProperty(*row))
             {
                 ImGuiEx::Keyframeable::SetPanelSectionOpen("lensflare", true);
@@ -2408,40 +2410,27 @@ namespace IWXMVM::UI
         }
     }
 
-    // The Lens tab: the Depth of Field, the Lens Flare and the Lens Dirt. The Lens Flare and the Lens Dirt are the
-    // Camera menu's sections, the Depth of Field this menu's (its edits are steps of the undo history as in the Look
-    // tab)
-    void VisualsMenu::RenderLensTab()
+    // The Depth of Field as a band of the Camera tab's Lens section (the Camera menu calls this): what its controls
+    // change is an edit, a step to undo, as in the Look tab
+    void VisualsMenu::RenderDepthOfFieldSection()
     {
-        ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar;
-        // stays behind the tool windows (Preferences, Controls...) when clicked
-        flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
-        if (!ImGui::Begin("Lens", NULL, flags))
-        {
-            ImGui::End();
-            return;
-        }
-        if (Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo)
-        {
-            UI::DrawInaccessibleTabWarning();
-            ImGui::End();
-            return;
-        }
-
         UpgradeOlderBlurType();
-        // what the controls change is an edit, a step to undo
         const auto frameStart = visuals;
         const auto presetBefore = currentPreset;
-        ShowRequestedRow();
         {
             const ImGuiEx::Keyframeable::LabelColumn labels(LOOK_COLUMN);
             RenderDOF();
         }
-        CameraMenu::RenderLensFlareSection();
-        CameraMenu::RenderLensDirtSection();
         TrackEdit(frameStart, presetBefore);
         EndEditWhenIdle();
-        ImGui::End();
+    }
+
+    // A key of the depth of field's or the lens flare's picked on the timeline: its bands open and its row flashes.
+    // Only for those: a request for a row of the Look tab stays for the Look tab
+    void VisualsMenu::ShowRequestedLensRow()
+    {
+        if (requestedRow && Components::VisualsLogic::IsLensProperty(*requestedRow))
+            ShowRequestedRow();
     }
 
     void VisualsMenu::RenderDOF()

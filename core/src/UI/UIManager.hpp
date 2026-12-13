@@ -207,9 +207,8 @@ namespace IWXMVM::UI
         };
 
         Tab selectedTab = Tab::Demo;
-        // (by tab: Demo, Camera, Lens, Look, Scene, ReShade, Record)
-        std::array<Page, static_cast<std::size_t>(Tab::Count)> pages = {
-            Page::Browse, Page::None, Page::None, Page::None, Page::Actors, Page::None, Page::None};
+        std::array<Page, static_cast<std::size_t>(Tab::Count)> pages = {Page::Browse, Page::None, Page::None,
+                                                                        Page::Actors, Page::None,   Page::None};
         bool isInitialized = false;
         std::uint32_t initializeCount = 0;
         bool uiComponentsInitialized = false;

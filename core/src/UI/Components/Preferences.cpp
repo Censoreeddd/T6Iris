@@ -1013,7 +1013,7 @@ namespace IWXMVM::UI
                               "editor's cameras its own check of what hides the sun didn't (the flare showed through "
                               "walls and props). With this on the editor looks at the depth buffer (and the map's "
                               "walls) round the sun and fades them out while it's behind something. Off, they're "
-                              "the game's own. Not the Lens flare of the Lens tab, which has its own Hide behind "
+                              "the game's own. Not the Lens flare of the Camera tab, which has its own Hide behind "
                               "things");
             changed |= Toggle("Best model detail in demos", preferences.bestModelDetail,
                               "Guns, characters and map models stay fully detailed at any distance.",

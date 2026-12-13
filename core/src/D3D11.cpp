@@ -10991,7 +10991,7 @@ float4 gameSun(float4 position : SV_POSITION) : SV_Target
             const float height = static_cast<float>(std::max(desc.BufferDesc.Height, 1u));
             const auto& s = frame->settings;
             ID3D11ShaderResourceView* depthView = UsableDepth(frame->depth, "depth buffer");
-            // (what hides it is the depth buffer: the Lens tab says so beside Hide behind things when there's none,
+            // (what hides it is the depth buffer: the Camera tab says so beside Hide behind things when there's none,
             // and the log, once)
             Components::LensFlare::SetHideBehindWorks(depthView != nullptr);
             const bool hideBehindAsked = s.hideBehind && s.source != Components::LensFlare::Source::Auto;

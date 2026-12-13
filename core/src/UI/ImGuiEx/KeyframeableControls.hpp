@@ -27,7 +27,7 @@ namespace ImGuiEx::Keyframeable
     bool Checkbox(const char* label, bool* v, IWXMVM::Types::KeyframeablePropertyType propertyType, const char* name);
     // The row of a property, when it's drawn next: scrolled to, flashing a moment (a key picked on the timeline)
     void FlashRow(IWXMVM::Types::KeyframeablePropertyType propertyType);
-    // A section's band on the Camera, Lens and Record tabs: open at first, closed ones kept in config.json's
+    // A section's band on the Camera and Record tabs: open at first, closed ones kept in config.json's
     // panelSectionsClosed by name; the harness clicks it as section.<name>. Says whether it's open.
     bool PanelSection(const char* label, const std::string& name);
     // Opens or closes a band by its name, as a click on it does (a key picked on the timeline opens its band)

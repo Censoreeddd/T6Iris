@@ -460,10 +460,11 @@ namespace IWXMVM::UI::TimelineSelection
                 if (Components::RuntimeProperties::IsActorProperty(
                         static_cast<Types::KeyframeablePropertyType>(item.owner)))
                     return PanelLogic::Kind::LightKey;
-                if (Components::VisualsLogic::IsLensProperty(static_cast<Types::KeyframeablePropertyType>(item.owner)))
-                    return PanelLogic::Kind::LensKey;
+                // (the bone camera's, and the lens's: the depth of field's and the lens flare's)
                 return Components::BoneCameraLogic::IsKeyedProperty(
-                           static_cast<Types::KeyframeablePropertyType>(item.owner))
+                           static_cast<Types::KeyframeablePropertyType>(item.owner)) ||
+                               Components::VisualsLogic::IsLensProperty(
+                                   static_cast<Types::KeyframeablePropertyType>(item.owner))
                            ? PanelLogic::Kind::CameraKey
                            : PanelLogic::Kind::Key;
             case Kind::Clip:

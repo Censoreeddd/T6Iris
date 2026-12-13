@@ -76,7 +76,7 @@ namespace IWXMVM::Components::VisualsLogic
         LowPoly,  // small blocky textures and simple models (a D3D11 game's; Components::DvarControls' retro look)
         Filmtweaks,
         ReShade,
-        DepthOfField,  // shown by the Lens tab, with the Lens Flare and the Lens Dirt
+        DepthOfField,  // drawn in the Camera tab's Lens section, with the Lens Flare and the Lens Dirt
         Sky,
         Blur,  // the mod's directional and radial blur (Features_ScreenBlur)
         Fog,   // the game's fog by its dvars (GameInterface::HasFogControls)
@@ -91,8 +91,8 @@ namespace IWXMVM::Components::VisualsLogic
     std::string_view GetSectionName(Section section);
     // the section that shows a property's row, none for a property that isn't the tab's
     std::optional<Section> GetSection(Types::KeyframeablePropertyType property);
-    // Whether the Lens tab shows a property's row: the Depth of Field section's (not the Blur's, which the Look tab
-    // keeps), and the Lens Flare's intensity (a key of these picked on the timeline shows in the Lens tab)
+    // Whether the Camera tab's Lens section shows a property's row: the Depth of Field section's (not the Blur's, which
+    // the Look tab keeps), and the Lens Flare's intensity (a key of these picked on the timeline shows there)
     bool IsLensProperty(Types::KeyframeablePropertyType property);
     // The sections open, as config.json's lookSectionsOpen has them; unknown names are dropped
     std::set<Section> ReadOpenSections(std::span<const std::string> names);

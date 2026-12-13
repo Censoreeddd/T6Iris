@@ -1229,13 +1229,11 @@ namespace IWXMVM::UI
         ImGui::PopTextWrapPos();
     }
 
-    // The Lens section (with Features_LensFlare): a lens to start from (a fisheye, 14 to 135 mm), its focal length and
-    // how it bends the picture, its fringes and corners
-    void DrawLens()
+    // The lens, at the top of the Lens section (with Features_LensFlare): a lens to start from (a fisheye, 14 to 135
+    // mm), its focal length and how it bends the picture, its fringes and corners
+    void DrawLensControls()
     {
         if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare))
-            return;
-        if (!ImGuiEx::Keyframeable::PanelSection(ICON_FA_CIRCLE_DOT "  Lens", "lens"))
             return;
         namespace Lens = Components::Lens;
         auto settings = Lens::GetSettings();
@@ -1684,7 +1682,7 @@ namespace IWXMVM::UI
         ImGui::SetItemTooltip("Lights nearer than 500 units get bigger flares, farther ones smaller (to 2x and a "
                               "quarter): the flare grows as the camera comes closer");
         ImGui::Checkbox("Blurred by Depth of Field##lensFlare", &settings.blurredByDepthOfField);
-        ImGui::SetItemTooltip("The depth of field in this tab blurs the flare as it blurs what's around the light");
+        ImGui::SetItemTooltip("The depth of field above blurs the flare as it blurs what's around the light");
 
         heading("Glow");
         slider("Amount", "##flareGlow", &settings.glow, 0, 2);
@@ -1742,6 +1740,26 @@ namespace IWXMVM::UI
         LensFlare::SetSettings(settings);
     }
 
+    // The Lens section: the lens, and in it the Depth of Field, the Lens Flare and the Lens Dirt, each a band of its
+    // own (open or closed as it was left) a little in from the section's. The Depth of Field is the Look menu's, drawn
+    // here
+    void DrawLens()
+    {
+        const auto visualsMenu = UIManager::Get().GetUIComponent<VisualsMenu>(Component::VisualsMenu);
+        // (a key of the depth of field's or the lens flare's picked on the timeline: the section and its band open, and
+        // its row shows)
+        visualsMenu->ShowRequestedLensRow();
+        if (!ImGuiEx::Keyframeable::PanelSection(ICON_FA_CIRCLE_DOT "  Lens", "lens"))
+            return;
+        DrawLensControls();
+        const auto inset = std::floor(ImGui::GetFontSize() * 0.6f);
+        ImGui::Indent(inset);
+        visualsMenu->RenderDepthOfFieldSection();
+        DrawLensFlare();
+        DrawLensDirt();
+        ImGui::Unindent(inset);
+    }
+
     void CameraMenu::Render()
     {
         // (scrolls: the node list can make it longer than the panel)
@@ -1794,19 +1812,8 @@ namespace IWXMVM::UI
         DrawCampath();
         DrawAutoEase();
         DrawCameraShake();
-        // (the Lens Flare and Lens Dirt are the Lens tab's, with the depth of field)
 
         ImGui::End();
-    }
-
-    void CameraMenu::RenderLensFlareSection()
-    {
-        DrawLensFlare();
-    }
-
-    void CameraMenu::RenderLensDirtSection()
-    {
-        DrawLensDirt();
     }
 
     void CameraMenu::Release()

@@ -37,8 +37,6 @@ namespace IWXMVM::UI::PanelLogic
                 case Kind::Node:
                 case Kind::CameraKey:
                     return Place{Tab::Camera};
-                case Kind::LensKey:
-                    return Place{Tab::Lens};
                 case Kind::Key:
                     return Place{Tab::Look};
                 case Kind::Actor:

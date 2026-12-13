@@ -40,9 +40,12 @@ namespace IWXMVM::UI
         void ShowRow(Types::KeyframeablePropertyType type);
         // the ReShade tab: whether ReShade is there and has its effects loaded, and its effects (RenderReShade)
         void RenderReShadeTab();
-        // The Lens tab: the Depth of Field, the Lens Flare and the Lens Dirt, each a section (the Camera menu draws the
-        // Flare and the Dirt)
-        void RenderLensTab();
+        // The Depth of Field as a band of the Camera tab's Lens section (CameraMenu draws it there): its edits are
+        // steps of the undo history as in the Look tab
+        void RenderDepthOfFieldSection();
+        // A key of the depth of field's or the lens flare's picked on the timeline: the Lens section and the band of
+        // its row open and the row flashes (the Camera menu calls it as it starts the Lens section)
+        void ShowRequestedLensRow();
         // opens or closes a section, saved in config.json
         void SetSectionOpen(Components::VisualsLogic::Section section, bool open);
         // The depth of field's settings as the project saves them ({dvar: [values]}), and set from a project's once

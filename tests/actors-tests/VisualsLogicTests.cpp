@@ -448,7 +448,7 @@ TEST("Visuals: a key's row is in its section")
     CHECK(!Logic::GetSection(Property::CampathCamera).has_value());
 }
 
-TEST("Visuals: the Lens tab shows the depth of field's rows and the lens flare's intensity")
+TEST("Visuals: the Camera tab's Lens section shows the depth of field's rows and the lens flare's intensity")
 {
     namespace Logic = VisualsLogic;
     CHECK(Logic::IsLensProperty(Property::DepthOfFieldEnabled));

@@ -32,7 +32,6 @@ namespace IWXMVM::UI
         constexpr std::array<TabButton, static_cast<std::size_t>(Tab::Count)> TABS = {{
             {Tab::Demo, ICON_FA_FILM, "Demo", "demo"},
             {Tab::Camera, ICON_FA_VIDEO, "Camera", "camera"},
-            {Tab::Lens, ICON_FA_CIRCLE_DOT, "Lens", "lens"},
             {Tab::Look, ICON_FA_SLIDERS, "Look", "look"},
             {Tab::Scene, ICON_FA_PERSON, "Scene", "scene"},
             {Tab::ReShade, ICON_FA_WAND_MAGIC_SPARKLES, "ReShade", "reshade"},
@@ -109,7 +108,7 @@ namespace IWXMVM::UI
                        static_cast<Types::KeyframeablePropertyType>(item.owner));
         }
 
-        // a key of the depth of field's or the lens flare's (shown on the Lens tab, not the Look tab)
+        // a key of the depth of field's or the lens flare's (shown in the Camera tab's Lens section, not the Look tab)
         bool IsLensKey(const TimelineSelection::Item& item)
         {
             return item.kind == TimelineSelection::Kind::Key &&
@@ -157,8 +156,8 @@ namespace IWXMVM::UI
             return PanelLogic::JoinPath(parts);
         }
 
-        // The path over what a tab shows: the nodes selected on the Camera tab ("Campath > Node 3 at 0:41.20"), the
-        // keys on the Lens tab ("Focus Distance > Key at 0:12.00") and the Look tab ("Filmtweak Brightness > Key at
+        // The path over what a tab shows: the nodes selected on the Camera tab ("Campath > Node 3 at 0:41.20"), its
+        // lens's keys ("Focus Distance > Key at 0:12.00"), the keys on the Look tab ("Filmtweak Brightness > Key at
         // 0:12.00"), the actor and what of it is picked on the Scene tab's actors ("Reznov > Clip > ai_walk_f")
         std::string GetPath(Tab tab, Page page)
         {
@@ -170,19 +169,19 @@ namespace IWXMVM::UI
                 std::ranges::copy_if(selection, std::back_inserter(nodes), IsNode);
                 if (nodes.empty())
                 {
-                    std::vector<Item> keys;
-                    std::ranges::copy_if(selection, std::back_inserter(keys), IsBoneCameraKey);
-                    return keys.empty() ? std::string() : DescribePropertyKeys(keys, "Bone camera");
+                    std::vector<Item> bone, lens;
+                    std::ranges::copy_if(selection, std::back_inserter(bone), IsBoneCameraKey);
+                    std::ranges::copy_if(selection, std::back_inserter(lens), IsLensKey);
+                    if (lens.empty())
+                        return bone.empty() ? std::string() : DescribePropertyKeys(bone, "Bone camera");
+                    if (bone.empty())
+                        return DescribePropertyKeys(lens, "Lens");
+                    bone.insert(bone.end(), lens.begin(), lens.end());
+                    return DescribePropertyKeys(bone, "Camera");
                 }
                 const std::vector<std::string> parts = {"Campath",
                                                         DescribeKeys(nodes, GetCampathProperty(), "Node", "nodes")};
                 return PanelLogic::JoinPath(parts);
-            }
-            if (tab == Tab::Lens)
-            {
-                std::vector<Item> keys;
-                std::ranges::copy_if(selection, std::back_inserter(keys), IsLensKey);
-                return keys.empty() ? std::string() : DescribePropertyKeys(keys, "Lens");
             }
             if (tab == Tab::Look)
             {
@@ -315,11 +314,6 @@ namespace IWXMVM::UI
             case Tab::Camera:
                 UIManager::Get().GetUIComponent(UI::Component::CameraMenu)->Render();
                 break;
-            case Tab::Lens:
-                // (the Lens, Lens Flare and Lens Dirt are the Camera menu's sections, the Depth of Field the Look
-                // menu's: drawn together here)
-                UIManager::Get().GetUIComponent<VisualsMenu>(UI::Component::VisualsMenu)->RenderLensTab();
-                break;
             case Tab::Look:
                 UIManager::Get().GetUIComponent(UI::Component::VisualsMenu)->Render();
                 break;
@@ -392,14 +386,18 @@ namespace IWXMVM::UI
         if (place && !Components::CaptureManager::Get().IsCapturing())
         {
             UIManager::Get().SelectTab(place->tab, place->page);
-            // (a key: its section opens, and its row shows)
-            if (place->tab == Tab::Look || place->tab == Tab::Lens)
+            // (a key: its section opens, and its row shows; the Camera tab's lens keys are the depth of field's and the
+            // lens flare's, in its Lens section)
+            if ((place->tab == Tab::Look || place->tab == Tab::Camera) && !selection.empty())
             {
                 const auto row = static_cast<Types::KeyframeablePropertyType>(selection.begin()->owner);
-                UIManager::Get().GetUIComponent<VisualsMenu>(Component::VisualsMenu)->ShowRow(row);
-                // (a key of ReShade's: its own tab)
-                if (Components::VisualsLogic::GetSection(row) == Components::VisualsLogic::Section::ReShade)
-                    UIManager::Get().SelectTab(Tab::ReShade, Page::None);
+                if (place->tab == Tab::Look || Components::VisualsLogic::IsLensProperty(row))
+                {
+                    UIManager::Get().GetUIComponent<VisualsMenu>(Component::VisualsMenu)->ShowRow(row);
+                    // (a key of ReShade's: its own tab)
+                    if (Components::VisualsLogic::GetSection(row) == Components::VisualsLogic::Section::ReShade)
+                        UIManager::Get().SelectTab(Tab::ReShade, Page::None);
+                }
             }
         }
     }
