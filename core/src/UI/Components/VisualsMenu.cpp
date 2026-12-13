@@ -45,6 +45,8 @@ namespace IWXMVM::UI
     constexpr std::size_t MAX_RECENT_PRESETS = 10;
     // where the tab's controls start, a fraction of its width: wide enough for Shadow distance
     constexpr float LOOK_COLUMN = 0.45f;
+    // how far the Sun section's Global Lighting goes either way, in stops (the game's side stops at 8)
+    constexpr float GLOBAL_LIGHT_STOPS = 6.0f;
 
     using Settings = Components::VisualConfiguration::Settings;
     using Property = Types::KeyframeablePropertyType;
@@ -58,6 +60,7 @@ namespace IWXMVM::UI
             settings.sunDirection = map.sun.direction;
             settings.sunBrightness = map.sun.brightness;
             settings.skyRotation = map.sun.skyRotation;
+            settings.globalLight = map.sun.globalLight;
             settings.filmtweaks = map.filmtweaks;
         }
     }  // namespace
@@ -127,6 +130,7 @@ namespace IWXMVM::UI
 
                 visuals = {dof, sun.color, sun.direction, sun.brightness, filmtweaks, hudInfo};
                 visuals.skyRotation = sun.skyRotation;
+                visuals.globalLight = sun.globalLight;
                 // (the demo's own reach, as the map is now)
                 const auto& game = Mod::GetGameInterface();
                 const auto size = game->GetSunShadowMapSize();
@@ -2702,6 +2706,7 @@ namespace IWXMVM::UI
             visuals.sunColor = defaultVisuals.sunColor;
             visuals.sunDirection = defaultVisuals.sunDirection;
             visuals.skyRotation = defaultVisuals.skyRotation;
+            visuals.globalLight = defaultVisuals.globalLight;
             sunShine = 0.0f;
             sunShineGloss = 0.5f;
             D3D11::SetShine(sunShine, sunShineGloss);
@@ -2719,13 +2724,18 @@ namespace IWXMVM::UI
         // Night and Day (T6): one press for a night's look out of what the editor already sets, every value of
         // which stays its row's to change. The sun a dim blue moon (this section's Color and Strength); the sky and
         // the light that isn't the sun's turned down and cooled (their dvars, held in the Dvars section's Basic
-        // group); the grade darker, less coloured and bluer (the Filmtweaks' Exposure, Saturation and tints).
+        // group); the world's light down (Global Lighting: the baked light too, which the dvars don't reach), and
+        // the grade less coloured and bluer (the Filmtweaks' Saturation and tints).
         if (Mod::GetGameInterface()->GetGame() == Types::Game::T6)
         {
             namespace DvarControls = Components::DvarControls;
+            // (the world's light by the game's own exposure, where it is found: else the picture's grade is darkened)
+            const bool worldLight = Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_GlobalLighting;
             constexpr std::array<std::string_view, 5> NIGHT_DVARS{"r_sky_intensity_factor0", "r_sky_intensity_factor1",
                                                                   "r_skyColorTemp", "r_lightTweakAmbient",
                                                                   "r_lightTweakAmbientColor"};
+            // how much darker the world's light is at night: a stop and a half, about a third of the day's
+            constexpr float NIGHT_STOPS = 1.5f;
             const auto half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0f;
             if (ImGui::Button(ICON_FA_MOON "  Night##sunNight", ImVec2(half, 0)))
             {
@@ -2747,7 +2757,10 @@ namespace IWXMVM::UI
                 visuals.sunBrightness = defaultVisuals.sunBrightness * 0.3f;
                 auto& film = visuals.filmtweaks;
                 film.enabled = true;
-                film.exposureRanges = {-1.3f, -1.0f, -0.5f};
+                if (worldLight)
+                    visuals.globalLight = defaultVisuals.globalLight - NIGHT_STOPS;
+                else
+                    film.exposureRanges = {-1.3f, -1.0f, -0.5f};
                 film.saturationRanges = defaultVisuals.filmtweaks.saturationRanges * 0.7f;
                 film.tintDark = {0.8f, 0.95f, 1.15f};
                 film.tintMid = {0.88f, 0.97f, 1.1f};
@@ -2756,8 +2769,9 @@ namespace IWXMVM::UI
                 NameChange("night", "A night's look");
             }
             ImGui::SetItemTooltip("A night's look in one press: the sun a dim blue moon, the sky and the other light "
-                                  "turned down, the picture darker and bluer. Every value it sets is still yours to "
-                                  "change: here, in Filmtweaks (Exposure, Saturation, tints) and in Dvars > Basic");
+                                  "turned down, the world's light lower (Global Lighting) and the picture less "
+                                  "coloured and bluer. Every value it sets is still yours to change: here, in "
+                                  "Filmtweaks (Saturation, tints) and in Dvars > Basic");
             ImGui::SameLine();
             if (ImGui::Button(ICON_FA_SUN "  Day##sunDay", ImVec2(half, 0)))
             {
@@ -2765,8 +2779,11 @@ namespace IWXMVM::UI
                     DvarControls::Release(name);
                 visuals.sunColor = defaultVisuals.sunColor;
                 visuals.sunBrightness = defaultVisuals.sunBrightness;
+                visuals.globalLight = defaultVisuals.globalLight;
                 auto& film = visuals.filmtweaks;
-                film.exposureRanges = defaultVisuals.filmtweaks.exposureRanges;
+                // (Night leaves the Exposure alone where it moves the world's light instead)
+                if (!worldLight)
+                    film.exposureRanges = defaultVisuals.filmtweaks.exposureRanges;
                 film.saturationRanges = defaultVisuals.filmtweaks.saturationRanges;
                 film.tintDark = defaultVisuals.filmtweaks.tintDark;
                 film.tintMid = defaultVisuals.filmtweaks.tintMid;
@@ -2774,8 +2791,26 @@ namespace IWXMVM::UI
                 modified = true;
                 NameChange("day", "Back to the map's daylight");
             }
-            ImGui::SetItemTooltip("Undoes Night: the sun's color and strength, the sky's and the other light's dvars "
-                                  "and the Filmtweaks' Exposure, Saturation and dark and mid tints back to the map's");
+            ImGui::SetItemTooltip("Undoes Night: the sun's color and strength, the sky's and the other light's dvars, "
+                                  "Global Lighting and the Filmtweaks' Saturation and dark and mid tints back to the "
+                                  "map's");
+        }
+        // The world's light, all of it (the sun, the sky, the baked lighting of the map, the lights), in stops: set by
+        // the game's own exposure, where it shades the light, so what it brightens isn't clipped as a grade on the
+        // finished picture clips it, and each area keeps its own exposure
+        if (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_GlobalLighting)
+        {
+            modified = ImGuiEx::Keyframeable::SliderFloat("Global Lighting", &visuals.globalLight, -GLOBAL_LIGHT_STOPS,
+                                                          GLOBAL_LIGHT_STOPS,
+                                                          Types::KeyframeablePropertyType::SunGlobalLighting,
+                                                          "%+.2f stops", {.resetValue = defaultVisuals.globalLight},
+                                                          "Global Lighting") ||
+                       modified;
+            ImGui::SetItemTooltip("How much light the world has, in stops: +1 doubles all of it, -1 halves it, 0 is "
+                                  "the map's. It changes the light itself (the sun, the sky, the map's baked "
+                                  "lighting and the lights) before the picture is made, so unlike the Filmtweaks' "
+                                  "Exposure it doesn't clip what it brightens, and each area of the map keeps its "
+                                  "own exposure. Keyframe it for a day turning to night");
         }
         modified = ImGuiEx::Keyframeable::ColorEdit3("Color", glm::value_ptr(visuals.sunColor),
                                                      Types::KeyframeablePropertyType::SunLightColor,
@@ -4407,7 +4442,7 @@ namespace IWXMVM::UI
     void VisualsMenu::UpdateSun()
     {
         IWXMVM::Types::Sun sunSettings = {glm::make_vec3(visuals.sunColor), glm::make_vec3(visuals.sunDirection),
-                                          visuals.sunBrightness, visuals.skyRotation};
+                                          visuals.sunBrightness, visuals.skyRotation, visuals.globalLight};
         Mod::GetGameInterface()->SetSun(sunSettings);
     }
 

@@ -56,6 +56,10 @@ namespace IWXMVM::Types
         // the sky's rotation about the up axis, degrees (Features_SkyRotation)
         SunSkyRotation,
 
+        // how much light the world has, in stops from the map's (Features_GlobalLighting). Named for the Sun section
+        // it is in: a Sun property is one the sun's settings carry to the game (VisualsMenu::UpdateSun)
+        SunGlobalLighting,
+
         // The Depth of Field section's type (held from key to key: 0 the game's depth of field, 3 the Lens, 4 the cinematic bokeh; 1
         // directional and 2 radial in projects from before the Blur section had them, Types::DoF::GetScreenBlur); and
         // the Blur section's strength, direction, centre and the sharp middle's size (Features_ScreenBlur)

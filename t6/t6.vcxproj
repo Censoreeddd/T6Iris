@@ -132,6 +132,7 @@
     <ClCompile Include="src\IPakReader.cpp" />
     <ClCompile Include="src\Cursor.cpp" />
     <ClCompile Include="src\Filmtweaks.cpp" />
+    <ClCompile Include="src\Exposure.cpp" />
     <ClCompile Include="src\RenderSize.cpp" />
     <ClCompile Include="src\Entrypoint.cpp" />
     <ClCompile Include="src\Functions.cpp" />
@@ -156,6 +157,8 @@
     <ClInclude Include="src\IPakReader.hpp" />
     <ClInclude Include="src\Cursor.hpp" />
     <ClInclude Include="src\Filmtweaks.hpp" />
+    <ClInclude Include="src\Exposure.hpp" />
+    <ClInclude Include="src\CodeStub.hpp" />
     <ClInclude Include="src\RenderSize.hpp" />
     <ClInclude Include="src\Functions.hpp" />
     <ClInclude Include="src\Patches.hpp" />

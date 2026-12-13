@@ -286,6 +286,20 @@ namespace IWXMVM::T6::Signatures
         // stopped, whatever the game's own check says (0 behind a wall). The pattern is the three instructions, the
         // address the mov's displacement (0x2C8, the system's step)
         Sig("0F B7 B7 F4 00 00 00 8B 8B ?? ?? ?? ?? F3 0F 10 8F D8 00 00 00", GAType::Data, 9) > flareElapsedRead;
+        // The light's exposure (Exposure.cpp). Each frame 0x729AA0 sets the view's lighting (the pointer at the view
+        // info's +0x77C): its exposure value (EV, +0xDF0) from the map's exposure volumes (eased from the last frame's,
+        // 0x729960), or from r_exposureValue while r_exposureTweak is on (the dvar is set to the EV while it isn't),
+        // and from it the scale the light is shown at, 2 ^ -(EV + 2) (+0xDF4). 0x72C590 puts that scale in the
+        // shaders' frame constants (+0x7B0, and 1 / scale beside it); the lightmaps, the sun and the sky are lit by it
+        // before the picture's grade, so a stop more or less of it is a stop more or less light in the world, not a
+        // grade on the picture. The pattern is the EV's load, the add of 2 (addss xmm1, [0xD30A50]), the pow's
+        // arguments and call, and the store of the scale; its address that addss's displacement (the address of the
+        // 2), the instruction itself the 8 bytes that end after it (the editor's function is called there, which
+        // takes its stops off the EV, stores that in the lighting and does the add)
+        Sig("F3 0F 10 8B F0 0D 00 00 F3 0F 58 0D ?? ?? ?? ?? F2 0F 10 05 ?? ?? ?? ?? 0F 5A C9 E8 ?? ?? ?? ?? F3 0F 10 0D "
+            "?? ?? ?? ?? F2 0F 5A C0 F3 0F 5E C8 F3 0F 11 8B F4 0D 00 00",
+            GAType::Data, 12)
+            > exposureAdd;
         // actors' animations (Props.cpp): XAnimCreateAnims(debugName, size, 0, Alloc) (0x5CDFE0) and XAnimBlend(anims,
         // index, name, firstChild, numChildren, flags) (0x64F3C0), named by the strings they keep; XAnimCreateTree(anims,
         // Alloc) (0x5F3530) as the client script's useanimtree (0x7C5890) calls it, and XAnimFreeTree(tree, Free(pointer,

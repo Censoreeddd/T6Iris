@@ -13,6 +13,7 @@
 #include "Theater.hpp"
 #include "Cursor.hpp"
 #include "Filmtweaks.hpp"
+#include "Exposure.hpp"
 #include "RenderSize.hpp"
 #include "Camera.hpp"
 #include "Bones.hpp"
@@ -181,6 +182,7 @@ namespace IWXMVM::T6
             Theater::InstallHooks();
             Cursor::Install();
             Filmtweaks::Install();
+            Exposure::Install();
             Props::Install();
             RenderSize::Install();
             LOG_INFO("T6: hooks installed (input, cameras, the party's match, the cursor, the colour grade)");
@@ -263,6 +265,9 @@ namespace IWXMVM::T6
             // the players' guns, attachments and camos (the Players page's Loadout)
             if (Props::CanChangePlayersGuns())
                 features = static_cast<Types::Features>(features | Types::Features_ChangeLoadouts);
+            // the light of the world in stops (Exposure.cpp), where the game's exposure was found as it was expected
+            if (Exposure::IsInstalled())
+                features = static_cast<Types::Features>(features | Types::Features_GlobalLighting);
             return features;
         }
 
@@ -679,6 +684,8 @@ namespace IWXMVM::T6
             };
             sun.brightness = number("r_lightTweakSunLight", 1.0f);
             sun.skyRotation = number("r_skyRotation", 0.0f);
+            // (the map's own has none moved)
+            sun.globalLight = reset ? 0.0f : Exposure::Get();
             return sun;
         }
 
@@ -780,6 +787,7 @@ namespace IWXMVM::T6
             Functions::SetDvarVec3("r_lightTweakSunDirection", sun.direction);
             Functions::SetDvarNumber("r_lightTweakSunLight", sun.brightness);
             Functions::SetDvarNumber("r_skyRotation", sun.skyRotation);
+            Exposure::Set(sun.globalLight);
         }
 
         // A dvar as a control shows it: its value, the game's own (its reset value) and its range (the dvar's

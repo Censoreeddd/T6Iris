@@ -195,6 +195,10 @@ namespace IWXMVM::Components
     Types::KeyframeableProperty sunSkyRotationProperty(Types::KeyframeablePropertyType::SunSkyRotation,
                                                        ICON_FA_SUN " Sky Rotation", Types::KeyframeValueType::FloatingPoint,
                                                        0, 360);
+    // (stops: the Look tab's Global Lighting)
+    Types::KeyframeableProperty sunGlobalLightingProperty(Types::KeyframeablePropertyType::SunGlobalLighting,
+                                                          ICON_FA_SUN " Global Lighting",
+                                                          Types::KeyframeValueType::FloatingPoint, -6, 6);
 
     // the Depth of Field section's other blurs (Features_ScreenBlur); the type held from key to key
     Types::KeyframeableProperty dofBlurType(Types::KeyframeablePropertyType::DepthOfFieldBlurType,
@@ -342,6 +346,7 @@ namespace IWXMVM::Components
         InitializeProperty(boneCameraRotationProperty);
         InitializeProperty(boneCameraFovProperty);
         InitializeProperty(sunSkyRotationProperty);
+        InitializeProperty(sunGlobalLightingProperty);
         InitializeProperty(dofBlurType);
         InitializeProperty(dofBlurStrength);
         InitializeProperty(dofBlurAngle);

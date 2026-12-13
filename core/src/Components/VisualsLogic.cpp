@@ -160,6 +160,9 @@ namespace IWXMVM::Components::VisualsLogic
                         [](Settings& s) -> float& { return s.sunBrightness; }),
             MakeSetting("r_skyrotation", "Sky Rotation", Kind::Number, Property::SunSkyRotation,
                         [](Settings& s) -> float& { return s.skyRotation; }),
+            // (a name of the mod's: the game has no dvar for it)
+            MakeSetting("iris_globallight", "Global Lighting", Kind::Number, Property::SunGlobalLighting,
+                        [](Settings& s) -> float& { return s.globalLight; }),
 
             // FILMTWEAKS
             MakeSetting("r_filmtweakenable", "Filmtweaks", Kind::Switch, Property::FilmtweakEnabled,
@@ -254,7 +257,7 @@ namespace IWXMVM::Components::VisualsLogic
                 return Section::Blur;
             if (setting.dvar.starts_with("r_dof_"))
                 return Section::DepthOfField;
-            if (setting.dvar.starts_with("r_lighttweak"))
+            if (setting.dvar.starts_with("r_lighttweak") || setting.dvar == "iris_globallight")
                 return Section::Sun;
             if (setting.dvar.starts_with("r_filmtweak"))
                 return Section::Filmtweaks;
@@ -489,6 +492,8 @@ namespace IWXMVM::Components::VisualsLogic
                 return filmtweakRanges && (features & Types::Features_FilmtweakRangeEdges);
             case Property::ShadowDistance:
                 return features & Types::Features_ShadowQuality;
+            case Property::SunGlobalLighting:
+                return features & Types::Features_GlobalLighting;
             case Property::DepthOfFieldBlurType:
             case Property::ScreenBlurType:
             case Property::DepthOfFieldBlurStrength:

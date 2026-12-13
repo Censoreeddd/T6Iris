@@ -35,6 +35,9 @@ namespace IWXMVM::Components
 
             // the sky's rotation, degrees (Features_SkyRotation)
             float skyRotation = 0.0f;
+
+            // how much light the world has, in stops from the map's (Features_GlobalLighting)
+            float globalLight = 0.0f;
         };
 
         static bool Load(std::filesystem::path file, Settings& visuals);

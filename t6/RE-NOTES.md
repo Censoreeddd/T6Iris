@@ -193,6 +193,27 @@ with tan(fov/2) 0.8494, 0.4778 (16:9) and the fov 65 beside it; the pointer at 0
   counts a lobby with `party_minplayers` down (AutoStart_LOBBY_FLAG_WAITING, session + 0x9620 4, then 0x10) and
   loads the party's map itself (0x66AEE0). T6iris returns from it at once in the lobby the Demo tab opened.
 
+## Exposure (T6iris's Global Lighting)
+
+- 0x729AA0 runs for each view each frame and sets the view's lighting (the pointer at the view info's +0x77C):
+  the exposure value EV at +0xDF0 and the scale the light is shown at, `S = 1 / 2^(EV + 2)`, at +0xDF4. EV is the view's
+  own (`[esi + 0x16D98]`, from the map's exposure volumes by 0x729960) or, with `r_exposureTweak` (pointer 0x34347D4) on,
+  the dvar `r_exposureValue` (0x34347D8; float, default 3, -6 to 16, higher is darker); with the tweak off the game sets
+  the dvar to the EV it used. The pointer globals are stored one registration late (the pointer of the dvar before is
+  what `mov [global], eax` keeps after the next `push name`).
+- The pow and the divide are at 0x729B2A and 0x729B3B; the add of 2 is the 8 bytes at 0x729B17,
+  `addss xmm1, [0xD30A50]`, with the EV in xmm1 and the lighting in ebx. T6iris writes `call stub` and three nops over
+  it; the stub counts, keeps the game's EV, takes the stops off it, writes that back to +0xDF0 and does the add. A stop
+  of light is then a stop of S: 0x72C590 puts S in the shaders' frame constants (+0x7B0 as S, 0, 1/S, 1/S), and the
+  lighting struct (+0xDD0 to +0xE64) is copied on by 0x72F380 and 0x731000, so the lightmaps, the sun and the sky all
+  follow it, before the grade (0x72B7B0), and each area's own EV (eased by the volumes) is kept. Nothing reads +0xDF0
+  back into the next frame (0x729AA0 sets it from `[esi + 0x16D98]` each time), so the offset doesn't build up.
+- The sun's and sky's dvars (`r_lightTweakSunLight`, `r_lightTweakAmbient`, `r_lightTweakAmbientColor`,
+  `r_sky_intensity_factor0/1`, `r_skyColorTemp`) change the dynamic, sun and sky light only, not the baked lightmaps;
+  the grade's exposure (Filmtweaks) is on the finished, clipped picture. Also found: `r_lightGridIntensity` (0 to 2),
+  `r_lightGridContrast`, `r_lightGridEnableTweaks`, `r_heroLighting`, `r_heroLightScale`, `r_sun_from_dvars`.
+- The signature (`exposureAdd`) is one match: the EV load, the add, the pow's arguments and call, the store of S.
+
 ## The cursor
 
 BO2 puts the cursor's count back to 0 or -1 with ShowCursor in a loop (0x8D86F0, 0x4D1750), as many calls as the

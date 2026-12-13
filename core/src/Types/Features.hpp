@@ -78,5 +78,9 @@ namespace IWXMVM::Types
         // The Players page's Look (who a player looks like: character, face paint, the gun on the back) and Look like an
         // actor change the players, where the game applies them (Components::Loadouts::ResolveCharacter)
         Features_ChangeLooks = 1 << 20,
+
+        // The Look tab's Global Lighting: the world's light moved in stops before the picture is made (Types::Sun's
+        // globalLight), where the game's own exposure is what sets it
+        Features_GlobalLighting = 1 << 21,
     };
 }  // namespace IWXMVM::Types
