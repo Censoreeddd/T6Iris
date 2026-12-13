@@ -67,7 +67,6 @@ namespace IWXMVM::Components::ProjectEffects
             FIELD(circular);
             FIELD(distortion);
             FIELD(chromatic);
-            FIELD(vignette);
             FIELD(depthOfField);
         }
 

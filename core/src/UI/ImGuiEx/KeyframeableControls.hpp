@@ -30,6 +30,9 @@ namespace ImGuiEx::Keyframeable
     // A section's band on the Camera and Record tabs: open at first, closed ones kept in config.json's
     // panelSectionsClosed by name; the harness clicks it as section.<name>. Says whether it's open.
     bool PanelSection(const char* label, const std::string& name);
+    // The same with a Reset button at the band's right (resetTooltip says what it resets, as the Look tab's sections
+    // have theirs; the harness clicks it as section.<name>.reset): a press sets *reset, the band open or closed
+    bool PanelSection(const char* label, const std::string& name, const char* resetTooltip, bool* reset);
     // Opens or closes a band by its name, as a click on it does (a key picked on the timeline opens its band)
     void SetPanelSectionOpen(const std::string& name, bool open);
     // A row of a control the ones above don't make (one of three values, the three moved together...): draw changes

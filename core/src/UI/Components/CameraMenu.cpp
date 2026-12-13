@@ -28,6 +28,7 @@
 #include "UI/TimelineMath.hpp"
 #include "UI/TimelineSelection.hpp"
 #include "UI/Commands.hpp"
+#include "UI/Toasts.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Input.hpp"
 #include "Events.hpp"
@@ -1231,8 +1232,8 @@ namespace IWXMVM::UI
     }
 
     // The lens, at the top of the Lens section (with Features_LensFlare): a kind of lens to start from (with the bokeh
-    // it gives), a lens to start from (a fisheye, 14 to 135 mm), its focal length and how it bends the picture, its
-    // fringes and corners
+    // it gives), a lens to start from (a fisheye, 14 to 135 mm), its focal length and how it bends the picture, and its
+    // chromatic aberration
     void DrawLensControls()
     {
         if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare))
@@ -1240,10 +1241,13 @@ namespace IWXMVM::UI
         namespace Lens = Components::Lens;
         auto settings = Lens::GetSettings();
 
-        const auto label = [](const char* text) {
+        // (the controls start a little over a third across, or past the longest label if that is more)
+        const float column = std::max(ImGui::GetContentRegionAvail().x * 0.35f,
+                                      ImGui::CalcTextSize("Chromatic Aberration").x + ImGui::GetStyle().ItemSpacing.x * 2.0f);
+        const auto label = [column](const char* text) {
             ImGui::AlignTextToFramePadding();
             ImGui::Text("%s", text);
-            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+            ImGui::SameLine(column);
             ImGui::SetNextItemWidth(-FLT_MIN);
         };
         const auto slider = [&](const char* text, const char* id, float* value, float min, float max,
@@ -1273,8 +1277,8 @@ namespace IWXMVM::UI
                 }
                 ImGui::EndCombo();
             }
-            ImGui::SetItemTooltip("A kind of lens to start from: its focal length, bend, fringes and corners, and the "
-                                  "bokeh it gives (the Depth of Field's aperture, discs and tilt shift), put on "
+            ImGui::SetItemTooltip("A kind of lens to start from: its focal length, bend and chromatic aberration, and "
+                                  "the bokeh it gives (the Depth of Field's aperture, discs and tilt shift), put on "
                                   "together. Its name shows while both are as it has them");
             if (!visualsMenu->GetSettings().dof.enabled)
             {
@@ -1330,17 +1334,22 @@ namespace IWXMVM::UI
         }
         else
         {
-            slider("Field of View", "##lensFisheyeFov", &settings.fisheyeFov, 100, 220, "%.0f\xC2\xB0");
-            ImGui::SetItemTooltip("How much the fisheye sees across the picture (or the circle). The game draws at "
-                                  "most 160\xC2\xB0, so past that the edges go black");
+            // (no wider than the game's flat picture can fill: past that the edges would have nothing to show)
+            const float limit = Lens::FisheyeFillLimit(settings.circular);
+            settings.fisheyeFov = std::min(settings.fisheyeFov, limit);
+            slider("Field of View", "##lensFisheyeFov", &settings.fisheyeFov, 100, std::max(limit, 101.0f),
+                   "%.0f\xC2\xB0");
+            ImGui::SetItemTooltip("How much the fisheye sees across the picture (or the circle). It stops at %.0f\xC2\xB0, "
+                                  "the most the game's flat picture can fill: wider, and the edges would go black",
+                                  limit);
             ImGui::Checkbox("Circular##lensCircular", &settings.circular);
             ImGui::SetItemTooltip("The whole circle of the fisheye in the picture, black round it");
         }
 
-        slider("Color Fringing", "##lensChromatic", &settings.chromatic, 0, 1);
-        ImGui::SetItemTooltip("Red and blue edges toward the sides of the picture (chromatic aberration)");
-        slider("Vignette", "##lensVignette", &settings.vignette, 0, 1);
-        ImGui::SetItemTooltip("Darker corners");
+        slider("Chromatic Aberration", "##lensChromatic", &settings.chromatic, 0, 1);
+        ImGui::SetItemTooltip("Splits the colours apart toward the edges of the picture, as a real lens does: the red "
+                              "copy of the picture moves out from the middle and the blue one in, so edges near the "
+                              "corners are fringed red on one side and blue on the other. The middle stays clean");
         ImGui::Checkbox("Depth of Field uses this lens##lensDof", &settings.depthOfField);
         ImGui::SetItemTooltip("The Depth of Field's focal length is this lens's, so the blur matches it");
 
@@ -1408,9 +1417,18 @@ namespace IWXMVM::UI
     {
         if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare))
             return;
-        if (!ImGuiEx::Keyframeable::PanelSection(ICON_FA_DROPLET "  Lens Dirt", "lensdirt"))
-            return;
         namespace Dirt = Components::LensDirt;
+        // (Reset puts every setting of the dirt back to its default, off)
+        bool reset = false;
+        const bool open = ImGuiEx::Keyframeable::PanelSection(ICON_FA_DROPLET "  Lens Dirt", "lensdirt",
+                                                              "Back to the defaults", &reset);
+        if (reset)
+        {
+            Dirt::SetSettings({});
+            Toasts::Show("Lens Dirt back to the defaults");
+        }
+        if (!open)
+            return;
         auto settings = Dirt::GetSettings();
 
         const auto label = [](const char* text) {
@@ -1527,7 +1545,18 @@ namespace IWXMVM::UI
     {
         if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare))
             return;
-        if (!ImGuiEx::Keyframeable::PanelSection(ICON_FA_SUN "  Lens Flare", "lensflare"))
+        // (Reset puts every setting of the flare back to its default, off; a key it has stays)
+        bool reset = false;
+        const bool open = ImGuiEx::Keyframeable::PanelSection(ICON_FA_SUN "  Lens Flare", "lensflare",
+                                                              "Back to the defaults", &reset);
+        if (reset)
+        {
+            Components::LensFlare::SetSettings({});
+            pickingFlare = false;
+            flarePresetMessage.clear();
+            Toasts::Show("Lens Flare back to the defaults");
+        }
+        if (!open)
             return;
         using namespace Components;
         using Type = Types::KeyframeablePropertyType;

@@ -59,7 +59,6 @@ TEST("every lens type's numbers are within the ranges of the sliders and the bok
         CHECK(type.focalLength >= 8.0f && type.focalLength <= 300.0f);
         CHECK(type.distortion >= -1.0f && type.distortion <= 1.0f);
         CHECK(type.chromatic >= 0.0f && type.chromatic <= 1.0f);
-        CHECK(type.vignette >= 0.0f && type.vignette <= 1.0f);
         // the tilt shift's
         CHECK(type.tilt >= 0.0f && type.tilt <= 1.0f);
         CHECK(type.tiltPosition >= 0.0f && type.tiltPosition <= 1.0f);
@@ -71,7 +70,7 @@ TEST("every lens type's numbers are within the ranges of the sliders and the bok
     }
 }
 
-TEST("a lens type turns the lens on with its focal length, bend, fringes and corners, and keeps the rest")
+TEST("a lens type turns the lens on with its focal length, bend and chromatic aberration, and keeps the rest")
 {
     Lens::Settings lens = FreshLens();
     lens.enabled = false;
@@ -85,7 +84,6 @@ TEST("a lens type turns the lens on with its focal length, bend, fringes and cor
     CHECK(applied.focalLength == wide.focalLength);
     CHECK(applied.distortion == wide.distortion);
     CHECK(applied.chromatic == wide.chromatic);
-    CHECK(applied.vignette == wide.vignette);
     CHECK(applied.setsFov == before.setsFov);
     CHECK(applied.depthOfField == before.depthOfField);
     CHECK(applied.circular == before.circular);
@@ -198,7 +196,7 @@ TEST("a lens type is found from the lens and bokeh it made, and not after the le
         moved.aperture += 0.5f;
         CHECK(Types_::Find(lens, moved) == nullptr);
         auto bent = lens;
-        bent.vignette += 0.1f;
+        bent.chromatic += 0.1f;
         CHECK(Types_::Find(bent, dof) == nullptr);
         auto off = lens;
         off.enabled = false;

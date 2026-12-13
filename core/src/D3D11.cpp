@@ -10396,8 +10396,9 @@ float4 lensDirt(VS_OUTPUT input) : SV_Target
 
         // The lens: each pixel's place in the frame as the game drew it (rectilinear, at the view the lens set): a
         // rectilinear lens's bend (r (1 + k r^2), scaled so the picture stays filled), or a fisheye's (equisolid: the
-        // angle off the middle from the distance, then where that angle is in the game's view); red and blue a little
-        // apart toward the edges, and the corners darker
+        // angle off the middle from the distance, then where that angle is in the game's view); the picture read well
+        // where the lens makes it bigger (a Catmull-Rom curve) and smaller (averaged); and the chromatic aberration,
+        // the colours read a little apart toward the edges
         constexpr char LENS_SHADER[] = R"(
 cbuffer Lens : register(b0)
 {
@@ -10408,49 +10409,161 @@ cbuffer Lens : register(b0)
     float halfView;    // fisheye: half its view across (or the circle's), radians
     float renderTan;   // fisheye: tan(half the view across) the game drew
     float circular;
-    float chromatic;
-    float vignette;
-    float2 pixel;
-    float unused0;
+    float chromatic;   // chromatic aberration, 0 to 1
+    float2 pixel;      // 1 / the picture's width, 1 / its height
+    float2 unused0;
 };
 Texture2D frame : register(t0);
 SamplerState linearSampler : register(s0);
 struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 
-// where to read for a point (half widths from the middle, y the same units), and how much of it is there (0 beyond)
-float3 source(float2 p)
+// where a point of the picture (half widths from the middle, y the same units) reads the game's picture, how much of
+// it is there (0 beyond), and how many pixels of the game's picture one pixel here covers, along the way out from the
+// middle and round it (under 1 it is made bigger, over 1 smaller)
+struct Source
 {
+    float2 uv;
+    float shown;
+    float along;
+    float across;
+};
+
+Source source(float2 p)
+{
+    Source result;
+    float r = length(p);
+    float2 q;
     if (projection < 0.5f)
     {
-        float2 q = p * (1.0f + bend * dot(p, p)) / fit;
-        return float3(0.5f + 0.5f * q.x, 0.5f + 0.5f * q.y / aspect, 1.0f);
+        float k = 1.0f + bend * r * r;
+        q = p * (k / fit);
+        result.shown = 1.0f;
+        result.along = abs((1.0f + 3.0f * bend * r * r) / fit);
+        result.across = abs(k / fit);
     }
-    float unit = circular > 0.5f ? aspect : 1.0f;
-    float r = length(p);
-    float s = r / unit * sin(halfView * 0.5f);
-    float shown = (circular > 0.5f ? 1.0f - smoothstep(unit - 1.5f * pixel.x * 2.0f, unit, r) : 1.0f) *
-                  (1.0f - smoothstep(0.985f, 1.0f, s));
-    float theta = 2.0f * asin(min(s, 0.9999f));
-    float2 direction = r > 0.0f ? p / r : float2(0.0f, 0.0f);
-    float2 q = direction * tan(min(theta, 1.5533f)) / renderTan;
-    // (the game's view ends at its edges: what's beyond them fades out)
-    float2 edge = abs(q) / float2(1.0f, aspect);
-    shown *= 1.0f - smoothstep(0.995f, 1.0f, max(edge.x, edge.y));
-    return float3(0.5f + 0.5f * q.x, 0.5f + 0.5f * q.y / aspect, shown);
+    else
+    {
+        float unit = circular > 0.5f ? aspect : 1.0f;
+        float root = sin(halfView * 0.5f);
+        float s = min(r / unit * root, 0.9999f);
+        float lean = tan(min(2.0f * asin(s), 1.5533f));
+        float2 direction = r > 0.0f ? p / r : float2(0.0f, 0.0f);
+        q = direction * (lean / renderTan);
+        // (a circular fisheye's picture ends at the circle, a little soft)
+        result.shown = circular > 0.5f ? 1.0f - smoothstep(unit - 3.0f * pixel.x, unit, r) : 1.0f;
+        result.along = (1.0f + lean * lean) * 2.0f * root / unit / sqrt(1.0f - s * s) / renderTan;
+        result.across = r > 0.0001f ? length(q) / r : result.along;
+    }
+    result.uv = float2(0.5f + 0.5f * q.x, 0.5f + 0.5f * q.y / aspect);
+    return result;
 }
+
+float3 tap(float2 uv)
+{
+    float4 c = frame.SampleLevel(linearSampler, uv, 0);
+    return float3(c.r, c.g, c.b);
+}
+
+// the game's picture at a point, made bigger: a Catmull-Rom curve through the four by four texels about it, in nine
+// reads between the texels (the hardware's blending gives each its weight)
+float3 enlarged(float2 uv)
+{
+    float2 size = float2(1.0f / pixel.x, 1.0f / pixel.y);
+    float2 at = uv * size;
+    float2 first = floor(at - 0.5f) + 0.5f;
+    float2 f = at - first;
+    float2 w0 = f * (-0.5f + f * (1.0f - 0.5f * f));
+    float2 w1 = 1.0f + f * f * (-2.5f + 1.5f * f);
+    float2 w2 = f * (0.5f + f * (2.0f - 1.5f * f));
+    float2 w3 = f * f * (-0.5f + 0.5f * f);
+    float2 w12 = w1 + w2;
+    float2 lo = (first - 1.0f) * pixel;
+    float2 hi = (first + 2.0f) * pixel;
+    float2 mid = (first + w2 / w12) * pixel;
+    float3 sum = tap(float2(lo.x, lo.y)) * (w0.x * w0.y);
+    sum += tap(float2(mid.x, lo.y)) * (w12.x * w0.y);
+    sum += tap(float2(hi.x, lo.y)) * (w3.x * w0.y);
+    sum += tap(float2(lo.x, mid.y)) * (w0.x * w12.y);
+    sum += tap(float2(mid.x, mid.y)) * (w12.x * w12.y);
+    sum += tap(float2(hi.x, mid.y)) * (w3.x * w12.y);
+    sum += tap(float2(lo.x, hi.y)) * (w0.x * w3.y);
+    sum += tap(float2(mid.x, hi.y)) * (w12.x * w3.y);
+    sum += tap(float2(hi.x, hi.y)) * (w3.x * w3.y);
+    return sum;
+}
+
+// the game's picture at a point, made smaller: what one pixel here covers of it, averaged in reads a pixel of it
+// apart along the way out from the middle (and round it, for the little that is of that)
+float3 reduced(float2 uv, float2 outward, float along, float across)
+{
+    int n = (int)clamp(ceil(along - 0.2f), 1.0f, 12.0f);
+    int m = (int)clamp(ceil(across - 0.2f), 1.0f, 3.0f);
+    float2 sideways = float2(-outward.y, outward.x);
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    [loop]
+    for (int i = 0; i < n; ++i)
+    {
+        float a = ((i + 0.5f) / n - 0.5f) * max(along, 1.0f);
+        [loop]
+        for (int j = 0; j < m; ++j)
+        {
+            float b = ((j + 0.5f) / m - 0.5f) * max(across, 1.0f);
+            sum += tap(uv + (outward * a + sideways * b) * pixel);
+        }
+    }
+    return sum / (float)(n * m);
+}
+
+// the game's picture for a pixel here: made bigger where the lens does, smaller where it does, the one blended into
+// the other about where it does neither
+float3 resample(Source s, float2 outward)
+{
+    float bigger = saturate((1.2f - max(s.along, s.across)) / 0.4f);
+    float3 color = float3(0.0f, 0.0f, 0.0f);
+    [branch]
+    if (bigger > 0.0f)
+        color += enlarged(s.uv) * bigger;
+    [branch]
+    if (bigger < 1.0f)
+        color += reduced(s.uv, outward, s.along, s.across) * (1.0f - bigger);
+    return color;
+}
+
+// the colours of a point of the picture, each read where it lands: red a little farther out from the middle and blue
+// a little nearer (more toward the edges), the colours between spread over the way, as a lens's chromatic aberration
+// does
+float3 colors(float2 p)
+{
+    float r = length(p);
+    float2 outward = r > 0.0f ? p / r : float2(0.0f, 0.0f);
+    float spread = chromatic * 0.012f;
+    // (the pixels from where the red is read to where the blue is: none worth a read of their own near the middle)
+    float apart = spread * r / pixel.x;
+    if (apart < 0.25f)
+    {
+        Source s = source(p);
+        return resample(s, outward) * s.shown;
+    }
+    int taps = (int)clamp(ceil(apart / 2.0f), 3.0f, 9.0f);
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    float3 weights = float3(0.0f, 0.0f, 0.0f);
+    [loop]
+    for (int k = 0; k < taps; ++k)
+    {
+        // (0 red to 1 blue; each colour's weight is its own peak, falling to none a half of the way off)
+        float u = k / (taps - 1.0f);
+        float3 w = float3(max(1.0f - 2.0f * u, 0.0f), max(1.0f - abs(2.0f * u - 1.0f), 0.0f), max(2.0f * u - 1.0f, 0.0f));
+        Source s = source(p * (1.0f + spread * (1.0f - 2.0f * u)));
+        sum += w * (resample(s, outward) * s.shown);
+        weights += w;
+    }
+    return sum / weights;
+}
+
 float4 lensBend(VS_OUTPUT input) : SV_Target
 {
     float2 p = (input.uv * 2.0f - 1.0f) * float2(1.0f, aspect);
-    float spread = chromatic * 0.012f;
-    float3 r = source(p * (1.0f + spread));
-    float3 g = source(p);
-    float3 b = source(p * (1.0f - spread));
-    float3 color = float3(frame.SampleLevel(linearSampler, r.xy, 0).r * r.z, frame.SampleLevel(linearSampler, g.xy, 0).g * g.z,
-                          frame.SampleLevel(linearSampler, b.xy, 0).b * b.z);
-    // the corners darker (as cos^4 of a wide lens's angle, eased)
-    float corner = dot(p, p) / (1.0f + aspect * aspect);
-    color *= lerp(1.0f, saturate(1.0f - corner * corner * 1.2f) * (1.0f - 0.35f * corner), vignette);
-    return float4(color, 1.0f);
+    return float4(saturate(colors(p)), 1.0f);
 }
 )";
 
@@ -10464,9 +10577,8 @@ float4 lensBend(VS_OUTPUT input) : SV_Target
             float renderTan;
             float circular;
             float chromatic;
-            float vignette;
             float pixel[2];
-            float unused0;
+            float unused0[2];
         };
         static_assert(sizeof(LensConstants) % 16 == 0);
 
@@ -10500,7 +10612,7 @@ float4 lensBend(VS_OUTPUT input) : SV_Target
             return made;
         }
 
-        // The lens drawn over the frame's back buffer, while it's on and bends or marks the picture
+        // The lens drawn over the frame's back buffer, while it's on and bends the picture or splits its colours
         void DrawLens(IDXGISwapChain* swapChain)
         {
             if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare) ||
@@ -10510,7 +10622,7 @@ float4 lensBend(VS_OUTPUT input) : SV_Target
             if (!s.enabled)
                 return;
             const bool fisheye = s.projection == Components::Lens::Projection::Fisheye;
-            if (!fisheye && std::abs(s.distortion) < 0.001f && s.chromatic <= 0.0f && s.vignette <= 0.0f)
+            if (!fisheye && std::abs(s.distortion) < 0.001f && s.chromatic <= 0.0f)
                 return;
             // (the fisheye's bend needs the view the game drew for it)
             const auto view = Components::Tracking::GetView();
@@ -10538,13 +10650,28 @@ float4 lensBend(VS_OUTPUT input) : SV_Target
             const float a2 = constants.aspect * constants.aspect;
             constants.fit = std::max({1.0f + constants.bend, 1.0f + constants.bend * a2,
                                       1.0f + constants.bend * (1.0f + a2), 0.05f});
-            constants.halfView = glm::radians(std::clamp(s.fisheyeFov, 60.0f, 220.0f)) * 0.5f;
+            // (the fisheye shows what the picture the game drew holds: no wider than that fills the picture, so no edge
+            // is left with nothing to show)
             constants.renderTan = view ? std::max(view->tanHalfFovX, 0.01f) : 1.0f;
+            const float shownFov = Components::Lens::Fit::ShownFov(s.fisheyeFov, constants.aspect, s.circular,
+                                                                   constants.renderTan);
+            constants.halfView = glm::radians(shownFov) * 0.5f;
             constants.circular = s.circular ? 1.0f : 0.0f;
             constants.chromatic = std::clamp(s.chromatic, 0.0f, 1.0f);
-            constants.vignette = std::clamp(s.vignette, 0.0f, 1.0f);
             constants.pixel[0] = 1.0f / width;
             constants.pixel[1] = 1.0f / height;
+            // (now and then, for a log: what the fisheye was asked for and shows, and the picture the game drew for it)
+            static std::uint64_t lensLoggedAt = 0;
+            if (fisheye && GetTickCount64() - lensLoggedAt >= 3000)
+            {
+                lensLoggedAt = GetTickCount64();
+                const auto drawn = Mod::GetGameInterface()->GetDrawnView();
+                LOG_DEBUG("Lens fisheye: asked for {:.0f} degrees across{}, shows {:.0f}; the picture the game was set to "
+                          "draw is {:.0f} degrees across (tan {:.3f}), the one it drew {}",
+                          s.fisheyeFov, s.circular ? " (circular)" : "", shownFov,
+                          glm::degrees(std::atan(constants.renderTan)) * 2.0f, constants.renderTan,
+                          drawn ? std::format("{:.0f} degrees across", drawn->fov) : std::string("isn't known"));
+            }
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(lensBendConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
                 return;

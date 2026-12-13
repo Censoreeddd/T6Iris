@@ -415,13 +415,21 @@ namespace ImGuiEx::Keyframeable
 
     bool PanelSection(const char* label, const std::string& name)
     {
+        return PanelSection(label, name, nullptr, nullptr);
+    }
+
+    bool PanelSection(const char* label, const std::string& name, const char* resetTooltip, bool* reset)
+    {
         auto& closed = PreferencesConfiguration::Get().panelSectionsClosed;
         const auto found = std::ranges::find(closed, name);
         const bool wasOpen = found == closed.end();
         ImGui::Dummy(ImVec2(0.0f, 1.0f));
         ImGui::SetNextItemOpen(wasOpen);
-        const bool open = ImGuiEx::CollapsingHeader(std::format("{}##panelSection{}", label, name).c_str());
+        // (with a Reset button over the header, the header lets the button have the click)
+        const bool open = ImGuiEx::CollapsingHeader(std::format("{}##panelSection{}", label, name).c_str(),
+                                                  resetTooltip ? ImGuiTreeNodeFlags_AllowOverlap : 0);
         Record("section." + name);
+        const auto headerMin = ImGui::GetItemRectMin(), headerMax = ImGui::GetItemRectMax();
         if (open != wasOpen)
         {
             if (open)
@@ -429,6 +437,26 @@ namespace ImGuiEx::Keyframeable
             else
                 closed.push_back(name);
             Configuration::Get().Write(true);
+        }
+        if (resetTooltip)
+        {
+            // at the header's right, as the Look tab's sections have it (a small button, as high as the text)
+            const auto after = ImGui::GetCursorScreenPos();
+            const auto& style = ImGui::GetStyle();
+            const char* resetLabel = ICON_FA_REPEAT " Reset";
+            const auto height = ImGui::GetFontSize() + 2.0f;
+            const auto width = ImGui::CalcTextSize(resetLabel).x + style.FramePadding.x * 2.0f;
+            ImGui::SetCursorScreenPos(ImVec2(headerMax.x - style.FramePadding.x - width,
+                                             (headerMin.y + headerMax.y) / 2.0f - height / 2.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, 1.0f));
+            ImGui::PushID(name.c_str());
+            if (ImGui::Button(resetLabel) && reset)
+                *reset = true;
+            ImGui::PopID();
+            ImGui::PopStyleVar();
+            Record("section." + name + ".reset");
+            ImGui::SetItemTooltip("%s", resetTooltip);
+            ImGui::SetCursorScreenPos(after);
         }
         return open;
     }

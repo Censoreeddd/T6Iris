@@ -138,6 +138,7 @@
     <ClCompile Include="CameraSwitchTests.cpp" />
     <ClCompile Include="BokehPresetsTests.cpp" />
     <ClCompile Include="ApertureSamplesTests.cpp" />
+    <ClCompile Include="FisheyeFitTests.cpp" />
     <ClCompile Include="LensBandTests.cpp" />
     <ClCompile Include="LensTypesTests.cpp" />
     <ClCompile Include="CharacterLogicTests.cpp" />

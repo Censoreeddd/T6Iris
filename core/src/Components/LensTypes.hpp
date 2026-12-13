@@ -6,7 +6,7 @@
 #include "Lens.hpp"
 #include "Types/Dof.hpp"
 
-// Kinds of lens, each the lens (Components::Lens: its focal length, bend, fringes and corners) and the bokeh the
+// Kinds of lens, each the lens (Components::Lens: its focal length, bend and chromatic aberration) and the bokeh the
 // Depth of Field gives (Types::DoF: the aperture, the discs' shape and size and look) put together, as that kind of
 // lens has them: a wide lens that bends and has little blur, a portrait lens with big soft discs, an old one that
 // swirls its blur, an anamorphic one with tall oval discs. Names of a kind, not of a make: the numbers are the
@@ -23,7 +23,6 @@ namespace IWXMVM::Components::LensTypes
         float focalLength = 50.0f;  // mm
         float distortion = 0.0f;
         float chromatic = 0.05f;
-        float vignette = 0.1f;
         // the bokeh
         float aperture = 2.8f;
         float blades = 0.0f;  // 0 round
@@ -49,20 +48,17 @@ namespace IWXMVM::Components::LensTypes
 
     inline constexpr std::array<Type, 12> TYPES{{
         {.name = "Fisheye",
-         .about = "An 8 mm fisheye: the whole view bent round, with strong colour fringes and dark corners, and "
-                  "little blur",
+         .about = "An 8 mm fisheye: the whole view bent round, with strong chromatic aberration, and little blur",
          .projection = Lens::Projection::Fisheye,
          .focalLength = 8.0f,
          .chromatic = 0.35f,
-         .vignette = 0.3f,
          .aperture = 8.0f,
          .size = 0.03f},
         {.name = "Ultra Wide",
-         .about = "14 mm: a very wide view that bulges at the middle, with fringes and dark corners, and little blur",
+         .about = "14 mm: a very wide view that bulges at the middle, with chromatic aberration, and little blur",
          .focalLength = 14.0f,
          .distortion = 0.25f,
          .chromatic = 0.25f,
-         .vignette = 0.3f,
          .aperture = 5.6f,
          .blades = 7.0f,
          .size = 0.03f},
@@ -71,7 +67,6 @@ namespace IWXMVM::Components::LensTypes
          .focalLength = 24.0f,
          .distortion = 0.08f,
          .chromatic = 0.15f,
-         .vignette = 0.2f,
          .aperture = 4.0f,
          .blades = 7.0f,
          .size = 0.035f},
@@ -82,7 +77,6 @@ namespace IWXMVM::Components::LensTypes
          .about = "85 mm f/1.8: a flat, close view with big soft round discs behind the subject",
          .focalLength = 85.0f,
          .distortion = -0.04f,
-         .vignette = 0.1f,
          .aperture = 1.8f,
          .size = 0.05f,
          .highlights = 1.2f},
@@ -91,23 +85,20 @@ namespace IWXMVM::Components::LensTypes
          .focalLength = 135.0f,
          .distortion = -0.06f,
          .chromatic = 0.03f,
-         .vignette = 0.08f,
          .size = 0.06f,
          .highlights = 1.1f},
         {.name = "Macro",
          .about = "100 mm with a very thin sharp slice: the blur grows fast away from the focus",
          .focalLength = 100.0f,
          .chromatic = 0.02f,
-         .vignette = 0.06f,
          .size = 0.07f,
          .amount = 1.8f},
         {.name = "Vintage Swirl",
          .about = "58 mm f/2 of an old portrait lens: the blur swirls round the middle of the picture, in cat's eye "
-                  "discs with bright rims, with soft colour fringes and dark corners",
+                  "discs with bright rims, with soft chromatic aberration",
          .focalLength = 58.0f,
          .distortion = 0.02f,
          .chromatic = 0.2f,
-         .vignette = 0.3f,
          .aperture = 2.0f,
          .size = 0.05f,
          .highlights = 1.4f,
@@ -118,7 +109,6 @@ namespace IWXMVM::Components::LensTypes
          .focalLength = 85.0f,
          .distortion = 0.01f,
          .chromatic = 0.2f,
-         .vignette = 0.25f,
          .aperture = 2.0f,
          .size = 0.05f,
          .highlights = 1.5f,
@@ -130,7 +120,6 @@ namespace IWXMVM::Components::LensTypes
          .focalLength = 40.0f,
          .distortion = 0.05f,
          .chromatic = 0.2f,
-         .vignette = 0.2f,
          .aperture = 2.2f,
          .size = 0.05f,
          .highlights = 1.3f,
@@ -145,7 +134,6 @@ namespace IWXMVM::Components::LensTypes
          .focalLength = 35.0f,
          .distortion = 0.02f,
          .chromatic = 0.1f,
-         .vignette = 0.2f,
          .aperture = 2.0f,
          .blades = 9.0f,
          .size = 0.045f,
@@ -168,8 +156,8 @@ namespace IWXMVM::Components::LensTypes
          .tiltSoftness = 0.35f},
     }};
 
-    // The lens as the type has it: on, with its focal length (a fisheye keeps its field of view), bend, fringes and
-    // corners; the rest as it was
+    // The lens as the type has it: on, with its focal length (a fisheye keeps its field of view), bend and chromatic
+    // aberration; the rest as it was
     inline Lens::Settings ApplyToLens(Lens::Settings lens, const Type& type)
     {
         lens.enabled = true;
@@ -178,7 +166,6 @@ namespace IWXMVM::Components::LensTypes
             lens.focalLength = type.focalLength;
         lens.distortion = type.distortion;
         lens.chromatic = type.chromatic;
-        lens.vignette = type.vignette;
         return lens;
     }
 
@@ -218,8 +205,7 @@ namespace IWXMVM::Components::LensTypes
             return false;
         if (type.projection == Lens::Projection::Rectilinear && !within(lens.focalLength, type.focalLength, 0.5f))
             return false;
-        if (!within(lens.distortion, type.distortion, 0.005f) || !within(lens.chromatic, type.chromatic, 0.005f) ||
-            !within(lens.vignette, type.vignette, 0.005f))
+        if (!within(lens.distortion, type.distortion, 0.005f) || !within(lens.chromatic, type.chromatic, 0.005f))
             return false;
         auto applied = dof;
         ApplyToDof(applied, type);

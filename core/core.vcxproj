@@ -346,6 +346,7 @@
     <ClInclude Include="src\Components\LensDirt.hpp" />
     <ClInclude Include="src\Components\ApertureImage.hpp" />
     <ClInclude Include="src\Components\ApertureSamples.hpp" />
+    <ClInclude Include="src\Components\FisheyeFit.hpp" />
     <ClInclude Include="src\Components\LensBand.hpp" />
     <ClInclude Include="src\Components\LensTypes.hpp" />
     <ClInclude Include="src\Components\Lens.hpp" />
