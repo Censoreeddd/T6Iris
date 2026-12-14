@@ -202,6 +202,7 @@ struct RtSettings
     int helperRate = 0;         // the helper traces at most this many frames a second; 0: every frame the game draws ("rt_helper_rate")
     bool helperSync = true;     // the helper waits until the game's frames are through reading a light texture before it writes it again ("rt_helper_sync", RtHelper.inl)
     bool outlineClean = true;   // water beside an edge (a palm in it, a boat, a beach umbrella) that is far brighter than the water around it is brought back ("rt_outline_clean", RtOutlineRepair.inl)
+    bool waterProbe = true;     // v706 diagnostics: every few seconds the log gets the numbers of the strongest glow beside an object in water ("rt_water_probe", RtWaterProbe.inl)
 };
 RtSettings rtSettings;
 float rtAdaptedEV = 0.0f;
@@ -224,6 +225,7 @@ template <class Each> void RtLookValues(Each each)
     each("rt_helper_rate", r.helperRate);
     each("rt_helper_sync", r.helperSync);
     each("rt_outline_clean", r.outlineClean);
+    each("rt_water_probe", r.waterProbe);
     each("rt_adaptive_exposure", r.adaptiveExposure);
     each("rt_use_native_lights", r.useNativeLights);
     each("rt_sun_from_map", r.sunFromMap);
@@ -463,6 +465,7 @@ void PollLightingLabRequest()
         rtSettings.helperRate = std::clamp(request.value("rt_helper_rate", rtSettings.helperRate), 0, 240);
         rtSettings.helperSync = request.value("rt_helper_sync", rtSettings.helperSync);
         rtSettings.outlineClean = request.value("rt_outline_clean", rtSettings.outlineClean);
+        rtSettings.waterProbe = request.value("rt_water_probe", rtSettings.waterProbe);
         rtSettings.actorGBuffer = request.value("rt_actor_gbuffer", rtSettings.actorGBuffer);
         rtSettings.actorMaterials = request.value("rt_actor_materials", rtSettings.actorMaterials);
         rtSettings.viewmodel = request.value("rt_viewmodel", rtSettings.viewmodel);
@@ -673,12 +676,14 @@ Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> rtViewmodelLit;
 UINT rtViewmodelWidth=0, rtViewmodelHeight=0;
 bool rtViewmodelCompileFailed=false;
 void ReleaseRtScene();
+void ReleaseRtWaterProbe();   // RtWaterProbe.inl
 void ReleaseLightingLab()
 {
     labOwnsFilmGrade.store(false);
     labOwnsCustomLights.store(false);
     labSuppressesNativeLights.store(false);
     ReleaseRtScene();
+    ReleaseRtWaterProbe();
     rtViewmodelWanted=false;
     rtViewmodel={};
     rtViewmodelPS.Reset(); rtViewmodelCB.Reset(); rtViewmodelLitTarget.Reset(); rtViewmodelLit.Reset();
@@ -1036,6 +1041,7 @@ bool rtCompareActive = false;
 #include "FxLights.inl"
 #include "RtSmoke.inl"
 #include "RtOutlineRepair.inl"
+#include "RtWaterProbe.inl"
 // The game's own heads-up display, sun flare, sun glare and bloom off (the lighting lab's picture is its own); what was
 // set before comes back when the switch is turned off. A dvar this game does not have is skipped. Every frame, since the
 // game writes some of them itself.
@@ -1478,6 +1484,8 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
         auto* viewmodel = rtViewmodelWanted ? DrawRtViewmodel(blurFrameDesc.Width, blurFrameDesc.Height, multisampled, labPS) : nullptr;
         context->PSSetShaderResources(39, 1, &viewmodel);
         context->Draw(3,0);
+        // (v706: the water probe reads what the composite just read and drew; it puts the targets and the shader back)
+        if (rtGBufferReady && rtDenoised) RunRtWaterProbe(swapChain, backBufferView, viewport, labPS);
         context->PSSetShaderResources(37, 3, previous);
         for (auto*& resource : previous) SafeRelease(resource);
     }

@@ -687,6 +687,8 @@ void DrawRtSceneControls()
             ImGui::Checkbox("No borrowed reflections beside objects", &rtSettings.reflectPlane);
             saved(ImGui::Checkbox("Clean bright rims around objects in water", &rtSettings.outlineClean));
             ImGui::SetItemTooltip("Water right beside a palm, a boat or a beach umbrella that comes out far brighter than the water around it (a glowing outline) is rebuilt from the game's own water and the light of the clean water nearby. Water only; switch it off to compare.");
+            saved(ImGui::Checkbox("Measure glowing water beside objects (log only)", &rtSettings.waterProbe));
+            ImGui::SetItemTooltip("Every few seconds the log gets the numbers of the brightest water strip next to a palm, boat or umbrella and what each stage of the picture made of it. Changes no picture. Send IWXMVM.log back.");
             ImGui::TreePop();
         }
         ImGui::TreePop();
