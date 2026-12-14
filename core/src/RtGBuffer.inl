@@ -797,20 +797,21 @@ std::vector<glm::vec3> RtMirrorSurfaces(const std::shared_ptr<const LabGeometry>
     }
     return out;
 }
-RtCompact RtCompactScene(const std::shared_ptr<const LabGeometry>& mesh, const std::vector<float>& triMat, const std::vector<float>& emission, const std::vector<char>& seeThrough = {})
+RtCompact RtCompactScene(const std::shared_ptr<const LabGeometry>& mesh, const std::vector<float>& triMat, const std::vector<float>& emission, const std::vector<char>& seeThrough = {}, bool wantNormals = true)
 {
     const std::size_t n = mesh->triangles.size() / 3;
     std::vector<char> keep(n, 1);
     for (std::size_t ri = 0; ri < mesh->materialRanges.size(); ++ri) if (const auto& r = mesh->materialRanges[ri]; (RtIsDecal(r) && !RtIsEmissiveDecal(r)) || RtIsPaintedGlow(r) || RtIsGlass(r) || r.cutout > 0 || (ri < seeThrough.size() && seeThrough[ri])) for (std::size_t t = r.first / 3; t < (r.first + r.count) / 3 && t < n; ++t) keep[t] = 0;   // leaf cards would shadow and mirror as solid squares
     RtCompact out; const bool haveUv = mesh->uvs.size() == mesh->triangles.size();
     // Room for exactly what is kept, and no growing: each of these is one large block, and the game's address space is small
-    // (the nightclub: 57 MB of positions, 38 MB of texture coordinates, 19 MB of normals, the largest free piece 74 MB).
+    // (the nightclub: 57 MB of positions, 38 MB of texture coordinates, 19 MB of normals, the largest free piece 74 MB). The scene build
+    // (BuildRtBvh) does not read the normals, so it asks for none: 19 MB less at the moment the game's memory is tightest.
     std::size_t kept = 0; for (const char k : keep) kept += k ? 1 : 0;
-    const bool keepNormals = mesh->normals.size() == mesh->triangles.size();
+    const bool keepNormals = wantNormals && mesh->normals.size() == mesh->triangles.size();
     out.soup.reserve(kept * 3); out.triMat.reserve(kept); out.emission.reserve(kept); if (haveUv) out.uvs.reserve(kept * 3); if (keepNormals) out.normals.reserve(kept * 3);
     for (std::size_t t = 0; t < n; ++t) {
         if (!keep[t]) continue;
-        for (int k = 0; k < 3; ++k) { out.soup.push_back(mesh->triangles[t * 3 + k]); if (haveUv) out.uvs.push_back(mesh->uvs[t * 3 + k]); if (mesh->normals.size() == mesh->triangles.size()) out.normals.push_back(mesh->normals[t * 3 + k]); }
+        for (int k = 0; k < 3; ++k) { out.soup.push_back(mesh->triangles[t * 3 + k]); if (haveUv) out.uvs.push_back(mesh->uvs[t * 3 + k]); if (keepNormals) out.normals.push_back(mesh->normals[t * 3 + k]); }
         out.triMat.push_back(triMat[t]); out.emission.push_back(t < emission.size() ? emission[t] : 0.0f);
     }
     return out;

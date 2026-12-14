@@ -20,7 +20,10 @@ struct RtBuilt
 inline float RtBits(std::uint32_t v) { float f; std::memcpy(&f, &v, 4); return f; }
 
 // Binned SAH, 16 bins, leaf size <= 4.
-RtBuilt BuildRtBvh(const std::vector<glm::vec3>& soup, const std::vector<float>& triMat, const std::vector<float>& emission, const std::vector<glm::vec2>& uvs)
+// The game is 32-bit: on the nightclub (1.6 million triangles) this and RtCompactScene need most of what is free of the address space at
+// once, and a first compile of the lighting shader leaves less of it. So the scratch is let go as early as it can be: the bounds before the
+// output is made, the texture coordinates (taken by rvalue: emptied here) as soon as they are in the output.
+RtBuilt BuildRtBvh(const std::vector<glm::vec3>& soup, const std::vector<float>& triMat, const std::vector<float>& emission, std::vector<glm::vec2>&& uvs)
 {
     const auto started = std::chrono::steady_clock::now();
     RtBuilt out;
@@ -38,7 +41,7 @@ RtBuilt BuildRtBvh(const std::vector<glm::vec3>& soup, const std::vector<float>&
     }
     std::vector<std::uint32_t> order(n);
     std::iota(order.begin(), order.end(), 0u);
-    out.nodes.reserve(n / 2 + 16);
+    out.nodes.reserve(static_cast<std::size_t>(n) * 4 / 5 + 16);   // the nightclub needs 0.67 a triangle: no growing (which held the old block and the new one at once)
 
     struct Job { std::uint32_t node, first, count; };
     std::vector<Job> stack;
@@ -97,11 +100,17 @@ RtBuilt BuildRtBvh(const std::vector<glm::vec3>& soup, const std::vector<float>&
         stack.push_back({left + 1, job.first + leftCount, job.count - leftCount});
         stack.push_back({left, job.first, leftCount});
     }
+    std::vector<Prim>().swap(prims);   // 57 MB of bounds on the nightclub: not read again
+    out.texcoords.resize(static_cast<std::size_t>(n) * 3);
+    if (uvs.size() == soup.size())
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const std::uint32_t src = order[i];
+            for (int k = 0; k < 3; ++k) out.texcoords[i * 3 + k] = uvs[src * 3 + k];
+        }
+    std::vector<glm::vec2>().swap(uvs);   // 38 MB: in the output now
     out.tris.resize(static_cast<std::size_t>(n) * 3);
-    out.texcoords.resize(out.tris.size());
     for (std::uint32_t i = 0; i < n; ++i) {
         const std::uint32_t src = order[i];
-        if (uvs.size() == soup.size()) for (int k = 0; k < 3; ++k) out.texcoords[i * 3 + k] = uvs[src * 3 + k];
         for (int k = 0; k < 3; ++k) out.tris[static_cast<std::size_t>(i) * 3 + k] = glm::vec4(soup[src * 3 + k], k == 0 ? triMat[src] : (k == 1 ? emission[src] : 0.0f));
     }
     out.buildMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count();
@@ -228,9 +237,10 @@ bool UpdateRtScene()
             const auto end=std::min<std::size_t>((range.first+range.count)/3,emission.size());
             for(std::size_t i=range.first/3;i<end;++i)emission[i]=gain;
         }
-        rtPending = std::async(std::launch::async, [mesh,triMat,emission=std::move(emission),seeThrough=std::move(seeThrough)] {
-            const auto scene = RtCompactScene(mesh, *triMat, emission, seeThrough);   // decals are overlays, not geometry
-            return std::shared_ptr<const RtBuilt>(std::make_shared<RtBuilt>(BuildRtBvh(scene.soup, scene.triMat, scene.emission, scene.uvs)));
+        rtPending = std::async(std::launch::async, [mesh,triMat,emission=std::move(emission),seeThrough=std::move(seeThrough)]() mutable {
+            auto scene = RtCompactScene(mesh, *triMat, emission, seeThrough, false);   // decals are overlays, not geometry; no normals: the build reads none
+            std::vector<float>().swap(emission); std::vector<float>().swap(*triMat);   // the compact scene holds its own copies of these
+            return std::shared_ptr<const RtBuilt>(std::make_shared<RtBuilt>(BuildRtBvh(scene.soup, scene.triMat, scene.emission, std::move(scene.uvs))));
         });
         rtStatus = std::format("Building BVH for {} triangles", mesh->triangles.size() / 3);
     }

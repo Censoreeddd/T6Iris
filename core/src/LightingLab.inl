@@ -813,6 +813,14 @@ bool MakeLightingLab()
                 SaveLabShaderCache(vsPath,result.vertex.Get());
                 SaveLabShaderCache(psPath,result.pixel.Get());
             }
+            {   // The compile leaves address space reserved (130 MB of the 32-bit game's on the nightclub, and none of it handed back): the
+                // heap is asked to give back what it can, and the log says how much that was, so the next compile shows whether it helps.
+                const auto before=Faults::ReadMemory();
+                HeapCompact(GetProcessHeap(),0);
+                const auto after=Faults::ReadMemory();
+                LOG_INFO("Lighting lab: after the compile {} MB of address space were free (largest block {} MB), {} MB (largest block {} MB) once the heap gave back what it could",
+                    before.freeAddressSpace>>20,before.largestFreeBlock>>20,after.freeAddressSpace>>20,after.largestFreeBlock>>20);
+            }
             return result;
         });
         return false;
@@ -1234,7 +1242,14 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
         if (std::exchange(loggedKind, multisampled ? 1 : 0) != (multisampled ? 1 : 0))
             LOG_INFO("Ray tracing: the game's depth is {}", multisampled ? "multisampled" : "a plain texture, one sample a pixel");
     }
-    if ((!backBufferView && !CreateBackBufferView(swapChain)) || !MakeScreenBlur() || !MakeLightingLab()) return;
+    if ((!backBufferView && !CreateBackBufferView(swapChain)) || !MakeScreenBlur()) return;
+    if (!MakeLightingLab()) {
+        // The first compile of the lighting shader takes minutes, and the 32-bit game loses address space while it runs (130 MB on the
+        // nightclub, and the compile gives none of it back). The map's ray tracing data needs the most memory at once, so it is built
+        // meanwhile: waiting for the compile left it "bad allocation" on a map that the cached shader built without trouble.
+        if (!labTried && rtSettings.enabled) UpdateRtScene();
+        return;
+    }
     ID3D11Texture2D* back=nullptr;
     if (FAILED(swapChain->GetBuffer(0,__uuidof(ID3D11Texture2D),reinterpret_cast<void**>(&back)))) return;
     bool copied=CopyFrameForBlur(back); back->Release(); if (!copied) return;
