@@ -44,6 +44,13 @@ std::string rtHelperProblem;        // why it is not running: the end of its own
 bool rtHelperRestart = false;       // the panel's "start again": launch it on the map that is already exported
 float rtHelperGpuMs = 0, rtHelperRate = 0;   // what the helper last said of itself (its log, every 2 s): GPU ms for each trace, traces a second
 ULONGLONG rtHelperStatsAt = 0, rtHelperStatsLoggedAt = 0;
+// Frames of this plugin that read one of the helper's two light textures and that the GPU has not got past yet (RtHelperReadsClose / Poll).
+struct RtReadFrame { ID3D11Query* query = nullptr; std::uint32_t slot = 0; std::uint16_t token = 0; ULONGLONG at = 0; };
+constexpr int RT_READ_FRAMES = 8;
+RtReadFrame rtReadFrames[RT_READ_FRAMES]; int rtReadFirst = 0, rtReadCount = 0;   // a ring, the oldest first
+int rtReadOpen = -1; std::uint16_t rtReadOpenToken = 0;                           // the lab frame being drawn: the texture it reads (-1: none) and its count
+std::uint16_t rtReadIssued[2] = {}, rtReadDone[2] = {};                           // per texture: frames that read it, frames the GPU has got past
+double rtReadLagSum = 0; float rtReadLagMax = 0; std::uint32_t rtReadLagCount = 0, rtReadDeepest = 0;   // for the log
 
 #include "RtActors.inl"
 #include "RtEmitters.inl"
@@ -249,6 +256,62 @@ void RtHelperReadStats(ULONGLONG now)
         rtHelperStatsLoggedAt = now;
         LOG_INFO("RT helper: {:.1f} traces a second, {:.2f} ms of the GPU for each (limit {})", rate, ms,
                  rtSettings.frameLock || rtSettings.helperRate <= 0 ? std::string("none") : std::format("{} a second", rtSettings.helperRate));
+        // how long this GPU took to get past a frame's reads of the light textures, and what the helper did about waiting for it (its own line)
+        const auto waited = tail.find("reads waited", at);
+        LOG_INFO("RT helper: the GPU finished a frame's reads of the light textures {:.1f} ms after it queued them on average (worst {:.0f} ms, up to {} frames queued); helper {}",
+                 rtReadLagCount ? rtReadLagSum / rtReadLagCount : 0.0, rtReadLagMax, rtReadDeepest,
+                 waited == std::string::npos ? std::string("(no wait numbers: an older helper)") : tail.substr(waited, tail.find('\n', waited) - waited));
+        rtReadLagSum = 0; rtReadLagMax = 0; rtReadLagCount = 0; rtReadDeepest = 0;
+    }
+}
+
+// The helper rewrites a light texture two traces after it published it, and the two textures have no lock. This plugin's frames wait
+// in the GPU's queue for a while before they run, so such a frame could read a texture that holds a newer trace than the camera it
+// reprojects with. So both sides count: every lab frame that reads texture N adds one to the low half of sceneLightPad[N]; the high half
+// holds the frames this GPU has got past (an event query closes each frame). The helper waits for the halves to meet before it writes
+// the texture again (helper.cpp), for 45 ms at most. Only this thread writes these words.
+void RtHelperReadsPublish(std::uint32_t slot)
+{
+    if (!rtSh || slot > 1) return;
+    InterlockedExchange(reinterpret_cast<volatile LONG*>(&rtSh->sceneLightPad[slot]),
+                        static_cast<LONG>(static_cast<std::uint32_t>(rtReadIssued[slot]) |
+                                          (static_cast<std::uint32_t>(rtSettings.helperSync ? rtReadDone[slot] : rtReadIssued[slot]) << 16)));   // (off: never behind)
+}
+
+// The lab frame has queued everything that reads the light texture: from here the GPU tells when it is through with them.
+void RtHelperReadsClose()
+{
+    if (rtReadOpen < 0) return;
+    const std::uint32_t slot = static_cast<std::uint32_t>(rtReadOpen);
+    rtReadOpen = -1;
+    RtReadFrame* f = nullptr;
+    if (rtReadCount < RT_READ_FRAMES) {
+        f = &rtReadFrames[(rtReadFirst + rtReadCount) % RT_READ_FRAMES];
+        if (!f->query) { const D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT, 0}; if (FAILED(device->CreateQuery(&qd, &f->query))) f->query = nullptr; }
+    }
+    if (!f || !f->query) {   // cannot follow this frame: count it as finished, the helper must not wait for something that never reports
+        rtReadDone[slot] = rtReadOpenToken; RtHelperReadsPublish(slot);
+        return;
+    }
+    context->End(f->query);
+    f->slot = slot; f->token = rtReadOpenToken; f->at = GetTickCount64();
+    ++rtReadCount;
+    rtReadDeepest = std::max<std::uint32_t>(rtReadDeepest, static_cast<std::uint32_t>(rtReadCount));
+}
+
+// Every frame: tells the helper which of the frames queued so far the GPU has finished (they finish in the order they were queued).
+void RtHelperReadsPoll()
+{
+    const ULONGLONG now = GetTickCount64();
+    while (rtReadCount > 0) {
+        RtReadFrame& f = rtReadFrames[rtReadFirst];
+        BOOL finished = FALSE;
+        const HRESULT hr = context->GetData(f.query, &finished, sizeof(finished), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        if (hr == S_FALSE || (hr == S_OK && !finished)) break;   // not yet (any other answer is a lost device: nothing reads the texture any more)
+        const float lag = static_cast<float>(now - f.at);
+        rtReadLagSum += lag; rtReadLagMax = std::max(rtReadLagMax, lag); ++rtReadLagCount;
+        if (static_cast<std::int16_t>(static_cast<std::uint16_t>(f.token - rtReadDone[f.slot])) > 0) { rtReadDone[f.slot] = f.token; RtHelperReadsPublish(f.slot); }
+        rtReadFirst = (rtReadFirst + 1) % RT_READ_FRAMES; --rtReadCount;
     }
 }
 
@@ -270,6 +333,7 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
 {
     rtHelperActive = false; rtHelperCurrent = nullptr; rtHelperPath = false;
     rtSettings.pathTrace = false;   // the helper has no path tracer in this version (helper.cpp, kPathTracing)
+    RtHelperReadsClose(); RtHelperReadsPoll();   // last frame's reads: closed if its lab frame did not get to it, and those the GPU has got past
     if (!rtSettings.helper) return false;
     if (rtHelperProcess && WaitForSingleObject(rtHelperProcess, 0) == WAIT_OBJECT_0) RtHelperQuit();
     else if (rtHelperProcess && rtHelperPhase == 2 && !rtHelperSlowLogged && GetTickCount64() - rtHelperStartedAt > 60000) {   // running, but silent: say so once, with its last words
@@ -289,6 +353,8 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
         rtSh->magic = 0x42325254; rtSh->version = 2;
         rtSh->texHandle[0] = rtSh->texHandle[1] = 0;   // a helper started earlier may still hold an old game's handles here
         rtSh->fxPad[0] = 0;
+        rtSh->sceneLightPad[0] = rtSh->sceneLightPad[1] = 0;   // no frame of ours reads either texture yet (RtHelperReadsPublish)
+        rtReadIssued[0] = rtReadIssued[1] = rtReadDone[0] = rtReadDone[1] = 0;
         MemoryBarrier();
         rtSh->pluginPid = GetCurrentProcessId();
     }
@@ -386,7 +452,7 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
     if ((rtSettings.frameLock || rtSettings.pathTrace) && rtHelperTex[0]) {   // wait for the light of exactly this frame: nothing trails, at a lower frame rate
         context->Flush();
         const ULONGLONG until = GetTickCount64() + 400;
-        while (rtSh->doneFrame != rtSh->frameId && GetTickCount64() < until) SwitchToThread();
+        while (rtSh->doneFrame != rtSh->frameId && GetTickCount64() < until) { RtHelperReadsPoll(); SwitchToThread(); }   // (the helper waits for our reads of its older texture: report them as they finish)
     }
     static std::uint32_t openedHandle[2] = {};
     if (rtHelperTex[0] && (openedHandle[0] != rtSh->texHandle[0] || openedHandle[1] != rtSh->texHandle[1]))   // the helper was restarted: reopen its textures
@@ -438,7 +504,8 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
     { float data[20]{}; std::memcpy(data, hc, 64); data[16] = rtHelperPath ? 2.0f : (rtSh->fxPad[0] == 1 ? 1.25f : 1.0f); /* 1.25: it also traces the effect lights */ data[17] = static_cast<float>(std::min(rtSh->frameId - done, 32u)); /* validity and frame age */ data[18] = rtSettings.fogDistance; data[19] = rtSettings.fogSky; std::memcpy(m.pData, data, 80); }
     context->Unmap(rtHelperCb, 0);
     rtHelperCurrent = rtHelperSRV[idx];
-    if (!rtHelperLogged) { rtHelperLogged = true; LOG_INFO("RT helper: first finished frame {} used (index {})", done, idx); }
+    rtReadOpen = static_cast<int>(idx); rtReadOpenToken = ++rtReadIssued[idx]; RtHelperReadsPublish(idx);   // this lab frame reads it: RtHelperReadsClose at its end
+    if (!rtHelperLogged) { rtHelperLogged = true; LOG_INFO("RT helper: first finished frame {} used (index {}); the helper waits for this plugin's reads of a texture before it writes it again", done, idx); }
     rtHelperActive = rtHelperPS != nullptr;
     RtHelperReadStats(now);
     return rtHelperActive;

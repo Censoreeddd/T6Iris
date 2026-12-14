@@ -767,6 +767,8 @@ void DrawRtSceneControls()
         }
         saved(ImGui::SliderInt("Most helper traces a second", &rtSettings.helperRate, 0, 120, rtSettings.helperRate == 0 ? "every frame" : "%d"));
         ImGui::SetItemTooltip("The helper traces a new picture of the light for every frame the game draws, as fast as the video card allows, which can take most of it. A limit (30 is plenty for looking around) leaves the rest to the game; the picture of the light then trails the camera a little more. Not used while the frame lock is on.");
+        saved(ImGui::Checkbox("Helper waits for the game's frames", &rtSettings.helperSync));
+        ImGui::SetItemTooltip("The helper writes its light into two textures that the game reads a few frames later. With this on, it waits until the game is through with a texture before it writes it again, so no frame is lit from a newer trace than its camera (a flicker of the whole picture); it then traces fewer pictures a second, and uses less of the video card. Off: it never waits (the earlier behaviour).");
         if (rtFrameShown && rtSettings.debugView == 8 && labDenoiseTimer.averageMs > 0) {
             const double reflections = rtReflectSRV ? labReflectionTimer.averageMs : 0;
             ImGui::Text("Lighting and denoise  %.1f ms", std::max(0.0, labDenoiseTimer.averageMs - reflections));

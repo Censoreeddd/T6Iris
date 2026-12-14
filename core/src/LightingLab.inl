@@ -200,6 +200,7 @@ struct RtSettings
     bool helper = true;         // use the external 64-bit DXR helper for the raw lighting (request key "rt_helper")
     bool helperAutoStart = true; // the plugin exports the map and starts the helper itself ("rt_helper_autostart")
     int helperRate = 0;         // the helper traces at most this many frames a second; 0: every frame the game draws ("rt_helper_rate")
+    bool helperSync = true;     // the helper waits until the game's frames are through reading a light texture before it writes it again ("rt_helper_sync", RtHelper.inl)
 };
 RtSettings rtSettings;
 float rtAdaptedEV = 0.0f;
@@ -220,6 +221,7 @@ template <class Each> void RtLookValues(Each each)
     each("rt_fog_noise", r.fogNoise); each("rt_fog_noise_size", r.fogNoiseSize); each("rt_fog_wind", r.fogWind); each("rt_fog_sky", r.fogSky);
     each("rt_frame_lock", r.frameLock);
     each("rt_helper_rate", r.helperRate);
+    each("rt_helper_sync", r.helperSync);
     each("rt_adaptive_exposure", r.adaptiveExposure);
     each("rt_use_native_lights", r.useNativeLights);
     each("rt_sun_from_map", r.sunFromMap);
@@ -457,6 +459,7 @@ void PollLightingLabRequest()
         rtSettings.cleanPicture = request.value("rt_clean_picture", rtSettings.cleanPicture);
         rtSettings.helperAutoStart = request.value("rt_helper_autostart", rtSettings.helperAutoStart);
         rtSettings.helperRate = std::clamp(request.value("rt_helper_rate", rtSettings.helperRate), 0, 240);
+        rtSettings.helperSync = request.value("rt_helper_sync", rtSettings.helperSync);
         rtSettings.actorGBuffer = request.value("rt_actor_gbuffer", rtSettings.actorGBuffer);
         rtSettings.actorMaterials = request.value("rt_actor_materials", rtSettings.actorMaterials);
         rtSettings.viewmodel = request.value("rt_viewmodel", rtSettings.viewmodel);
@@ -1543,6 +1546,7 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
     context->PSSetConstantBuffers(4, 1, &oldPS4Cb); SafeRelease(oldPS4Cb);
     context->PSSetSamplers(2,1,&oldS2);SafeRelease(oldS2);
     context->PSSetConstantBuffers(1,1,&oldPS1); SafeRelease(oldPS1);
+    RtHelperReadsClose();   // everything of this frame that reads the helper's light texture has been queued: the GPU reports when it is through with it
     state.Restore();
     rtFrameShown = rtReady && (rtSettings.debugView < 4 || rtGBufferReady);
     filmGrade.ownsGrade = rtGBufferReady && ((rtSettings.blenderFilmic && rtFilmicView) ||

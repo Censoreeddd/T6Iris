@@ -44,3 +44,10 @@ Performance, "DXR helper" shows what a trace costs and how many a second there a
 the plugin writes the number into the shared memory (`fxPad[2]`) and the helper leaves frames out until the time is up. It is not used while the
 frame lock is on. With the helper running, the plugin lets go of its own memory copy of the map's BVH (105 MB on the nightclub; the video card
 keeps one): the LED screens' sound is then not blocked by walls.
+
+The two shared textures have no lock, and the plugin's frames wait a while in the game's GPU queue before they run, so the helper must not
+write a texture while a queued frame still has to read it (that frame would light the map from a newer trace than the camera it reprojects
+with). `sceneLightPad[slot]` in the shared memory holds, for each texture, the number of frames the plugin has read it in (low 16 bits) and the
+number its GPU has got past (high 16 bits; an event query closes every lab frame). Before the helper copies a trace into a texture it waits
+until the two halves are equal, 45 ms at most; its 2-second line in `helper.out.txt` ends with how often it had to wait (`reads waited N times
+(X ms each), gave up M`), and the game's log (`RT helper: the GPU finished a frame's reads ...`) says how long the GPU took to get through them.

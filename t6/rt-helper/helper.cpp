@@ -377,7 +377,7 @@ int wmain(int argc,wchar_t** argv){
     std::cout<<"READY: waiting for the plugin (Ctrl+C or kill to stop)\n"<<std::flush;
     uint32_t dupFor=0; sh->texHandle[0]=sh->texHandle[1]=0; sh->fxPad[0]=0;
     uint32_t actorCountStat=0;
-    uint32_t lastFrame=sh->frameId, produced=0; ULONGLONG lastBeat=0, statTick=GetTickCount64(); unsigned statFrames=0; double statGpu=0, statWall=0;
+    uint32_t lastFrame=sh->frameId, produced=0; ULONGLONG lastBeat=0, statTick=GetTickCount64(); unsigned statFrames=0; double statGpu=0, statWall=0; unsigned statWaits=0, statGaveUp=0; double statWaitMs=0;   // (the last three: waits for the plugin's reads of a texture, below)
     auto lastTraceStart=std::chrono::steady_clock::now();   // for the plugin's limit on traces a second
     for(;;){
         const ULONGLONG now=GetTickCount64();
@@ -554,6 +554,22 @@ int wmain(int argc,wchar_t** argv){
         list->Dispatch((W+7)/8,(H+7)/8,1);
         }
         list->EndQuery(qheap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);
+        flush(true);   // the trace itself; its result goes into the shared texture below, once the plugin is through reading what that texture held
+        {   // The plugin may still have frames in its GPU queue that read this texture (the one it was told to use two traces ago), and the
+            // textures have no lock: copying over it now would light those frames with a newer trace than the camera they reproject with.
+            // sceneLightPad[slot] counts the plugin's frames that read the slot (low half) and those its GPU got past (high half).
+            // Wait for the halves to meet, 45 ms at most so that a plugin that stopped asking can not hold this up. (An older plugin leaves both at 0.)
+            const volatile uint32_t* word=&sh->sceneLightPad[idx];
+            auto behind=[&]{ const uint32_t v=*word; return (v&0xffffu)!=(v>>16); };
+            if(behind()){
+                const auto waitFrom=std::chrono::steady_clock::now(); ++statWaits;
+                while(behind()){
+                    if(std::chrono::steady_clock::now()-waitFrom>std::chrono::milliseconds(45)){ ++statGaveUp; break; }
+                    Sleep(1);
+                }
+                statWaitMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-waitFrom).count();
+            }
+        }
         {   // private UAV result -> shared texture
             D3D12_RESOURCE_BARRIER cb2[2]{}; cb2[0].Type=cb2[1].Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
             cb2[0].Transition={work.Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE};
@@ -580,8 +596,8 @@ int wmain(int argc,wchar_t** argv){
           if(slow>=5 && !emitterOff){ emitterOff=true; offSince=GetTickCount64(); ++trips; slow=0; std::cout<<"GPU frames above 90 ms: emitter lights switched off (time "<<trips<<")\n"<<std::flush; }
           if(emitterOff && trips<3 && GetTickCount64()-offSince>5000){ emitterOff=false; std::cout<<"Emitter lights on again\n"<<std::flush; } }
         if(GetTickCount64()-statTick>2000){
-            std::cout<<std::fixed<<std::setprecision(2)<<statFrames/2.0<<" frames/s, GPU "<<statGpu/statFrames<<" ms, wall "<<statWall/statFrames<<" ms per frame, actors "<<actorCountStat<<" (last frame "<<actorVerts/3<<" triangles)\n"<<std::flush;
-            statTick=GetTickCount64(); statFrames=0; statGpu=statWall=0; statReset=true;
+            std::cout<<std::fixed<<std::setprecision(2)<<statFrames/2.0<<" frames/s, GPU "<<statGpu/statFrames<<" ms, wall "<<statWall/statFrames<<" ms per frame, actors "<<actorCountStat<<" (last frame "<<actorVerts/3<<" triangles), reads waited "<<statWaits<<" times ("<<(statWaits?statWaitMs/statWaits:0.0)<<" ms each), gave up "<<statGaveUp<<"\n"<<std::flush;
+            statTick=GetTickCount64(); statFrames=0; statGpu=statWall=0; statWaits=statGaveUp=0; statWaitMs=0; statReset=true;
         }
     }
  }catch(const std::exception& e){ std::cerr<<e.what()<<'\n'; return 1; }
