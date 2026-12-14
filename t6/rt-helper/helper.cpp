@@ -470,10 +470,18 @@ int wmain(int argc,wchar_t** argv){
         cb[28]=glassNormalsAt;   // byte offset of packed glass corner normals
         cb[43]=uvAt;   // byte offset of the texture coordinates (0: no textures)
         // this frame's posed actors: copy out of shared memory (seqlock), rebuild the dynamic BLAS, then the TLAS with the static map + actors
-        UINT actorVerts=0;
-        if(act){ for(int tries=0;tries<3;++tries){ const uint32_t s1=act->seq; if(s1&1u)continue; MemoryBarrier(); const UINT n=std::min<UINT>(act->vertexCount,MAXV)/3*3;
+        // (v710) The plugin spends over a millisecond of every game frame writing them, and three tries in a row all fell inside one
+        // such write about once in a dozen traces: that trace then had no players at all, and they went dark for a frame or two,
+        // a flicker a few times a second. Now it waits for the write to end (5 ms at most), and if it still cannot read them the
+        // players of the trace before stay.
+        static UINT lastActorVerts=0;
+        UINT actorVerts=lastActorVerts;
+        if(act){ LARGE_INTEGER actFreq, actStart; QueryPerformanceFrequency(&actFreq); QueryPerformanceCounter(&actStart);
+          for(int tries=0;;++tries){
+            if(tries>=3){ LARGE_INTEGER now; QueryPerformanceCounter(&now); if((now.QuadPart-actStart.QuadPart)*1000>=actFreq.QuadPart*5) break; SwitchToThread(); }
+            const uint32_t s1=act->seq; if(s1&1u)continue; MemoryBarrier(); const UINT n=std::min<UINT>(act->vertexCount,MAXV)/3*3;
             if(n){ std::memcpy(dynMapped,act->verts,(size_t)n*12); if(actNormals) { std::memcpy(reinterpret_cast<char*>(dynMapped)+(size_t)MAXV*12,actNormals,(size_t)n*4); std::memcpy(reinterpret_cast<char*>(dynMapped)+(size_t)MAXV*16,actNormals+MAXV,(size_t)n*4); } }
-            MemoryBarrier(); if(act->seq==s1){ actorVerts=n; actorCountStat=act->actors; break; } } }
+            MemoryBarrier(); if(act->seq==s1){ actorVerts=n; lastActorVerts=n; actorCountStat=act->actors; break; } } }
         {
             if(actorVerts){
                 D3D12_RAYTRACING_GEOMETRY_DESC g2=dg; g2.Triangles.VertexCount=actorVerts;
