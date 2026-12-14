@@ -1651,15 +1651,19 @@ float visibleSmokeDepth(float2 uv,float sceneDepth,out float confidence) {
 // 10 measures it). Dividing a game pixel by it leaves roughly the surface's colour, which the traced light can then light:
 // rubble, painted vehicles and objects the G-buffer lacks kept the game's baked brightness and glowed on dark traced maps.
 float bakedLightNear(float2 uv) {
-    float2 t=float2(14/eye.w,14/upAxis.w); float sg=0, sa=0;
+    // Only surfaces about as far away as the pixel itself, and only where they are most of what is around it (v709): a dark
+    // rock or palm trunk in front of open water gave the water within 14 px of it that rock's dim baked light, and the water
+    // divided by it came out as a pale blue band round everything standing in front of it.
+    float2 t=float2(14/eye.w,14/upAxis.w); float sg=0, sa=0, found=0; const float d0=depthAt(uv);
     [loop] for(int k=0;k<8;k++) {
         float a=k*0.785398; float2 q=uv+float2(cos(a),sin(a))*t;
         float4 g=gAlbedo.SampleLevel(pointClamp,q,0);
         if(g.a<0.9 || g.a>1.05 || (g.a>=0.93 && g.a<0.99)) continue;
+        if(abs(gNormal.SampleLevel(pointClamp,q,0).w-d0)>max(24,d0*0.2)) continue;
         sg+=dot(pow(max(image.SampleLevel(pointClamp,q,0).rgb,0),2.2),float3(0.299,0.587,0.114));
-        sa+=dot(g.rgb,float3(0.299,0.587,0.114));
+        sa+=dot(g.rgb,float3(0.299,0.587,0.114)); found+=1;
     }
-    return sa>0.02 ? clamp(sg/sa,0.05,4.0) : 1.0;
+    return sa>0.02 ? lerp(1.0,clamp(sg/sa,0.05,4.0),smoothstep(1.5,5.5,found)) : 1.0;
 }
 // A pixel the G-buffer does not shade itself, taken from the game's picture (car paint, glass props, decals on vehicles): its
 // baked shine and light are taken out (highlights held down, divided by the game's baked light around it) and the traced light
