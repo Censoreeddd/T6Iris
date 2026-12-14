@@ -13,13 +13,30 @@ cbuffer Lab : register(b0) {   // the first members of the composite's constants
 };
 Texture2D<float4> composite : register(t0);
 Texture2D<float4> game : register(t1);
+#ifdef PLAIN_DEPTH
+Texture2D<float> depthMS : register(t3);   // the game's anti-aliasing is off: a plain depth texture, one sample a pixel
+#else
 Texture2DMS<float> depthMS : register(t3);
+#endif
 Texture2D<float4> gAlbedo : register(t7);
 Texture2D<float4> gNormal : register(t8);
 Texture2D<float4> gGlass : register(t19);
 struct VOut { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
+void depthInfo(out uint w,out uint h,out uint samples) {
+#ifdef PLAIN_DEPTH
+    w=(uint)eye.w; h=(uint)upAxis.w; samples=1;
+#else
+    depthMS.GetDimensions(w,h,samples);
+#endif
+}
 float distanceOf(int2 px,uint s) {
+#ifdef PLAIN_DEPTH
+    uint dw,dh; depthMS.GetDimensions(dw,dh);   // (a plain depth can be another size than the picture)
+    int2 at=min(int2((px+0.5)*float2(dw,dh)/float2(eye.w,upAxis.w)),int2((int)dw-1,(int)dh-1));
+    float z=depthMS.Load(int3(at,0)), mode=options.y>=3 ? options.y-3 : options.y;
+#else
     float z=depthMS.Load(px,s), mode=options.y-3;
+#endif
     if(mode<0.5) return min(z>0 ? z : 40000.0, 40000.0);
     return min(options.z/max(mode<1.5 ? 1-z : z-reflection.y,0.000001),40000.0);
 }
@@ -58,7 +75,7 @@ bool clearlyWrong(int2 px,float d) {
 float4 repairPS(VOut input) : SV_Target {
     int2 px=int2(input.position.xy);
     float4 centre=composite.Load(int3(px,0));
-    uint w,h,samples; depthMS.GetDimensions(w,h,samples);
+    uint w,h,samples; depthInfo(w,h,samples);
     uint n=min(samples,8u);
     float d=distanceOf(px,0);
     if(d>=20000 || !clearlyWrong(px,d) || !oneDepth(px,n,d)) return centre;
@@ -124,12 +141,29 @@ cbuffer Lab : register(b0) {   // the first members of the composite's constants
 };
 Texture2D<float4> composite : register(t0);
 Texture2D<float4> game : register(t1);
+#ifdef PLAIN_DEPTH
+Texture2D<float> depthMS : register(t3);   // the game's anti-aliasing is off: a plain depth texture, one sample a pixel
+#else
 Texture2DMS<float> depthMS : register(t3);
+#endif
 Texture2D<float4> gAlbedo : register(t7);
 Texture2D<float4> gNormal : register(t8);
 struct VOut { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
+void depthInfo(out uint w,out uint h,out uint samples) {
+#ifdef PLAIN_DEPTH
+    w=(uint)eye.w; h=(uint)upAxis.w; samples=1;
+#else
+    depthMS.GetDimensions(w,h,samples);
+#endif
+}
 float distanceOf(int2 px) {
+#ifdef PLAIN_DEPTH
+    uint dw,dh; depthMS.GetDimensions(dw,dh);   // (a plain depth can be another size than the picture)
+    int2 at=min(int2((px+0.5)*float2(dw,dh)/float2(eye.w,upAxis.w)),int2((int)dw-1,(int)dh-1));
+    float z=depthMS.Load(int3(at,0)), mode=options.y>=3 ? options.y-3 : options.y;
+#else
     float z=depthMS.Load(px,0), mode=options.y-3;
+#endif
     if(mode<0.5) return min(z>0 ? z : 40000.0, 40000.0);
     return min(options.z/max(mode<1.5 ? 1-z : z-reflection.y,0.000001),40000.0);
 }
@@ -159,7 +193,7 @@ float4 rimPS(VOut input) : SV_Target {
     float3 hereLinear=pow(max(centre.rgb,0),2.2);
     float lg=lumaOf(gameLinear), lc=lumaOf(hereLinear);
     if(lc<0.0015+3*lg) discard;   // not brighter than the game's own picture by much: nothing to clean
-    uint w,h,samples; depthMS.GetDimensions(w,h,samples);
+    uint w,h,samples; depthInfo(w,h,samples);
     int2 size=int2((int)w,(int)h);
     float d=distanceOf(px);
     if(d>=20000) discard;   // sky
@@ -197,20 +231,33 @@ float4 rimPS(VOut input) : SV_Target {
 }
 )HLSL";
 
-void DrawRtOutlineRepair(IDXGISwapChain* swapChain, ID3D11ShaderResourceView* depth, ID3D11RenderTargetView* target)
+// A shader of this file in its two builds: the plain-depth one has PLAIN_DEPTH defined in front of its text (the game's depth is a
+// Texture2D when its anti-aliasing is off and a Texture2DMS when it is on; the slot is the same, the declaration is not).
+bool CompileRtOutlineShader(const char* source, std::size_t size, const char* name, const char* entry, bool plainDepth, ID3D11PixelShader** out)
 {
-    if (!labRepairTried) {
-        labRepairTried = true;
-        if (!CompileRtPixel(RT_REPAIR_SHADER, sizeof(RT_REPAIR_SHADER) - 1, "LabRepair", "repairPS", &labRepairPS))
-            LOG_ERROR("Outline repair: shader failed to compile");
+    if (!plainDepth) return CompileRtPixel(source, size, name, entry, out);
+    std::string text = "#define PLAIN_DEPTH 1\n";
+    text.append(source, size);
+    return CompileRtPixel(text.data(), text.size(), name, entry, out);
+}
+
+void DrawRtOutlineRepair(IDXGISwapChain* swapChain, ID3D11ShaderResourceView* depth, ID3D11RenderTargetView* target, bool multisampled)
+{
+    const int kind = multisampled ? 0 : 1;   // which build of the shaders reads this depth
+    if (!labRepairTried[kind]) {
+        labRepairTried[kind] = true;
+        if (!CompileRtOutlineShader(RT_REPAIR_SHADER, sizeof(RT_REPAIR_SHADER) - 1, "LabRepair", "repairPS", !multisampled, &labRepairPS[kind]))
+            LOG_ERROR("Outline repair: shader failed to compile ({} depth)", multisampled ? "multisampled" : "plain");
     }
-    if (!labRimTried) {
-        labRimTried = true;
-        if (!CompileRtPixel(RT_RIM_SHADER, sizeof(RT_RIM_SHADER) - 1, "LabRim", "rimPS", &labRimPS))
-            LOG_ERROR("Rim clean-up: shader failed to compile");
+    if (!labRimTried[kind]) {
+        labRimTried[kind] = true;
+        if (!CompileRtOutlineShader(RT_RIM_SHADER, sizeof(RT_RIM_SHADER) - 1, "LabRim", "rimPS", !multisampled, &labRimPS[kind]))
+            LOG_ERROR("Rim clean-up: shader failed to compile ({} depth)", multisampled ? "multisampled" : "plain");
     }
-    const bool rim = labRimPS && rtSettings.outlineClean;
-    if ((!labRepairPS && !rim) || !blurFrame) return;
+    ID3D11PixelShader* const repairShader = labRepairPS[kind];
+    ID3D11PixelShader* const rimShader = rtSettings.outlineClean ? labRimPS[kind] : nullptr;
+    const bool rim = rimShader != nullptr;
+    if ((!repairShader && !rim) || !blurFrame) return;
     // blurFrame still holds the game's own picture (the composite read it): kept aside, then the composite is copied there
     D3D11_TEXTURE2D_DESC desc{}; blurFrame->GetDesc(&desc);
     if (labGameCopy) { D3D11_TEXTURE2D_DESC held{}; labGameCopy->GetDesc(&held); if (held.Width != desc.Width || held.Height != desc.Height || held.Format != desc.Format) { SafeRelease(labGameCopyView); SafeRelease(labGameCopy); } }
@@ -223,7 +270,7 @@ void DrawRtOutlineRepair(IDXGISwapChain* swapChain, ID3D11ShaderResourceView* de
     if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&frame)))) return;
     ID3D11ShaderResourceView* surfaces[2] = {rtGbAlbedoSRV, rtGbNormalSRV};
     ID3D11ShaderResourceView* none[20]{};
-    if (labRepairPS) {
+    if (repairShader) {
         context->OMSetRenderTargets(0, nullptr, nullptr);
         const bool copied = CopyFrameForBlur(frame);
         context->OMSetRenderTargets(1, &target, nullptr);
@@ -232,11 +279,11 @@ void DrawRtOutlineRepair(IDXGISwapChain* swapChain, ID3D11ShaderResourceView* de
             context->PSSetShaderResources(0, 4, views);
             context->PSSetShaderResources(7, 2, surfaces);
             context->PSSetShaderResources(19, 1, &rtGbGlassSRV);
-            context->PSSetShader(labRepairPS, nullptr, 0);
+            context->PSSetShader(repairShader, nullptr, 0);
             context->Draw(3, 0);
             context->PSSetShaderResources(0, 20, none);
-            static bool logged = false;
-            if (!std::exchange(logged, true)) LOG_INFO("Outline repair: the pass is running");
+            static bool logged[2] = {};
+            if (!std::exchange(logged[kind], true)) LOG_INFO("Outline repair: the pass is running ({} depth)", multisampled ? "multisampled" : "plain");
         }
     }
     if (rim) {   // after the repair: it reads the picture as the repair left it
@@ -261,13 +308,13 @@ void DrawRtOutlineRepair(IDXGISwapChain* swapChain, ID3D11ShaderResourceView* de
             ID3D11ShaderResourceView* views[4] = {blurFrameView, labGameCopyView, nullptr, depth};
             context->PSSetShaderResources(0, 4, views);
             context->PSSetShaderResources(7, 2, surfaces);
-            context->PSSetShader(labRimPS, nullptr, 0);
+            context->PSSetShader(rimShader, nullptr, 0);
             if (counting) context->Begin(labRimQuery[slot]);
             context->Draw(3, 0);
             if (counting) { context->End(labRimQuery[slot]); labRimQueryOpen[slot] = true; }
             context->PSSetShaderResources(0, 20, none);
-            static bool logged = false;
-            if (!std::exchange(logged, true)) LOG_INFO("Rim clean-up: the pass is running");
+            static bool logged[2] = {};
+            if (!std::exchange(logged[kind], true)) LOG_INFO("Rim clean-up: the pass is running ({} depth)", multisampled ? "multisampled" : "plain");
         }
     }
     SafeRelease(frame);

@@ -659,10 +659,11 @@ ID3D11PixelShader* labClarityPS = nullptr;
 bool labClarityTried = false;
 ID3D11PixelShader* labEdgePS = nullptr;   // psEdges: resolves silhouettes of the composite with the multisampled depth
 bool labEdgeTried = false;
-ID3D11PixelShader* labRepairPS = nullptr;   // RtOutlineRepair.inl: rims where captured shapes differ from the drawn ones
-bool labRepairTried = false;
-ID3D11PixelShader* labRimPS = nullptr;      // RtOutlineRepair.inl: water beside an edge that came out far brighter than the water around it
-bool labRimTried = false;
+// RtOutlineRepair.inl: each in two builds, [0] for the game's depth multisampled (its anti-aliasing on), [1] for a plain depth texture
+ID3D11PixelShader* labRepairPS[2] = {};   // rims where captured shapes differ from the drawn ones
+bool labRepairTried[2] = {};
+ID3D11PixelShader* labRimPS[2] = {};      // water beside an edge that came out far brighter than the water around it
+bool labRimTried[2] = {};
 ID3D11Query* labRimQuery[4] = {}; bool labRimQueryOpen[4] = {}; unsigned labRimQueryNext = 0, labRimFrames = 0; unsigned long long labRimPixels = 0;   // pixels the pass changed (an occlusion count, for the log)
 ID3D11Texture2D* labGameCopy = nullptr; ID3D11ShaderResourceView* labGameCopyView = nullptr;
 Microsoft::WRL::ComPtr<ID3D11PixelShader> rtViewmodelPS;
@@ -686,10 +687,11 @@ void ReleaseLightingLab()
     labClarityTried = false;
     SafeRelease(labEdgePS);
     labEdgeTried = false;
-    SafeRelease(labRepairPS); SafeRelease(labGameCopyView); SafeRelease(labGameCopy);
-    labRepairTried = false;
-    SafeRelease(labRimPS);
-    labRimTried = false;
+    SafeRelease(labGameCopyView); SafeRelease(labGameCopy);
+    for (auto& shader : labRepairPS) SafeRelease(shader);
+    for (auto& tried : labRepairTried) tried = false;
+    for (auto& shader : labRimPS) SafeRelease(shader);
+    for (auto& tried : labRimTried) tried = false;
     for (auto& query : labRimQuery) SafeRelease(query);
     for (auto& open : labRimQueryOpen) open = false;
     labRimQueryNext = 0; labRimFrames = 0; labRimPixels = 0;
@@ -1216,6 +1218,11 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
         if(!same || (!multisampled && desc.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D))depth=nullptr;
     }
     if (!depth) { labStatus="No usable scene depth; pass skipped"; return; }
+    {   // which kind of depth the game has now, once and again whenever it changes (the game's anti-aliasing setting decides it)
+        static int loggedKind = -1;
+        if (std::exchange(loggedKind, multisampled ? 1 : 0) != (multisampled ? 1 : 0))
+            LOG_INFO("Ray tracing: the game's depth is {}", multisampled ? "multisampled" : "a plain texture, one sample a pixel");
+    }
     if ((!backBufferView && !CreateBackBufferView(swapChain)) || !MakeScreenBlur() || !MakeLightingLab()) return;
     ID3D11Texture2D* back=nullptr;
     if (FAILED(swapChain->GetBuffer(0,__uuidof(ID3D11Texture2D),reinterpret_cast<void**>(&back)))) return;
@@ -1477,8 +1484,9 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
     ID3D11ShaderResourceView* none[25]{}; context->PSSetShaderResources(0,25,none); context->PSSetShaderResources(36,1,none);
     context->PSSetShaderResources(26, 1, &oldLedOverlay);
     SafeRelease(oldLedOverlay);
-    if (rtGBufferReady && multisampled && c.options.w == 0 && (rtSettings.debugView == 7 || rtSettings.debugView == 8 || rtSettings.debugView == 10))
-        DrawRtOutlineRepair(swapChain, depth, backBufferView);
+    // (with the game's anti-aliasing off its depth is a plain texture: the passes read that too, they ran only with it on before)
+    if (rtGBufferReady && c.options.w == 0 && (rtSettings.debugView == 7 || rtSettings.debugView == 8 || rtSettings.debugView == 10))
+        DrawRtOutlineRepair(swapChain, depth, backBufferView, multisampled);
     // Silhouettes: the composite decides per pixel, the game's frame is multisampled. Pixels whose depth samples straddle
     // an edge are rebuilt from the clean pixels on both sides, in proportion to the samples.
     if (rtGBufferReady && multisampled && c.options.w == 0 && (rtSettings.debugView == 7 || rtSettings.debugView == 8 || rtSettings.debugView == 10)) {
