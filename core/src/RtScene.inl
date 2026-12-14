@@ -685,6 +685,8 @@ void DrawRtSceneControls()
             ImGui::SetItemTooltip("Darkens reflections in creases and corners that the sky cannot reach.");
             ImGui::Checkbox("Reflections copy what is on screen", &rtSettings.reflectScreen);
             ImGui::Checkbox("No borrowed reflections beside objects", &rtSettings.reflectPlane);
+            saved(ImGui::Checkbox("Clean bright rims around objects in water", &rtSettings.outlineClean));
+            ImGui::SetItemTooltip("Water right beside a palm, a boat or a beach umbrella that comes out far brighter than the water around it (a glowing outline) is rebuilt from the game's own water and the light of the clean water nearby. Water only; switch it off to compare.");
             ImGui::TreePop();
         }
         ImGui::TreePop();

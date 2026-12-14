@@ -201,6 +201,7 @@ struct RtSettings
     bool helperAutoStart = true; // the plugin exports the map and starts the helper itself ("rt_helper_autostart")
     int helperRate = 0;         // the helper traces at most this many frames a second; 0: every frame the game draws ("rt_helper_rate")
     bool helperSync = true;     // the helper waits until the game's frames are through reading a light texture before it writes it again ("rt_helper_sync", RtHelper.inl)
+    bool outlineClean = true;   // water beside an edge (a palm in it, a boat, a beach umbrella) that is far brighter than the water around it is brought back ("rt_outline_clean", RtOutlineRepair.inl)
 };
 RtSettings rtSettings;
 float rtAdaptedEV = 0.0f;
@@ -222,6 +223,7 @@ template <class Each> void RtLookValues(Each each)
     each("rt_frame_lock", r.frameLock);
     each("rt_helper_rate", r.helperRate);
     each("rt_helper_sync", r.helperSync);
+    each("rt_outline_clean", r.outlineClean);
     each("rt_adaptive_exposure", r.adaptiveExposure);
     each("rt_use_native_lights", r.useNativeLights);
     each("rt_sun_from_map", r.sunFromMap);
@@ -460,6 +462,7 @@ void PollLightingLabRequest()
         rtSettings.helperAutoStart = request.value("rt_helper_autostart", rtSettings.helperAutoStart);
         rtSettings.helperRate = std::clamp(request.value("rt_helper_rate", rtSettings.helperRate), 0, 240);
         rtSettings.helperSync = request.value("rt_helper_sync", rtSettings.helperSync);
+        rtSettings.outlineClean = request.value("rt_outline_clean", rtSettings.outlineClean);
         rtSettings.actorGBuffer = request.value("rt_actor_gbuffer", rtSettings.actorGBuffer);
         rtSettings.actorMaterials = request.value("rt_actor_materials", rtSettings.actorMaterials);
         rtSettings.viewmodel = request.value("rt_viewmodel", rtSettings.viewmodel);
@@ -658,6 +661,9 @@ ID3D11PixelShader* labEdgePS = nullptr;   // psEdges: resolves silhouettes of th
 bool labEdgeTried = false;
 ID3D11PixelShader* labRepairPS = nullptr;   // RtOutlineRepair.inl: rims where captured shapes differ from the drawn ones
 bool labRepairTried = false;
+ID3D11PixelShader* labRimPS = nullptr;      // RtOutlineRepair.inl: water beside an edge that came out far brighter than the water around it
+bool labRimTried = false;
+ID3D11Query* labRimQuery[4] = {}; bool labRimQueryOpen[4] = {}; unsigned labRimQueryNext = 0, labRimFrames = 0; unsigned long long labRimPixels = 0;   // pixels the pass changed (an occlusion count, for the log)
 ID3D11Texture2D* labGameCopy = nullptr; ID3D11ShaderResourceView* labGameCopyView = nullptr;
 Microsoft::WRL::ComPtr<ID3D11PixelShader> rtViewmodelPS;
 Microsoft::WRL::ComPtr<ID3D11Buffer> rtViewmodelCB;
@@ -682,6 +688,11 @@ void ReleaseLightingLab()
     labEdgeTried = false;
     SafeRelease(labRepairPS); SafeRelease(labGameCopyView); SafeRelease(labGameCopy);
     labRepairTried = false;
+    SafeRelease(labRimPS);
+    labRimTried = false;
+    for (auto& query : labRimQuery) SafeRelease(query);
+    for (auto& open : labRimQueryOpen) open = false;
+    labRimQueryNext = 0; labRimFrames = 0; labRimPixels = 0;
     SafeRelease(labReceiverTexture);SafeRelease(labReceiverRTV);SafeRelease(labReceiverSRV);
     SafeRelease(labReceiverVS);SafeRelease(labReceiverPS);SafeRelease(labReceiverBuffer);
     labReceiverWidth=labReceiverHeight=0;

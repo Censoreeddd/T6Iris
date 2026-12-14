@@ -109,6 +109,94 @@ float4 repairPS(VOut input) : SV_Target {
 }
 )HLSL";
 
+// ---------------------------------------------------------------------------------------------------------------------------
+// Bright rims on WATER beside an edge: a palm standing in it, a boat, a beach umbrella over it. The traced picture there can come
+// out 20 to 100 times brighter than the game's own water (a flat, sharp-edged band 10 to 20 pixels wide that keeps the game's
+// ripples), because the shapes the capture holds around these objects are not the shapes the game draws. This pass looks only at
+// pixels that (1) are far brighter than the game's own picture, (2) lie within 16 pixels of a bend in the game's depth, and (3) are
+// on the same plane as water the G-buffer holds further away. Their light is then taken from that clean water: result = the game's
+// own water colour x (the clean water's traced / game colour), the geometric mean of up to 8 taps 26 to 56 pixels away that
+// are themselves clear of any edge. Pixels it leaves alone are discarded, so the picture under them is untouched.
+// ---------------------------------------------------------------------------------------------------------------------------
+constexpr char RT_RIM_SHADER[] = R"HLSL(
+cbuffer Lab : register(b0) {   // the first members of the composite's constants
+    float4 eye; float4 forwardAxis; float4 leftAxis; float4 upAxis; float4 fog; float4 options; float4 look; float4 medium; float4 reflection;
+};
+Texture2D<float4> composite : register(t0);
+Texture2D<float4> game : register(t1);
+Texture2DMS<float> depthMS : register(t3);
+Texture2D<float4> gAlbedo : register(t7);
+Texture2D<float4> gNormal : register(t8);
+struct VOut { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
+float distanceOf(int2 px) {
+    float z=depthMS.Load(px,0), mode=options.y-3;
+    if(mode<0.5) return min(z>0 ? z : 40000.0, 40000.0);
+    return min(options.z/max(mode<1.5 ? 1-z : z-reflection.y,0.000001),40000.0);
+}
+float3 rayOf(int2 px) {
+    float2 uv=(px+0.5)/float2(eye.w,upAxis.w);
+    return forwardAxis.xyz-leftAxis.xyz*((uv.x*2-1)*forwardAxis.w)+upAxis.xyz*((1-uv.y*2)*leftAxis.w);
+}
+float lumaOf(float3 c) { return dot(c,float3(0.2126,0.7152,0.0722)); }
+// Does the game's depth bend within `reach` pixels of px? 1 / distance runs in a straight line over a flat surface, so an edge or a
+// crease shows as the middle of two taps on opposite sides being off that line.
+bool nearStep(int2 px,float d,int2 size,int reach,int directions) {
+    const int2 dirs[4]={int2(1,0),int2(0,1),int2(1,1),int2(1,-1)};
+    float reciprocal=1/d;
+    [loop] for(int k=0;k<directions;k++) {
+        [loop] for(int r=4;r<=reach;r+=4) {
+            int2 a=px+dirs[k]*r, b=px-dirs[k]*r;
+            if(any(a<0) || any(b<0) || a.x>=size.x || a.y>=size.y || b.x>=size.x || b.y>=size.y) continue;
+            if(abs(1/distanceOf(a)+1/distanceOf(b)-2*reciprocal)>0.05*reciprocal) return true;
+        }
+    }
+    return false;
+}
+float4 rimPS(VOut input) : SV_Target {
+    int2 px=int2(input.position.xy);
+    float4 centre=composite.Load(int3(px,0));
+    float3 gameLinear=pow(max(game.Load(int3(px,0)).rgb,0),2.2);
+    float3 hereLinear=pow(max(centre.rgb,0),2.2);
+    float lg=lumaOf(gameLinear), lc=lumaOf(hereLinear);
+    if(lc<0.0015+3*lg) discard;   // not brighter than the game's own picture by much: nothing to clean
+    uint w,h,samples; depthMS.GetDimensions(w,h,samples);
+    int2 size=int2((int)w,(int)h);
+    float d=distanceOf(px);
+    if(d>=20000) discard;   // sky
+    float4 surfaceHere=gAlbedo.Load(int3(px,0)), normalHere=gNormal.Load(int3(px,0));
+    if(normalHere.w>0 && abs(normalHere.w-d)<=max(8.0,d*0.03) && !(surfaceHere.a>0.855 && surfaceHere.a<0.885)) discard;   // a real surface of another kind (sand, wood, cloth) here: its light is as it should be
+    if(!nearStep(px,d,size,16,4)) discard;   // no edge within 16 pixels
+    float3 worldHere=eye.xyz+rayOf(px)*d;
+    const float2 directions[8]={float2(1,0),float2(-1,0),float2(0,1),float2(0,-1),float2(0.707,0.707),float2(-0.707,0.707),float2(0.707,-0.707),float2(-0.707,-0.707)};
+    const float radii[4]={26,34,44,56};
+    float3 logGain=0; float logLuma=0, taken=0;
+    [loop] for(int r=0;r<4;r++) {
+        [loop] for(int k=0;k<8;k++) {
+            if(taken>=8) continue;
+            int2 q=px+int2(round(directions[k]*radii[r]));
+            if(any(q<0) || q.x>=size.x || q.y>=size.y) continue;
+            float4 g=gAlbedo.Load(int3(q,0)), n=gNormal.Load(int3(q,0));
+            if(!(g.a>0.855 && g.a<0.885) || n.w<=0) continue;   // water, as the G-buffer holds it
+            float3 onWater=eye.xyz+rayOf(q)*n.w;
+            if(abs(dot(worldHere-onWater,n.xyz))>max(6.0,d*0.01)) continue;   // the same plane as this pixel's own surface
+            float dq=distanceOf(q);
+            if(abs(dq-n.w)>max(8.0,dq*0.03) || nearStep(q,dq,size,24,2)) continue;   // really water in the game too, and clear of edges
+            float3 theirsGame=pow(max(game.Load(int3(q,0)).rgb,0),2.2), theirsComposite=pow(max(composite.Load(int3(q,0)).rgb,0),2.2);
+            logGain+=log((theirsComposite+0.0001)/(theirsGame+0.0001));
+            logLuma+=log((lumaOf(theirsComposite)+0.0001)/(lumaOf(theirsGame)+0.0001));
+            taken+=1;
+        }
+    }
+    if(taken<3) discard;   // no clean water to learn from: leave it
+    float3 gain=min(exp(logGain/taken),16);
+    float reference=exp(logLuma/taken);
+    float amount=smoothstep(3,12,((lc+0.0001)/(lg+0.0001))/reference);   // by how far its brightening is above the clean water's
+    if(amount<=0.01) discard;
+    float3 repaired=pow(saturate(gameLinear*gain),1/2.2);
+    return float4(lerp(centre.rgb,repaired,amount),1);
+}
+)HLSL";
+
 void DrawRtOutlineRepair(IDXGISwapChain* swapChain, ID3D11ShaderResourceView* depth, ID3D11RenderTargetView* target)
 {
     if (!labRepairTried) {
@@ -116,7 +204,13 @@ void DrawRtOutlineRepair(IDXGISwapChain* swapChain, ID3D11ShaderResourceView* de
         if (!CompileRtPixel(RT_REPAIR_SHADER, sizeof(RT_REPAIR_SHADER) - 1, "LabRepair", "repairPS", &labRepairPS))
             LOG_ERROR("Outline repair: shader failed to compile");
     }
-    if (!labRepairPS || !blurFrame) return;
+    if (!labRimTried) {
+        labRimTried = true;
+        if (!CompileRtPixel(RT_RIM_SHADER, sizeof(RT_RIM_SHADER) - 1, "LabRim", "rimPS", &labRimPS))
+            LOG_ERROR("Rim clean-up: shader failed to compile");
+    }
+    const bool rim = labRimPS && rtSettings.outlineClean;
+    if ((!labRepairPS && !rim) || !blurFrame) return;
     // blurFrame still holds the game's own picture (the composite read it): kept aside, then the composite is copied there
     D3D11_TEXTURE2D_DESC desc{}; blurFrame->GetDesc(&desc);
     if (labGameCopy) { D3D11_TEXTURE2D_DESC held{}; labGameCopy->GetDesc(&held); if (held.Width != desc.Width || held.Height != desc.Height || held.Format != desc.Format) { SafeRelease(labGameCopyView); SafeRelease(labGameCopy); } }
@@ -127,18 +221,54 @@ void DrawRtOutlineRepair(IDXGISwapChain* swapChain, ID3D11ShaderResourceView* de
     context->CopyResource(labGameCopy, blurFrame);
     ID3D11Texture2D* frame = nullptr;
     if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&frame)))) return;
-    context->OMSetRenderTargets(0, nullptr, nullptr);
-    const bool copied = CopyFrameForBlur(frame);
-    SafeRelease(frame);
-    context->OMSetRenderTargets(1, &target, nullptr);
-    if (!copied) return;
-    ID3D11ShaderResourceView* views[4] = {blurFrameView, labGameCopyView, nullptr, depth};
-    context->PSSetShaderResources(0, 4, views);
     ID3D11ShaderResourceView* surfaces[2] = {rtGbAlbedoSRV, rtGbNormalSRV};
-    context->PSSetShaderResources(7, 2, surfaces);
-    context->PSSetShaderResources(19, 1, &rtGbGlassSRV);
-    context->PSSetShader(labRepairPS, nullptr, 0);
-    context->Draw(3, 0);
     ID3D11ShaderResourceView* none[20]{};
-    context->PSSetShaderResources(0, 20, none);
+    if (labRepairPS) {
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        const bool copied = CopyFrameForBlur(frame);
+        context->OMSetRenderTargets(1, &target, nullptr);
+        if (copied) {
+            ID3D11ShaderResourceView* views[4] = {blurFrameView, labGameCopyView, nullptr, depth};
+            context->PSSetShaderResources(0, 4, views);
+            context->PSSetShaderResources(7, 2, surfaces);
+            context->PSSetShaderResources(19, 1, &rtGbGlassSRV);
+            context->PSSetShader(labRepairPS, nullptr, 0);
+            context->Draw(3, 0);
+            context->PSSetShaderResources(0, 20, none);
+            static bool logged = false;
+            if (!std::exchange(logged, true)) LOG_INFO("Outline repair: the pass is running");
+        }
+    }
+    if (rim) {   // after the repair: it reads the picture as the repair left it
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        const bool copied = CopyFrameForBlur(frame);
+        context->OMSetRenderTargets(1, &target, nullptr);
+        if (copied) {
+            // pixels the pass changed, counted for the log: it discards every pixel it leaves alone
+            for (unsigned i = 0; i < 4; ++i) {
+                UINT64 changed = 0;
+                if (labRimQueryOpen[i] && context->GetData(labRimQuery[i], &changed, sizeof(changed), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
+                    labRimQueryOpen[i] = false; labRimPixels += changed; ++labRimFrames;
+                }
+            }
+            if (labRimFrames >= 600) {
+                LOG_INFO("Rim clean-up: {} pixels changed a frame on average over {} frames", labRimPixels / labRimFrames, labRimFrames);
+                labRimPixels = 0; labRimFrames = 0;
+            }
+            const unsigned slot = labRimQueryNext++ & 3u;
+            if (!labRimQuery[slot]) { D3D11_QUERY_DESC queryDesc{D3D11_QUERY_OCCLUSION, 0}; device->CreateQuery(&queryDesc, &labRimQuery[slot]); }
+            const bool counting = labRimQuery[slot] && !labRimQueryOpen[slot];
+            ID3D11ShaderResourceView* views[4] = {blurFrameView, labGameCopyView, nullptr, depth};
+            context->PSSetShaderResources(0, 4, views);
+            context->PSSetShaderResources(7, 2, surfaces);
+            context->PSSetShader(labRimPS, nullptr, 0);
+            if (counting) context->Begin(labRimQuery[slot]);
+            context->Draw(3, 0);
+            if (counting) { context->End(labRimQuery[slot]); labRimQueryOpen[slot] = true; }
+            context->PSSetShaderResources(0, 20, none);
+            static bool logged = false;
+            if (!std::exchange(logged, true)) LOG_INFO("Rim clean-up: the pass is running");
+        }
+    }
+    SafeRelease(frame);
 }
