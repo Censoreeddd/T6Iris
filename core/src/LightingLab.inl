@@ -199,7 +199,7 @@ struct RtSettings
     float shadowDarkness = 0.75f;
     bool helper = true;         // use the external 64-bit DXR helper for the raw lighting (request key "rt_helper")
     bool helperAutoStart = true; // the plugin exports the map and starts the helper itself ("rt_helper_autostart")
-    int helperRate = 0;         // the helper traces at most this many frames a second; 0: every frame the game draws ("rt_helper_rate")
+    int helperRate = 30;        // the helper traces at most this many frames a second; 0: every frame the game draws ("rt_helper_rate"). 30 since v711: with no limit it took most of the video card, the game's frames came out uneven and the players' light shimmered
     bool helperSync = true;     // the helper waits until the game's frames are through reading a light texture before it writes it again ("rt_helper_sync", RtHelper.inl)
     bool outlineClean = true;   // water beside an edge (a palm in it, a boat, a beach umbrella) that is far brighter than the water around it is brought back ("rt_outline_clean", RtOutlineRepair.inl)
     bool waterProbe = true;     // v706 diagnostics: every few seconds the log gets the numbers of the strongest glow beside an object in water ("rt_water_probe", RtWaterProbe.inl)

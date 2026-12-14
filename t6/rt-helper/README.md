@@ -38,11 +38,12 @@ If the helper quits (it can not find the graphics card, a shader is refused, ...
 (`RT helper: it quit`). A helper that runs but is still not connected a minute after it started is logged once
 (`RT helper: not connected a minute after it started`).
 
-The helper traces a new picture for every frame the game draws, as fast as the graphics card allows, so it shares the card with the game.
+The helper traces at most 30 pictures a second (since v711; with no limit it traced for every frame the game draws, as fast as the graphics card
+allowed, took most of the card, made the game's frames uneven and the players' light shimmer), so it shares the card with the game.
 Performance, "DXR helper" shows what a trace costs and how many a second there are (the game's log repeats it every 30 s:
 `RT helper: ... traces a second, ... ms of the GPU for each`). "Most helper traces a second" (`rt_helper_rate` in `rt-look.json`) limits them:
-the plugin writes the number into the shared memory (`fxPad[2]`) and the helper leaves frames out until the time is up. It is not used while the
-frame lock is on. With the helper running, the plugin lets go of its own memory copy of the map's BVH (105 MB on the nightclub; the video card
+the plugin writes the number into the shared memory (`fxPad[2]`) and the helper leaves frames out until the time is up (0: every frame). It is not
+used while the frame lock or the path tracer is on. With the helper running, the plugin lets go of its own memory copy of the map's BVH (105 MB on the nightclub; the video card
 keeps one): the LED screens' sound is then not blocked by walls.
 
 The two shared textures have no lock, and the plugin's frames wait a while in the game's GPU queue before they run, so the helper must not

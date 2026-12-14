@@ -255,7 +255,7 @@ void RtHelperReadStats(ULONGLONG now)
     if (now - rtHelperStatsLoggedAt >= 30000) {
         rtHelperStatsLoggedAt = now;
         LOG_INFO("RT helper: {:.1f} traces a second, {:.2f} ms of the GPU for each (limit {})", rate, ms,
-                 rtSettings.frameLock || rtSettings.helperRate <= 0 ? std::string("none") : std::format("{} a second", rtSettings.helperRate));
+                 rtSettings.frameLock || rtSettings.pathTrace || rtSettings.helperRate <= 0 ? std::string("none") : std::format("{} a second", rtSettings.helperRate));
         // how long this GPU took to get past a frame's reads of the light textures, and what the helper did about waiting for it (its own line)
         const auto waited = tail.find("reads waited", at);
         LOG_INFO("RT helper: the GPU finished a frame's reads of the light textures {:.1f} ms after it queued them on average (worst {:.0f} ms, up to {} frames queued); helper {}",
@@ -445,7 +445,7 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
         std::memcpy(dst + 4, &c.lights[i].directionOuter, sizeof(glm::vec4));
         std::memcpy(dst + 8, &c.lights[i].colorInner, sizeof(glm::vec4));
     }
-    rtSh->fxPad[2] = rtSettings.frameLock ? 0u : static_cast<std::uint32_t>(std::clamp(rtSettings.helperRate, 0, 240));   // at most so many traces a second (0: every frame); the frame lock needs every one
+    rtSh->fxPad[2] = rtSettings.frameLock || rtSettings.pathTrace ? 0u : static_cast<std::uint32_t>(std::clamp(rtSettings.helperRate, 0, 240));   // at most so many traces a second (0: every frame); the frame lock and the path tracer need every one
     MemoryBarrier();
     rtSh->frameId = rtSh->frameId + 1;
     if (!alive) return false;
