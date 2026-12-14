@@ -689,6 +689,9 @@ void DrawRtSceneControls()
             ImGui::SetItemTooltip("Water right beside a palm, a boat or a beach umbrella that comes out far brighter than the water around it (a glowing outline) is rebuilt from the game's own water and the light of the clean water nearby. Water only; switch it off to compare.");
             saved(ImGui::Checkbox("Measure glowing water beside objects (log only)", &rtSettings.waterProbe));
             ImGui::SetItemTooltip("Every few seconds the log gets the numbers of the brightest water strip next to a palm, boat or umbrella and what each stage of the picture made of it. Changes no picture. Send IWXMVM.log back.");
+            if (ImGui::Button("Save pictures for diagnosis")) RtCaptureRequest();
+            ImGui::SetItemTooltip("Three seconds after the click, the frame on screen is saved as .bmp files in the T6iris-rt-capture folder next to the game's exe: the game's own picture, the ray-traced picture before ReShade and a few debug views. Put the camera where the trouble is first (the window can be hidden). Changes no picture.");
+            if (const long long left = RtCaptureMsLeft(); left >= 0) { ImGui::SameLine(); ImGui::Text("saving in %.0f s", static_cast<double>(left) / 1000.0); }
             ImGui::TreePop();
         }
         ImGui::TreePop();

@@ -677,6 +677,9 @@ UINT rtViewmodelWidth=0, rtViewmodelHeight=0;
 bool rtViewmodelCompileFailed=false;
 void ReleaseRtScene();
 void ReleaseRtWaterProbe();   // RtWaterProbe.inl
+void ReleaseRtCapture();      // RtCapture.inl
+void RtCaptureRequest();
+long long RtCaptureMsLeft();
 void ReleaseLightingLab()
 {
     labOwnsFilmGrade.store(false);
@@ -684,6 +687,7 @@ void ReleaseLightingLab()
     labSuppressesNativeLights.store(false);
     ReleaseRtScene();
     ReleaseRtWaterProbe();
+    ReleaseRtCapture();
     rtViewmodelWanted=false;
     rtViewmodel={};
     rtViewmodelPS.Reset(); rtViewmodelCB.Reset(); rtViewmodelLitTarget.Reset(); rtViewmodelLit.Reset();
@@ -1042,6 +1046,7 @@ bool rtCompareActive = false;
 #include "RtSmoke.inl"
 #include "RtOutlineRepair.inl"
 #include "RtWaterProbe.inl"
+#include "RtCapture.inl"
 // The game's own heads-up display, sun flare, sun glare and bloom off (the lighting lab's picture is its own); what was
 // set before comes back when the switch is turned off. A dvar this game does not have is skipped. Every frame, since the
 // game writes some of them itself.
@@ -1474,6 +1479,7 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
     context->PSGetShaderResources(26, 1, &oldLedOverlay);
     ID3D11ShaderResourceView* overlay = rtGBufferReady && rtLedOverlayReady ? rtLedOverlaySRV : nullptr;
     context->PSSetShaderResources(26, 1, &overlay);
+    const bool captureFrame = RtCaptureDue();   // v707: the frame the "save pictures" button asked for
     labGpuTimer.Start();
     {
         const RtOcclusionBinding occlusion(rtDenoised ? rtOcclusionField : nullptr);
@@ -1486,6 +1492,7 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
         context->Draw(3,0);
         // (v706: the water probe reads what the composite just read and drew; it puts the targets and the shader back)
         if (rtGBufferReady && rtDenoised) RunRtWaterProbe(swapChain, backBufferView, viewport, labPS);
+        if (captureFrame) RtCaptureAfterComposite(swapChain, backBufferView, rtGBufferReady);
         context->PSSetShaderResources(37, 3, previous);
         for (auto*& resource : previous) SafeRelease(resource);
     }
@@ -1563,6 +1570,7 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
     labGpuTimer.Stop();
     if (fxDebugLayer && fx[0] && fx[1])
         DrawFxLayerInspection(fx, labBuffer);
+    if (captureFrame) RtCaptureFinish(swapChain);
     context->PSSetShaderResources(43, 1, &oldFxAdditiveDepth);
     SafeRelease(oldFxAdditiveDepth);
     context->PSSetShaderResources(44, 1, &oldSmokeGuide);

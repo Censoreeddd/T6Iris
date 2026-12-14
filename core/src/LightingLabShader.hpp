@@ -1393,6 +1393,36 @@ float3 withoutOldShine(float3 c,float2 uv,Texture2D<float4> from) {
     float l=dot(c,Y), cap=1.3*m*0.25;
     return l>cap && l>1e-5 ? c*(cap/l) : c;
 }
+// Players and weapons (v707). The helper traced them in an older pose, so a look-up at a pixel's own place flipped between "found" and
+// "missing" as they moved, and the light, the direction it comes from and the highlight on rifles and gloves flickered with it. This is
+// one wide, soft look-up instead: 5 x 5 taps, 4 texels apart, over the players' triangles only (the helper marks them in its third
+// quarter). Returns how much of it found a player (0..1); light = their light there, support = the main light's direction (xyz, w = sure).
+float actorHelperWide(float3 p,out float3 light,out float4 support) {
+    light=0; support=float4(0,0,0,1);
+    if(hFlags.x<0.5) return 0;
+    float3 at=p-hEye.xyz; float z=dot(at,hFwd.xyz);
+    if(z<=1) return 0;
+    float2 q=float2(0.5-0.5*dot(at,hLeft.xyz)/(z*hFwd.w),0.5-0.5*dot(at,hUp.xyz)/(z*hLeft.w));
+    if(any(q<0) || any(q>1)) return 0;
+    int2 size=int2(hEye.w,hUp.w);
+    int2 middle=int2(q*size);
+    float3 lightSum=0, dirSum=0; float dirSure=0, weightSum=0, dirWeight=0;
+    [loop] for(uint k=0;k<25;k++) {
+        int2 offset=int2((int)(k%5)-2,(int)(k/5)-2);
+        int2 tap=clamp(middle+offset*4,int2(0,0),size-1);
+        float4 mark=helperFinal.Load(int3(tap+int2(0,size.y*2),0));
+        if(mark.w<1.5) continue;
+        float4 seen=helperFinal.Load(int3(tap,0));
+        if(seen.a<=0) continue;
+        float2 spread=(float2)offset;
+        float w=exp(-0.12*dot(spread,spread))*(1-smoothstep(max(6,z*0.08),max(18,z*0.24),abs(seen.a-z)));
+        lightSum+=min(seen.rgb,4)*w; weightSum+=w;
+        if(mark.w>=2) { dirSum+=mark.xyz*w; dirSure+=saturate((mark.w-2)/0.9)*w; dirWeight+=w; }
+    }
+    if(weightSum>1e-4) light=lightSum/weightSum;
+    if(dirWeight>1e-4) support=lerp(float4(0,0,0,1),float4(dirSum/dirWeight,dirSure/dirWeight),smoothstep(0.03,0.35,saturate(dirWeight/6)));
+    return saturate(weightSum/6);
+}
 )HLSL";
 // (second half: one string literal is limited to 64 KB by the compiler)
 inline constexpr char LIGHTING_LAB_SHADER_B[] = R"HLSL(
@@ -1461,33 +1491,6 @@ float2 environmentBrdf(float roughness,float nv) {
     return float2(-1.04,1.04)*a004+r.zw;
 }
 
-float4 actorLightSupport(float3 p) {
-    float4 neutral=float4(0,0,0,1);
-    if(hFlags.x<0.5) return neutral;
-    float3 at=p-hEye.xyz;
-    float z=dot(at,hFwd.xyz);
-    if(z<=1) return neutral;
-    float2 q=float2(0.5-0.5*dot(at,hLeft.xyz)/(z*hFwd.w),0.5-0.5*dot(at,hUp.xyz)/(z*hLeft.w));
-    if(any(q<0) || any(q>1)) return neutral;
-    int2 size=int2(hEye.w,hUp.w);
-    float2 pixel=q*size-0.5, f=frac(pixel);
-    float4 sum=0;
-    float weightSum=0;
-    [unroll] for(int k=0;k<4;k++) {
-        int2 offset=int2(k&1,k>>1);
-        int2 tap=clamp(int2(floor(pixel))+offset,0,size-1);
-        float4 light=helperFinal.Load(int3(tap+int2(0,size.y*2),0));
-        if(light.w<2) continue;
-        float traced=helperFinal.Load(int3(tap,0)).a;
-        float2 spatial=lerp(1-f,f,float2(offset));
-        float confidence=1-smoothstep(max(0.7,z*0.005),max(2,z*0.014),abs(traced-z));
-        float w=spatial.x*spatial.y*confidence;
-        sum+=float4(light.xyz,saturate((light.w-2)/0.9))*w;
-        weightSum+=w;
-    }
-    if(weightSum<=1e-4) return neutral;
-    return lerp(neutral,sum/weightSum,smoothstep(0.08,0.72,weightSum));
-}
 // The user's settings per material (RtActorLookBinding): actorPick.x = the picked slot; a: metallic, sheen (-1: automatic),
 // clear coat; b: colour factor.
 cbuffer ActorLooks : register(b7) { float4 actorPick; float4 actorLookA[128]; float4 actorLookB[128]; };
@@ -2046,10 +2049,14 @@ float4 psSurface(VOut input) {
             float3 p7, n7, alb7, in7=1;
             float3 under=game;   // the effects are not in the game's picture here: compose() lays them in at the end
 )HLSL"
-R"HLSL(            bool fromHelper7=false, foliage7=false, actorLit=false, nativeFallback=false; float actorConfidence=0; float3 leafExtra=0;
+R"HLSL(            bool fromHelper7=false, foliage7=false, actorLit=false, nativeFallback=false; float actorConfidence=0; float3 leafExtra=0; bool actorPixel=false; float4 actorSupportWide=float4(0,0,0,1);
             if(depthMatches) {
                 p7=eye.xyz+ray*gn.w; n7=normalize(gn.xyz); alb7=ga.a>=0.97 && ga.a<0.99 ? min(withoutOldShine(pow(max(game,0),2.2),uv,image)/bakedLightNear(uv),1.0) : ga.rgb;
                 float4 light=rtControl.x>7.5?denoised.SampleLevel(pointClamp,uv,0):float4(0,0,0,0);
+                // A player or weapon (v707) is lit by one wide look-up in the helper's texture (below), not by its own pixel's light:
+                // that pixel is found in the helper's older pose one frame and missing the next, and the figure flickered with it.
+                actorPixel=hFlags.x>0.5 && gBump.SampleLevel(pointClamp,uv,0).w<-0.5;
+                if(actorPixel) light=float4(0,0,0,0);
                 // A missing filter result must not restore baked light on a covered surface.
                 // With the helper, never mix in the in-game tracer (a different, noisy light that would flicker at moving edges).
                 [branch] if(light.a<0.5) {
@@ -2099,9 +2106,10 @@ R"HLSL(            bool fromHelper7=false, foliage7=false, actorLit=false, nativ
                 } else {
                     float3 traced;
                     float confidence;
-                    helperLightAt(p7,false,traced,confidence);
+                    [branch] if(actorPixel) confidence=smoothstep(0.0,0.5,actorHelperWide(p7,traced,actorSupportWide));
+                    else { helperLightAt(p7,false,traced,confidence); confidence=smoothstep(0.0,0.8,confidence); }
                     float ao=rtOcclusion.x>0 ? aoVisibility(uv,depth,n7).w : 1;
-                    in7=lerp(max(around,0.12)*lerp(1,ao,rtOcclusion.x),traced,smoothstep(0.0,0.8,confidence));
+                    in7=lerp(max(around,0.12)*lerp(1,ao,rtOcclusion.x),traced,confidence);
                 }
             }
             if(rtOcclusion.w>0.5) return float4(aoVisibility(uv,depth,n7).www,1);
@@ -2128,7 +2136,7 @@ R"HLSL(            bool fromHelper7=false, foliage7=false, actorLit=false, nativ
             // Relief: the traced light lands on the flat triangle, so depth comes from here. Joints and grooves get less light,
             // bevels turned towards the eye (or upwards) catch it and the opposite sides fall into shade.
             float4 gp7=gProps.SampleLevel(pointClamp,uv,0);   // reflectivity derived from the material (specular map + name rules); a manual mask still wins; w = 0.5 on emissive decals
-            float4 actorSupport=actorKind>0 ? actorLightSupport(p7) : float4(0,0,0,1);
+            float4 actorSupport=actorKind>0 ? actorSupportWide : float4(0,0,0,1);
             float glint7=0, relief7=0;
             if(actorKind>0) {
                 // seams, folds and grain: the normal map's slopes catch or lose the light, as on the map's surfaces
