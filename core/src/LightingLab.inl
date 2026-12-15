@@ -202,6 +202,7 @@ struct RtSettings
     int helperRate = 30;        // the helper traces at most this many frames a second; 0: every frame the game draws ("rt_helper_rate"). 30 since v711: with no limit it took most of the video card, the game's frames came out uneven and the players' light shimmered
     int helperShare = 25;       // the helper keeps the video card busy for at most this many percent of the time; 100: no limit ("rt_helper_share", v712). A trace of a big scene costs a lot, and at 30 a second the helper took half the card: the game's frames came out uneven and the players' light shimmered again
     bool helperSync = true;     // the helper waits until the game's frames are through reading a light texture before it writes it again ("rt_helper_sync", RtHelper.inl)
+    bool actorBlend = true;     // the players' light fades from one helper trace to the next instead of stepping when a new trace arrives ("rt_actor_blend", v713, RtHelper.inl)
     bool outlineClean = true;   // water beside an edge (a palm in it, a boat, a beach umbrella) that is far brighter than the water around it is brought back ("rt_outline_clean", RtOutlineRepair.inl)
     bool waterProbe = true;     // v706 diagnostics: every few seconds the log gets the numbers of the strongest glow beside an object in water ("rt_water_probe", RtWaterProbe.inl)
 };
@@ -226,6 +227,7 @@ template <class Each> void RtLookValues(Each each)
     each("rt_helper_rate", r.helperRate);
     each("rt_helper_share", r.helperShare);
     each("rt_helper_sync", r.helperSync);
+    each("rt_actor_blend", r.actorBlend);
     each("rt_outline_clean", r.outlineClean);
     each("rt_water_probe", r.waterProbe);
     each("rt_adaptive_exposure", r.adaptiveExposure);
@@ -468,6 +470,7 @@ void PollLightingLabRequest()
         rtSettings.helperRate = std::clamp(request.value("rt_helper_rate", rtSettings.helperRate), 0, 240);
         rtSettings.helperShare = std::clamp(request.value("rt_helper_share", rtSettings.helperShare), 5, 100);
         rtSettings.helperSync = request.value("rt_helper_sync", rtSettings.helperSync);
+        rtSettings.actorBlend = request.value("rt_actor_blend", rtSettings.actorBlend);
         rtSettings.outlineClean = request.value("rt_outline_clean", rtSettings.outlineClean);
         rtSettings.waterProbe = request.value("rt_water_probe", rtSettings.waterProbe);
         rtSettings.actorGBuffer = request.value("rt_actor_gbuffer", rtSettings.actorGBuffer);
@@ -1418,6 +1421,10 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
         ID3D11ShaderResourceView* helperSrv = (rtReady && rtHelperActive) ? rtHelperCurrent : nullptr;
         context->PSSetConstantBuffers(4, 1, &helperCb);
         context->PSSetShaderResources(15, 1, &helperSrv);
+        // (v713) the plugin's copies of the last two traces' light for the players (RtHelper.inl): newest, then the one before while it fades
+        ID3D11ShaderResourceView* actorCopies[2] = {};
+        if (rtReady && rtHelperActive && rtActNewest >= 0) { actorCopies[0] = rtActSRV[rtActNewest]; actorCopies[1] = rtActFading ? rtActSRV[1 - rtActNewest] : nullptr; }
+        context->PSSetShaderResources(47, 2, actorCopies);
         ID3D11ShaderResourceView* propsSrv = (rtReady && rtGBufferReady) ? rtGbPropsSRV : nullptr; context->PSSetShaderResources(16, 1, &propsSrv);
         ID3D11ShaderResourceView* reflectSrv = (rtReady && rtGBufferReady && rtDenoised) ? rtReflectSRV : nullptr; context->PSSetShaderResources(17, 1, &reflectSrv);   // denoised automatic reflections
         ID3D11ShaderResourceView* glassSrvs[3] = {(rtReady && rtGBufferReady) ? rtGbBumpSRV : nullptr, (rtReady && rtGBufferReady) ? rtGbGlassSRV : nullptr, (rtReady && rtGBufferReady) ? rtGbGlassColourSRV : nullptr}; context->PSSetShaderResources(18, 3, glassSrvs);   // normal-map detail, glass
@@ -1516,6 +1523,7 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
         for (auto*& resource : previous) SafeRelease(resource);
     }
     ID3D11ShaderResourceView* none[25]{}; context->PSSetShaderResources(0,25,none); context->PSSetShaderResources(36,1,none);
+    { ID3D11ShaderResourceView* noCopies[2] = {}; context->PSSetShaderResources(47, 2, noCopies); }   // the players' light copies (v713)
     context->PSSetShaderResources(26, 1, &oldLedOverlay);
     SafeRelease(oldLedOverlay);
     // (with the game's anti-aliasing off its depth is a plain texture: the passes read that too, they ran only with it on before)

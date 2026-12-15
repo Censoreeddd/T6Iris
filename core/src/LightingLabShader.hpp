@@ -830,7 +830,7 @@ float4 psLight(VOut input) : SV_Target {
 // and wrote light in rgb and the forward distance of its hit in a. Each G-buffer surface is projected into that camera; the light is used when the
 // helper saw the same surface there (forward distance within tolerance), otherwise the pixel is marked invalid like any other mismatch.
 Texture2D<float4> helperLight : register(t13);
-cbuffer Helper : register(b4) { float4 hEye; float4 hFwd; float4 hLeft; float4 hUp; float4 hFlags; };   // hFlags.x = 1 while the helper's light is available to the final pass
+cbuffer Helper : register(b4) { float4 hEye; float4 hFwd; float4 hLeft; float4 hUp; float4 hFlags; float4 hOldEye; float4 hOldFwd; float4 hOldLeft; float4 hOldUp; float4 hFade; };   // hFlags.x = 1 while the helper's light is available to the final pass. hOld*: the camera of the trace before the newest; hFade.x = how much of the newest trace the players show now, .y = 1 while they fade, .z = 1 when the plugin holds copies of the traces
 Texture2D<float4> gProps : register(t16);   // G-buffer RT2: reflection mask, roughness, wetness derived from each material
 Texture2D<float4> gReflect : register(t17); // denoised automatic reflections (rgb radiance, a = valid)
 Texture2D<float4> gBump : register(t18);    // G-buffer RT3: normal detail and shared material slot
@@ -882,6 +882,8 @@ float fxShadow(float3 p,float3 at) {
     return lit;
 }
 Texture2D<float4> helperFinal : register(t15);   // the same helper texture, bound for the final composite (players / weapons use it)
+Texture2D<float4> helperCopyNew : register(t47); // the plugin's copies of the light (rows 0..h) and the marker band (rows h..2h) of the newest and the one-before trace
+Texture2D<float4> helperCopyOld : register(t48);
 // Helper light at a world position (players, weapons: surfaces the map G-buffer does not cover). 3x3 bilateral taps, 2 texels apart, weighted by
 // how well each tap's hit distance matches: the helper's light is one raw sample per pixel and has no temporal filter for these surfaces.
 bool helperLightAt(float3 p,bool actorOnly,out float3 light,out float confidence) {
@@ -1397,22 +1399,23 @@ float3 withoutOldShine(float3 c,float2 uv,Texture2D<float4> from) {
 // "missing" as they moved, and the light, the direction it comes from and the highlight on rifles and gloves flickered with it. This is
 // one wide, soft look-up instead: 5 x 5 taps, 4 texels apart, over the players' triangles only (the helper marks them in its third
 // quarter). Returns how much of it found a player (0..1); light = their light there, support = the main light's direction (xyz, w = sure).
-float actorHelperWide(float3 p,out float3 light,out float4 support) {
+// v713: one trace's look-up, so that two traces can be faded into each other. tex holds the trace, its marker band markBand heights down
+// (the helper's own texture: 2; the plugin's copies of it: 1); cEye.. is the camera the trace was made from.
+float actorHelperTrace(Texture2D<float4> tex,float4 cEye,float4 cFwd,float4 cLeft,float4 cUp,int markBand,float3 p,out float3 light,out float4 support) {
     light=0; support=float4(0,0,0,1);
-    if(hFlags.x<0.5) return 0;
-    float3 at=p-hEye.xyz; float z=dot(at,hFwd.xyz);
+    float3 at=p-cEye.xyz; float z=dot(at,cFwd.xyz);
     if(z<=1) return 0;
-    float2 q=float2(0.5-0.5*dot(at,hLeft.xyz)/(z*hFwd.w),0.5-0.5*dot(at,hUp.xyz)/(z*hLeft.w));
+    float2 q=float2(0.5-0.5*dot(at,cLeft.xyz)/(z*cFwd.w),0.5-0.5*dot(at,cUp.xyz)/(z*cLeft.w));
     if(any(q<0) || any(q>1)) return 0;
-    int2 size=int2(hEye.w,hUp.w);
+    int2 size=int2(cEye.w,cUp.w);
     int2 middle=int2(q*size);
     float3 lightSum=0, dirSum=0; float dirSure=0, weightSum=0, dirWeight=0;
     [loop] for(uint k=0;k<25;k++) {
         int2 offset=int2((int)(k%5)-2,(int)(k/5)-2);
         int2 tap=clamp(middle+offset*4,int2(0,0),size-1);
-        float4 mark=helperFinal.Load(int3(tap+int2(0,size.y*2),0));
+        float4 mark=tex.Load(int3(tap+int2(0,size.y*markBand),0));
         if(mark.w<1.5) continue;
-        float4 seen=helperFinal.Load(int3(tap,0));
+        float4 seen=tex.Load(int3(tap,0));
         if(seen.a<=0) continue;
         float2 spread=(float2)offset;
         float w=exp(-0.12*dot(spread,spread))*(1-smoothstep(max(6,z*0.08),max(18,z*0.24),abs(seen.a-z)));
@@ -1422,6 +1425,23 @@ float actorHelperWide(float3 p,out float3 light,out float4 support) {
     if(weightSum>1e-4) light=lightSum/weightSum;
     if(dirWeight>1e-4) support=lerp(float4(0,0,0,1),float4(dirSum/dirWeight,dirSure/dirWeight),smoothstep(0.03,0.35,saturate(dirWeight/6)));
     return saturate(weightSum/6);
+}
+// The light on the players changed in a step every time the helper's next trace replaced the last one (v713: about 8 times a second in a big scene).
+// The plugin keeps copies of the last two traces: for the first frames after a new one arrives, this fades from the older to the newer
+// (hFade.x is how much of the newer shows; the older one is looked up with its own camera). Without the copies: the newest texture alone.
+float actorHelperWide(float3 p,out float3 light,out float4 support) {
+    light=0; support=float4(0,0,0,1);
+    if(hFlags.x<0.5) return 0;
+    [branch] if(hFade.z<0.5) return actorHelperTrace(helperFinal,hEye,hFwd,hLeft,hUp,2,p,light,support);
+    float3 lightNew; float4 supportNew;
+    float seenNew=actorHelperTrace(helperCopyNew,hEye,hFwd,hLeft,hUp,1,p,lightNew,supportNew);
+    [branch] if(hFade.y<0.5) { light=lightNew; support=supportNew; return seenNew; }
+    float3 lightOld; float4 supportOld;
+    float seenOld=actorHelperTrace(helperCopyOld,hOldEye,hOldFwd,hOldLeft,hOldUp,1,p,lightOld,supportOld);
+    float share=saturate(hFade.x), weightNew=share*seenNew, weightOld=(1-share)*seenOld, weightAll=weightNew+weightOld;
+    light=weightAll>1e-4 ? (lightNew*weightNew+lightOld*weightOld)/weightAll : lightNew;
+    support=lerp(supportOld,supportNew,share);
+    return lerp(seenOld,seenNew,share);
 }
 )HLSL";
 // (second half: one string literal is limited to 64 KB by the compiler)

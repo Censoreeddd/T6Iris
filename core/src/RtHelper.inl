@@ -34,6 +34,19 @@ bool rtHelperPath = false;   // the helper's newest texture is a finished path-t
 HANDLE rtShMap = nullptr; RtShared* rtSh = nullptr;
 ID3D11Texture2D* rtHelperTex[2] = {}; ID3D11ShaderResourceView* rtHelperSRV[2] = {};
 ID3D11Buffer* rtHelperCb = nullptr;
+// The players' light, faded from one trace to the next (v713). The game holds the helper's picture of the players for several frames and then swaps it
+// for the next trace: the light on them stepped about as often as the helper traces (8 times a second in a big scene), the only thing in the
+// picture that did. The helper rewrites its textures two traces later, so the plugin keeps its own copy of what the players' look-up reads (the light:
+// rows 0..h, and the marker band: rows h..2h, written by the helper at 2h..3h) for the last two traces, and the final pass fades from the older
+// to the newer over the time between two traces.
+ID3D11Texture2D* rtActTex[2] = {}; ID3D11ShaderResourceView* rtActSRV[2] = {};
+UINT rtActW = 0, rtActH = 0; ULONGLONG rtActRetryAt = 0;
+int rtActNewest = -1;                                // which copy holds the newest trace (-1: none yet); the other one holds the trace before it
+std::uint32_t rtActDone = 0, rtActArrived = 0;       // the helper frame the newest copy was traced for; the lab frame it was copied at
+float rtActCamA[16] = {}, rtActCamB[16] = {};        // the cameras of the newest trace and the one before it
+bool rtActHasB = false; float rtActInterval = 8.0f;  // whether the one before is worth fading from; lab frames between two traces (smoothed)
+bool rtActFading = false;                            // this frame's final pass fades from the older copy to the newer
+std::uint32_t rtActCopies = 0, rtActFadeFrames = 0, rtActFrames = 0;   // for the log: traces copied, frames that faded, frames in all
 ID3D11PixelShader* rtHelperPS = nullptr; std::string rtHelperShaderFor;
 bool rtHelperActive = false; ID3D11ShaderResourceView* rtHelperCurrent = nullptr;
 std::uint32_t rtHelperLastBeat = 0; ULONGLONG rtHelperBeatTick = 0, rtHelperRetry = 0;
@@ -270,6 +283,11 @@ void RtHelperReadStats(ULONGLONG now)
                      rtAgeCount ? static_cast<double>(rtAgeSum) / rtAgeCount : 0.0, rtAgeMax);
         }
         rtPaceSum = 0; rtPaceMax = 0; rtPaceJitter = 0; rtPaceCount = 0; std::fill(std::begin(rtPaceBins), std::end(rtPaceBins), 0u); rtAgeSum = 0; rtAgeMax = 0; rtAgeCount = 0;
+        if (rtActFrames > 10)   // the fade between two traces (v713): how often it ran, how far apart the traces were
+            LOG_INFO("RT helper: the players' light faded from one trace to the next on {} of {} frames ({} traces copied, a new one every {:.1f} frames, so a fade takes {:.1f}; {})",
+                     rtActFadeFrames, rtActFrames, rtActCopies, rtActInterval, std::clamp(rtActInterval * 0.7f, 1.0f, 12.0f),
+                     rtActNewest < 0 ? "no copies, the helper's newest texture alone" : (rtSettings.actorBlend ? "fade on" : "fade off"));
+        rtActFadeFrames = 0; rtActFrames = 0; rtActCopies = 0;
         // how long this GPU took to get past a frame's reads of the light textures, and what the helper did about waiting for it (its own line)
         const auto waited = tail.find("reads waited", at);
         LOG_INFO("RT helper: the GPU finished a frame's reads of the light textures {:.1f} ms after it queued them on average (worst {:.0f} ms, up to {} frames queued); helper {}",
@@ -339,6 +357,31 @@ void RtHelperQuit()
     rtHelperProblem = std::format("exit code 0x{:X}: {}", code, last.empty() ? std::string("it wrote no message") : last);
     LOG_ERROR("RT helper: it quit ({}). Plugins\\T6iris\\rt\\helper.out.txt has all of what it said", rtHelperProblem);
     rtHelperPhase = 0;
+}
+
+// The two copies of the players' light (v713), w x 2h each: made when the first trace arrives and again if the picture size changes.
+// If there is no room for them the players are lit from the helper's own newest texture, as before.
+bool RtActMakeCopies(UINT w, UINT h)
+{
+    if (rtActTex[0] && rtActTex[1] && rtActW == w && rtActH == h) return true;
+    const ULONGLONG now = GetTickCount64();
+    if (now < rtActRetryAt) return false;
+    for (int i = 0; i < 2; ++i) { SafeRelease(rtActSRV[i]); SafeRelease(rtActTex[i]); }
+    rtActNewest = -1; rtActHasB = false; rtActFading = false; rtActW = rtActH = 0;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = w; td.Height = h * 2; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    for (int i = 0; i < 2; ++i) {
+        if (FAILED(device->CreateTexture2D(&td, nullptr, &rtActTex[i])) || FAILED(device->CreateShaderResourceView(rtActTex[i], nullptr, &rtActSRV[i]))) {
+            for (int j = 0; j < 2; ++j) { SafeRelease(rtActSRV[j]); SafeRelease(rtActTex[j]); }
+            rtActRetryAt = now + 10000;
+            LOG_WARN("RT helper: no room for the copies of the players' light ({}x{}); the players are lit from the helper's newest texture alone", w, h * 2);
+            return false;
+        }
+    }
+    rtActW = w; rtActH = h;
+    LOG_INFO("RT helper: copies of the players' light, 2 x {}x{} (the final pass fades from the older trace to the newer)", w, h * 2);
+    return true;
 }
 
 // Called once per frame before RunRtDenoise.
@@ -483,8 +526,10 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
         while (rtSh->doneFrame != rtSh->frameId && GetTickCount64() < until) { RtHelperReadsPoll(); SwitchToThread(); }   // (the helper waits for our reads of its older texture: report them as they finish)
     }
     static std::uint32_t openedHandle[2] = {};
-    if (rtHelperTex[0] && (openedHandle[0] != rtSh->texHandle[0] || openedHandle[1] != rtSh->texHandle[1]))   // the helper was restarted: reopen its textures
+    if (rtHelperTex[0] && (openedHandle[0] != rtSh->texHandle[0] || openedHandle[1] != rtSh->texHandle[1])) {   // the helper was restarted: reopen its textures
         for (int i = 0; i < 2; ++i) { SafeRelease(rtHelperSRV[i]); SafeRelease(rtHelperTex[i]); }
+        rtActNewest = -1; rtActHasB = false; rtActFading = false; rtActDone = 0;   // (its traces start over: the copies of the old one's do not fit)
+    }
     if (!rtHelperTex[0]) {
         if (now < rtHelperRetry || !rtSh->texHandle[0] || !rtSh->texHandle[1]) return false;   // the helper duplicates its handles into this process
         rtHelperRetry = now + 1000;
@@ -525,12 +570,43 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
     if (!coherent || done==0 || !rtHelperSRV[idx]) return false;
     { const std::uint32_t age = std::min(rtSh->frameId - done, 32u); rtAgeSum += age; rtAgeMax = std::max(rtAgeMax, age); ++rtAgeCount; }   // frames between the camera the light was traced from and this one
     rtHelperPath=rtSettings.pathTrace && mode==1;
+    // (v713) a trace this plugin has not copied yet has arrived: keep what the players' look-up reads of it, and (as the older one) the copy of the trace before it
+    if (done != rtActDone && rtHelperTex[idx] && RtActMakeCopies(w, h)) {
+        const std::uint32_t lab = rtSh->frameId;
+        if (rtActNewest >= 0 && rtActDone != 0) {
+            const std::uint32_t gap = lab - rtActArrived;   // lab frames since the last trace arrived
+            if (gap >= 1 && gap < 120) rtActInterval = std::clamp(rtActInterval * 0.7f + static_cast<float>(gap) * 0.3f, 1.0f, 40.0f);
+            rtActHasB = gap < 48;   // a trace older than about 0.7 s has nothing to fade from
+            std::memcpy(rtActCamB, rtActCamA, sizeof(rtActCamB));
+        } else rtActHasB = false;
+        const int to = rtActNewest < 0 ? 0 : 1 - rtActNewest;
+        const D3D11_BOX lightBand{0, 0, 0, w, h, 1}, markerBand{0, h * 2, 0, w, h * 3, 1};
+        context->CopySubresourceRegion(rtActTex[to], 0, 0, 0, 0, rtHelperTex[idx], 0, &lightBand);
+        context->CopySubresourceRegion(rtActTex[to], 0, 0, h, 0, rtHelperTex[idx], 0, &markerBand);
+        rtActNewest = to; rtActDone = done; rtActArrived = lab; std::memcpy(rtActCamA, hc, sizeof(rtActCamA)); ++rtActCopies;
+    }
+    // how much of the newest trace the players show: nothing right after it arrived (the older one still shows, as it did the frame before),
+    // all of it after about two thirds of the time between two traces. Not when the traces come nearly every frame, when the frame lock waits for
+    // the light of exactly this frame, or for the path tracer's finished pictures.
+    const bool copiesReady = rtActNewest >= 0 && rtActSRV[rtActNewest] != nullptr;
+    float fadeNew = 1.0f; rtActFading = false;
+    if (copiesReady && rtActHasB && rtSettings.actorBlend && !rtSettings.frameLock && !rtHelperPath && rtActInterval >= 2.5f) {
+        const float length = std::clamp(rtActInterval * 0.7f, 1.0f, 12.0f);
+        fadeNew = std::clamp(static_cast<float>(rtSh->frameId - rtActArrived) / length, 0.0f, 1.0f);
+        rtActFading = fadeNew < 0.999f;
+    }
+    ++rtActFrames; if (rtActFading) ++rtActFadeFrames;
     if (!rtHelperCb) {
-        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 80; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 160; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         if (FAILED(device->CreateBuffer(&bd, nullptr, &rtHelperCb))) return false;
     }
     D3D11_MAPPED_SUBRESOURCE m{}; if (FAILED(context->Map(rtHelperCb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
-    { float data[20]{}; std::memcpy(data, hc, 64); data[16] = rtHelperPath ? 2.0f : (rtSh->fxPad[0] == 1 ? 1.25f : 1.0f); /* 1.25: it also traces the effect lights */ data[17] = static_cast<float>(std::min(rtSh->frameId - done, 32u)); /* validity and frame age */ data[18] = rtSettings.fogDistance; data[19] = rtSettings.fogSky; std::memcpy(m.pData, data, 80); }
+    {
+        float data[40]{}; std::memcpy(data, hc, 64); data[16] = rtHelperPath ? 2.0f : (rtSh->fxPad[0] == 1 ? 1.25f : 1.0f); /* 1.25: it also traces the effect lights */ data[17] = static_cast<float>(std::min(rtSh->frameId - done, 32u)); /* validity and frame age */ data[18] = rtSettings.fogDistance; data[19] = rtSettings.fogSky;
+        std::memcpy(data + 20, rtActCamB, 64);   // the camera of the trace before the newest
+        data[36] = fadeNew; data[37] = rtActFading ? 1.0f : 0.0f; data[38] = copiesReady ? 1.0f : 0.0f;   // hFade: how much of the newest trace shows, 1 while fading, 1 when the copies exist
+        std::memcpy(m.pData, data, 160);
+    }
     context->Unmap(rtHelperCb, 0);
     rtHelperCurrent = rtHelperSRV[idx];
     rtReadOpen = static_cast<int>(idx); rtReadOpenToken = ++rtReadIssued[idx]; RtHelperReadsPublish(idx);   // this lab frame reads it: RtHelperReadsClose at its end
