@@ -38,18 +38,27 @@ namespace IWXMVM::Components::DvarControls
 
     // The dvars a movie's config most often sets, shown in the Dvars section without being added, each with the
     // value such a config gives it (ApplyBasic holds them all at those). The renderer's own settings such a config
-    // has too (antialiasing, texture filtering, SSAO) are left out: the game takes those only as it starts, and one
-    // it can't start with (16 antialiasing samples) stops it starting at all.
+    // has too (antialiasing, texture filtering, the SSAO method) are left out: the game takes those only as it
+    // starts, and one it can't start with (16 antialiasing samples) stops it starting at all. Left out too: the
+    // dvars the editor sets itself (the Lens tab's depth of field, the sun, the 2D elements, the camera's near
+    // clip, the speed): a second control for one would fight the first. A dvar the game doesn't have, or that it
+    // takes only as it starts, is not shown (GetDvarInfo has none for it).
     struct BasicDvar
     {
         std::string_view name;
         std::string_view value;  // empty for one such a config leaves alone (the sky's, the ambient light's: to taste)
     };
-    inline constexpr std::array<BasicDvar, 57> BASIC{{
+    inline constexpr std::array<BasicDvar, 74> BASIC{{
         {"cg_chatHeight", "0"},
         {"cg_drawCrosshair", "0"},
+        {"cg_useColorControl", ""},
+        {"cg_colorHue", ""},
+        {"cg_colorSaturation", ""},
+        {"cg_colorScale", ""},
+        {"cg_colorTemp", ""},
         {"cg_drawGun", "1"},
         {"cg_fov", "80"},
+        {"cg_fov_default", "80"},
         {"cg_fovscale", "1.125"},
         {"cg_gun_x", "0"},
         {"cg_gun_y", "0"},
@@ -63,6 +72,9 @@ namespace IWXMVM::Components::DvarControls
         {"g_TeamColor_Axis", "0.65 0.57 0.41 1"},
         {"g_TeamColor_Allies", "0.52 0.28 0.28 1"},
         {"phys_gravity", "-800"},
+        {"phys_gravity_dir", ""},
+        {"ragdoll_enable", "1"},
+        {"ragdoll_max_life", ""},
         {"r_skytransition", "0"},
         {"r_skyColorTemp", ""},
         {"r_sky_intensity_factor0", ""},
@@ -72,6 +84,8 @@ namespace IWXMVM::Components::DvarControls
         {"r_lightTweakSunDiffuseColor", ""},
         {"r_exposureTweak", ""},
         {"r_exposureValue", ""},
+        {"r_dofHDR", "2"},
+        {"r_dof_viewModelEnd", ""},
         {"r_heroLightScale", "1 1 1"},
         {"r_modellimit", "1024"},
         {"r_dobjLimit", "512"},
@@ -80,6 +94,11 @@ namespace IWXMVM::Components::DvarControls
         {"r_clearColor2", "0 0 0 0"},
         {"r_bloomTweaks", "0"},
         {"r_bloomHiQuality", "1"},
+        {"r_zfar", ""},
+        {"r_ssaoScale", ""},
+        {"r_ssaoRadius", ""},
+        {"r_ssaoBias", ""},
+        {"r_ssaoIntensity", ""},
         {"r_autoLodScale", "0"},
         {"r_lodBiasRigid", "-1000"},
         {"r_lodBiasSkinned", "-1000"},
@@ -103,6 +122,7 @@ namespace IWXMVM::Components::DvarControls
         {"hud_healthOverlay_phaseTwo_toAlphaMultiplier", "0"},
         {"hud_healthOverlay_pulseStart", "0"},
         {"hud_healthOverlay_regenPauseTime", "0"},
+        {"bg_weaponBobMax", "4"},
     }};
     // A .cfg's dvars written straight into the game (each line's name and value, with or without set, seta...):
     // the console refuses the ones the game protects (most of the renderer's: the sky's, the ambient light's),
