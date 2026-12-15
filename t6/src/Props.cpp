@@ -1,5 +1,14 @@
 #include "StdInclude.hpp"
 #include "Configuration/PreferencesConfiguration.hpp"
+#ifdef IRIS_RT
+#include "D3D11.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <limits>
+#include <string_view>
+#endif
 #include "Props.hpp"
 #include "CampaignModels.hpp"
 #include "LeftHand.hpp"
@@ -2743,6 +2752,9 @@ namespace IWXMVM::T6::Props
                 entnum < MAX_CLIENTS && obj && pose &&
                 !(Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_Guns))
                 HidePlayerGun(obj, pose, entnum);
+#ifdef IRIS_RT
+            D3D11::NoteSceneObject(obj, drawing == Drawing::Person ? 1 : (drawing == Drawing::Prop ? 2 : 0), entnum);
+#endif
             R_AddDObjToScene_Trampoline(obj, pose, entnum, renderFlags, lightingOrigin, a, b, c, d, e, f, scale, g);
         }
 
@@ -2989,6 +3001,17 @@ namespace IWXMVM::T6::Props
             if (PassLeavesWorldOut())
                 return;
             R_AddXModelToScene_Trampoline(model, placement, flags, lightingOrigin, unknown);
+#ifdef IRIS_RT
+            if (model && placement && !IsBadReadPtr(placement, sizeof(D3D11::RigidScenePlacement)))
+            {
+                D3D11::RigidScenePlacement transform;
+                std::memcpy(&transform, placement, sizeof(transform));
+                const float norm = glm::dot(transform.rotation, transform.rotation);
+                if (norm > 0.5f && norm < 1.5f && std::isfinite(glm::dot(transform.origin, transform.origin)) &&
+                    std::isfinite(transform.scale) && transform.scale > 0.0f)
+                    D3D11::NoteRigidSceneModel(model, transform);
+            }
+#endif
         }
 
         // A call (5 bytes, E8) skipped by a short jump over it (EB 03), or put back: written as one 16-bit store, so a
@@ -3077,6 +3100,229 @@ namespace IWXMVM::T6::Props
 
     namespace
     {
+#ifdef IRIS_RT
+        // The film's players holding the first-person guns. A player's gun and what is on it are models of the
+        // player's own DObj, built by Com_ClientDObjCreate (0x565FF0) on the player's handle (0..17) from DObjModel
+        // entries: the body first, then the gun on the body's tag_weapon_right and its attachments on the gun's tags.
+        // Each third-person gun model "t6_wpn_..._world" / "t6_attach_..._world" has a first-person one of the same name
+        // with "_view" (t6_wpn_smg_mp7_world, t6_wpn_smg_mp7_view; ..._world_lh, ..._view_lh); a weapon's asset
+        // carries both, so a film has them loaded. The entries are swapped before the game builds the DObj, so the
+        // game draws, animates and lights the first-person models (and the ray tracer captures whatever is drawn).
+        // A swap is left out when the view model is not loaded, the DObj would pass the game's 160 bones (ERR_DROP),
+        // or a model hangs on a tag the view model does not have.
+        std::mutex viewGunMutex;
+        std::map<const void*, const void*> viewGunOf;   // world model: its view model (nullptr: none)
+        const char* TagText(std::uint16_t value)   // a script string's text (SL_ConvertToString), "-" for none
+        {
+            typedef const char*(__cdecl * SL_ConvertToString_t)(unsigned int value);
+            const auto text = value ? reinterpret_cast<SL_ConvertToString_t>(GetGameAddresses().SL_ConvertToString())(value) : nullptr;
+            return text ? text : "-";
+        }
+
+        const char* ModelName(const void* model)
+        {
+            if (!model || IsBadReadPtr(model, 8))
+                return nullptr;
+            const auto name = *static_cast<const char* const*>(model);
+            return name && !IsBadReadPtr(name, 1) ? name : nullptr;
+        }
+
+        const void* ViewGunOf(const void* world)
+        {
+            std::lock_guard lock(viewGunMutex);
+            if (const auto found = viewGunOf.find(world); found != viewGunOf.end())
+                return found->second;
+            const void* view = nullptr;
+            if (const auto name = ModelName(world))
+            {
+                const std::string text = name;
+                const auto at = text.rfind("_world");
+                if ((text.starts_with("t6_wpn_") || text.starts_with("t6_attach_")) && at != std::string::npos)
+                {
+                    const auto viewName = text.substr(0, at) + "_view" + text.substr(at + 6);
+                    view = FindModel(viewName);
+                    if (view && CountBones(view) > MAX_DOBJ_BONES)
+                        view = nullptr;
+                    LOG_INFO("T6: first-person model for {}: {}", text, view ? viewName : std::string("none loaded"));
+                }
+            }
+            viewGunOf.emplace(world, view);
+            return view;
+        }
+
+        bool ModelHasBone(const void* model, std::uint16_t bone)
+        {
+            if (!bone)
+                return true;
+            const auto bytes = static_cast<const std::uint8_t*>(model);
+            const auto count = CountBones(model);
+            const auto names = *reinterpret_cast<const std::uint16_t* const*>(bytes + 8);
+            if (!names || IsBadReadPtr(names, count * 2))
+                return false;
+            return std::find(names, names + count, bone) != names + count;
+        }
+
+        // a bone's place in its model's bind pose (XModel baseMat +0x1C: quat, then trans), for the log
+        std::optional<glm::vec3> BindPlace(const void* model, const char* boneName)
+        {
+            typedef std::uint32_t(__cdecl * SL_GetString_t)(const char* text);
+            const auto bone = static_cast<std::uint16_t>(
+                reinterpret_cast<SL_GetString_t>(GetGameAddresses().SL_GetString())(boneName) & 0xFFFF);
+            const auto bytes = static_cast<const std::uint8_t*>(model);
+            const auto count = CountBones(model);
+            const auto names = *reinterpret_cast<const std::uint16_t* const*>(bytes + 8);
+            const auto base = *reinterpret_cast<const float* const*>(bytes + 0x1C);
+            if (!names || !base || IsBadReadPtr(names, count * 2) || IsBadReadPtr(base, count * 32))
+                return std::nullopt;
+            const auto index = std::find(names, names + count, bone) - names;
+            if (index >= count)
+                return std::nullopt;
+            return glm::vec3(base[index * 8 + 4], base[index * 8 + 5], base[index * 8 + 6]);
+        }
+
+        typedef void*(__cdecl * Com_ClientDObjCreate_t)(DObjModel* models, std::uint16_t numModels, void* tree,
+                                                       int handle, int localClientNum);
+        Com_ClientDObjCreate_t Com_ClientDObjCreate_Trampoline = nullptr;
+        void* __cdecl Com_ClientDObjCreate_Hook(DObjModel* models, std::uint16_t numModels, void* tree, int handle,
+                                                int localClientNum)
+        {
+            constexpr int PLAYERS = 18;
+            constexpr std::uint16_t MOST_MODELS = 32;
+            // the film's players, and the editor's actors and props (handles from the top of the client's entities;
+            // 1792, above them, is the first-person gun's own)
+            const bool person = (handle >= 0 && handle < PLAYERS) || (handle > TOP_HANDLE - MAX_HANDLES && handle <= TOP_HANDLE);
+            if (!person || !models || numModels < 2 || numModels > MOST_MODELS ||
+                IsBadReadPtr(models, numModels * sizeof(DObjModel)) || !D3D11::PlayerViewGuns())
+                return Com_ClientDObjCreate_Trampoline(models, numModels, tree, handle, localClientNum);
+            std::array<DObjModel, MOST_MODELS> swapped{};
+            std::copy(models, models + numModels, swapped.begin());
+            std::uint32_t bones = 0;
+            for (std::uint16_t i = 0; i < numModels; ++i)
+                bones += models[i].model ? CountBones(models[i].model) : 0;
+            std::string told;
+            bool any = false;
+            // Only the guns hung on the body (in the hand, stowed on the back) change. A first-person gun's root is j_gun,
+            // about 11 units behind and 2-3 under where the third-person gun's root (tag_weapon, the grip) sits; the
+            // barrel's tags (tag_flash, tag_brass) give that offset, and the view gun is moved back by it so it fills the
+            // same place in the hand. The attachments stay the third-person ones (their offsets are the world gun's) and
+            // are hung on the view gun's root with that offset added, so they stay where they were.
+            for (std::uint16_t i = 1; i < numModels; ++i)
+            {
+                if (models[i].parentModel != 0)
+                    continue;
+                const auto view = models[i].model ? ViewGunOf(models[i].model) : nullptr;
+                if (!view)
+                    continue;
+                const int more = static_cast<int>(CountBones(view)) - static_cast<int>(CountBones(models[i].model));
+                if (static_cast<int>(bones) + more > static_cast<int>(MAX_DOBJ_BONES))
+                {
+                    told += std::format(" {} kept ({} bones would pass {})", ModelName(models[i].model),
+                                        static_cast<int>(bones) + more, MAX_DOBJ_BONES);
+                    continue;
+                }
+                glm::vec3 offset(0.0f);
+                int common = 0;
+                for (const auto tag : {"tag_flash", "tag_brass"})
+                    if (const auto a = BindPlace(models[i].model, tag), b = BindPlace(view, tag); a && b)
+                    {
+                        offset += *b - *a;
+                        ++common;
+                    }
+                if (!common)
+                {
+                    told += std::format(" {} kept (no barrel tag to line the view gun up with)", ModelName(models[i].model));
+                    continue;
+                }
+                offset /= static_cast<float>(common);
+                const auto bytes = static_cast<const std::uint8_t*>(models[i].model);
+                const auto worldNames = *reinterpret_cast<const std::uint16_t* const*>(bytes + 8);
+                const auto viewNames = *reinterpret_cast<const std::uint16_t* const*>(static_cast<const std::uint8_t*>(view) + 8);
+                const std::uint16_t worldRoot = worldNames && !IsBadReadPtr(worldNames, 2) ? worldNames[0] : 0;
+                const std::uint16_t viewRoot = viewNames && !IsBadReadPtr(viewNames, 2) ? viewNames[0] : 0;
+                // everything hung on this gun must find its tag on the view gun, or hang on the root
+                bool fits = viewRoot != 0;
+                for (std::uint16_t j = 1; j < numModels && fits; ++j)
+                    if (j != i && models[j].parentModel == i && !ModelHasBone(view, models[j].boneName) &&
+                        models[j].boneName != worldRoot)
+                        fits = false;
+                if (!fits)
+                {
+                    told += std::format(" {} kept (a tag missing on the view model)", ModelName(models[i].model));
+                    static std::set<const void*> shown;   // (once per model: the two models' bones, to see which tags differ)
+                    if (shown.insert(models[i].model).second)
+                    {
+                        const auto boneList = [](const void* model) {
+                            const auto bytes = static_cast<const std::uint8_t*>(model);
+                            const auto count = CountBones(model);
+                            const auto names = *reinterpret_cast<const std::uint16_t* const*>(bytes + 8);
+                            const auto base = *reinterpret_cast<const float* const*>(bytes + 0x1C);
+                            std::string text;
+                            if (!names || IsBadReadPtr(names, count * 2))
+                                return text;
+                            for (std::uint32_t b = 0; b < count; ++b)
+                            {
+                                text += std::format(" {}", TagText(names[b]));
+                                if (base && !IsBadReadPtr(base, count * 32))
+                                    text += std::format("({:.1f},{:.1f},{:.1f})", base[b * 8 + 4], base[b * 8 + 5], base[b * 8 + 6]);
+                            }
+                            return text;
+                        };
+                        std::string hung;
+                        for (std::uint16_t j = 1; j < numModels; ++j)
+                            if (models[j].parentModel == i)
+                                hung += std::format(" {}", TagText(models[j].boneName));
+                        LOG_INFO("T6: {} bones:{} | {} bones:{} | hung on it at:{}", ModelName(models[i].model),
+                                 boneList(models[i].model), ModelName(view), boneList(view), hung);
+                    }
+                    continue;
+                }
+                swapped[i].model = view;
+                for (int axis = 0; axis < 3; ++axis)   // (the gun hangs with no angles: its offset is along the hand's tag)
+                    swapped[i].position[axis] = models[i].position[axis] - offset[axis];
+                for (std::uint16_t j = 1; j < numModels; ++j)
+                    if (j != i && models[j].parentModel == i && models[j].boneName == worldRoot && !ModelHasBone(view, worldRoot))
+                    {
+                        swapped[j].boneName = viewRoot;
+                        for (int axis = 0; axis < 3; ++axis)
+                            swapped[j].position[axis] = models[j].position[axis] + offset[axis];
+                    }
+                bones = static_cast<std::uint32_t>(static_cast<int>(bones) + more);
+                any = true;
+            }
+            // (once per player and set of models: what was swapped and where the muzzles sit in each)
+            static std::set<std::string> logged;
+            std::string key = std::to_string(handle);
+            for (std::uint16_t i = 0; i < numModels; ++i)
+                key += std::format(":{}", models[i].model);
+            if (logged.size() < 400 && logged.insert(key).second)
+            {
+                std::string list;
+                for (std::uint16_t i = 0; i < numModels; ++i)
+                {
+                    const auto name = ModelName(models[i].model);
+                    const auto now = ModelName(swapped[i].model);
+                    list += std::format(" [{}] {}{} on {}:{} at ({:.1f},{:.1f},{:.1f}) angles ({:.1f},{:.1f},{:.1f});", i,
+                                        name ? name : "?", swapped[i].model != models[i].model ? std::format(" -> {}", now ? now : "?") : std::string(),
+                                        swapped[i].parentModel, TagText(swapped[i].boneName),
+                                        swapped[i].position[0], swapped[i].position[1], swapped[i].position[2],
+                                        swapped[i].angles[0], swapped[i].angles[1], swapped[i].angles[2]);
+                    if (swapped[i].model != models[i].model)
+                    {
+                        const auto a = BindPlace(models[i].model, "tag_flash"), b = BindPlace(swapped[i].model, "tag_flash");
+                        if (a && b)
+                            list += std::format(" muzzle world ({:.2f},{:.2f},{:.2f}) view ({:.2f},{:.2f},{:.2f});", a->x, a->y,
+                                                a->z, b->x, b->y, b->z);
+                    }
+                }
+                LOG_INFO("T6: player {} DObj, {} bones:{}{}", handle, bones, list, told);
+            }
+            return Com_ClientDObjCreate_Trampoline(any ? swapped.data() : models, numModels, tree, handle, localClientNum);
+        }
+    }  // namespace
+
+    namespace
+    {
+#endif  // IRIS_RT
         // (the film's players' guns: see CG_SetNextSnap_Hook, below the guns it reads)
         typedef void(__cdecl * CG_SetNextSnap_t)(int localClientNum, std::uint8_t* snapshot);
         CG_SetNextSnap_t CG_SetNextSnap_Trampoline = nullptr;
@@ -3117,6 +3363,11 @@ namespace IWXMVM::T6::Props
         Components::KillstreakLogic::UseBlackOps2();
         HookManager::CreateHook(GetGameAddresses().R_AddDObjToScene(), reinterpret_cast<std::uintptr_t>(R_AddDObjToScene_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&R_AddDObjToScene_Trampoline));
+#ifdef IRIS_RT
+        HookManager::CreateHook(GetGameAddresses().Com_ClientDObjCreate(),
+                                reinterpret_cast<std::uintptr_t>(Com_ClientDObjCreate_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&Com_ClientDObjCreate_Trampoline));
+#endif
         HookManager::CreateHook(GetGameAddresses().R_AddBrushModelToScene(),
                                 reinterpret_cast<std::uintptr_t>(R_AddBrushModelToScene_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&R_AddBrushModelToScene_Trampoline));
@@ -3572,8 +3823,54 @@ namespace IWXMVM::T6::Props
         LOG_INFO("T6: the pack {} is asked for, but packs are left out for now", zone);
     }
 
+#ifdef IRIS_RT
+    namespace
+    {
+        // The map's own lens flares are effects (mp_la: lens_flares/fx_lf_mp_la_sun1, drawn with the superflare material
+        // gfx_fxt_superflare_mp_la_sun1), so the sun-flare dvars the clean picture turns off (LightingLab.inl RtCleanPicture)
+        // do not reach them, and they painted a glow over the ray-traced sky. While the traced picture is shown their
+        // FxEffectDef element counts (+8 looping, +10 one-shot, +12 emission) are 0, and put back after.
+        std::map<std::uint8_t*, std::array<std::int16_t, 3>> hiddenFlares;
+        void HideLensFlares(bool hide)
+        {
+            constexpr std::int32_t ASSET_TYPE_FX_DEF = 33;
+            if (hide && hiddenFlares.empty())
+            {
+                ForEachAsset([&](const XAssetEntry& entry) {
+                    if (entry.type != ASSET_TYPE_FX_DEF || IsBadWritePtr(const_cast<void*>(entry.header), 16))
+                        return;
+                    const auto def = static_cast<std::uint8_t*>(const_cast<void*>(entry.header));
+                    const auto name = *reinterpret_cast<const char* const*>(def);
+                    if (!name || IsBadReadPtr(name, 4))
+                        return;
+                    const std::string_view text(name);
+                    if (text.find("lens_flare") == text.npos && text.find("fx_lf_") == text.npos && text.find("superflare") == text.npos)
+                        return;
+                    auto counts = reinterpret_cast<std::int16_t*>(def + 8);
+                    hiddenFlares.emplace(def, std::array<std::int16_t, 3>{counts[0], counts[1], counts[2]});
+                    counts[0] = counts[1] = counts[2] = 0;
+                    LOG_INFO("T6: lens flare {} hidden while ray tracing", text);
+                });
+                if (hiddenFlares.empty())
+                    hiddenFlares.emplace(nullptr, std::array<std::int16_t, 3>{});   // (none on this map: not searched again)
+            }
+            else if (!hide && !hiddenFlares.empty())
+            {
+                for (const auto& [def, counts] : hiddenFlares)
+                    if (def && !IsBadWritePtr(def + 8, 6))
+                        std::memcpy(def + 8, counts.data(), 6);
+                hiddenFlares.clear();
+            }
+        }
+    }  // namespace
+
+#endif  // IRIS_RT
+
     void Update()
     {
+#ifdef IRIS_RT
+        HideLensFlares(Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo && D3D11::RtPictureClean());
+#endif
         if (probeBuffersAsked.exchange(false))
             ProbeBuffers();
         if (campaignModelsAsked.exchange(false))
@@ -3739,6 +4036,13 @@ namespace IWXMVM::T6::Props
 
     void OnFilmStarted()
     {
+#ifdef IRIS_RT
+        hiddenFlares.clear();   // (the last map's effects are freed: nothing to put back)
+        {   // (the last film's models may be freed: their view models are found again)
+            std::lock_guard lock(viewGunMutex);
+            viewGunOf.clear();
+        }
+#endif
         // (another map's floors)
         walkedHeights.clear();
         groundCells.clear();

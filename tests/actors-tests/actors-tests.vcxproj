@@ -54,7 +54,7 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <!-- this folder first, so the core sources get this StdInclude.hpp instead of the game's -->
-      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)core\src;$(SolutionDir)core\third-party\glm;$(SolutionDir)core\third-party\json\single_include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)core\src;$(SolutionDir)core\third-party\glm;$(SolutionDir)core\third-party\json\single_include;$(SolutionDir)core\third-party\tinyexr;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>WIN32;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
@@ -131,6 +131,11 @@
     <ClCompile Include="..\..\core\src\Setup\TextureBuild.cpp" />
     <ClCompile Include="..\..\core\src\Utilities\Deflate.cpp" />
     <ClCompile Include="..\..\core\src\Utilities\Sha1.cpp" />
+    <ClCompile Include="..\..\core\src\Addons\AddonPackage.cpp" />
+    <ClCompile Include="..\..\core\third-party\tinyexr\miniz.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
     <ClCompile Include="ActorLogicTests.cpp" />
     <ClCompile Include="AnimationCatalogTests.cpp" />
     <ClCompile Include="AnimationPackTests.cpp" />
@@ -214,6 +219,7 @@
     <ClCompile Include="QualityLogicTests.cpp" />
     <ClCompile Include="RestartLogicTests.cpp" />
     <ClCompile Include="SurfaceTests.cpp" />
+    <ClCompile Include="AddonsTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="StdInclude.hpp" />

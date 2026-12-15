@@ -14,6 +14,7 @@ namespace IWXMVM::UI::PanelLogic
         Scene,   // the actors and the demo's players
         ReShade, // ReShade's effects: on and off, their values and keys
         Record,
+        Addons,  // the features that are downloaded when they are wanted (Ray Tracing is the first)
 
         Count,
     };

@@ -23,6 +23,7 @@
 #include "Components/Credits.hpp"
 #include "Components/ShortcutsWindow.hpp"
 #include "Components/PlayersMenu.hpp"
+#include "Components/AddonsMenu.hpp"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -51,6 +52,7 @@ namespace IWXMVM::UI
             ActorsMenu,
             Shortcuts,
             PlayersMenu,
+            AddonsMenu,
 
             Count,
         };
@@ -203,12 +205,12 @@ namespace IWXMVM::UI
             std::make_unique<DebugPanel>(),      std::make_unique<ControlsMenu>(), std::make_unique<Preferences>(),
             std::make_unique<PlayerAnimation>(), std::make_unique<Credits>(),      std::make_unique<KillsMenu>(),
             std::make_unique<Loadouts>(),        std::make_unique<ActorsMenu>(),   std::make_unique<ShortcutsWindow>(),
-            std::make_unique<PlayersMenu>(),
+            std::make_unique<PlayersMenu>(),     std::make_unique<AddonsMenu>(),
         };
 
         Tab selectedTab = Tab::Demo;
-        std::array<Page, static_cast<std::size_t>(Tab::Count)> pages = {Page::Browse, Page::None, Page::None,
-                                                                        Page::Actors, Page::None,   Page::None};
+        std::array<Page, static_cast<std::size_t>(Tab::Count)> pages = {Page::Browse, Page::None, Page::None, Page::Actors,
+                                                                        Page::None,   Page::None, Page::None};
         bool isInitialized = false;
         std::uint32_t initializeCount = 0;
         bool uiComponentsInitialized = false;

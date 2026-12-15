@@ -36,6 +36,7 @@ namespace IWXMVM::UI
             {Tab::Scene, ICON_FA_PERSON, "Scene", "scene"},
             {Tab::ReShade, ICON_FA_WAND_MAGIC_SPARKLES, "ReShade", "reshade"},
             {Tab::Record, ICON_FA_CIRCLE, "Record", "record"},
+            {Tab::Addons, ICON_FA_PUZZLE_PIECE, "Addons", "addons"},
         }};
 
         struct PageButton
@@ -329,6 +330,9 @@ namespace IWXMVM::UI
                 break;
             case Tab::Record:
                 UIManager::Get().GetUIComponent(UI::Component::CaptureMenu)->Render();
+                break;
+            case Tab::Addons:
+                UIManager::Get().GetUIComponent(UI::Component::AddonsMenu)->Render();
                 break;
             default:
                 break;

@@ -58,6 +58,22 @@ struct D2D1_PIXEL_FORMAT
 #include "UI/UIManager.hpp"
 #include "UI/Components/CaptureMenu.hpp"
 #include "Utilities/HookManager.hpp"
+#ifdef IRIS_RT
+// the ray traced lighting, the Ray Tracing addon's part of the plugin (it does nothing until the addon is installed and
+// switched on in the Addons tab; see LightingLab.inl)
+#include "Graphics/Graphics.hpp"
+#include "UI/Components/DemoLoader.hpp"
+#include "LightingLabShader.hpp"
+#include <intrin.h>
+#include "XAudio2Abi.hpp"   // not <xaudio2.h>: see the note in that file
+#include <wrl/client.h>
+#include <bit>
+#include <chrono>
+#include <execution>
+#include <future>
+#include <numeric>
+#include <tlhelp32.h>
+#endif
 
 namespace IWXMVM::D3D11
 {
@@ -1668,10 +1684,16 @@ namespace IWXMVM::D3D11
 
         void HookRetro();
         void RetroForget();
+#ifdef IRIS_RT
+        void ReleaseLightingLab();
+#endif
 
         void ReleaseDevice()
         {
             RetroForget();
+#ifdef IRIS_RT
+            ReleaseLightingLab();
+#endif
             Components::ExternalPropRenderer::ReleaseDevice();
             ReleaseBackBufferView();
             ReleaseScreenBlur();
@@ -5580,6 +5602,9 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
             }
         }
 
+#ifdef IRIS_RT
+        template <class Draw> void RunEffectDraw(ID3D11DeviceContext* ctx, Draw draw);
+#endif
         // A draw of a context, hooked: Slot its place in the context's functions, N 0 the device's context's and 1 the
         // deferred ones' (each calls only what it replaced)
         template <std::size_t Slot, std::size_t N, typename... Args> struct RetroDraw
@@ -5598,7 +5623,13 @@ float4 effectsMatteOverPass(VS_OUTPUT input) : SV_Target
                         return;
                     }
                 }
-                original(of, args...);
+#ifdef IRIS_RT
+                // (the game's effects drawn again for the ray traced picture's effect layer)
+                if (of == context && !retroOwnDrawing)
+                    RunEffectDraw(of, [&] { original(of, args...); });
+                else
+#endif
+                    original(of, args...);
             }
             static void Install(void** vtable, void** other)
             {
@@ -6840,6 +6871,12 @@ float4 ps(VS_OUT input) : SV_Target
             }
             state.Restore();
         }
+
+#ifdef IRIS_RT
+        #include "RtViewmodel.inl"
+        #include "EffectLayer.inl"
+        #include "LightingLab.inl"
+#endif
 
         // The sky: each pixel's direction from the view, the image's place for it (a panorama's, or a photo's from the
         // horizon up) or the gradient's colour, where the depth buffer has nothing; softly at the edges (the part of a
@@ -12267,17 +12304,27 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 DrawRetro(swapChain);
                 // (the flare first when the depth of field blurs it too)
                 const bool flareBlurred = Components::LensFlare::GetSettings().blurredByDepthOfField;
-                if (flareBlurred)
+#ifdef IRIS_RT
+                // (the clean picture leaves the lens flare and lens dirt overlays out, while the ray tracing is on)
+                const bool overlays = !rtCleanPictureNow;
+#else
+                constexpr bool overlays = true;
+#endif
+                if (flareBlurred && overlays)
                     DrawLensFlare(swapChain);
                 DrawScreenBlur(swapChain);
-                if (!flareBlurred)
+                if (!flareBlurred && overlays)
                     DrawLensFlare(swapChain);
                 DrawScreenBlur(swapChain, true);
                 DrawLensRain(swapChain);
-                DrawLensDirt(swapChain);
+                if (overlays)
+                    DrawLensDirt(swapChain);
                 DrawLens(swapChain);
                 DrawShutter(swapChain);
                 DrawStreamPass(swapChain);
+#ifdef IRIS_RT
+                CaptureLightingLabFrame();
+#endif
             }
             catch (const std::exception& e)
             {
@@ -12302,9 +12349,16 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
             {
                 // (the layer for the stream of the effects alone, empty for this frame's)
                 PrepareEffectsLayer(swapChain);
+#ifdef IRIS_RT
+                PollLightingLabRequest();
+#endif
                 if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
                     ProbeRequestedDepth();
                 DrawSky(swapChain);
+#ifdef IRIS_RT
+                try { DrawLightingLab(swapChain); }
+                catch (const std::bad_alloc&) { RtSwitchOff("the game ran out of memory"); }   // (not every frame again: it is a 32-bit game)
+#endif
                 DrawOcclusion(swapChain);
                 DrawShine(swapChain);
                 DrawVolumetrics(swapChain);
@@ -12870,6 +12924,295 @@ float4 main(PS_INPUT input) : SV_Target
         retroPixelSize = std::clamp(retro.pixelSize, 1, 16);
         retroTextures = retro.blockyTextures ? 1 + std::clamp(retro.textureDetail, 0, 6) : 0;
     }
+
+#ifdef IRIS_RT
+    namespace
+    {
+        std::mutex sceneObjectsMutex;
+        std::vector<SceneObject> sceneObjects;
+        std::optional<std::vector<SceneObject>> sealedObjects;
+        std::vector<EffectLight> effectLights, sealedLights;
+        // (nothing is noted while ray tracing is off, or the addon: the game's frames go on as they did)
+        bool RtNoting()
+        {
+            return rtAddonOn.load(std::memory_order_relaxed) && labSettings.enabled && rtSettings.enabled;
+        }
+    }
+
+    bool RayTracingWanted()
+    {
+        return RtNoting();
+    }
+
+    void SetRayTracingAddon(const std::optional<std::filesystem::path>& folder)
+    {
+        {
+            std::lock_guard lock(rtAddonMutex);
+            rtAddonWanted = folder;
+        }
+        rtAddonChanged.store(true);
+    }
+
+    bool RayTracingAddonActive()
+    {
+        // (still active while it is being switched off: its helper program is closed then)
+        return rtAddonOn.load() || rtAddonClosing.load();
+    }
+
+    void DrawRayTracingPanels()
+    {
+        if (!rtAddonOn.load())
+            return;
+        DrawLightingLabControls();
+        DrawLedScreenEditor();
+        DrawMapMaterialEditor();
+        DrawActorMaterialEditor();
+    }
+
+    void NoteEffectLight(const EffectLight& light)
+    {
+        if (!RtNoting())
+            return;
+        std::lock_guard lock(sceneObjectsMutex);
+        if (effectLights.size() < 64)
+            effectLights.push_back(light);
+    }
+
+    std::vector<EffectLight> GetEffectLights()
+    {
+        std::lock_guard lock(sceneObjectsMutex);
+        return sealedLights;
+    }
+
+    bool PlayerViewGuns()
+    {
+        return rtAddonOn.load(std::memory_order_relaxed) && rtSettings.playerViewGuns;
+    }
+
+    bool RtPictureClean()
+    {
+        return rtCleanPictureNow;
+    }
+
+    void NoteSceneObject(const void* object, int kind, int entity)
+    {
+        if (!RtNoting())
+            return;
+        std::lock_guard lock(sceneObjectsMutex);
+        if (sceneObjects.size() >= 512 || std::any_of(sceneObjects.begin(), sceneObjects.end(), [object](const SceneObject& o) { return !o.rigid && o.object == object; }))
+            return;
+        sceneObjects.push_back({object, kind, entity, {}, {}, {}});
+    }
+
+    void NoteRigidSceneModel(const void* model, const RigidScenePlacement& placement)
+    {
+        if (!RtNoting())
+            return;
+        std::lock_guard lock(sceneObjectsMutex);
+        if (sceneObjects.size() >= 512)
+            return;
+        const auto same = [&](const SceneObject& noted) {
+            return noted.object == model && noted.rigid && noted.rigid->origin == placement.origin &&
+                   noted.rigid->rotation == placement.rotation && noted.rigid->scale == placement.scale;
+        };
+        if (std::none_of(sceneObjects.begin(), sceneObjects.end(), same))
+            sceneObjects.push_back({model, 0, -1, placement, {}, {}});
+    }
+
+    void SealSceneObjects()
+    {
+        if (!RtNoting())
+            return;
+        std::lock_guard lock(sceneObjectsMutex);
+        sealedLights = std::move(effectLights);
+        effectLights.clear();
+        for (auto& noted : sceneObjects)
+        {
+            if (noted.rigid)
+                continue;
+            const auto* object = static_cast<const std::uint8_t*>(noted.object);
+            if (IsBadReadPtr(object, 0x7c))
+                continue;
+            noted.header.assign(object, object + 0x7c);
+            const std::size_t bytes = noted.header[10] * 32u;
+            std::uint32_t address = 0;
+            std::memcpy(&address, noted.header.data() + 0x54, 4);
+            const auto* poses = reinterpret_cast<const std::uint8_t*>(static_cast<std::uintptr_t>(address));
+            if (bytes && poses && !IsBadReadPtr(poses, bytes))
+                noted.poses.assign(poses, poses + bytes);
+        }
+        sealedObjects = std::move(sceneObjects);
+        sceneObjects.clear();
+    }
+
+    std::optional<std::vector<SceneObject>> TakeSceneObjects()
+    {
+        std::lock_guard lock(sceneObjectsMutex);
+        return std::exchange(sealedObjects, std::nullopt);
+    }
+
+    bool ShouldSuppressNativeLights()
+    {
+        return labSuppressesNativeLights.load(std::memory_order_relaxed);
+    }
+
+    bool RayTracingOwnsCustomLights()
+    {
+        return labOwnsCustomLights.load(std::memory_order_relaxed);
+    }
+
+    void SetLabLights(std::span<const LabLight> lights)
+    {
+        std::lock_guard lock(labMutex);
+        labLights.assign(lights.begin(), lights.begin() + std::min<std::size_t>(lights.size(), 8));
+    }
+
+    void SetLabGeometry(std::shared_ptr<const LabGeometry> geometry)
+    {
+        std::lock_guard lock(labMutex);
+        if (geometry != labGeometry)
+            labOwnsFilmGrade.store(false);
+        labGeometry=std::move(geometry);
+    }
+
+    bool ShouldBypassNativeFilmGrade()
+    {
+        return labOwnsFilmGrade.load();
+    }
+
+    bool IsLedScreenPicking() { return rtLedPicking; }
+    void CancelLedScreenPicking() { CancelRtLedPicking(); }
+    void PickLedScreen(float u, float v) { SelectRtLedFromView({u, v}); }
+    void DrawLedScreenEditor() { DrawRtLedEditor(rtOpenEditor == RtSurfaceEditor::Screen); }
+    bool IsMapMaterialPicking() { return rtWorldPicking; }
+    void CancelMapMaterialPicking() { rtWorldPicking = false; }
+    void PickMapMaterial(float u, float v) { SelectRtWorldMaterial({u, v}); }
+    void DrawMapMaterialEditor() { DrawRtWorldMaterialEditor(rtOpenEditor == RtSurfaceEditor::Map); }
+    bool IsActorPicking() { return rtActorPicking; }
+    void CancelActorPicking() { rtActorPicking = false; rtActorMessage.clear(); }
+    void PickActorPart(float u, float v) { RtActorPickFromView({u, v}); }
+    void DrawActorMaterialEditor() { DrawRtActorEditor(rtOpenEditor == RtSurfaceEditor::Actor); rtOpenEditor = RtSurfaceEditor::None; }
+
+    bool IsSurfacePicking() { return rtSurfacePicking; }
+    void CancelSurfacePicking() { rtSurfacePicking = false; rtSurfaceMessage.clear(); }
+    void PickSurface(float u, float v) { SelectRtSurface({u, v}); }
+
+    void DrawSurfaceSelection(float x, float y, float width, float height)
+    {
+        const auto now = GetTickCount64();
+        if (now < rtScreenPreviewUntil && rtLedSelected) {
+            auto* draw = ImGui::GetWindowDrawList();
+            draw->PushClipRect({x, y}, {x + width, y + height}, true);
+            const auto line = [&](glm::vec3 a, glm::vec3 b) {
+                const auto p = GFX::WorldToScreen(a), q = GFX::WorldToScreen(b);
+                if (p && q) draw->AddLine({p->x,p->y}, {q->x,q->y}, IM_COL32(255,190,64,220), 2.f);
+            };
+            const auto& panel = *rtLedSelected;
+            if (panel.curve.size() >= 2) {
+                for (std::size_t i = 1; i < panel.curve.size(); ++i) {
+                    const auto a = panel.curve[i-1], b = panel.curve[i];
+                    line({a.x,a.y,panel.top}, {b.x,b.y,panel.top});
+                    line({a.x,a.y,panel.bottom}, {b.x,b.y,panel.bottom});
+                }
+                for (const auto p : {panel.curve.front(), panel.curve.back()})
+                    line({p.x,p.y,panel.top}, {p.x,p.y,panel.bottom});
+            } else {
+                const auto toPlane = glm::transpose(glm::mat3(glm::vec3(panel.u), glm::vec3(panel.v), panel.normal));
+                if (std::abs(glm::determinant(toPlane)) > 1e-10f) {
+                    const auto fromPlane = glm::inverse(toPlane);
+                    const float height = glm::dot(panel.center, panel.normal);
+                    const auto corner = [&](float u, float v) { return fromPlane * glm::vec3(u-panel.u.w,v-panel.v.w,height); };
+                    line(corner(0,0),corner(1,0)); line(corner(1,0),corner(1,1));
+                    line(corner(1,1),corner(0,1)); line(corner(0,1),corner(0,0));
+                }
+            }
+            draw->PopClipRect();
+        }
+        if (now > rtSurfaceMarkedUntil) return;
+        const auto mesh = rtWorldPickedMesh.lock();
+        if (!mesh) return;
+        { std::lock_guard lock(labMutex); if (mesh != labGeometry) return; }
+        const auto& part = mesh->materialRanges[rtWorldPickedRange];
+        auto* draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect({x, y}, {x + width, y + height}, true);
+        const auto end = std::min<std::size_t>(mesh->triangles.size(), part.first + std::min(part.count, 3072u));
+        for (std::size_t i = part.first; i + 2 < end; i += 3) {
+            const auto a = GFX::WorldToScreen(mesh->triangles[i]);
+            const auto b = GFX::WorldToScreen(mesh->triangles[i + 1]);
+            const auto c = GFX::WorldToScreen(mesh->triangles[i + 2]);
+            if (a && b && c) draw->AddTriangle({a->x,a->y}, {b->x,b->y}, {c->x,c->y}, IM_COL32(255,190,64,180), 1.0f);
+        }
+        draw->PopClipRect();
+    }
+
+    void DrawLightingLabControls()
+    {
+        DrawRtSceneControls();
+        if (ImGui::Button(rtSurfacePicking ? "Cancel surface picking" : "Pick surface")) {
+            rtSurfacePicking = !rtSurfacePicking;
+            rtSurfaceMessage.clear();
+            if (rtSurfacePicking) {
+                CancelRtLedPicking();
+                rtWorldPicking = false;
+                rtActorPicking = false;
+            }
+        }
+        if (rtSurfacePicking) ImGui::TextWrapped("Click a visible map part, character, weapon, or screen. Esc cancels.");
+        if (!rtSurfaceMessage.empty()) ImGui::TextWrapped("%s", rtSurfaceMessage.c_str());
+        if (!ImGui::TreeNode("Legacy Lighting Lab")) return;
+        ImGui::Checkbox("Enable legacy lighting controls", &labSettings.enabled);
+        ImGui::TextWrapped("Compatibility controls for the original fog, shadow maps, and SSR.");
+        ImGui::Checkbox("Two test spotlights (orange / blue)", &labSettings.fixtures);
+        ImGui::Checkbox("Custom world shadows", &labSettings.shadows);
+        ImGui::Checkbox("Depth diagnostic", &labSettings.diagnostic);
+        ImGui::Checkbox("Light 1 shadow-map diagnostic", &labSettings.shadowDiagnostic);
+        ImGui::Combo("Depth interpretation", &labSettings.depthSource, "Linear distance\0Normal Z\0Reversed Z\0");
+        ImGui::SliderFloat("Fog density", &labSettings.density, 0.0f, 0.004f, "%.5f");
+        ImGui::SliderFloat("Scattering gain", &labSettings.gain, 0.0f, 10.0f);
+        ImGui::SliderFloat("Fog distance", &labSettings.distance, 100.0f, 10000.0f);
+        ImGui::SliderFloat("Ambient haze", &labSettings.ambient, 0.0f, 0.5f);
+        ImGui::SliderFloat("Forward scattering", &labSettings.anisotropy, -0.75f, 0.75f);
+        ImGui::SliderInt("Ray samples", &labSettings.steps, 16, 128);
+        ImGui::SliderFloat("Fog turbulence", &labSettings.noise, 0.0f, 1.0f);
+        ImGui::SliderFloat("Turbulence scale", &labSettings.noiseScale, 0.001f, 0.05f, "%.3f");
+        ImGui::SliderFloat("Height falloff", &labSettings.heightFalloff, 0.0f, 0.02f, "%.4f");
+        ImGui::DragFloat("Fog reference height", &labSettings.fogHeight, 1.0f);
+        ImGui::TextWrapped("SSR receivers use explicitly selected material names on static map and opaque props, at any orientation. Unselected materials receive no custom SSR. Native specular textures and animated/transparent receivers are not integrated yet.");
+        ImGui::SliderFloat("Material SSR strength", &labSettings.reflectionStrength, 0.0f, 1.0f);
+        ImGui::Checkbox("Reflection receiver mask", &labSettings.materialDiagnostic);
+        if(ImGui::TreeNode("Reflective material selection")) {
+            if(ImGui::Button("Select static material at view center")) {
+                const auto name=PickLabMaterial({0.5f,0.5f});
+                if(!name.empty())labReflectiveMaterials[name]={0.5f,0.4f,0.0f};
+            }
+            static char filter[128]{};ImGui::InputText("Find material",filter,sizeof(filter));
+            if(ImGui::Button("Clear reflective materials"))labReflectiveMaterials.clear();
+            std::shared_ptr<const LabGeometry> mesh;{std::lock_guard lock(labMutex);mesh=labGeometry;}
+            std::set<std::string> names;if(mesh)for(const auto& range:mesh->materialRanges)if(!range.material.empty())names.insert(range.material);
+            ImGui::BeginChild("receiver_materials",ImVec2(0,240),true);
+            for(const auto& name:names) {
+                if(filter[0] && name.find(filter)==std::string::npos)continue;
+                ImGui::PushID(name.c_str());
+                bool selected=labReflectiveMaterials.contains(name);
+                if(ImGui::Checkbox(name.c_str(),&selected)) {
+                    if(selected)labReflectiveMaterials[name]={0.5f,0.4f,0.0f};else labReflectiveMaterials.erase(name);
+                }
+                if(selected) {
+                    auto& value=labReflectiveMaterials.at(name);
+                    ImGui::SliderFloat("Reflectivity",&value.x,0,1);
+                    ImGui::SliderFloat("Roughness",&value.y,0,1);
+                    ImGui::SliderFloat("Wet patch variation",&value.z,0,1);
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndChild();ImGui::TreePop();
+        }
+        ImGui::SliderFloat("Debug diffuse overlay", &labSettings.surface, 0.0f, 1.0f);
+        ImGui::TextWrapped("%s", labStatus.c_str());
+        ImGui::TreePop();
+    }
+
+#endif  // IRIS_RT
 
     void SetSurfaceViews(std::vector<SurfaceViews> surfaces, std::vector<std::pair<void*, std::uint32_t>> kinds)
     {

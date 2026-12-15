@@ -155,6 +155,49 @@ namespace IWXMVM::Faults
         return text.empty() ? std::string("none over 4 MB") : text;
     }
 
+#ifdef IRIS_RT
+    // The reserved address space (set aside, nothing behind it) is what kept growing in a long ray-traced session while the committed memory
+    // stayed flat: how many pieces of each size there are, and the largest few with their addresses, to see what it grows in.
+    inline std::string DescribeReserved(std::size_t largest)
+    {
+        struct Piece
+        {
+            std::uint64_t size;
+            std::uintptr_t base;
+        };
+        std::uint64_t counts[3]{}, bytes[3]{};
+        std::vector<Piece> pieces;
+        SYSTEM_INFO system{};
+        GetSystemInfo(&system);
+        const auto end = reinterpret_cast<std::uintptr_t>(system.lpMaximumApplicationAddress);
+        MEMORY_BASIC_INFORMATION region{};
+        for (auto address = reinterpret_cast<std::uintptr_t>(system.lpMinimumApplicationAddress); address < end;)
+        {
+            if (VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) != sizeof(region))
+                break;
+            if (region.State == MEM_RESERVE)
+            {
+                const std::uint64_t size = region.RegionSize;
+                const int bucket = size < (1ull << 20) ? 0 : size < (4ull << 20) ? 1 : 2;
+                ++counts[bucket];
+                bytes[bucket] += size;
+                if (size >= (1ull << 20))
+                    pieces.push_back({size, reinterpret_cast<std::uintptr_t>(region.BaseAddress)});
+            }
+            const auto next = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize;
+            if (next <= address)
+                break;
+            address = next;
+        }
+        std::sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.size > b.size; });
+        std::string text = std::format("{} pieces under 1 MB ({} MB), {} of 1-4 MB ({} MB), {} over 4 MB ({} MB)", counts[0],
+                                       bytes[0] >> 20, counts[1], bytes[1] >> 20, counts[2], bytes[2] >> 20);
+        for (std::size_t i = 0; i < pieces.size() && i < largest; ++i)
+            text += std::format("{} {} MB at {:#x}", i ? "," : "; largest:", pieces[i].size >> 20, pieces[i].base);
+        return text;
+    }
+#endif
+
     // ---- where an address is ----
     // "0x68f9a1b2 (T6iris.Red32n+0x1a1b2)", or the address alone outside every module
     inline std::string DescribeAddress(std::uintptr_t address)

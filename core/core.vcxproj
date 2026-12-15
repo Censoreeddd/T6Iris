@@ -120,6 +120,18 @@
       </Command>
     </PreLinkEvent>
   </ItemDefinitionGroup>
+  <!-- Ray traced lighting: always compiled in. It does nothing until the Ray Tracing addon (the Addons tab) is installed and switched on.
+       IrisRT=0 (msbuild /p:IrisRT=0, or the environment variable) leaves it out: a smaller plugin with no addons -->
+  <PropertyGroup>
+    <IrisRT Condition="'$(IrisRT)'==''">1</IrisRT>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(IrisRT)'=='1'">
+    <ClCompile>
+      <PreprocessorDefinitions>IRIS_RT=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- (/bigobj: D3D11.cpp with the ray tracing in it is a very large unit) -->
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\Components\TakeRecipe.cpp" />
     <ClCompile Include="src\Setup\SetupLogic.cpp" />
@@ -257,6 +269,12 @@
     <ClCompile Include="src\UI\Components\Credits.cpp" />
     <ClCompile Include="src\UI\Components\IntroLogo.cpp" />
     <ClCompile Include="src\UI\Components\UpdateCheck.cpp" />
+    <ClCompile Include="src\UI\Components\AddonsMenu.cpp" />
+    <ClCompile Include="src\Addons\Addons.cpp" />
+    <ClCompile Include="src\Addons\AddonPackage.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="src\UI\Components\Timeline.cpp" />
     <ClCompile Include="src\UI\Components\TimelineGraph.cpp" />
     <ClCompile Include="src\UI\Components\ReloadStrip.cpp" />
@@ -406,6 +424,9 @@
     <ClInclude Include="src\Components\DemoSceneLogic.hpp" />
     <ClInclude Include="src\Components\FilmSummaryLogic.hpp" />
     <ClInclude Include="src\Components\UpdateCheckLogic.hpp" />
+    <ClInclude Include="src\Addons\AddonsLogic.hpp" />
+    <ClInclude Include="src\Addons\AddonPackage.hpp" />
+    <ClInclude Include="src\Addons\Addons.hpp" />
     <ClInclude Include="src\Components\ReloadProfiles.hpp" />
     <ClInclude Include="src\Components\TransitionLogic.hpp" />
     <ClInclude Include="src\Components\KillstreakLogic.hpp" />
@@ -504,6 +525,31 @@
     <ClInclude Include="src\Components\Camera.hpp" />
     <ClInclude Include="src\D3D9.hpp" />
     <ClInclude Include="src\D3D11.hpp" />
+    <ClInclude Include="src\EffectLayer.inl" />
+    <ClInclude Include="src\FxLights.inl" />
+    <ClInclude Include="src\LightingLab.inl" />
+    <ClInclude Include="src\LightingLabShader.hpp" />
+    <ClInclude Include="src\RtActorEditor.inl" />
+    <ClInclude Include="src\RtActors.inl" />
+    <ClInclude Include="src\RtDenoise.inl" />
+    <ClInclude Include="src\RtEmitters.inl" />
+    <ClInclude Include="src\RtEnvironment.inl" />
+    <ClInclude Include="src\RtExposure.inl" />
+    <ClInclude Include="src\RtFilmic.inl" />
+    <ClInclude Include="src\RtGBuffer.inl" />
+    <ClInclude Include="src\RtHelper.inl" />
+    <ClInclude Include="src\RtLedAudio.inl" />
+    <ClInclude Include="src\RtLedEditor.inl" />
+    <ClInclude Include="src\RtLedVideo.inl" />
+    <ClInclude Include="src\RtOutlineRepair.inl" />
+    <ClInclude Include="src\RtPanTest.inl" />
+    <ClInclude Include="src\RtScene.inl" />
+    <ClInclude Include="src\RtSmoke.inl" />
+    <ClInclude Include="src\RtTextureExport.inl" />
+    <ClInclude Include="src\RtTimeOfDay.inl" />
+    <ClInclude Include="src\RtViewmodel.inl" />
+    <ClInclude Include="src\RtWorldMaterialEditor.inl" />
+    <ClInclude Include="src\RtWorldMaterials.inl" />
     <ClInclude Include="src\Renderer.hpp" />
     <ClInclude Include="src\ReShade.hpp" />
     <ClInclude Include="src\ReShadeCarry.hpp" />
@@ -542,6 +588,7 @@
     <ClInclude Include="src\UI\ActorActions.hpp" />
     <ClInclude Include="src\UI\ViewMenu.hpp" />
     <ClInclude Include="src\UI\Components\PlayersMenu.hpp" />
+    <ClInclude Include="src\UI\Components\AddonsMenu.hpp" />
     <ClInclude Include="src\UI\TimelineSelection.hpp" />
     <ClInclude Include="src\UI\CommandDispatch.hpp" />
     <ClInclude Include="src\UI\InputRouting.hpp" />

@@ -115,6 +115,18 @@
       <ModuleDefinitionFile>src\T6iris.def</ModuleDefinitionFile>
     </Link>
   </ItemDefinitionGroup>
+  <!-- Ray traced lighting: always compiled in. It does nothing until the Ray Tracing addon (the Addons tab) is installed and switched on.
+       IrisRT=0 (msbuild /p:IrisRT=0, or the environment variable) leaves it out: a smaller plugin with no addons -->
+  <PropertyGroup>
+    <IrisRT Condition="'$(IrisRT)'==''">1</IrisRT>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(IrisRT)'=='1'">
+    <ClCompile>
+      <PreprocessorDefinitions>IRIS_RT=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- (/bigobj: D3D11.cpp with the ray tracing in it is a very large unit) -->
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ProjectReference Include="..\core\core.vcxproj">
       <Project>{95d6e5c9-d833-4695-9d0e-d7f3643e3e8c}</Project>

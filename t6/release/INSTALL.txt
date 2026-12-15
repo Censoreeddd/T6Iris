@@ -10,6 +10,14 @@ contributors, through Iris Studio; Black Ops II runs with Plutonium's files
 (https://plutonium.pw).
 
 New in 1.4.3:
+- Addons tab. A new tab after Record for add-ons that are not part of the plugin: you
+  install the ones you want, and each can be switched off or removed. The first is Ray
+  Tracing (path-traced lighting and shadows; it needs a graphics card with DXR, the RTX
+  20 series or newer). Download gets an addon from the project's GitHub releases once
+  you say yes (it shows where from and how big it is, and the file is checked against
+  the list before anything is installed); Install from file... takes a package you
+  already have. Nothing is downloaded until you click. An addon's files are in
+  Plugins\T6iris\addons, and Remove deletes them.
 - The Zombies maps' zombies. The regular zombies of the Zombies maps (a body with its
   head and its hat, their eyes glowing), 50 models (T6iris-zombie-models.bin), listed
   together under "Zombies" in the Actors tab, each named for its map. Preferences:

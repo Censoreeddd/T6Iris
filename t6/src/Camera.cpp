@@ -9,6 +9,11 @@
 #include "Mod.hpp"
 #include "Structures.hpp"
 #include "Functions.hpp"
+#ifdef IRIS_RT
+#include "D3D11.hpp"
+#include <array>
+#include <cstring>
+#endif
 #include "Components/CameraManager.hpp"
 #include "Components/CameraShake.hpp"
 #include "Components/LensFlare.hpp"
@@ -22,6 +27,39 @@
 #include "Configuration/PreferencesConfiguration.hpp"
 #include "Utilities/HookManager.hpp"
 #include "Utilities/MathUtils.hpp"
+
+#ifdef IRIS_RT
+// Com_Frame (0x88CBC0), the start of the game's next frame: the one before is handed to the renderer with all its bones
+// computed, and none of this one's are written yet (they go into the same memory, filled anew each frame), so the ray
+// tracer's copy of the actors' bones is taken here. In assembly, to leave every register and the stack as the caller set
+// them. (What the assembly names are at global scope with C linkage, as in Theater.cpp's hooks.)
+extern "C"
+{
+    std::uintptr_t t6irisComFrameTrampoline = 0;
+    void __cdecl T6irisSealSceneBones()
+    {
+        IWXMVM::D3D11::SealSceneObjects();
+    }
+}
+#if defined(_MSC_VER)
+static __declspec(naked) void Com_Frame_Hook()
+{
+    __asm {
+        pushad
+        pushfd
+        call T6irisSealSceneBones
+        popfd
+        popad
+        jmp dword ptr [t6irisComFrameTrampoline]
+    }
+}
+#else
+// (only for syntax checks with other compilers; the plugin is built with MSVC)
+static void Com_Frame_Hook()
+{
+}
+#endif
+#endif
 
 namespace IWXMVM::T6::Camera
 {
@@ -1023,6 +1061,16 @@ namespace IWXMVM::T6::Camera
             GR::SceneSampler43::SupportsCurrentGame());
         if (Components::SceneExport::Get().Supported())
             GR::FxSprites::Install();
+#ifdef IRIS_RT
+        constexpr std::uintptr_t comFrame = 0x88CBC0;
+        constexpr std::array<std::uint8_t, 7> comFrameStart{0x83, 0xEC, 0x0C, 0x53, 0x55, 0x56, 0x57};
+        if (std::memcmp(reinterpret_cast<const void*>(comFrame), comFrameStart.data(), comFrameStart.size()) == 0)
+            HookManager::CreateHook(comFrame, reinterpret_cast<std::uintptr_t>(Com_Frame_Hook), &t6irisComFrameTrampoline);
+        else
+            LOG_WARN("T6: Com_Frame isn't the game's as known: the ray tracer gets no actors");
+
+        Lights::Install();
+#endif
         HookManager::CreateHook(GetGameAddresses().CG_CalcViewValues(),
                                 reinterpret_cast<std::uintptr_t>(CG_CalcViewValues_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&CG_CalcViewValues_Trampoline));
