@@ -144,6 +144,7 @@ struct RtSettings
     float fogDistance = 2500.0f;   // how far the fog reaches
     float fogAnisotropy = 0.35f;   // above 0: glows towards the lights (haze), below: lit from behind the camera
     float fogSunAmount = 1.0f, fogLamps = 1.0f, fogAmbient = 1.0f;   // share of each kind of light in the air
+    float fogLights = 0.5f;   // the editor's own lights (Add > Light) seen in the air, apart from the map's lamps and screens above: a point light's glow, a spot's beam ("rt_fog_lights"; its own default, not the lamps')
     float fogHeight = -100.0f, fogFalloff = 0.0f;   // above this height the fog thins by exp(-falloff x units)
     float fogNoise = 0.0f, fogNoiseSize = 220.0f, fogWind = 0.0f;   // drifting patches
     float fogSky = 0.35f;          // how much of the fog lies over the sky
@@ -225,7 +226,7 @@ template <class Each> void RtLookValues(Each each)
     each("rt_fog_distance", r.fogDistance); each("rt_fog_anisotropy", r.fogAnisotropy);
     each("rt_fog_red", r.fogColor[0]); each("rt_fog_green", r.fogColor[1]); each("rt_fog_blue", r.fogColor[2]);
     // "rt_fog_sun_amount": was "rt_fog_sun", the sun-shaft request key too, so a saved 0 took the sun out of the air
-    each("rt_fog_sun_amount", r.fogSunAmount); each("rt_fog_lamps", r.fogLamps); each("rt_fog_ambient", r.fogAmbient);
+    each("rt_fog_sun_amount", r.fogSunAmount); each("rt_fog_lamps", r.fogLamps); each("rt_fog_lights", r.fogLights); each("rt_fog_ambient", r.fogAmbient);
     each("rt_fog_height", r.fogHeight); each("rt_fog_falloff", r.fogFalloff);
     each("rt_fog_noise", r.fogNoise); each("rt_fog_noise_size", r.fogNoiseSize); each("rt_fog_wind", r.fogWind); each("rt_fog_sky", r.fogSky);
     each("rt_frame_lock", r.frameLock);
@@ -1078,6 +1079,12 @@ static LabGpuTimer labReflectionTimer=[]{LabGpuTimer t;t.name="  reflections";re
 bool rtFrameShown = false;
 int rtCompareFrame = -1;
 bool rtCompareActive = false;
+// The Debug view entries that show the ray-traced lit picture: 7 the static map's light, 8 the denoised one, 10 the game's own materials
+// under the traced light. The editor's lights are the ray tracer's in each of them (traceCustom in DrawLightingLab).
+inline bool RtLitView(int view) { return view == 7 || view == 8 || view == 10; }
+// What the last drawn frame did with the editor's lights, for the Ray Tracing panel's line about them (RtScene.inl)
+int rtLabLightCount = 0;
+bool rtLabLightsTraced = false;
 // Where the traced picture's own sky (an HDRI's, the time of day's) puts its sun, for the editor's lens flare (D3D11::GetRtSkySun,
 // read by T6's Camera.cpp): UploadRtParams writes it on the render thread; 'at' is when (GetTickCount64, 0: the map's sky is the one seen)
 struct RtSkySunState { std::atomic<std::uint64_t> at{0}; std::atomic<bool> visible{false}; std::atomic<float> x{0.0f}, y{0.0f}, z{1.0f}; };
@@ -1376,8 +1383,11 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
     // (time of day and clouds were removed 2026-12-01: the owner changes map lighting with HDRIs only)
     RtEnvironmentUpdate();   // HDRI > Sky Replace image > learned game sky: sets rtEnvironmentView / mode / rotation / scale / tint for this frame
     const bool rtReady=UpdateRtScene() && UploadRtParams();
-    const bool traceCustom = rtReady && !rtSettings.pathTrace && c.options.w == 0 && rtSettings.gbSkip == 0 &&
-        (rtSettings.debugView == 7 || rtSettings.debugView == 8);
+    // The editor's lights (Add > Light) belong to the ray tracer whenever the traced picture is what is on screen: the static map's
+    // light, the denoised one, and the game's own materials under the traced light. Nothing else decides it. (It used to need the legacy
+    // lab's diagnostic boxes off, the G-buffer test switch at zero and view 7 or 8 exactly: with the Debug view on its last entry,
+    // which draws a lit picture too, the lights went back to the game's renderer, which the ray tracer paints over, and stayed there.)
+    const bool traceCustom = rtReady && !rtSettings.pathTrace && RtLitView(rtSettings.debugView);
     for (auto& light : c.lights) light.shadow.x = -1;
     c.lights[0].shadow.w = traceCustom ? 1.0f : 0.0f;
     const auto shadowCount = !traceCustom && count > 0 ? DrawLabShadowMaps(lights,c) : 0;
@@ -1679,6 +1689,21 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
     customLights.suppressNative = rtGBufferReady && !rtSettings.useNativeLights && rtSettings.gbSkip == 0 &&
         !labSettings.diagnostic && !labSettings.shadowDiagnostic && !labSettings.materialDiagnostic &&
         !labSettings.depthProbe && (rtSettings.debugView == 7 || rtSettings.debugView == 8);
+    rtLabLightCount = static_cast<int>(count);
+    rtLabLightsTraced = customLights.traced;
+    {   // (for finding why the lights do or do not light the traced picture: said whenever any part of it changes, not every frame)
+        static std::string lastRoute;
+        static std::uint64_t lastRouteTick = 0;
+        auto route = std::format("{} light{} {} (ray tracing {}, G-buffer {}, debug view {}, legacy diagnostic {}, G-buffer test switch {}, helper {})",
+            count, count == 1 ? "" : "s", customLights.traced ? "lit by the ray tracer" : "left to the game's renderer",
+            rtReady ? "ready" : "not ready", rtGBufferReady ? "drawn" : "not drawn", rtSettings.debugView, static_cast<int>(c.options.w),
+            rtSettings.gbSkip, rtHelperActive ? "on" : "off");
+        const auto now = GetTickCount64();
+        if (route != lastRoute && now - lastRouteTick >= 1000) {   // (a state that flips every frame is told once a second, not every frame)
+            LOG_INFO("Editor lights with ray tracing: {}", route);
+            lastRoute = std::move(route); lastRouteTick = now;
+        }
+    }
     labStatus=std::format("Drawing: {} lights, {} shadow maps, {} samples, {} receiver triangles, {}x{} {}",count,shadowCount,labSettings.steps,receiverTriangles,blurFrameDesc.Width,blurFrameDesc.Height,multisampled?"MS depth":"2D depth");
 }
 

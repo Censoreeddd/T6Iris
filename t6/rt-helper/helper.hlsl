@@ -736,6 +736,7 @@ float3 fogTint()        { return emitters[FOG_ENTRY].posRadius.xyz; }
 float fogSunShare()     { return emitters[FOG_ENTRY].posRadius.w; }
 float fogLampShare()    { return emitters[FOG_ENTRY].normalArea.x; }
 float fogAmbientShare() { return emitters[FOG_ENTRY].normalArea.y; }
+float fogLightShare()   { return emitters[FOG_ENTRY].second.z; }   // the editor's own lights in the air: apart from fogLampShare, the map's lamps and screens (plugin: fogMore[14])
 float fogHash(float3 c) { c=frac(c*0.1031); c+=dot(c,c.yzx+33.33); return frac((c.x+c.y)*c.z); }
 float fogValue(float3 q) {
     float3 c=floor(q), f=frac(q); f=f*f*(3-2*f);
@@ -818,7 +819,7 @@ void fogScatter(uint3 id : SV_DispatchThreadID) {
     // Half of the cells trace rays each frame (a checkerboard that swaps); the others carry what they had to their new place.
     if(known && same && ((f.x+f.y+f.z+frame)&1)!=0) { fogWrite(FOG_BASE+16+n*4,before); return; }
     float3 light=fogLight(p,false);
-    light+=sceneVolumeLight(p,view)*fogLampShare();
+    light+=sceneVolumeLight(p,view)*fogLightShare();
     float3 sdir=normalize(sun.xyz);
     if(sun.w>0 && fogSunShare()>0 && !traceAny(p,sdir,30000)) light+=cloudShadow(p,sdir)*sunColor.rgb*sun.w*0.75*fogPhase(dot(view,sdir))*fogSunShare()*smokeTransmittance(p,sdir,1500,8);   // shafts cut by smoke; the particles are lit from these cells, so smoke shades itself
     LightList list=lightsAt(p); uint count=list.count;
@@ -965,7 +966,7 @@ float4 mirrorSurface(float3 p,float3 origin,float3 r) {
         float reach=min(th,fogA.w), pass=exp(-fogDensityAt(origin+r*(reach*0.5),reach/3)*reach/3);
         [loop] for(int k=2;k>=0;k--) {
             float3 q=origin+r*(reach*(k+0.5)/3);
-            float3 air=fogLight(q,true)+sceneVolumeLight(q,r)*fogLampShare();
+            float3 air=fogLight(q,true)+sceneVolumeLight(q,r)*fogLightShare();
             seen=seen*pass+air*fogTint()*fogA.y*(1-pass);
         }
     }

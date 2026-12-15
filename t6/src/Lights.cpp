@@ -851,21 +851,26 @@ namespace IWXMVM::T6::Lights
             return placed;
         }
 
+        // What the light shows in the air (the Look tab's Volumetric light): its beam or glow, whoever lights the scene with it
+        void AddVolume(const LightLogic::State& state, const LightLogic::Placed& placed,
+                       std::vector<D3D11::VolumeLight>& volume)
+        {
+            const bool spot = state.kind == Types::LightKind::Spot && glm::length(placed.direction) > 0.001f;
+            volume.push_back({.position = placed.position,
+                              .radius = state.radius,
+                              .color = glm::vec3(state.color) / std::max({state.color.r, state.color.g,
+                                                                          state.color.b, 0.0001f}),
+                              .intensity = std::max({state.color.r, state.color.g, state.color.b}),
+                              .direction = spot ? glm::normalize(placed.direction) : glm::vec3(0.0f, 0.0f, 1.0f),
+                              .cone = spot ? state.cone : 0.0f,
+                              .softness = state.softness});
+        }
+
+        // What the light gives the game's own scene: the game lights its surfaces with it
         void SubmitLight(const Types::Actor& actor, const LightLogic::State& placedState,
-                         const LightLogic::Placed& placed, std::vector<D3D11::VolumeLight>& volume, bool& spotUsed)
+                         const LightLogic::Placed& placed, bool& spotUsed)
         {
             const auto* state = &placedState;
-            {
-                const bool spot = state->kind == Types::LightKind::Spot && glm::length(placed.direction) > 0.001f;
-                volume.push_back({.position = placed.position,
-                                  .radius = state->radius,
-                                  .color = glm::vec3(state->color) / std::max({state->color.r, state->color.g,
-                                                                               state->color.b, 0.0001f}),
-                                  .intensity = std::max({state->color.r, state->color.g, state->color.b}),
-                                  .direction = spot ? glm::normalize(placed.direction) : glm::vec3(0.0f, 0.0f, 1.0f),
-                                  .cone = spot ? state->cone : 0.0f,
-                                  .softness = state->softness});
-            }
             if (state->kind == Types::LightKind::Spot && !spotUsed)
             {
                 spotUsed = true;
@@ -1250,11 +1255,15 @@ namespace IWXMVM::T6::Lights
             labLights.push_back({placed.position, state->radius, placed.direction,
                                  state->kind == Types::LightKind::Spot ? std::cos(outer) : -1.0f, state->color,
                                  std::cos(outer * std::clamp(1.0f - state->softness, 0.01f, 0.99f))});
+#endif
+            // (its beam and glow in the air: drawn over the picture whoever lights the scene with it, the ray tracer's picture too)
+            AddVolume(*state, placed, volume);
+#ifdef IRIS_RT
             // (the ray tracer lights with these, the first eight: the game's lights would be a second set of the same)
             if (traced && labLights.size() <= 8)
                 continue;
 #endif
-            SubmitLight(actor, *state, placed, volume, spotUsed);
+            SubmitLight(actor, *state, placed, spotUsed);
         }
 #ifdef IRIS_RT
         D3D11::SetLabLights(labLights);

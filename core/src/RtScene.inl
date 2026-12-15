@@ -507,10 +507,12 @@ void DrawRtSceneControls()
         ImGui::TextUnformatted("No preview selected");
         if (ImGui::Button("Show ray-traced lighting")) rtSettings.debugView = 8;
     } else if (!rtFrameShown) ImGui::TextWrapped("%s", rtStatus.c_str());
-    else if (rtSettings.debugView != 7 && rtSettings.debugView != 8) ImGui::TextUnformatted("Debug view active");
+    else if (!RtLitView(rtSettings.debugView)) ImGui::TextUnformatted("Debug view active");
     else if (rtHelperActive) ImGui::TextUnformatted("Ready · DXR");
     else if (rtSettings.helper) ImGui::TextUnformatted("D3D11 fallback · DXR helper unavailable");
     else ImGui::TextUnformatted("Ready · D3D11");
+    if (enabled && rtFrameShown && rtLabLightCount > 0)   // the lights you placed (Add > Light): whose they are for this picture
+        ImGui::TextDisabled("Your lights: %d, %s", rtLabLightCount, rtLabLightsTraced ? "lit by ray tracing" : "left to the game, which ray tracing paints over (pick a lit Debug view)");
     if (enabled && rtSettings.helper && !rtHelperProblem.empty()) {   // the helper quit by itself: why, and a way to start it again
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.62f, 0.45f, 1.0f));
         ImGui::TextWrapped("The DXR helper quit: %s", rtHelperProblem.c_str());
@@ -788,6 +790,9 @@ void DrawRtSceneControls()
             changed |= ImGui::SliderFloat("Reach (game units)", &r.fogDistance, 300.0f, 10000.0f, "%.0f");
             changed |= ImGui::SliderFloat("Glow towards lights", &r.fogAnisotropy, -0.7f, 0.8f, "%.2f");
             changed |= ImGui::SliderFloat("Lamp and screen light", &r.fogLamps, 0.0f, 6.0f, "%.2f");
+            ImGui::SetItemTooltip("How much the map's own lamps and screens light the air.");
+            changed |= ImGui::SliderFloat("Glow of your lights", &r.fogLights, 0.0f, 6.0f, "%.2f");
+            ImGui::SetItemTooltip("How much the lights you place (Add > Light) light the air: a point light's glow, a spot's beam, shadowed by what stands in the way. It needs the Ray Tracing addon of this version (the DXR helper draws it).");
             changed |= ImGui::SliderFloat("Sun light", &r.fogSunAmount, 0.0f, 6.0f, "%.2f");
             changed |= ImGui::SliderFloat("Ambient light", &r.fogAmbient, 0.0f, 4.0f, "%.2f");
             changed |= ImGui::SliderFloat("Fog over the sky", &r.fogSky, 0.0f, 1.0f, "%.2f");
@@ -899,7 +904,7 @@ void DrawRtSceneControls()
         }
         ImGui::Checkbox("Preview ambient occlusion", &rtSettings.occlusionPreview);
         ImGui::TextDisabled("Path-traced picture: left out of this version (it is unfinished)");
-        ImGui::Combo("Debug view", &rtSettings.debugView, "Off\0Alignment: camera ray vs depth (green = match, red = off, blue = miss)\0Sun visibility\0Sun lighting + soft shadows\0Ray-traced reflections (selected materials)\0G-buffer albedo\0G-buffer normals\0Ray-traced lighting (static map)\0Ray-traced lighting, denoised\0Relighting coverage (green = shaded, red = depth mismatch, purple = missing)\0Static motion vectors (orange = rejected, purple = actors)\0");
+        ImGui::Combo("Debug view", &rtSettings.debugView, "Off\0Alignment: camera ray vs depth (green = match, red = off, blue = miss)\0Sun visibility\0Sun lighting + soft shadows\0Ray-traced reflections (selected materials)\0G-buffer albedo\0G-buffer normals\0Ray-traced lighting (static map)\0Ray-traced lighting, denoised\0Relighting coverage (green = shaded, red = depth mismatch, purple = missing)\0Game materials under the traced light\0Static motion vectors (orange = rejected, purple = actors)\0");
         ImGui::TextWrapped("%s", rtStatus.c_str());
         ImGui::TreePop();
     }

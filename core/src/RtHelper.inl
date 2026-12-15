@@ -17,7 +17,7 @@ struct RtShared {
     float envp[8];      // lighting environment: mode (0 none), rotation (rad), scale, tint r g b, version, 0
     std::uint16_t env[RT_ENV_LOW_W * RT_ENV_LOW_H * 4];   // 64 x 32 linear RGBA16F equirect copy of the environment (Sky Replace mapping)
     float fog[4];       // volumetric fog: density (0 off), brightness, anisotropy, farthest distance
-    float fogMore[16];  // colour + sun share | lamp share, ambient share, base height, height falloff | noise amount, size, wind, seconds | change mark
+    float fogMore[16];  // colour + sun share | lamp share, ambient share, base height, height falloff | noise amount, size, wind, seconds | change mark, lights per surface, the editor's lights in the air
     std::uint32_t pathMode; float pathExposure, pathGlow; std::uint32_t doneMode;   // plugin: draw the whole picture (path tracing); helper: what the finished texture holds
     std::uint32_t fxCount, fxPad[3]; float fxLights[16][8];   // effect lights of this frame: position, disk area | colour, range
     std::uint32_t sceneLightCount, sceneLightPad[3];
@@ -553,9 +553,10 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
         float more[16] = {rtSettings.fogColor[0], rtSettings.fogColor[1], rtSettings.fogColor[2], rtSettings.fogSunAmount,
             rtSettings.fogLamps, rtSettings.fogAmbient, rtSettings.fogHeight, rtSettings.fogFalloff,
             rtSettings.fogNoise, rtSettings.fogNoiseSize, rtSettings.fogWind, static_cast<float>(std::fmod(GetTickCount64() * 0.001, 3600.0)),
-            0, rtSettings.localLights ? 1.0f : 0.0f, 0, 0};   // [13]: lights chosen per surface (helper.hlsl, lightsAt)
+            0, rtSettings.localLights ? 1.0f : 0.0f, rtSettings.fogLights, 0};   // [13]: lights chosen per surface (helper.hlsl, lightsAt); [14]: the editor's own lights in the air (helper.hlsl, fogLightShare)
         float mark = rtSh->fog[0] * 7919.0f + rtSettings.fogDistance * 0.013f + rtSettings.fogBrightness + rtSettings.fogAnisotropy * 3.1f;
         for (int i = 0; i < 11; ++i) mark = std::fmod(mark * 1.618f + more[i], 1000.0f);
+        mark = std::fmod(mark * 1.618f + rtSettings.fogLights, 1000.0f);
         more[12] = 1.0f + std::fabs(mark);
         std::memcpy(rtSh->fogMore, more, sizeof(more));
     }
