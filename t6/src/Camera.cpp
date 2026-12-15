@@ -867,15 +867,31 @@ namespace IWXMVM::T6::Camera
             }
             Components::LensFlare::SetDepthBuffer(depth, Functions::GetDvarNumber("r_znear").value_or(4.0f));
 
-            const auto angles = Functions::GetDvarVec3("r_lightTweakSunDirection");
-            if (!angles || refdef.tanHalfFovX <= 0.0f || refdef.tanHalfFovY <= 0.0f)
+            auto angles = Functions::GetDvarVec3("r_lightTweakSunDirection");
+            glm::vec3 toSun{0.0f, 0.0f, 1.0f};
+            bool found = angles.has_value();
+            if (found)
+            {
+                toSun = MathUtils::AnglesToAxis(*angles)[0];
+                if (toSun.z < 0.0f)
+                    toSun = -toSun;
+            }
+#ifdef IRIS_RT
+            // (the ray-traced picture's own sky, an HDRI's or the time of day's: the sun seen on the picture is its, not the
+            // map's. None where that sky has no sun, or it is under the horizon)
+            if (const auto sky = D3D11::GetRtSkySun(); sky.replaced)
+            {
+                found = sky.visible;
+                toSun = sky.direction;
+                if (!angles)
+                    angles = glm::vec3(0.0f);
+            }
+#endif
+            if (!found || refdef.tanHalfFovX <= 0.0f || refdef.tanHalfFovY <= 0.0f)
             {
                 Components::LensFlare::SetSunPosition(std::nullopt);
                 return;
             }
-            auto toSun = MathUtils::AnglesToAxis(*angles)[0];
-            if (toSun.z < 0.0f)
-                toSun = -toSun;
             const auto axis = glm::make_mat3x3(&refdef.viewaxis[0][0]);
             const float forward = glm::dot(toSun, axis[0]);
             // (what the flare's sun is, now and then, for the log: set it beside the editor's own mark of the sun)

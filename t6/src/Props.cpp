@@ -2655,6 +2655,69 @@ namespace IWXMVM::T6::Props
                                                           const float* lightingOrigin, const float* a, const float* b,
                                                           int c, int d, void* e, float f, float scale, int g);
         R_AddDObjToSceneHooked_t R_AddDObjToScene_Trampoline = nullptr;
+
+#ifdef IRIS_RT
+        // The overrides the game gave an object as it handed it to the renderer. R_AddImageOverride, R_AddMaterialOverride and the others
+        // write 32-byte entries into a table in the renderer's frame data, each pointing to the one before it for the same object, and the
+        // 'overrides' slot R_AddDObjToScene is given is the last of them (SceneOverrides.hpp). A weapon's camo is made of them, and is in
+        // none of the weapon's own textures: the ray tracer is told, to take those surfaces' colour from the game's picture.
+        // The table is found through the function that fills it, which starts with "mov eax, [frame data]; add eax, <the count's place>"
+        // 0x16 bytes in; the entries follow the count by 4 bytes.
+        struct OverrideTable
+        {
+            const std::uint8_t* const* frame = nullptr;   // the game's pointer to the frame data
+            std::uint32_t countAt = 0;
+        };
+        const OverrideTable& GetOverrideTable()
+        {
+            static OverrideTable table;
+            static bool looked = false;
+            if (std::exchange(looked, true))
+                return table;
+            const auto function = reinterpret_cast<const std::uint8_t*>(GetGameAddresses().R_AddMaterialOverride());
+            if (function && !IsBadReadPtr(function, 0x20) && function[0x16] == 0xA1 && function[0x1B] == 0x05)
+            {
+                std::uint32_t frameAt = 0;
+                std::memcpy(&frameAt, function + 0x17, sizeof(frameAt));
+                std::memcpy(&table.countAt, function + 0x1C, sizeof(table.countAt));
+                table.frame = reinterpret_cast<const std::uint8_t* const*>(static_cast<std::uintptr_t>(frameAt));
+                LOG_DEBUG("T6: the game's override table: frame data at {}, its count at +{:#x}",
+                          static_cast<const void*>(table.frame), table.countAt);
+            }
+            else
+                LOG_WARN("T6: the game's table of image and material overrides wasn't found: weapon camos are not told to "
+                         "the ray tracer");
+            return table;
+        }
+
+        void ReadObjectOverrides(int slot, std::vector<SceneOverrides::Override>& out)
+        {
+            out.clear();
+            if (slot < 0)
+                return;
+            const auto& table = GetOverrideTable();
+            if (!table.frame || IsBadReadPtr(table.frame, sizeof(void*)))
+                return;
+            const auto data = *table.frame;
+            if (!data || IsBadReadPtr(data + table.countAt, sizeof(std::uint32_t)))
+                return;
+            // (the entries made so far this frame: a slot past them is an old one)
+            const auto used = std::min<std::uint32_t>(*reinterpret_cast<const std::uint32_t*>(data + table.countAt),
+                                                      SceneOverrides::TABLE_ENTRIES);
+            const auto entries = data + table.countAt + sizeof(std::uint32_t);
+            SceneOverrides::ReadChain(
+                slot,
+                [&](std::uint32_t index, SceneOverrides::RawEntry& entry) {
+                    const auto at = entries + static_cast<std::size_t>(index) * sizeof(entry);
+                    if (index >= used || IsBadReadPtr(at, sizeof(entry)))
+                        return false;
+                    std::memcpy(&entry, at, sizeof(entry));
+                    return true;
+                },
+                out);
+        }
+#endif  // IRIS_RT
+
         void __cdecl R_AddDObjToScene_Hook(void* obj, void* pose, int entnum, std::uint32_t renderFlags,
                                            const float* lightingOrigin, const float* a, const float* b, int c, int d,
                                            void* e, float f, float scale, int g)
@@ -2753,7 +2816,12 @@ namespace IWXMVM::T6::Props
                 !(Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_Guns))
                 HidePlayerGun(obj, pose, entnum);
 #ifdef IRIS_RT
-            D3D11::NoteSceneObject(obj, drawing == Drawing::Person ? 1 : (drawing == Drawing::Prop ? 2 : 0), entnum);
+            {
+                thread_local std::vector<SceneOverrides::Override> overrides;
+                ReadObjectOverrides(d, overrides);
+                D3D11::NoteSceneObject(obj, drawing == Drawing::Person ? 1 : (drawing == Drawing::Prop ? 2 : 0), entnum,
+                                       overrides);
+            }
 #endif
             R_AddDObjToScene_Trampoline(obj, pose, entnum, renderFlags, lightingOrigin, a, b, c, d, e, f, scale, g);
         }
@@ -3828,8 +3896,9 @@ namespace IWXMVM::T6::Props
     {
         // The map's own lens flares are effects (mp_la: lens_flares/fx_lf_mp_la_sun1, drawn with the superflare material
         // gfx_fxt_superflare_mp_la_sun1), so the sun-flare dvars the clean picture turns off (LightingLab.inl RtCleanPicture)
-        // do not reach them, and they painted a glow over the ray-traced sky. While the traced picture is shown their
-        // FxEffectDef element counts (+8 looping, +10 one-shot, +12 emission) are 0, and put back after.
+        // do not reach them, and they painted a glow over the ray-traced sky. While the traced picture is shown (and the
+        // game's flares are not kept: the Ray Tracing panel) their FxEffectDef element counts (+8 looping, +10 one-shot,
+        // +12 emission) are 0, and put back after.
         std::map<std::uint8_t*, std::array<std::int16_t, 3>> hiddenFlares;
         void HideLensFlares(bool hide)
         {
@@ -3869,7 +3938,7 @@ namespace IWXMVM::T6::Props
     void Update()
     {
 #ifdef IRIS_RT
-        HideLensFlares(Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo && D3D11::RtPictureClean());
+        HideLensFlares(Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo && D3D11::RtHidesGameFlares());
 #endif
         if (probeBuffersAsked.exchange(false))
             ProbeBuffers();

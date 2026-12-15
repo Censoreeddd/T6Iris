@@ -425,6 +425,16 @@ bool UploadRtParams()
         p.cloudB.z += tod ? 2.0f : 0.0f;   // flags for the helper: 1 clouds, 2 time of day (its probes follow rtProbeLightKeep only then)
     }
     rtLastParams = p;
+    {   // the editor's lens flare goes where the picture's own sky has its sun (gradeDetail.w: the composite draws the HDRI or the time of day's sky)
+        const glm::vec3 toSun(p.sun);
+        const float length = glm::length(toSun);
+        if (p.gradeDetail.w > 0.5f && std::isfinite(length) && length > 1e-4f) {
+            const glm::vec3 unit = toSun / length;
+            rtSkySunState.x.store(unit.x, std::memory_order_relaxed); rtSkySunState.y.store(unit.y, std::memory_order_relaxed); rtSkySunState.z.store(unit.z, std::memory_order_relaxed);
+            rtSkySunState.visible.store(p.sun.w > 0.0f && unit.z > 0.0f, std::memory_order_relaxed);   // (no sun in the HDRI, or below the horizon: no flare)
+            rtSkySunState.at.store(GetTickCount64(), std::memory_order_release);
+        } else rtSkySunState.at.store(0, std::memory_order_release);
+    }
     D3D11_MAPPED_SUBRESOURCE m{}; if (FAILED(context->Map(rtParamBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
     std::memcpy(m.pData, &p, sizeof(p)); context->Unmap(rtParamBuffer, 0); return true;
 }
@@ -555,21 +565,47 @@ void DrawRtSceneControls()
         ImGui::TreePop();
     }
     if (ImGui::TreeNode("Lighting")) {
-    {   // HDRI lighting: a panorama from Documents\HDRIS instead of the map's sky and sun
+    {   // HDRI lighting: a panorama of your own instead of the map's sky and sun. Where they come from: iris\HDRIs, a folder you chose,
+        // Documents\HDRIS if there is one, and any file picked with Load file... (listed from then on); HdrLibrary.hpp, RtHdriFolders()
         static std::vector<std::filesystem::path> files; static double listed = -10.0;
-        if (ImGui::GetTime() - listed > 2.0) {
-            listed = ImGui::GetTime(); files.clear(); std::error_code ec;
-            for (std::filesystem::directory_iterator it(RtHdriFolder(), ec), end; !ec && it != end; it.increment(ec))
-                if (it->is_regular_file(ec) && HdrImage::IsHdr(it->path())) files.push_back(it->path());
-            std::sort(files.begin(), files.end());
-        }
         auto name = [](const std::filesystem::path& p) { const auto u = p.filename().u8string(); return std::string(u.begin(), u.end()); };
+        // The sky is dropped now and the lab loads the chosen one at the start of the next frame (LightingLab.inl); a file it can't read
+        // is dropped there, with the reason in rtHdriMessage
+        auto choose = [](const std::filesystem::path& file) { SetRtEnvironment({}); rtSettings.environmentPath = file; };
+        // The Windows file dialog, opened where the last panorama was (or in the folder it lists first); true: a panorama was picked
+        auto chooseFile = [&]() {
+            try {
+                std::optional<std::filesystem::path> start; std::error_code ec;
+                std::vector<std::filesystem::path> where;
+                if (!rtSettings.hdriRecent.empty()) where.push_back(HdrLibrary::FromUtf8(rtSettings.hdriRecent.front()).parent_path());
+                for (auto& folder : RtHdriFolders()) where.push_back(std::move(folder));
+                for (const auto& folder : where) if (!folder.empty() && std::filesystem::is_directory(folder, ec)) { start = folder; break; }
+                const auto file = PathUtils::OpenFileDialogWide(false, OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY,
+                    L"HDR panoramas (*.hdr, *.exr)\0*.hdr;*.exr\0All files (*.*)\0*.*\0", L"hdr", start);
+                if (!file) return false;
+                if (!HdrImage::IsHdr(*file)) { rtHdriMessage = name(*file) + ": expected a .hdr or .exr file"; return false; }
+                rtHdriMessage.clear();
+                choose(*file);
+                listed = -10.0;
+                return true;
+            } catch (const std::exception& e) {
+                rtHdriMessage = std::string("The file dialog failed: ") + e.what();
+                return false;
+            }
+        };
         const std::string current = rtSettings.environmentPath.empty() ? std::string("Off (map sky and sun)") : name(rtSettings.environmentPath);
-        if (ImGui::Button("Browse HDRIs")) ImGui::OpenPopup("HDRI browser");
+        if (ImGui::Button("Browse HDRIs")) { listed = -10.0; ImGui::OpenPopup("HDRI browser"); }
+        ImGui::SetItemTooltip("The panoramas in the HDRI folder, in a folder you chose, and the ones you loaded lately.");
         ImGui::SameLine();
-        ImGui::TextUnformatted(current.c_str());
+        if (ImGui::Button("Load file...")) chooseFile();
+        ImGui::SetItemTooltip("Pick a .hdr or .exr panorama (2:1, equirectangular) from anywhere on this computer. While one is chosen it is the sky you see, its light and reflections fill the map, and its sun replaces the map's sun.");
+        ImGui::TextWrapped("%s", current.c_str());
         if (!rtHdriMessage.empty()) ImGui::TextWrapped("%s", rtHdriMessage.c_str());
-        ImGui::SetNextWindowSize(ImVec2(580, 420), ImGuiCond_Appearing);
+        if (ImGui::IsPopupOpen("HDRI browser") && ImGui::GetTime() - listed > 2.0) {
+            listed = ImGui::GetTime();
+            files = HdrLibrary::Collect(RtHdriFolders(), HdrLibrary::PathsOf(rtSettings.hdriRecent));
+        }
+        ImGui::SetNextWindowSize(ImVec2(580, 460), ImGuiCond_Appearing);
         if (ImGui::BeginPopupModal("HDRI browser", nullptr, ImGuiWindowFlags_NoSavedSettings)) {
             constexpr UINT previewWidth = 160, previewHeight = 80;
             using Thumbnail = std::vector<std::uint32_t>;
@@ -605,15 +641,44 @@ void DrawRtSceneControls()
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
+            if (ImGui::Button("Load file...") && chooseFile()) ImGui::CloseCurrentPopup();
+            ImGui::SetItemTooltip("Pick a .hdr or .exr panorama from anywhere on this computer. It is listed here from then on.");
+            ImGui::SameLine();
             if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
-            if (files.empty()) ImGui::TextDisabled("Add a .hdr or .exr panorama to Documents/HDRIS.");
+            if (ImGui::Button("Open HDRI folder")) {
+                const auto folder = RtHdriOwnFolder(); std::error_code ec;
+                std::filesystem::create_directories(folder, ec);
+                if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+                    UI::Toasts::Show("Couldn't open the HDRI folder");
+            }
+            ImGui::SetItemTooltip("Opens the folder the browser always reads. Put .hdr and .exr panoramas in it.");
+            ImGui::SameLine();
+            if (ImGui::Button("Choose a folder...")) {
+                try {
+                    if (const auto folder = PathUtils::OpenFolderBrowseDialog()) {
+                        rtSettings.hdriFolder = HdrLibrary::Utf8(*folder); listed = -10.0; SaveRtLookSettings();
+                    }
+                } catch (const std::exception& e) { rtHdriMessage = std::string("The folder dialog failed: ") + e.what(); }
+            }
+            ImGui::SetItemTooltip("A folder of panoramas of your own (anywhere): they are listed here too, and it is remembered.");
+            if (!rtHdriMessage.empty()) ImGui::TextWrapped("%s", rtHdriMessage.c_str());
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("Looks in: %s", HdrLibrary::Utf8(RtHdriOwnFolder()).c_str());
+            if (!rtSettings.hdriFolder.empty()) {
+                ImGui::TextDisabled("and in: %s", rtSettings.hdriFolder.c_str());
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Stop using it")) { rtSettings.hdriFolder.clear(); listed = -10.0; SaveRtLookSettings(); }
+            }
+            ImGui::PopTextWrapPos();
+            if (files.empty()) ImGui::TextDisabled("Nothing listed yet: use Load file... to pick a .hdr or .exr from anywhere, or put some in the HDRI folder.");
             if (ImGui::BeginChild("Panoramas")) {
                 const int columns = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / (previewWidth + 15)));
                 if (ImGui::BeginTable("Thumbnails", columns)) {
                     for (const auto& file : files) {
                         ImGui::TableNextColumn();
                         const auto title = name(file);
-                        ImGui::PushID(title.c_str());
+                        const auto full = HdrLibrary::Utf8(file);   // (the same name can be in two folders: the id is the whole path)
+                        ImGui::PushID(full.c_str());
                         const auto found = previews.find(file);
                         if (found == previews.end() && !pending.valid() && ImGui::IsRectVisible(ImVec2(previewWidth, previewHeight))) {
                             pendingFile = file;
@@ -639,13 +704,12 @@ void DrawRtSceneControls()
                             ? ImGui::ImageButton("Preview", (ImTextureID)(intptr_t)found->second.Get(), ImVec2(previewWidth, previewHeight))
                             : ImGui::Button(found == previews.end() ? "Preview loading" : "No preview", ImVec2(previewWidth, previewHeight));
                         if (file == rtSettings.environmentPath) ImGui::PopStyleColor();
-                        ImGui::SetItemTooltip("%s", title.c_str());
+                        ImGui::SetItemTooltip("%s", full.c_str());
                         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + previewWidth);
                         ImGui::TextUnformatted(title.c_str());
                         ImGui::PopTextWrapPos();
                         if (picked) {
-                            SetRtEnvironment({});
-                            rtSettings.environmentPath = file;
+                            choose(file);
                             ImGui::CloseCurrentPopup();
                         }
                         ImGui::PopID();
@@ -656,7 +720,6 @@ void DrawRtSceneControls()
             ImGui::EndChild();
             ImGui::EndPopup();
         }
-        ImGui::SetItemTooltip("Panoramas in Documents\\HDRIS. While one is chosen it is the sky you see, its light and reflections fill the map, and its sun replaces the map's sun.");
         if (!rtSettings.environmentPath.empty()) {
             ImGui::SliderFloat("HDRI rotation", &rtSettings.environmentRotation, -180.0f, 180.0f, "%.0f");
             ImGui::SliderFloat("HDRI exposure (stops)", &rtSettings.environmentExposure, -10.0f, 10.0f, "%.2f");
@@ -769,6 +832,8 @@ void DrawRtSceneControls()
         ImGui::SetItemTooltip("Players, weapons and moving props cast shadows and appear in reflections.");
         saved(ImGui::Checkbox("Light players and weapons with their own materials", &rtSettings.actorGBuffer));
         saved(ImGui::Checkbox("Skin, cloth, leather, metal and goggle shading on players", &rtSettings.actorMaterials));
+        saved(ImGui::Checkbox("Weapon camos (the game's own colour where it swaps a texture)", &rtSettings.camoFromGame));
+        ImGui::SetItemTooltip("A camo is not in the weapon's own textures: the game swaps them as it draws the gun. With this on, the parts of a weapon the game draws with a camo take their colour from the game's picture and are lit by the traced light. Off: the weapon's plain textures, as before. Takes effect on the next frame.");
         saved(ImGui::Checkbox("First-person weapon lighting and reflections", &rtSettings.viewmodel));
         saved(ImGui::Checkbox("Players hold the first-person gun models", &rtSettings.playerViewGuns));
         ImGui::SetItemTooltip("The detailed guns and attachments of the first-person view, on every player. Takes effect when a player's model is built again: seek the film or wait for a weapon change.");
@@ -825,6 +890,13 @@ void DrawRtSceneControls()
         ImGui::Checkbox("Use the DXR helper", &rtSettings.helper);
         ImGui::SetItemTooltip("The separate 64-bit ray tracer. Off: the slower, noisier in-game tracer.");
         saved(ImGui::Checkbox("No game HUD, sun flare, glare or bloom", &rtSettings.cleanPicture));
+        ImGui::SetItemTooltip("Turns the game's own heads-up display, sun flare, glare and bloom off while the traced picture is shown. The Lens Flare and Lens Dirt of the Camera tab are not part of it: they show with ray tracing on.");
+        if (rtSettings.cleanPicture) {
+            ImGui::Indent();
+            saved(ImGui::Checkbox("Keep the game's own sun flare", &rtSettings.gameFlares));
+            ImGui::SetItemTooltip("The game's sun flare and the map's own lens flare effects stay on over the traced picture. They sit where the map's sun is, which is not always where the traced sky's sun is (an HDRI or the time of day). The Camera tab's Lens Flare follows the traced sun.");
+            ImGui::Unindent();
+        }
         ImGui::Checkbox("Preview ambient occlusion", &rtSettings.occlusionPreview);
         ImGui::TextDisabled("Path-traced picture: left out of this version (it is unfinished)");
         ImGui::Combo("Debug view", &rtSettings.debugView, "Off\0Alignment: camera ray vs depth (green = match, red = off, blue = miss)\0Sun visibility\0Sun lighting + soft shadows\0Ray-traced reflections (selected materials)\0G-buffer albedo\0G-buffer normals\0Ray-traced lighting (static map)\0Ray-traced lighting, denoised\0Relighting coverage (green = shaded, red = depth mismatch, purple = missing)\0Static motion vectors (orange = rejected, purple = actors)\0");

@@ -567,7 +567,7 @@ public:
 // The posed players of the picture: filled by RtActorsPublish (RtHelper.inl), drawn into the G-buffer here and sent to the ray tracer.
 struct RtActorVertex { float position[3]; float uv[2]; std::uint32_t normal; float blendWeight = 1; };   // the layout of the map's G-buffer vertices
 static_assert(sizeof(RtActorVertex) == 28);
-struct RtActorDraw { ID3D11ShaderResourceView *colour, *spec, *bump; glm::vec4 rule; std::uint32_t first, count; ID3D11ShaderResourceView* occlusion; int kind, slot; bool nativePane = false; bool overlay = false; float overlayCut = 0; };
+struct RtActorDraw { ID3D11ShaderResourceView *colour, *spec, *bump; glm::vec4 rule; std::uint32_t first, count; ID3D11ShaderResourceView* occlusion; int kind, slot; bool nativePane = false; bool overlay = false; float overlayCut = 0; bool gameColour = false; /* the game draws it with an image or material swapped (a weapon's camo): the final pass takes its colour from the game's pixel */ };
 bool RtActorPaneOverride(const RtActorDraw& draw, const RtActorLook* look)
 {
     return rtSettings.actorMaterials && look && look->opacity >= 0 &&
@@ -1318,7 +1318,7 @@ void DrawRtActorsGBuffer(bool panes = false)
         const int kind = d.overlay ? 0 : (rtSettings.actorMaterials ? (look && look->kind ? look->kind : d.kind) : 0);
         // with a kind, pomRelief carries the user's roughness and reflectance (-1: from the specular map)
         const glm::vec4 own = kind ? glm::vec4(look ? look->roughness : -1.0f, look ? look->reflectance : -1.0f, 0.0f, 0.0f) : d.rule;
-        const glm::vec4 info[6] = {glm::vec4(d.colour && !RtSrvIsSrgb(d.colour) ? 1.0f : 0.0f, d.colour ? 1.0f : 0.0f, 0.0f, d.overlay ? (d.overlayCut > 0 ? -0.27f : -0.3f) : 0.0f), glm::vec4(rtSettings.specularAA ? 32.0f : 0.0f, -1.0f, specMode, bumpMode),
+        const glm::vec4 info[6] = {glm::vec4(d.colour && !RtSrvIsSrgb(d.colour) ? 1.0f : 0.0f, d.colour ? 1.0f : 0.0f, 0.0f, d.overlay ? (d.overlayCut > 0 ? -0.27f : -0.3f) : (d.gameColour ? -0.025f : 0.0f)), glm::vec4(rtSettings.specularAA ? 32.0f : 0.0f, -1.0f, specMode, bumpMode),
                                    glm::vec4(rtSettings.normalStrength * (look ? look->relief : 1.0f), rtSettings.normalFlip ? -1.0f : 1.0f, d.overlay ? d.overlayCut : 0.0f, 0.0f), own,
                                    glm::vec4(static_cast<float>(kind), d.occlusion ? 1.0f : 0.0f, static_cast<float>(d.slot), 0.0f), glm::vec4(panes ? 512 + d.slot : 0, 0, 0, 0)};
         std::memcpy(m.pData, info, sizeof(info)); context->Unmap(rtDrawBuffer, 0);

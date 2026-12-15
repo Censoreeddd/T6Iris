@@ -47,6 +47,8 @@ struct SurfaceCache {
     bool overlay = false; float overlayCut = 0;                                     // a vehicle's decal or glow: the game's own pixel shows (RtActors::modelFor)
     int slot = 0;                                                                   // the material, for the user's settings
     std::vector<std::uint32_t> piece;                                               // per triangle: its piece number
+    std::uint32_t material = 0;                                                     // the game's material, and the images it lists: what a camo's override swaps (SceneOverrides.hpp)
+    std::vector<std::uint32_t> images;
 };
 struct ModelCache { bool built = false; bool usable = false; unsigned bones = 0; float reach = 0; std::vector<Pose> bind; std::vector<int> parent; std::vector<SurfaceCache> surfaces; std::string name; };
 inline std::map<std::pair<u32, bool>, ModelCache> cache;
@@ -76,6 +78,16 @@ inline ID3D11ShaderResourceView* textureOf(u32 material, u8 kind) {
     }
     if (fallback && kind != 2) { fallback->AddRef(); return fallback; }
     return nullptr;
+}
+// Every image a material lists (the 16-byte entries of its texture table, the image at +12), whatever it is for: a weapon's camo
+// swaps a placeholder image of the gun's materials for the camo's own (R_AddImageOverride).
+inline std::vector<u32> imagesOf(u32 material) {
+    std::vector<u32> images;
+    std::vector<u8> m; if (!rdBytes(material, 0x64, m)) return images;
+    const unsigned count = m[0x54]; if (!count || count >= 32) return images;
+    std::vector<u8> table; if (!rdBytes(at<u32>(m, 0x60), count * 16, table)) return images;
+    for (unsigned i = 0; i < count; ++i) if (const u32 image = at<u32>(table, i * 16 + 12)) images.push_back(image);
+    return images;
 }
 inline float halfValue(u16 h) {
     const u32 sign = (h & 0x8000u) << 16, exponent = (h >> 10) & 31u, mantissa = h & 1023u;
@@ -286,6 +298,7 @@ inline ModelCache& modelFor(u32 pointer, bool rigid = false) {
         // lettering and numbers have a cut-out in the colour map's alpha; glows are the whole polygon
         s.overlayCut = overlay && (name.find("decal") != std::string::npos || name.find("letter") != std::string::npos || name.find("number") != std::string::npos || name.find("text") != std::string::npos || name.find("livery") != std::string::npos || name.find("police") != std::string::npos) && name.find("light") == std::string::npos && name.find("glow") == std::string::npos ? 0.35f : 0.0f;
         s.colour = textureOf(material, 2); s.spec = textureOf(material, 8); s.bump = textureOf(material, 5);
+        s.material = material; s.images = imagesOf(material);
         s.rule = RtActorRule(name);
         s.kind = kind; s.occlusion = textureOf(material, 10); s.slot = RtActorSlot(name);
         splitPieces(s, name + "#" + c.name + "#" + std::to_string(si - first) + "#");
@@ -332,7 +345,7 @@ inline void bonesOf(const ModelCache& m, const std::vector<u8>& poses, unsigned 
 }
 // Skins one cached model with the actor's live poses and appends accepted triangles (3 vertices each).
 inline void skin(const ModelCache& m, const std::vector<u8>& poses, unsigned boneBase, unsigned totalPoses, const std::vector<u8>& object, RtActorFrame& frame,
-                 const D3D11::RigidScenePlacement* placement = nullptr) {
+                 const D3D11::RigidScenePlacement* placement = nullptr, const std::vector<SceneOverrides::Override>* overrides = nullptr, unsigned modelIndex = 0) {
     std::vector<float>& out = frame.positions;
     if (!m.usable || (!placement && boneBase + m.bones > totalPoses)) return;
     thread_local std::vector<Bone> bones;
@@ -355,6 +368,8 @@ inline void skin(const ModelCache& m, const std::vector<u8>& poses, unsigned bon
     const float envelope = std::max(118.0f, 2.0f * scale * m.reach + 32.0f);   // a person's 118 units, or the model's own size
     for (const auto& s : m.surfaces) {
         const unsigned vc = static_cast<unsigned>(s.rest.size());
+        // a weapon's camo (or any surface the game draws with an image or material swapped): its colour maps are not what the game shows
+        const bool gameColour = overrides && !overrides->empty() && SceneOverrides::ChangesSurface(*overrides, modelIndex, s.material, s.images);
         posed.resize(vc); okay.assign(vc, 1); turned.resize(vc);
         for (unsigned v = 0; v < vc; ++v) {
             const V3 o = s.rest[v], on = s.normals[v]; V3 p{0, 0, 0}, nrm{0, 0, 0};
@@ -381,7 +396,7 @@ inline void skin(const ModelCache& m, const std::vector<u8>& poses, unsigned bon
         std::size_t runStart = frame.vertices.size(); int runSlot = s.slot;
         // one draw per run of triangles with the same settings: a picked or changed piece is drawn on its own
         auto closeRun = [&](std::size_t end) {
-            if (end > runStart) frame.draws.push_back({s.colour, s.spec, s.bump, s.rule, static_cast<std::uint32_t>(runStart), static_cast<std::uint32_t>(end - runStart), s.occlusion, s.kind, runSlot, s.nativePane, s.overlay, s.overlayCut});
+            if (end > runStart) frame.draws.push_back({s.colour, s.spec, s.bump, s.rule, static_cast<std::uint32_t>(runStart), static_cast<std::uint32_t>(end - runStart), s.occlusion, s.kind, runSlot, s.nativePane, s.overlay, s.overlayCut, gameColour});
         };
         for (std::size_t t = 0; t + 2 < s.indices.size(); t += 3) {
             const unsigned a = s.indices[t], b = s.indices[t + 1], c = s.indices[t + 2];
@@ -407,6 +422,7 @@ struct Job {
     RtActorFrame frame;
     std::optional<D3D11::RigidScenePlacement> rigid;
     bool priority = true;   // a person: kept ahead of the map's props when the frame's room runs out
+    std::vector<SceneOverrides::Override> overrides;   // the camo the game puts on its models (empty: none, or the setting is off)
 };
 
 // Captures players, bodies and the editor's actors from the objects the game handed to its renderer for this frame
@@ -424,6 +440,7 @@ inline bool captureAll(RtActorFrame& out, std::size_t maxFloats) {
     struct ModelFlags { bool character = false, staticVehicle = false; };   // per model pointer, from its name
     static std::map<u32, ModelFlags> flags;
     std::size_t count = 0;
+    const bool camoFromGame = rtSettings.camoFromGame;   // (read once: the workers below must not)
     u32 newest = 0;   // the skeletons' frame stamp (0x50)
     for (const auto& noted : objects) newest = std::max(newest, at<u32>(noted.header, 0x50));
     for (const auto& noted : objects) {
@@ -436,6 +453,7 @@ inline bool captureAll(RtActorFrame& out, std::size_t maxFloats) {
             job.parts.assign(1, {&model, 0});
             job.rigid = noted.rigid;
             job.priority = false;
+            job.overrides.clear();
             continue;
         }
         if (noted.kind == 2) continue;
@@ -499,6 +517,7 @@ inline bool captureAll(RtActorFrame& out, std::size_t maxFloats) {
         }
         job.rigid.reset();
         job.priority = !mapEntity;   // people first: a map full of props must not push the players out of the frame's room
+        if (camoFromGame) job.overrides = noted.overrides; else job.overrides.clear();
         ++count;
     }
     std::stable_sort(jobs.begin(), jobs.begin() + count, [](const Job& a, const Job& b) { return a.priority > b.priority; });
@@ -510,10 +529,10 @@ inline bool captureAll(RtActorFrame& out, std::size_t maxFloats) {
             return;
         }
         const unsigned totalPoses = job.object[10];
-        unsigned boneBase = 0;
+        unsigned boneBase = 0, modelIndex = 0;
         for (const auto& [model, bones] : job.parts) {
-            if (model->usable) skin(*model, job.poses, boneBase, totalPoses, job.object, job.frame);
-            boneBase += bones;
+            if (model->usable) skin(*model, job.poses, boneBase, totalPoses, job.object, job.frame, nullptr, &job.overrides, modelIndex);
+            boneBase += bones; ++modelIndex;
         }
     });
     for (std::size_t i = 0; i < count; ++i) {

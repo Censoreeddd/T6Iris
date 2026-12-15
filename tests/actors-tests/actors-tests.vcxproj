@@ -220,6 +220,8 @@
     <ClCompile Include="RestartLogicTests.cpp" />
     <ClCompile Include="SurfaceTests.cpp" />
     <ClCompile Include="AddonsTests.cpp" />
+    <ClCompile Include="HdrLibraryTests.cpp" />
+    <ClCompile Include="SceneOverridesTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="StdInclude.hpp" />

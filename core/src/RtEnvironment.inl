@@ -72,14 +72,26 @@ float rtHdriSunYaw = 0.0f, rtHdriSunPitch = 0.0f;   // direction in the panorama
 glm::vec3 rtHdriSunLight{0.0f};                      // radiance integrated over the sun's solid angle, linear
 std::vector<std::size_t> rtHdriSunCore;               // the texels the sun was painted out of (SetRtEnvironment keeps them in the sharpest level only)
 
-// The folder the HDRI list in the panel reads.
-std::filesystem::path RtHdriFolder()
+// The folders the HDRI browser in the panel lists: its own (iris\HDRIs, made when it is first wanted), the one the user chose with
+// "Choose a folder...", and Documents\HDRIS where there is one (the only place it looked before v720). A panorama can also be loaded
+// from wherever it is ("Load file..."), and the ones loaded lately are listed too (rtSettings.hdriRecent). Which files count and how
+// they are put in order: Utilities/HdrLibrary.hpp.
+std::filesystem::path RtHdriOwnFolder() { return PathUtils::GetModPath() / L"HDRIs"; }
+std::filesystem::path RtHdriDocumentsFolder()
 {
     wchar_t* profile = nullptr; std::size_t length = 0;
     std::filesystem::path folder;
     if (_wdupenv_s(&profile, &length, L"USERPROFILE") == 0 && profile) folder = std::filesystem::path(profile) / L"Documents" / L"HDRIS";
     std::free(profile);
     return folder;
+}
+std::vector<std::filesystem::path> RtHdriFolders()
+{
+    std::vector<std::filesystem::path> folders{RtHdriOwnFolder()};
+    if (!rtSettings.hdriFolder.empty()) folders.push_back(HdrLibrary::FromUtf8(rtSettings.hdriFolder));
+    auto documents = RtHdriDocumentsFolder(); std::error_code ec;
+    if (!documents.empty() && std::filesystem::is_directory(documents, ec)) folders.push_back(std::move(documents));
+    return folders;
 }
 
 // Finds a sun (a small spot far brighter than the rest), measures its light above the sky around it, and paints it out of
@@ -142,7 +154,7 @@ bool SetRtEnvironment(const std::filesystem::path& path)
     }
     if (path == rtEnvironmentLoaded && rtHdriView) return true;
     auto fail = [&](const std::string& error) {
-        LOG_ERROR("HDRI {}: {}", path.string(), error);
+        LOG_ERROR("HDRI {}: {}", HdrLibrary::Utf8(path), error);
         const auto file = path.filename().u8string();
         rtHdriMessage = std::string(file.begin(), file.end()) + ": " + error;
         return false;   // the caller drops the selection, so it isn't tried again every frame
@@ -192,8 +204,9 @@ bool SetRtEnvironment(const std::filesystem::path& path)
     rtHdriView = view;
     rtEnvironmentLoaded = path;
     RtEnvDownsample(image->rgba.data(), image->width, image->height, rtHdriLow); ++rtHdriLowVer;
-    LOG_INFO("Loaded lighting HDRI {} ({}x{})", path.string(), image->width, image->height);
+    LOG_INFO("Loaded lighting HDRI {} ({}x{})", HdrLibrary::Utf8(path), image->width, image->height);
     rtHdriMessage.clear();
+    HdrLibrary::Remember(rtSettings.hdriRecent, HdrLibrary::Utf8(path)); SaveRtLookSettings();   // (it is listed in the browser from now on, wherever it is)
     return true;
     } catch (const std::bad_alloc&) {   // the copies made from the picture: as short of memory as reading it can be
         SafeRelease(rtHdriView); rtEnvironmentLoaded.clear();

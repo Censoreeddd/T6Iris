@@ -162,13 +162,17 @@ struct RtSettings
     bool playerViewGuns = false;  // players hold the first-person gun models ("rt_player_view_guns"; T6 Props.cpp). Off: those models are built only for the side the first-person eye sees, so from the left they are hollow (user, 2026-12-01)
     bool actorMaterials = true;   // players and weapons shaded by what they are made of: skin, cloth, leather, metal, glass ("rt_actor_materials")
     bool actorGBuffer = true;   // players and weapons drawn into the G-buffer with their textures, lit by the ray tracer ("rt_actor_gbuffer")
+    bool camoFromGame = true;   // a weapon's camo: the surfaces the game draws with a swapped image or material take their colour from the game's picture ("rt_camo_from_game")
     bool cleanPicture = true;   // game HUD, sun flare and glare off while the lighting lab runs ("rt_clean_picture")
+    bool gameFlares = false;    // with the clean picture: the game's own sun flare and the map's lens flare effects stay on ("rt_game_flares"). The editor's Lens Flare and Lens Dirt (Camera tab) are not touched by the clean picture
     bool actorEveryFrame = true, actorDelay = false;   // while playing: capture every frame, and publish the pose the picture shows ("rt_actor_every_frame", "rt_actor_delay")
     bool sunFromMap = false;   // sun direction / colour / strength from the map's own sun (request "rt_match_map")
     bool skyAuto = true;       // learn the lighting environment from the sky pixels of the game's own frame (when no HDRI / Sky Replace image is active)
     float sunMapScale = 0.1f;  // multiplier on the map sun's brightness (request "rt_sun_map_scale"): at 1 the nightclub's night sun (brightness 7) burned the outdoors white
     bool sunMapFlip = false;   // flip the direction convention if the shadows fall the wrong way (request "rt_sun_map_flip")
     std::filesystem::path environmentPath;   // lighting HDRI (.hdr / .exr, 2:1 panorama); empty = plain sky colour
+    std::string hdriFolder;                  // a folder of the user's own that the HDRI browser lists too (UTF-8; "rt_hdri_folder"); empty: none
+    std::vector<std::string> hdriRecent;     // the panoramas loaded lately, newest first, wherever they are (UTF-8 paths; "rt_hdri_recent"; HdrLibrary.hpp)
     float environmentRotation = 0.0f;
     float environmentExposure = 0.0f;
     float environmentFog = 0.0f;
@@ -225,6 +229,7 @@ template <class Each> void RtLookValues(Each each)
     each("rt_fog_height", r.fogHeight); each("rt_fog_falloff", r.fogFalloff);
     each("rt_fog_noise", r.fogNoise); each("rt_fog_noise_size", r.fogNoiseSize); each("rt_fog_wind", r.fogWind); each("rt_fog_sky", r.fogSky);
     each("rt_frame_lock", r.frameLock);
+    each("rt_hdri_folder", r.hdriFolder); each("rt_hdri_recent", r.hdriRecent);
     each("rt_helper_rate", r.helperRate);
     each("rt_helper_share", r.helperShare);
     each("rt_helper_sync", r.helperSync);
@@ -247,7 +252,7 @@ template <class Each> void RtLookValues(Each each)
     each("rt_smoke_density", r.smokeDensity);
     each("rt_smoke_thickness", r.smokeThickness);
     each("rt_flash_softness", r.flashSoftness);
-    each("rt_clean_picture", r.cleanPicture); each("rt_actor_gbuffer", r.actorGBuffer); each("rt_actor_materials", r.actorMaterials); each("rt_viewmodel", r.viewmodel); each("rt_local_lights", r.localLights); each("rt_unseen_lights", r.unseenLights); each("rt_loose_contact", r.looseContact); each("rt_reflect_history", r.reflectHistory); each("rt_reflect_frames", r.reflectFrames); each("rt_hide_particles", r.hideParticles); each("rt_flash_lights", r.flashLights); each("rt_flash_strength", r.flashStrength); each("rt_flash_threshold", r.flashThreshold);
+    each("rt_clean_picture", r.cleanPicture); each("rt_game_flares", r.gameFlares); each("rt_actor_gbuffer", r.actorGBuffer); each("rt_camo_from_game", r.camoFromGame); each("rt_actor_materials", r.actorMaterials); each("rt_viewmodel", r.viewmodel); each("rt_local_lights", r.localLights); each("rt_unseen_lights", r.unseenLights); each("rt_loose_contact", r.looseContact); each("rt_reflect_history", r.reflectHistory); each("rt_reflect_frames", r.reflectFrames); each("rt_hide_particles", r.hideParticles); each("rt_flash_lights", r.flashLights); each("rt_flash_strength", r.flashStrength); each("rt_flash_threshold", r.flashThreshold);
 }
 void SaveRtLookSettings()
 {
@@ -480,6 +485,7 @@ void PollLightingLabRequest()
         rtSettings.actorEveryFrame = request.value("rt_actor_every_frame", rtSettings.actorEveryFrame);
         rtSettings.actorDelay = request.value("rt_actor_delay", rtSettings.actorDelay);
         rtSettings.cleanPicture = request.value("rt_clean_picture", rtSettings.cleanPicture);
+        rtSettings.gameFlares = request.value("rt_game_flares", rtSettings.gameFlares);
         rtSettings.helperAutoStart = request.value("rt_helper_autostart", rtSettings.helperAutoStart);
         rtSettings.helperRate = std::clamp(request.value("rt_helper_rate", rtSettings.helperRate), 0, 240);
         rtSettings.helperShare = std::clamp(request.value("rt_helper_share", rtSettings.helperShare), 5, 100);
@@ -489,6 +495,7 @@ void PollLightingLabRequest()
         rtSettings.outlineClean = request.value("rt_outline_clean", rtSettings.outlineClean);
         rtSettings.waterProbe = request.value("rt_water_probe", rtSettings.waterProbe);
         rtSettings.actorGBuffer = request.value("rt_actor_gbuffer", rtSettings.actorGBuffer);
+        rtSettings.camoFromGame = request.value("rt_camo_from_game", rtSettings.camoFromGame);
         rtSettings.actorMaterials = request.value("rt_actor_materials", rtSettings.actorMaterials);
         rtSettings.viewmodel = request.value("rt_viewmodel", rtSettings.viewmodel);
         rtSettings.playerViewGuns = request.value("rt_player_view_guns", rtSettings.playerViewGuns);
@@ -1071,6 +1078,10 @@ static LabGpuTimer labReflectionTimer=[]{LabGpuTimer t;t.name="  reflections";re
 bool rtFrameShown = false;
 int rtCompareFrame = -1;
 bool rtCompareActive = false;
+// Where the traced picture's own sky (an HDRI's, the time of day's) puts its sun, for the editor's lens flare (D3D11::GetRtSkySun,
+// read by T6's Camera.cpp): UploadRtParams writes it on the render thread; 'at' is when (GetTickCount64, 0: the map's sky is the one seen)
+struct RtSkySunState { std::atomic<std::uint64_t> at{0}; std::atomic<bool> visible{false}; std::atomic<float> x{0.0f}, y{0.0f}, z{1.0f}; };
+RtSkySunState rtSkySunState;
 #include "RtScene.inl"
 #include "FxLights.inl"
 #include "RtSmoke.inl"
@@ -1079,27 +1090,32 @@ bool rtCompareActive = false;
 #include "RtCapture.inl"
 // The game's own heads-up display, sun flare, sun glare and bloom off (the lighting lab's picture is its own); what was
 // set before comes back when the switch is turned off. A dvar this game does not have is skipped. Every frame, since the
-// game writes some of them itself.
-bool rtCleanPictureNow = false;   // read by T6 (D3D11::RtPictureClean): the map's lens flares are hidden while it is
+// game writes some of them itself. The game's own sun flare (and the map's lens flare effects) stay when
+// rtSettings.gameFlares says so; the editor's Lens Flare and Lens Dirt (Camera tab) are never touched by this.
+bool rtGameFlaresHidden = false;   // read by T6 (D3D11::RtHidesGameFlares): the map's lens flares are hidden while it is
 void RtCleanPicture(bool active)
 {
     static std::map<std::string, int> saved;
     const bool clean = active && rtSettings.cleanPicture;
     // the lens flares stay hidden as long as ray tracing is on, compare held or not: put back for a moment, they spawn again
     // and keep drawing after they are hidden once more (the map's sun and moon flares came back)
-    rtCleanPictureNow = rtAddonOn.load(std::memory_order_relaxed) && labSettings.enabled && rtSettings.enabled && rtSettings.cleanPicture;
+    rtGameFlaresHidden = rtAddonOn.load(std::memory_order_relaxed) && labSettings.enabled && rtSettings.enabled && rtSettings.cleanPicture && !rtSettings.gameFlares;
     if (!clean && saved.empty()) return;
     // r_bloomTweaks = 1 hands bloom to the developer's tweak values, which are empty in this game: no bloom
-    static const std::pair<const char*, int> wanted[] = {{"cg_draw2D", 0}, {"cg_drawCrosshair", 0}, {"cg_drawCrosshairNames", 0}, {"r_sunflare_max_alpha", 0},
-        {"r_sunflare_max_size", 0}, {"r_sunsprite_size", 0}, {"r_sunglare_max_lighten", 0}, {"r_sunblind_max_darken", 0}, {"r_bloomTweaks", 1}};
-    for (const auto& [name, value] : wanted) {
+    struct Wanted { const char* name; int value; bool sunFlare; };
+    static const Wanted wanted[] = {{"cg_draw2D", 0, false}, {"cg_drawCrosshair", 0, false}, {"cg_drawCrosshairNames", 0, false}, {"r_sunflare_max_alpha", 0, true},
+        {"r_sunflare_max_size", 0, true}, {"r_sunsprite_size", 0, true}, {"r_sunglare_max_lighten", 0, false}, {"r_sunblind_max_darken", 0, false}, {"r_bloomTweaks", 1, false}};
+    for (const auto& [name, value, sunFlare] : wanted) {
         auto dvar = Mod::GetGameInterface()->GetDvar(name);
         if (!dvar || !dvar->value) continue;
-        if (clean) {
+        if (clean && !(sunFlare && rtSettings.gameFlares)) {
             if (dvar->value->int32 == value) continue;   // zero reads the same as a switch, a number or a fraction
             if (saved.try_emplace(name, dvar->value->int32).second) LOG_INFO("Clean picture: {} set to {}", name, value);
             dvar->value->int32 = value;
-        } else if (const auto was = saved.find(name); was != saved.end()) dvar->value->int32 = was->second;
+        } else if (const auto was = saved.find(name); was != saved.end()) {
+            dvar->value->int32 = was->second;   // (the game's sun flare, kept: what it had comes back)
+            saved.erase(was);
+        }
     }
     if (!clean) saved.clear();
 }

@@ -7,6 +7,7 @@
 #include <mutex>
 #include <process.h>
 #include <set>
+#include <shellapi.h>
 #include <tuple>
 #include <shared_mutex>
 #include <unordered_map>
@@ -54,6 +55,7 @@ struct D2D1_PIXEL_FORMAT
 #include "Components/Rendering.hpp"
 #include "Utilities/Faults.hpp"
 #include "Utilities/HdrImage.hpp"
+#include "Utilities/HdrLibrary.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Components/CaptureMenu.hpp"
@@ -12304,21 +12306,16 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
                 DrawRetro(swapChain);
                 // (the flare first when the depth of field blurs it too)
                 const bool flareBlurred = Components::LensFlare::GetSettings().blurredByDepthOfField;
-#ifdef IRIS_RT
-                // (the clean picture leaves the lens flare and lens dirt overlays out, while the ray tracing is on)
-                const bool overlays = !rtCleanPictureNow;
-#else
-                constexpr bool overlays = true;
-#endif
-                if (flareBlurred && overlays)
+                // (the editor's own Lens Flare and Lens Dirt are drawn with the ray tracing on too: they have their own
+                // switches in the Camera tab. The clean picture only takes the game's own flares and glare off)
+                if (flareBlurred)
                     DrawLensFlare(swapChain);
                 DrawScreenBlur(swapChain);
-                if (!flareBlurred && overlays)
+                if (!flareBlurred)
                     DrawLensFlare(swapChain);
                 DrawScreenBlur(swapChain, true);
                 DrawLensRain(swapChain);
-                if (overlays)
-                    DrawLensDirt(swapChain);
+                DrawLensDirt(swapChain);
                 DrawLens(swapChain);
                 DrawShutter(swapChain);
                 DrawStreamPass(swapChain);
@@ -12989,19 +12986,41 @@ float4 main(PS_INPUT input) : SV_Target
         return rtAddonOn.load(std::memory_order_relaxed) && rtSettings.playerViewGuns;
     }
 
-    bool RtPictureClean()
+    bool RtHidesGameFlares()
     {
-        return rtCleanPictureNow;
+        return rtGameFlaresHidden;
     }
 
-    void NoteSceneObject(const void* object, int kind, int entity)
+    RtSkySun GetRtSkySun()
+    {
+        RtSkySun sun;
+        // (fresh: the picture uploads its lighting every frame it is drawn; a stale one means ray tracing has stopped)
+        const auto at = rtSkySunState.at.load(std::memory_order_acquire);
+        if (!at || GetTickCount64() - at > 500 || !rtAddonOn.load(std::memory_order_relaxed))
+            return sun;
+        sun.replaced = true;
+        sun.visible = rtSkySunState.visible.load(std::memory_order_relaxed);
+        sun.direction = glm::vec3(rtSkySunState.x.load(std::memory_order_relaxed), rtSkySunState.y.load(std::memory_order_relaxed),
+                                  rtSkySunState.z.load(std::memory_order_relaxed));
+        return sun;
+    }
+
+    void NoteSceneObject(const void* object, int kind, int entity, std::span<const SceneOverrides::Override> overrides)
     {
         if (!RtNoting())
             return;
         std::lock_guard lock(sceneObjectsMutex);
-        if (sceneObjects.size() >= 512 || std::any_of(sceneObjects.begin(), sceneObjects.end(), [object](const SceneObject& o) { return !o.rigid && o.object == object; }))
+        const auto known = std::find_if(sceneObjects.begin(), sceneObjects.end(), [object](const SceneObject& o) { return !o.rigid && o.object == object; });
+        if (known != sceneObjects.end())
+        {
+            // (an object handed over twice in a frame: the camo is kept from whichever call had it)
+            if (known->overrides.empty() && !overrides.empty())
+                known->overrides.assign(overrides.begin(), overrides.end());
             return;
-        sceneObjects.push_back({object, kind, entity, {}, {}, {}});
+        }
+        if (sceneObjects.size() >= 512)
+            return;
+        sceneObjects.push_back({object, kind, entity, {}, {}, {}, {overrides.begin(), overrides.end()}});
     }
 
     void NoteRigidSceneModel(const void* model, const RigidScenePlacement& placement)
@@ -13016,7 +13035,7 @@ float4 main(PS_INPUT input) : SV_Target
                    noted.rigid->rotation == placement.rotation && noted.rigid->scale == placement.scale;
         };
         if (std::none_of(sceneObjects.begin(), sceneObjects.end(), same))
-            sceneObjects.push_back({model, 0, -1, placement, {}, {}});
+            sceneObjects.push_back({model, 0, -1, placement, {}, {}, {}});
     }
 
     void SealSceneObjects()

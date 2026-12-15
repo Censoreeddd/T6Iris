@@ -371,6 +371,8 @@
     <ClInclude Include="src\Components\ProjectEffects.hpp" />
     <ClInclude Include="src\Components\ExrSequence.hpp" />
     <ClInclude Include="src\Utilities\HdrImage.hpp" />
+    <ClInclude Include="src\Utilities\HdrLibrary.hpp" />
+    <ClInclude Include="src\Utilities\SceneOverrides.hpp" />
     <ClInclude Include="src\UI\TrackTarget.hpp" />
     <ClInclude Include="src\Types\ScreenTrack.hpp" />
     <ClInclude Include="src\Components\BulletTime.hpp" />

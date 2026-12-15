@@ -2,6 +2,7 @@
 #include "Graphics/Weather.hpp"
 #include "Types/Particles.hpp"
 #include "Types/ScreenTrack.hpp"
+#include "Utilities/SceneOverrides.hpp"
 
 // The editor over a game that renders with Direct3D 11 (T6). Core's D3D9 module hooks the device's EndScene; a D3D11
 // game has none, so this hooks the swap chain's Present and ResizeBuffers, found through a swap chain of its own made
@@ -53,13 +54,27 @@ namespace IWXMVM::D3D11
         int kind, entity;
         std::optional<RigidScenePlacement> rigid;
         std::vector<std::uint8_t> header, poses;   // the object (0x7C bytes) and its bones, copied by SealSceneObjects
+        std::vector<SceneOverrides::Override> overrides;   // what the game swaps as it draws the object's models: a weapon's camo
     };
-    void NoteSceneObject(const void* object, int kind, int entity);
+    // 'overrides': the game's image and material overrides the object was handed with (SceneOverrides.hpp; T6's Props.cpp reads them
+    // from the renderer's table as the object is added). A weapon's camo is made of them.
+    void NoteSceneObject(const void* object, int kind, int entity, std::span<const SceneOverrides::Override> overrides = {});
     // whether players hold the first-person gun models (the Ray Tracing panel's "Players hold the first-person gun
     // models", "rt_player_view_guns"); T6 swaps them as a player's DObj is built. Any thread.
     bool PlayerViewGuns();
-    // whether the ray-traced picture replaces the game's (its sun flare, sprite, glare and HUD are off: RtCleanPicture). Any thread.
-    bool RtPictureClean();
+    // whether the map's own lens flare effects are hidden: the ray-traced picture is shown with its clean picture on and the
+    // game's flares not kept (RtCleanPicture; Ray Tracing panel, "Keep the game's own sun flare"). Any thread.
+    bool RtHidesGameFlares();
+    // The sky of the traced picture when it draws one of its own (an HDRI's, the time of day's) in the place of the map's: where
+    // its sun is, for the editor's Lens Flare (T6's Camera.cpp puts the flare there). replaced: the picture has such a sky;
+    // visible: it has a sun (or a moon) above the horizon; direction: toward it, in the world. Not replaced while the map's own
+    // sky is the one seen (the map's sun is the sun then). Any thread.
+    struct RtSkySun
+    {
+        bool replaced = false, visible = false;
+        glm::vec3 direction{0.0f, 0.0f, 1.0f};
+    };
+    RtSkySun GetRtSkySun();
     void NoteRigidSceneModel(const void* model, const RigidScenePlacement& placement);
     // Called on the game's thread as it starts its next frame: copies the bones of the objects of the frame just handed
     // to the renderer, complete and still in place. (The bones live in memory the game fills anew every frame.)

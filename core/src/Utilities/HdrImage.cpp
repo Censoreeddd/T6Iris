@@ -204,7 +204,10 @@ namespace IWXMVM::HdrImage
         // down to at most maxWidth across. The game is a 32 bit program, so a big one that won't fit is refused, not tried.
         std::optional<Image> LoadOpenExr(const std::filesystem::path& path, std::uint32_t maxWidth, std::string& error)
         {
-            const auto name = path.string();
+            // (tinyexr takes a name as UTF-8 and opens it as a wide path on Windows: path.string() is the system's code page, which
+            // makes a file in a folder with an accented or non-Latin letter in its name "not an OpenEXR file")
+            const auto u8name = path.u8string();
+            const std::string name(u8name.begin(), u8name.end());
             const char* message = nullptr;
             const auto fail = [&](const char* fallback) {
                 error = message ? message : fallback;
