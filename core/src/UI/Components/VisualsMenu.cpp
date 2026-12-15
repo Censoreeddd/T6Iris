@@ -235,7 +235,7 @@ namespace IWXMVM::UI
             RenderLowPoly();
             RenderFilmtweaks();
             // (no ReShade section: not used here, RenderReShade kept for another build)
-            // (the Depth of Field is in the Camera tab's Lens section: RenderDepthOfFieldSection)
+            // (the Depth of Field is in the Camera tab: RenderDepthOfFieldSection)
             RenderBlur();
             RenderSky();
             RenderFog();
@@ -360,13 +360,10 @@ namespace IWXMVM::UI
     {
         namespace VisualsLogic = Components::VisualsLogic;
         const auto row = std::exchange(requestedRow, std::nullopt);
-        // (a row of the Camera tab's Lens section: the section opens first)
-        if (row && VisualsLogic::IsLensProperty(*row))
-            ImGuiEx::Keyframeable::SetPanelSectionOpen("lens", true);
         const auto section = row ? VisualsLogic::GetSection(*row) : std::nullopt;
         if (!section)
         {
-            // (the lens flare's: a band of the Camera menu's, open and its row shown)
+            // (the lens flare's: a section of the Camera tab's, open and its row shown)
             if (row && VisualsLogic::IsLensProperty(*row))
             {
                 ImGuiEx::Keyframeable::SetPanelSectionOpen("lensflare", true);
@@ -2557,8 +2554,8 @@ namespace IWXMVM::UI
         }
     }
 
-    // The Depth of Field as a band of the Camera tab's Lens section (the Camera menu calls this): what its controls
-    // change is an edit, a step to undo, as in the Look tab
+    // The Depth of Field as a section of the Camera tab (the Camera menu calls this): what its controls change is an
+    // edit, a step to undo, as in the Look tab
     void VisualsMenu::RenderDepthOfFieldSection()
     {
         UpgradeOlderBlurType();
@@ -2592,7 +2589,7 @@ namespace IWXMVM::UI
         requestedLensType = type;
     }
 
-    // A key of the depth of field's or the lens flare's picked on the timeline: its bands open and its row flashes.
+    // A key of the depth of field's or the lens flare's picked on the timeline: its section opens and its row flashes.
     // Only for those: a request for a row of the Look tab stays for the Look tab
     void VisualsMenu::ShowRequestedLensRow()
     {

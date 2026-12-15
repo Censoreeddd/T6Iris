@@ -108,7 +108,7 @@ namespace IWXMVM::UI
                        static_cast<Types::KeyframeablePropertyType>(item.owner));
         }
 
-        // a key of the depth of field's or the lens flare's (shown in the Camera tab's Lens section, not the Look tab)
+        // a key of the depth of field's or the lens flare's (shown in the Camera tab, not the Look tab)
         bool IsLensKey(const TimelineSelection::Item& item)
         {
             return item.kind == TimelineSelection::Kind::Key &&
@@ -387,7 +387,7 @@ namespace IWXMVM::UI
         {
             UIManager::Get().SelectTab(place->tab, place->page);
             // (a key: its section opens, and its row shows; the Camera tab's lens keys are the depth of field's and the
-            // lens flare's, in its Lens section)
+            // lens flare's)
             if ((place->tab == Tab::Look || place->tab == Tab::Camera) && !selection.empty())
             {
                 const auto row = static_cast<Types::KeyframeablePropertyType>(selection.begin()->owner);

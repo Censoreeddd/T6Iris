@@ -1783,24 +1783,22 @@ namespace IWXMVM::UI
         LensFlare::SetSettings(settings);
     }
 
-    // The Lens section: the lens, and in it the Depth of Field, the Lens Flare and the Lens Dirt, each a band of its
-    // own (open or closed as it was left) a little in from the section's. The Depth of Field is the Look menu's, drawn
-    // here
+    // The Camera tab's lens sections: the Lens (the lens itself), and below it, each a section of the tab's own (open
+    // or closed as it was left), the Depth of Field, the Lens Flare and the Lens Dirt. The Depth of Field is the Look
+    // menu's, drawn here
     void DrawLens()
     {
         const auto visualsMenu = UIManager::Get().GetUIComponent<VisualsMenu>(Component::VisualsMenu);
-        // (a key of the depth of field's or the lens flare's picked on the timeline: the section and its band open, and
-        // its row shows)
+        // (a key of the depth of field's or the lens flare's picked on the timeline: its section opens, and its row
+        // shows)
         visualsMenu->ShowRequestedLensRow();
-        if (!ImGuiEx::Keyframeable::PanelSection(ICON_FA_CIRCLE_DOT "  Lens", "lens"))
-            return;
-        DrawLensControls();
-        const auto inset = std::floor(ImGui::GetFontSize() * 0.6f);
-        ImGui::Indent(inset);
+        // (the lens's own rows are a game's with Features_LensFlare: without them there is no Lens section)
+        if ((Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_LensFlare) &&
+            ImGuiEx::Keyframeable::PanelSection(ICON_FA_CIRCLE_DOT "  Lens", "lens"))
+            DrawLensControls();
         visualsMenu->RenderDepthOfFieldSection();
         DrawLensFlare();
         DrawLensDirt();
-        ImGui::Unindent(inset);
     }
 
     void CameraMenu::Render()

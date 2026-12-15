@@ -1055,8 +1055,14 @@ namespace IWXMVM::UI
             if (!captureManager.IsRerendering() && ImGuiEx::Keyframeable::PanelSection(ICON_FA_VIDEO "  Footage / image capture", "capture"))
                 DrawSettings(captureSettings);
 
-            if (!captureManager.IsRerendering() && SceneExport::Get().Supported() &&
-                ImGuiEx::Keyframeable::PanelSection(ICON_FA_CUBE "  T6GR export", "t6grExport"))
+            // The 3D section, and in it the T6GR export, a band of its own (open or closed as it was left) a little in
+            // from the section's. Only where there is a 3D export to show (not while a stream is being re-recorded)
+            const auto inset = std::floor(ImGui::GetFontSize() * 0.6f);
+            const bool open3D = !captureManager.IsRerendering() && SceneExport::Get().Supported() &&
+                                ImGuiEx::Keyframeable::PanelSection(ICON_FA_CUBES "  3D", "capture3d");
+            if (open3D)
+                ImGui::Indent(inset);
+            if (open3D && ImGuiEx::Keyframeable::PanelSection(ICON_FA_CUBE "  T6GR export", "t6grExport"))
             {
                 auto& settings = captureSettings.sceneExport;
                 auto& build = captureSettings.blenderBuild;
@@ -1183,25 +1189,33 @@ namespace IWXMVM::UI
                 }
             }
 
-            if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
-                ImGuiEx::Keyframeable::PanelSection(ICON_FA_BOOKMARK "  Saved ranges", "savedShotRanges"))
+            if (open3D)
+                ImGui::Unindent(inset);
+
+            // The Extras section, and in it the Saved ranges, the Actor cues and the Re-record a stream, each a band of
+            // its own, as the 3D section has its one
+            const bool openExtras = Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
+                                    ImGuiEx::Keyframeable::PanelSection(ICON_FA_TOOLBOX "  Extras", "captureExtras");
+            if (openExtras)
+                ImGui::Indent(inset);
+            if (openExtras && ImGuiEx::Keyframeable::PanelSection(ICON_FA_BOOKMARK "  Saved ranges", "savedShotRanges"))
             {
                 ImGui::BeginDisabled(captureManager.IsRestarting());
                 DrawShotRanges(captureSettings, Mod::GetGameInterface()->GetDemoInfo());
                 ImGui::EndDisabled();
             }
 
-            if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
-                ImGuiEx::Keyframeable::PanelSection(ICON_FA_LIST "  Actor cues", "actorCues"))
+            if (openExtras && ImGuiEx::Keyframeable::PanelSection(ICON_FA_LIST "  Actor cues", "actorCues"))
             {
                 ImGui::BeginDisabled(captureManager.IsRestarting());
                 DrawActorCueExport(captureSettings);
                 ImGui::EndDisabled();
             }
 
-            if (Mod::GetGameInterface()->GetGame() == Types::Game::T6 &&
-                ImGuiEx::Keyframeable::PanelSection(ICON_FA_VIDEO "  Re-record a stream", "savedTakeStream"))
+            if (openExtras && ImGuiEx::Keyframeable::PanelSection(ICON_FA_VIDEO "  Re-record a stream", "savedTakeStream"))
                 DrawSavedTake(*this, captureManager, Mod::GetGameInterface()->GetDemoInfo());
+            if (openExtras)
+                ImGui::Unindent(inset);
 
             ImGui::EndDisabled();
 

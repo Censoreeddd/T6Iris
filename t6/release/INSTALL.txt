@@ -586,8 +586,8 @@ You need Blender 5.2 or newer (blender.exe, free from blender.org). Everything e
 in this zip, in Plugins\T6iris\t6gr, and reads your own copy of the game: there is
 nothing to download.
 
-1. Open a film and, in the Record tab, open the T6GR export section. Under Blender
-   setup, choose your blender.exe (once).
+1. Open a film and, in the Record tab, open the 3D section and its T6GR export band.
+   Under Blender setup, choose your blender.exe (once).
 2. Set the capture range (In and Out) and press Export Blender scene. The film's scene
    data is recorded without footage, then Blender builds the scene in the background;
    the section says when it is done.

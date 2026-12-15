@@ -41,11 +41,11 @@ namespace IWXMVM::UI
         void ShowRow(Types::KeyframeablePropertyType type);
         // the ReShade tab: whether ReShade is there and has its effects loaded, and its effects (RenderReShade)
         void RenderReShadeTab();
-        // The Depth of Field as a band of the Camera tab's Lens section (CameraMenu draws it there): its edits are
-        // steps of the undo history as in the Look tab
+        // The Depth of Field as a section of the Camera tab (CameraMenu draws it there): its edits are steps of the
+        // undo history as in the Look tab
         void RenderDepthOfFieldSection();
-        // A key of the depth of field's or the lens flare's picked on the timeline: the Lens section and the band of
-        // its row open and the row flashes (the Camera menu calls it as it starts the Lens section)
+        // A key of the depth of field's or the lens flare's picked on the timeline: the section of its row opens and
+        // the row flashes (the Camera menu calls it as it starts the lens sections)
         void ShowRequestedLensRow();
         // The Lens Type picker (the Camera menu draws it, with the lens's rows): the kind of lens the lens and the
         // Depth of Field's bokeh are (Components::LensTypes), or none; and a kind (by its place in TYPES) put on the
