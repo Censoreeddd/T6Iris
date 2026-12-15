@@ -240,16 +240,6 @@ namespace IWXMVM::UI
             RenderSky();
             RenderFog();
             RenderDvars();
-#ifdef IRIS_RT
-            // (the experimental ray tracing: its own panels, last)
-            if (Renderer::GetApi() == Types::GraphicsApi::D3D11)
-            {
-                D3D11::DrawLightingLabControls();
-                D3D11::DrawLedScreenEditor();
-                D3D11::DrawMapMaterialEditor();
-                D3D11::DrawActorMaterialEditor();
-            }
-#endif
 
             TrackEdit(frameStart, presetBefore);
             EndEditWhenIdle();

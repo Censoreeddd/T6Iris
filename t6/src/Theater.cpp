@@ -780,9 +780,6 @@ namespace IWXMVM::T6::Theater
             else
                 LOG_INFO("T6: memory: {}; {}; its largest pieces: {}", Faults::DescribeMemory(stats),
                          Faults::DescribeUse(stats), Faults::DescribeBiggestRegions(6));
-#ifdef IRIS_RT
-            LOG_INFO("T6: memory, reserved: {}", Faults::DescribeReserved(5));
-#endif
         }
 
         void WatchForFreezes()

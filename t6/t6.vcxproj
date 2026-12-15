@@ -115,14 +115,6 @@
       <ModuleDefinitionFile>src\T6iris.def</ModuleDefinitionFile>
     </Link>
   </ItemDefinitionGroup>
-  <!-- Ray traced lighting (experimental): IrisRT=1 (msbuild /p:IrisRT=1, or the environment variable BUILD-T6IRIS-RT.bat sets) compiles it in; off, the build is as it was -->
-  <ItemDefinitionGroup Condition="'$(IrisRT)'=='1'">
-    <ClCompile>
-      <PreprocessorDefinitions>IRIS_RT=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <!-- (/bigobj: D3D11.cpp with the ray tracing in it is a very large unit) -->
-      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
-    </ClCompile>
-  </ItemDefinitionGroup>
   <ItemGroup>
     <ProjectReference Include="..\core\core.vcxproj">
       <Project>{95d6e5c9-d833-4695-9d0e-d7f3643e3e8c}</Project>

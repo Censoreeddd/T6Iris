@@ -120,14 +120,6 @@
       </Command>
     </PreLinkEvent>
   </ItemDefinitionGroup>
-  <!-- Ray traced lighting (experimental): IrisRT=1 (msbuild /p:IrisRT=1, or the environment variable BUILD-T6IRIS-RT.bat sets) compiles it in; off, the build is as it was -->
-  <ItemDefinitionGroup Condition="'$(IrisRT)'=='1'">
-    <ClCompile>
-      <PreprocessorDefinitions>IRIS_RT=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <!-- (/bigobj: D3D11.cpp with the ray tracing in it is a very large unit) -->
-      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
-    </ClCompile>
-  </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\Components\TakeRecipe.cpp" />
     <ClCompile Include="src\Setup\SetupLogic.cpp" />
@@ -512,31 +504,6 @@
     <ClInclude Include="src\Components\Camera.hpp" />
     <ClInclude Include="src\D3D9.hpp" />
     <ClInclude Include="src\D3D11.hpp" />
-    <ClInclude Include="src\EffectLayer.inl" />
-    <ClInclude Include="src\FxLights.inl" />
-    <ClInclude Include="src\LightingLab.inl" />
-    <ClInclude Include="src\LightingLabShader.hpp" />
-    <ClInclude Include="src\RtActorEditor.inl" />
-    <ClInclude Include="src\RtActors.inl" />
-    <ClInclude Include="src\RtDenoise.inl" />
-    <ClInclude Include="src\RtEmitters.inl" />
-    <ClInclude Include="src\RtEnvironment.inl" />
-    <ClInclude Include="src\RtExposure.inl" />
-    <ClInclude Include="src\RtFilmic.inl" />
-    <ClInclude Include="src\RtGBuffer.inl" />
-    <ClInclude Include="src\RtHelper.inl" />
-    <ClInclude Include="src\RtLedAudio.inl" />
-    <ClInclude Include="src\RtLedEditor.inl" />
-    <ClInclude Include="src\RtLedVideo.inl" />
-    <ClInclude Include="src\RtOutlineRepair.inl" />
-    <ClInclude Include="src\RtPanTest.inl" />
-    <ClInclude Include="src\RtScene.inl" />
-    <ClInclude Include="src\RtSmoke.inl" />
-    <ClInclude Include="src\RtTextureExport.inl" />
-    <ClInclude Include="src\RtTimeOfDay.inl" />
-    <ClInclude Include="src\RtViewmodel.inl" />
-    <ClInclude Include="src\RtWorldMaterialEditor.inl" />
-    <ClInclude Include="src\RtWorldMaterials.inl" />
     <ClInclude Include="src\Renderer.hpp" />
     <ClInclude Include="src\ReShade.hpp" />
     <ClInclude Include="src\ReShadeCarry.hpp" />

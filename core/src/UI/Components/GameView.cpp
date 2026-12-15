@@ -7,9 +7,6 @@
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "Mod.hpp"
 #include "D3D9.hpp"
-#ifdef IRIS_RT
-#include "D3D11.hpp"
-#endif
 #include "Renderer.hpp"
 #include "UI/UIManager.hpp"
 #include "Utilities/PathUtils.hpp"
@@ -1358,28 +1355,6 @@ namespace IWXMVM::UI
         ImGui::SetNextWindowPos(GetPosition());
         ImGui::SetNextWindowSize(GetSize());
 
-#ifdef IRIS_RT
-        // (the ray tracing panels' pickers: a click in the picture chooses a surface, screen, material or part)
-        if (D3D11::IsLedScreenPicking() && ImGui::IsKeyPressed(ImGuiKey_Escape))
-            D3D11::CancelLedScreenPicking();
-        if (D3D11::IsMapMaterialPicking() && ImGui::IsKeyPressed(ImGuiKey_Escape))
-            D3D11::CancelMapMaterialPicking();
-        if (D3D11::IsSurfacePicking() && ImGui::IsKeyPressed(ImGuiKey_Escape))
-            D3D11::CancelSurfacePicking();
-        const bool pickingSurface = D3D11::IsSurfacePicking();
-        const bool pickingScreen = D3D11::IsLedScreenPicking();
-        const bool pickingMapMaterial = D3D11::IsMapMaterialPicking();
-        // picking a player material takes the left click only: flying with the right mouse button goes on
-        if (D3D11::IsActorPicking() && ImGui::IsKeyPressed(ImGuiKey_Escape))
-            D3D11::CancelActorPicking();
-        if (pickingSurface || pickingScreen || pickingMapMaterial)
-        {
-            SetHasFocus(false);
-            flyingWhileHeld = false;
-            rightPress.reset();
-        }
-        else
-#endif
         if (HasFocus() && UIManager::Get().IsControllableCameraModeSelected())
             LockMouse();
 
@@ -1404,11 +1379,7 @@ namespace IWXMVM::UI
         const auto isGameFocused = Renderer::FindWindowHandle() == GetForegroundWindow();
         const bool viewHovered = ImGui::IsWindowHovered();
         const bool rightClickedView = viewHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
-#ifdef IRIS_RT
-        const bool rightHeld = !pickingScreen && !pickingMapMaterial && HandleRightClick(rightClickedView);
-#else
         const bool rightHeld = HandleRightClick(rightClickedView);
-#endif
         if (!isGameFocused || (flyingWhileHeld && !ImGui::IsMouseDown(ImGuiMouseButton_Right)))
         {
             if (HasFocus() && UIManager::Get().IsControllableCameraModeSelected())
@@ -1598,37 +1569,6 @@ namespace IWXMVM::UI
             ImVec2(viewportPosition.x + this->viewportSize.x, toastsBottom - ImGui::GetFontSize() * 0.5f),
             viewHovered);
         overlay.insert(overlay.end(), messages.begin(), messages.end());
-#ifdef IRIS_RT
-        D3D11::DrawSurfaceSelection(viewportPosition.x, viewportPosition.y, textureSize.x, textureSize.y);
-        if ((pickingSurface || pickingScreen || pickingMapMaterial) && viewHovered && !IsMouseOverOverlay())
-        {
-            const auto mouse = ImGui::GetMousePos() - viewportPosition;
-            if (mouse.x >= 0 && mouse.y >= 0 && mouse.x < textureSize.x && mouse.y < textureSize.y)
-            {
-                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsKeyPressed(ImGuiKey_Escape))
-                {
-                    if (pickingSurface)
-                        D3D11::PickSurface(mouse.x / textureSize.x, mouse.y / textureSize.y);
-                    else if (pickingScreen)
-                        D3D11::PickLedScreen(mouse.x / textureSize.x, mouse.y / textureSize.y);
-                    else
-                        D3D11::PickMapMaterial(mouse.x / textureSize.x, mouse.y / textureSize.y);
-                }
-            }
-        }
-        else if (D3D11::IsActorPicking() && !HasFocus() && viewHovered && !IsMouseOverOverlay())
-        {
-            const auto mouse = ImGui::GetMousePos() - viewportPosition;
-            if (mouse.x >= 0 && mouse.y >= 0 && mouse.x < textureSize.x && mouse.y < textureSize.y)
-            {
-                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-                    D3D11::PickActorPart(mouse.x / textureSize.x, mouse.y / textureSize.y);
-            }
-        }
-        else
-#endif
         if (Mod::GetGameInterface()->GetGameState() == Types::GameState::InDemo)
             PutGizmoAwayOnClick();
         // while path points are placed: by the mouse, how long the stretch to it takes, and what the clicks do
