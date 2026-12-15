@@ -991,10 +991,15 @@ void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID) {
     bool hit=id.x<W && id.y<H && traceClosest(camEye.xyz,ray,40000,t,prim,pinst);
     float3 n=float3(0,0,1), face=float3(0,0,1), p=0;
     if(hit) { face=triNormal(prim,pinst,ray); n=shadingNormal(prim,pinst,hitBary,face); p=camEye.xyz+ray*t; }
+    // Where the probes are looked up, pushed off the surface (see probeIrradiance). A map surface: back along the ray that saw it. A player (v714): along its own
+    // normal instead, so the bounce light on them does not depend on where this trace's camera happened to be: with the push towards the camera it differed from
+    // one trace to the next whenever the camera moved (a soldier was dim while it moved and lit up some frames after it stopped).
+    float3 probeBias=float3(0,0,0);
+    if(hit) probeBias=pinst==1 ? n*(0.5*PROBE_VIEW_BIAS) : normalize(camEye.xyz-p)*min(PROBE_VIEW_BIAS,0.5*length(camEye.xyz-p));
     if(((local.x|local.y)&1)==0) {
         uint slot=local.y/2*4+local.x/2;
         shadowFace=face;
-        float3 direct=hit ? emitterLight(p,n) : 0, bounced=hit ? probeIrradiance(p,n,face,false,normalize(camEye.xyz-p)*min(PROBE_VIEW_BIAS,0.5*length(camEye.xyz-p)))*misc.z : 0;
+        float3 direct=hit ? emitterLight(p,n) : 0, bounced=hit ? probeIrradiance(p,n,face,false,probeBias)*misc.z : 0;
         if(hit && any(bounced>0)) bounced*=indirectVisibility(p,n,face)*smokeAmbient(p,n);
         if(hit) direct+=sceneSurfaceLight(p,n);
         sharedLight[slot]=hit ? float4(direct+bounced,t) : float4(0,0,0,0);
@@ -1049,7 +1054,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID) {
     else {   // an edge none of the shared points lies on
         shadowFace=face;
         emit=emitterLight(p,n)+sceneSurfaceLight(p,n);
-        float3 creaseBounce=probeIrradiance(p,n,face,false,normalize(camEye.xyz-p)*min(PROBE_VIEW_BIAS,0.5*length(camEye.xyz-p)))*misc.z;
+        float3 creaseBounce=probeIrradiance(p,n,face,false,probeBias)*misc.z;
         if(any(creaseBounce>0)) creaseBounce*=indirectVisibility(p,n,face)*smokeAmbient(p,n);   // as the shared points get: crease pixels land here
         emit+=creaseBounce;
         toward=float4(emitterToward+probeToward*misc.z,emitterAmount+probeAmount*misc.z);

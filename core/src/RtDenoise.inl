@@ -576,6 +576,7 @@ bool RunRtDenoise(UINT w, UINT h, const LabConstants& c, ID3D11ShaderResourceVie
         state.Restore();
         return false;
     }
+    if (rtHelperActive) RtActorSmoothPass(w, h);   // (v714) mixes the helper's newest trace into the smoothed light of the players (RtHelper.inl)
     ID3D11SamplerState* oldS4 = nullptr;
     context->PSGetSamplers(4, 1, &oldS4);
     context->PSSetSamplers(4, 1, &rtEnvironmentSampler);   // the light pass samples the HDRI (t14 comes from labViews)

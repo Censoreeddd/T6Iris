@@ -34,19 +34,23 @@ bool rtHelperPath = false;   // the helper's newest texture is a finished path-t
 HANDLE rtShMap = nullptr; RtShared* rtSh = nullptr;
 ID3D11Texture2D* rtHelperTex[2] = {}; ID3D11ShaderResourceView* rtHelperSRV[2] = {};
 ID3D11Buffer* rtHelperCb = nullptr;
-// The players' light, faded from one trace to the next (v713). The game holds the helper's picture of the players for several frames and then swaps it
-// for the next trace: the light on them stepped about as often as the helper traces (8 times a second in a big scene), the only thing in the
-// picture that did. The helper rewrites its textures two traces later, so the plugin keeps its own copy of what the players' look-up reads (the light:
-// rows 0..h, and the marker band: rows h..2h, written by the helper at 2h..3h) for the last two traces, and the final pass fades from the older
-// to the newer over the time between two traces.
-ID3D11Texture2D* rtActTex[2] = {}; ID3D11ShaderResourceView* rtActSRV[2] = {};
+// The players' light, smoothed in time (v714; v713 faded between two copies of the last traces). The light on a player depends on which camera
+// the helper traced from (v714 takes the worst of that out of the helper), and the traces come only about 8 times a second in a big scene: the
+// light on them changed in a step every time one arrived, and while the camera moved it kept changing from trace to trace. The plugin keeps a
+// smoothed copy of what the players' look-up reads (the light: rows 0..h, and the marker band: rows h..2h, written by the helper at 2h..3h) and
+// every frame mixes a little of the newest trace into it. A new trace has its own camera: the smoothed light is carried over to it by world
+// position (the hit distance in the light's alpha), so it stays on the same part of the player.
+ID3D11Texture2D* rtActTex[2] = {}; ID3D11ShaderResourceView* rtActSRV[2] = {}; ID3D11RenderTargetView* rtActRTV[2] = {};
 UINT rtActW = 0, rtActH = 0; ULONGLONG rtActRetryAt = 0;
-int rtActNewest = -1;                                // which copy holds the newest trace (-1: none yet); the other one holds the trace before it
-std::uint32_t rtActDone = 0, rtActArrived = 0;       // the helper frame the newest copy was traced for; the lab frame it was copied at
-float rtActCamA[16] = {}, rtActCamB[16] = {};        // the cameras of the newest trace and the one before it
-bool rtActHasB = false; float rtActInterval = 8.0f;  // whether the one before is worth fading from; lab frames between two traces (smoothed)
-bool rtActFading = false;                            // this frame's final pass fades from the older copy to the newer
-std::uint32_t rtActCopies = 0, rtActFadeFrames = 0, rtActFrames = 0;   // for the log: traces copied, frames that faded, frames in all
+int rtActNewest = -1;                                // which texture holds the smoothed light as the last frame left it (-1: none yet)
+std::uint32_t rtActDone = 0;                         // the helper frame of the newest trace the smoothing has seen
+float rtActCam[16] = {}, rtActPendingCam[16] = {};   // the camera the smoothed light is in, and the newest trace's (the pass of this frame moves it there)
+bool rtActHistory = false;                           // the smoothed texture holds earlier light, not only the newest trace
+float rtActBlend = 1.0f;                             // this frame: how much of the newest trace joins (1: none of the earlier light stays)
+bool rtActSame = true;                               // this frame: the newest trace's camera is the one the smoothed light is in
+bool rtActUse = false;                               // this frame: the final pass reads the smoothed light (the pass runs in RunRtDenoise)
+ID3D11PixelShader* rtActPS = nullptr; bool rtActPSFailed = false;
+std::uint32_t rtActArrivals = 0, rtActSmoothFrames = 0, rtActFrames = 0;   // for the log: traces that arrived, frames smoothed, frames in all
 ID3D11PixelShader* rtHelperPS = nullptr; std::string rtHelperShaderFor;
 bool rtHelperActive = false; ID3D11ShaderResourceView* rtHelperCurrent = nullptr;
 std::uint32_t rtHelperLastBeat = 0; ULONGLONG rtHelperBeatTick = 0, rtHelperRetry = 0;
@@ -283,11 +287,11 @@ void RtHelperReadStats(ULONGLONG now)
                      rtAgeCount ? static_cast<double>(rtAgeSum) / rtAgeCount : 0.0, rtAgeMax);
         }
         rtPaceSum = 0; rtPaceMax = 0; rtPaceJitter = 0; rtPaceCount = 0; std::fill(std::begin(rtPaceBins), std::end(rtPaceBins), 0u); rtAgeSum = 0; rtAgeMax = 0; rtAgeCount = 0;
-        if (rtActFrames > 10)   // the fade between two traces (v713): how often it ran, how far apart the traces were
-            LOG_INFO("RT helper: the players' light faded from one trace to the next on {} of {} frames ({} traces copied, a new one every {:.1f} frames, so a fade takes {:.1f}; {})",
-                     rtActFadeFrames, rtActFrames, rtActCopies, rtActInterval, std::clamp(rtActInterval * 0.7f, 1.0f, 12.0f),
-                     rtActNewest < 0 ? "no copies, the helper's newest texture alone" : (rtSettings.actorBlend ? "fade on" : "fade off"));
-        rtActFadeFrames = 0; rtActFrames = 0; rtActCopies = 0;
+        if (rtActFrames > 10)   // the smoothing of the players' light over time (v714): how often it ran, how often a new trace came
+            LOG_INFO("RT helper: the players' light was smoothed over time on {} of {} frames ({} traces arrived, one every {:.1f} frames; time constant {:.2f} s{})",
+                     rtActSmoothFrames, rtActFrames, rtActArrivals, rtActArrivals ? static_cast<double>(rtActFrames) / rtActArrivals : 0.0, rtSettings.actorSmooth,
+                     rtActPSFailed ? "; the pass did not compile, the helper's newest texture alone" : (rtSettings.actorBlend && rtSettings.actorSmooth > 0.001f ? "" : "; off"));
+        rtActSmoothFrames = 0; rtActFrames = 0; rtActArrivals = 0;
         // how long this GPU took to get past a frame's reads of the light textures, and what the helper did about waiting for it (its own line)
         const auto waited = tail.find("reads waited", at);
         LOG_INFO("RT helper: the GPU finished a frame's reads of the light textures {:.1f} ms after it queued them on average (worst {:.0f} ms, up to {} frames queued); helper {}",
@@ -359,36 +363,121 @@ void RtHelperQuit()
     rtHelperPhase = 0;
 }
 
-// The two copies of the players' light (v713), w x 2h each: made when the first trace arrives and again if the picture size changes.
-// If there is no room for them the players are lit from the helper's own newest texture, as before.
-bool RtActMakeCopies(UINT w, UINT h)
+// The smoothing of the players' light (v714): one full-screen pass a frame that writes the next smoothed texture (rows 0..h: light rgb and the hit
+// distance, rows h..2h: the marker band) from the one the frame before left and the helper's newest trace. Where a trace hit a player the two are
+// mixed (`hFade.x` of the trace, the rest of the earlier light, found again at the same world position); everywhere else the trace is copied. The
+// layout of `Helper` is the final pass's (b4); the old camera sits where the final pass keeps the camera of the trace before.
+constexpr char RT_ACTOR_SMOOTH_SHADER[] = R"HLSL(
+cbuffer Helper : register(b4) {
+    float4 hEye; float4 hFwd; float4 hLeft; float4 hUp; float4 hFlags;   // the newest trace's camera (eye.w = width, fwd.w = tanX, left.w = tanY, up.w = height)
+    float4 hOldEye; float4 hOldFwd; float4 hOldLeft; float4 hOldUp;     // the camera the smoothed light is in
+    float4 hFade;   // x: how much of the newest trace joins, y: 1 when the smoothed light holds earlier frames, w: 1 when both cameras are the same
+};
+Texture2D<float4> smoothedBefore : register(t0);   // the smoothed light the frame before left
+Texture2D<float4> helperTrace : register(t1);      // the helper's newest texture: light rows 0..h, marker band rows 2h..3h
+float4 actorSmoothPS(float4 position : SV_Position) : SV_Target {
+    int2 px=int2(position.xy);
+    int2 size=int2(hEye.w+0.5,hUp.w+0.5);
+    bool markerRow=px.y>=size.y;
+    int2 at=int2(px.x,markerRow ? px.y-size.y : px.y);
+    float4 light=helperTrace.Load(int3(at,0));
+    float4 mark=helperTrace.Load(int3(at.x,at.y+2*size.y,0));
+    float4 own=markerRow ? mark : light;
+    // not a player, nothing hit, nothing earlier to keep: the trace as it is
+    [branch] if(mark.w<1.5 || light.a<=0 || hFade.y<0.5 || hFade.x>=0.999) return own;
+    float4 oldLight=float4(0,0,0,0), oldMark=float4(0,0,0,0); float weight=0;
+    [branch] if(hFade.w>0.5) {   // the same camera: the same texel
+        float4 l=smoothedBefore.Load(int3(at,0)), m=smoothedBefore.Load(int3(at.x,at.y+size.y,0));
+        if(l.a>0 && m.w>=1.5 && abs(l.a-light.a)<max(2.0,light.a*0.02)) { oldLight=l; oldMark=m; weight=1; }
+    } else {   // a new trace, from another camera: where was this surface point in the earlier one?
+        float2 uv=(float2(at)+0.5)/float2(size);
+        float3 ray=hFwd.xyz-hLeft.xyz*((uv.x*2-1)*hFwd.w)+hUp.xyz*((1-uv.y*2)*hLeft.w);   // forward component 1: the hit distance is the forward distance
+        float3 v=hEye.xyz+ray*light.a-hOldEye.xyz; float z=dot(v,hOldFwd.xyz);
+        if(z>1) {
+            float2 huv=float2(0.5-0.5*dot(v,hOldLeft.xyz)/(z*hOldFwd.w), 0.5-0.5*dot(v,hOldUp.xyz)/(z*hOldLeft.w));
+            float2 spot=huv*float2(size)-0.5; int2 base=int2(floor(spot)); float2 f=spot-float2(base);
+            float limit=max(2.0,z*0.02);
+            [unroll] for(int k=0;k<4;k++) {
+                int2 q=base+int2(k&1,k>>1);
+                if(q.x<0 || q.y<0 || q.x>=size.x || q.y>=size.y) continue;
+                float4 l=smoothedBefore.Load(int3(q,0)), m=smoothedBefore.Load(int3(q.x,q.y+size.y,0));
+                float err=abs(l.a-z);
+                if(l.a<=0 || m.w<1.5 || err>=limit) continue;
+                float w=((k&1)!=0 ? f.x : 1-f.x)*((k>>1)!=0 ? f.y : 1-f.y)*(1-smoothstep(0.4*limit,limit,err));
+                oldLight+=l*w; oldMark+=m*w; weight+=w;
+            }
+            if(weight>1e-4) { oldLight/=weight; oldMark/=weight; }
+        }
+    }
+    if(weight<=1e-4) return own;
+    float keep=(1-hFade.x)*saturate(weight);   // what is only partly found again counts for less
+    // (the light is clamped on the way in: a NaN or an infinity in it would stay in the smoothed copy for good, as each frame keeps most of the last)
+    float3 fresh=min(max(light.rgb,float3(0,0,0)),float3(64,64,64)), kept=min(max(oldLight.rgb,float3(0,0,0)),float3(64,64,64));
+    return markerRow ? float4(lerp(mark.xyz,oldMark.xyz,keep),lerp(mark.w,oldMark.w,keep))
+                     : float4(lerp(fresh,kept,keep),light.a);
+}
+)HLSL";
+
+// Two textures w x 2h (the smoothed light, one being written while the other is read) and the pass's shader. Made when the first trace arrives and again
+// if the picture size changes. If there is no room, or the shader does not compile, the players are lit from the helper's own newest texture, as before v713.
+bool RtActMakeSmooth(UINT w, UINT h)
 {
+    if (rtActPSFailed) return false;
+    if (!rtActPS && !CompileRtPixel(RT_ACTOR_SMOOTH_SHADER, sizeof(RT_ACTOR_SMOOTH_SHADER) - 1, "ActorSmooth", "actorSmoothPS", &rtActPS)) {
+        rtActPSFailed = true;
+        LOG_WARN("RT helper: the pass that smooths the players' light did not compile; the players are lit from the helper's newest texture alone");
+        return false;
+    }
     if (rtActTex[0] && rtActTex[1] && rtActW == w && rtActH == h) return true;
     const ULONGLONG now = GetTickCount64();
     if (now < rtActRetryAt) return false;
-    for (int i = 0; i < 2; ++i) { SafeRelease(rtActSRV[i]); SafeRelease(rtActTex[i]); }
-    rtActNewest = -1; rtActHasB = false; rtActFading = false; rtActW = rtActH = 0;
+    for (int i = 0; i < 2; ++i) { SafeRelease(rtActRTV[i]); SafeRelease(rtActSRV[i]); SafeRelease(rtActTex[i]); }
+    rtActNewest = -1; rtActHistory = false; rtActUse = false; rtActW = rtActH = 0;
     D3D11_TEXTURE2D_DESC td{};
     td.Width = w; td.Height = h * 2; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
     for (int i = 0; i < 2; ++i) {
-        if (FAILED(device->CreateTexture2D(&td, nullptr, &rtActTex[i])) || FAILED(device->CreateShaderResourceView(rtActTex[i], nullptr, &rtActSRV[i]))) {
-            for (int j = 0; j < 2; ++j) { SafeRelease(rtActSRV[j]); SafeRelease(rtActTex[j]); }
+        if (FAILED(device->CreateTexture2D(&td, nullptr, &rtActTex[i])) || FAILED(device->CreateShaderResourceView(rtActTex[i], nullptr, &rtActSRV[i])) ||
+            FAILED(device->CreateRenderTargetView(rtActTex[i], nullptr, &rtActRTV[i]))) {
+            for (int j = 0; j < 2; ++j) { SafeRelease(rtActRTV[j]); SafeRelease(rtActSRV[j]); SafeRelease(rtActTex[j]); }
             rtActRetryAt = now + 10000;
-            LOG_WARN("RT helper: no room for the copies of the players' light ({}x{}); the players are lit from the helper's newest texture alone", w, h * 2);
+            LOG_WARN("RT helper: no room for the smoothed light of the players ({}x{}); the players are lit from the helper's newest texture alone", w, h * 2);
             return false;
         }
     }
     rtActW = w; rtActH = h;
-    LOG_INFO("RT helper: copies of the players' light, 2 x {}x{} (the final pass fades from the older trace to the newer)", w, h * 2);
+    LOG_INFO("RT helper: smoothed light of the players, 2 x {}x{} (one pass a frame mixes the newest trace into it)", w, h * 2);
     return true;
+}
+
+// The smoothing pass itself (step 2; RtHelperUpdate has written this frame's numbers into the constant buffer). Runs in RunRtDenoise's saved state,
+// full-screen triangle vertex shader bound, before the raw light pass: reads last frame's smoothed texture and the helper's newest, writes the other one.
+void RtActorSmoothPass(UINT w, UINT h)
+{
+    if (!rtActUse) return;
+    if (!rtActPS || !rtHelperCb || !rtHelperCurrent || !rtActRTV[0] || !rtActRTV[1]) { rtActUse = false; return; }
+    const int to = rtActNewest < 0 ? 0 : 1 - rtActNewest;
+    ID3D11ShaderResourceView* inputs[2] = {rtActNewest >= 0 && rtActHistory ? rtActSRV[rtActNewest] : nullptr, rtHelperCurrent};
+    const D3D11_VIEWPORT both{0, 0, static_cast<float>(w), static_cast<float>(h) * 2.0f, 0, 1}, one{0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
+    context->RSSetViewports(1, &both);
+    context->PSSetShaderResources(0, 2, inputs);
+    context->PSSetConstantBuffers(4, 1, &rtHelperCb);
+    context->OMSetRenderTargets(1, &rtActRTV[to], nullptr);
+    context->PSSetShader(rtActPS, nullptr, 0);
+    context->Draw(3, 0);
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    ID3D11ShaderResourceView* none[2] = {};
+    context->PSSetShaderResources(0, 2, none);
+    context->RSSetViewports(1, &one);
+    std::memcpy(rtActCam, rtActPendingCam, sizeof(rtActCam));   // the smoothed light is now in the newest trace's camera
+    rtActNewest = to; rtActHistory = true;
 }
 
 // Called once per frame before RunRtDenoise.
 // Publishes this frame's camera and numbers; picks the newest finished texture.
 bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
 {
-    rtHelperActive = false; rtHelperCurrent = nullptr; rtHelperPath = false;
+    rtHelperActive = false; rtHelperCurrent = nullptr; rtHelperPath = false; rtActUse = false;
     rtSettings.pathTrace = false;   // the helper has no path tracer in this version (helper.cpp, kPathTracing)
     RtHelperReadsClose(); RtHelperReadsPoll();   // last frame's reads: closed if its lab frame did not get to it, and those the GPU has got past
     if (!rtSettings.helper) return false;
@@ -528,7 +617,7 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
     static std::uint32_t openedHandle[2] = {};
     if (rtHelperTex[0] && (openedHandle[0] != rtSh->texHandle[0] || openedHandle[1] != rtSh->texHandle[1])) {   // the helper was restarted: reopen its textures
         for (int i = 0; i < 2; ++i) { SafeRelease(rtHelperSRV[i]); SafeRelease(rtHelperTex[i]); }
-        rtActNewest = -1; rtActHasB = false; rtActFading = false; rtActDone = 0;   // (its traces start over: the copies of the old one's do not fit)
+        rtActNewest = -1; rtActHistory = false; rtActDone = 0;   // (its traces start over: the smoothed light of the old one's does not fit)
     }
     if (!rtHelperTex[0]) {
         if (now < rtHelperRetry || !rtSh->texHandle[0] || !rtSh->texHandle[1]) return false;   // the helper duplicates its handles into this process
@@ -570,32 +659,29 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
     if (!coherent || done==0 || !rtHelperSRV[idx]) return false;
     { const std::uint32_t age = std::min(rtSh->frameId - done, 32u); rtAgeSum += age; rtAgeMax = std::max(rtAgeMax, age); ++rtAgeCount; }   // frames between the camera the light was traced from and this one
     rtHelperPath=rtSettings.pathTrace && mode==1;
-    // (v713) a trace this plugin has not copied yet has arrived: keep what the players' look-up reads of it, and (as the older one) the copy of the trace before it
-    if (done != rtActDone && rtHelperTex[idx] && RtActMakeCopies(w, h)) {
-        const std::uint32_t lab = rtSh->frameId;
-        if (rtActNewest >= 0 && rtActDone != 0) {
-            const std::uint32_t gap = lab - rtActArrived;   // lab frames since the last trace arrived
-            if (gap >= 1 && gap < 120) rtActInterval = std::clamp(rtActInterval * 0.7f + static_cast<float>(gap) * 0.3f, 1.0f, 40.0f);
-            rtActHasB = gap < 48;   // a trace older than about 0.7 s has nothing to fade from
-            std::memcpy(rtActCamB, rtActCamA, sizeof(rtActCamB));
-        } else rtActHasB = false;
-        const int to = rtActNewest < 0 ? 0 : 1 - rtActNewest;
-        const D3D11_BOX lightBand{0, 0, 0, w, h, 1}, markerBand{0, h * 2, 0, w, h * 3, 1};
-        context->CopySubresourceRegion(rtActTex[to], 0, 0, 0, 0, rtHelperTex[idx], 0, &lightBand);
-        context->CopySubresourceRegion(rtActTex[to], 0, 0, h, 0, rtHelperTex[idx], 0, &markerBand);
-        rtActNewest = to; rtActDone = done; rtActArrived = lab; std::memcpy(rtActCamA, hc, sizeof(rtActCamA)); ++rtActCopies;
+    // (v714) the smoothing of the players' light, step 1: what this frame's pass (RtActorSmoothPass, in RunRtDenoise) will do, and so what the final pass
+    // reads. Each frame it mixes a share of the newest trace into the smoothed light, a share that grows with the time since the last frame: after
+    // `actorSmooth` seconds about two thirds of a change has come through. Not with the frame lock (the light is of exactly this frame) or the path tracer.
+    if (done != rtActDone) { rtActDone = done; ++rtActArrivals; }
+    rtActBlend = 1.0f; rtActSame = false;
+    {
+        static std::chrono::steady_clock::time_point smoothLast{};
+        const auto smoothNow = std::chrono::steady_clock::now();
+        const double seconds = smoothLast.time_since_epoch().count() != 0 ? std::chrono::duration<double>(smoothNow - smoothLast).count() : 1.0e9;
+        smoothLast = smoothNow;
+        const bool smoothing = rtSettings.actorBlend && rtSettings.actorSmooth > 0.001f && !rtSettings.frameLock && !rtHelperPath;
+        const bool ready = smoothing && rtHelperTex[idx] && RtActMakeSmooth(w, h);
+        if (ready) {
+            rtActUse = true;
+            if (seconds > 0.5) rtActHistory = false;   // a pause, a loading screen, a jump in the timeline: what the smoothed light holds is old
+            if (rtActHistory) {
+                rtActBlend = static_cast<float>(1.0 - std::exp(-std::clamp(seconds, 0.001, 0.25) / static_cast<double>(rtSettings.actorSmooth)));
+                rtActSame = std::memcmp(hc, rtActCam, sizeof(rtActCam)) == 0;
+            }
+            std::memcpy(rtActPendingCam, hc, sizeof(rtActPendingCam));
+        } else { rtActHistory = false; rtActNewest = -1; }   // (off, or no room: what it held goes stale)
     }
-    // how much of the newest trace the players show: nothing right after it arrived (the older one still shows, as it did the frame before),
-    // all of it after about two thirds of the time between two traces. Not when the traces come nearly every frame, when the frame lock waits for
-    // the light of exactly this frame, or for the path tracer's finished pictures.
-    const bool copiesReady = rtActNewest >= 0 && rtActSRV[rtActNewest] != nullptr;
-    float fadeNew = 1.0f; rtActFading = false;
-    if (copiesReady && rtActHasB && rtSettings.actorBlend && !rtSettings.frameLock && !rtHelperPath && rtActInterval >= 2.5f) {
-        const float length = std::clamp(rtActInterval * 0.7f, 1.0f, 12.0f);
-        fadeNew = std::clamp(static_cast<float>(rtSh->frameId - rtActArrived) / length, 0.0f, 1.0f);
-        rtActFading = fadeNew < 0.999f;
-    }
-    ++rtActFrames; if (rtActFading) ++rtActFadeFrames;
+    ++rtActFrames; if (rtActUse) ++rtActSmoothFrames;
     if (!rtHelperCb) {
         D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 160; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         if (FAILED(device->CreateBuffer(&bd, nullptr, &rtHelperCb))) return false;
@@ -603,8 +689,8 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
     D3D11_MAPPED_SUBRESOURCE m{}; if (FAILED(context->Map(rtHelperCb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
     {
         float data[40]{}; std::memcpy(data, hc, 64); data[16] = rtHelperPath ? 2.0f : (rtSh->fxPad[0] == 1 ? 1.25f : 1.0f); /* 1.25: it also traces the effect lights */ data[17] = static_cast<float>(std::min(rtSh->frameId - done, 32u)); /* validity and frame age */ data[18] = rtSettings.fogDistance; data[19] = rtSettings.fogSky;
-        std::memcpy(data + 20, rtActCamB, 64);   // the camera of the trace before the newest
-        data[36] = fadeNew; data[37] = rtActFading ? 1.0f : 0.0f; data[38] = copiesReady ? 1.0f : 0.0f;   // hFade: how much of the newest trace shows, 1 while fading, 1 when the copies exist
+        std::memcpy(data + 20, rtActCam, 64);   // the camera the smoothed light is in (this frame's pass moves it to the newest trace's)
+        data[36] = rtActBlend; data[37] = rtActUse && rtActHistory ? 1.0f : 0.0f; data[38] = rtActUse ? 1.0f : 0.0f; data[39] = rtActSame ? 1.0f : 0.0f;   // hFade: how much of the newest trace joins, 1 when there is earlier light to keep, 1 when the final pass reads the smoothed light, 1 when both cameras are the same
         std::memcpy(m.pData, data, 160);
     }
     context->Unmap(rtHelperCb, 0);

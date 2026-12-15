@@ -54,11 +54,18 @@ of the players was torn by the plugin's next write and made again, and how often
 keeps one): the LED screens' sound is then not blocked by walls.
 
 The helper's picture of the players is swapped for its next trace a few times a second (8 in a big scene), and the light on a player used to change in a
-step each time. Since v713 the plugin keeps its own copy of what the players' look-up reads of the last two traces (two RGBA16F textures, w x 2h: the
-light and the marker band; the log says `RT helper: copies of the players' light`) and, for the first frames after a new trace arrives, the final pass
-fades from the older to the newer, over 0.7 x the time between two traces (12 frames at most). "Fade the players' light from one trace to the next"
-(`rt_actor_blend`) turns it off; it is not used while the frame lock or the path tracer is on, or when traces come less than 2.5 frames apart. The log
-repeats every 30 s how often it ran (`RT helper: the players' light faded from one trace to the next on N of M frames ...`).
+step each time. The light the helper finds on a player also depends a little on the camera it traced from: until v713 the bounce light on a player was
+looked up a little way towards that camera, so a soldier looked dimmer and cooler while the camera moved and lit up some frames after it stopped. Since
+v714 the helper looks the bounce up along the player's own normal instead (`probeBias` in `main`, helper.hlsl; the map's surfaces are unchanged), and
+the plugin smooths what is left. It keeps a smoothed copy of what the players' look-up reads (two RGBA16F textures, w x 2h, the light with its hit
+distance and the marker band; the log says `RT helper: smoothed light of the players`). Each frame one full-screen pass (`actorSmoothPS`, compiled at run
+time, `RtActorSmoothPass` in RtHelper.inl, run inside `RunRtDenoise`) mixes a share of the helper's newest trace into the copy the frame before left:
+1 - exp(-dt / tau) of it, with dt the time since the last frame and tau "Smoothing time" (`rt_actor_smooth`, 0.25 s by default, 0 = off). A new trace has
+its own camera, so the smoothed light is carried over to it by world position (the hit distance in the alpha; a texel that was not a player there, or
+lies at another depth, keeps nothing and takes the trace as it is). The final pass then reads the smoothed copy instead of the helper's texture
+(`hFade.z` in the shared constant buffer). "Smooth the players' light over time" (`rt_actor_blend`) turns it off; it is not used while the frame lock or
+the path tracer is on. If the pass does not compile or there is no room for the textures, the players are lit from the helper's newest texture alone.
+The log repeats every 30 s how often it ran (`RT helper: the players' light was smoothed over time on N of M frames ...`).
 
 The two shared textures have no lock, and the plugin's frames wait a while in the game's GPU queue before they run, so the helper must not
 write a texture while a queued frame still has to read it (that frame would light the map from a newer trace than the camera it reprojects
