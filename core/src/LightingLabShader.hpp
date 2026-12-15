@@ -1007,8 +1007,22 @@ float4 psHelperLight(VOut input) : SV_Target {
     if(z<=1) return float4(0,0,0,0);
     float2 huv=float2(0.5-0.5*dot(v,hLeft.xyz)/(z*hFwd.w), 0.5-0.5*dot(v,hUp.xyz)/(z*hLeft.w));
     if(any(huv<0) || any(huv>1)) return float4(0,0,0,0);
-    float4 h=helperLight.SampleLevel(pointClamp,float2(huv.x,min(huv.y,1-0.5/hUp.w)/4),0);   // first quarter of the helper texture
-    if(h.a<=0 || abs(h.a-z)>max(4,z*0.03)) return float4(0,0,0,0);
+    // The four helper texels around the point (first quarter of the helper texture), weighted bilinearly, each only where it shows
+    // this same surface (its distance in a is within the tolerance). A nearest-texel fetch made every sharp edge of the light (a
+    // shadow's rim, the lit patch on the floor) step from texel to texel while the camera drifted, and the picture crawled.
+    float2 hsz=float2(hEye.w,hUp.w);
+    float2 hfp=huv*hsz-0.5;
+    int2 h0=int2(floor(hfp)); float2 hfr=hfp-float2(h0);
+    float lim=max(4,z*0.03);
+    float4 h=float4(0,0,0,0); float hw=0;
+    [unroll] for(int k=0;k<4;k++) {
+        int2 hq=clamp(h0+int2(k&1,k>>1),int2(0,0),int2(hsz)-1);
+        float4 t=helperLight.Load(int3(hq,0));
+        float w=((k&1)!=0 ? hfr.x : 1-hfr.x)*((k&2)!=0 ? hfr.y : 1-hfr.y);
+        if(t.a>0 && abs(t.a-z)<=lim) { h.rgb+=t.rgb*w; hw+=w; }
+    }
+    if(hw<=1e-3) return float4(0,0,0,0);
+    h.rgb/=hw;
     float mark=helperLight.SampleLevel(pointClamp,float2(huv.x,(2+min(huv.y,1-0.5/hUp.w))/4),0).w;
     if(rtOcclusion.x>0) {
         int2 size=int2(hEye.w,hUp.w);
@@ -2189,7 +2203,7 @@ R"HLSL(            bool fromHelper7=false, foliage7=false, actorLit=false, nativ
             float3 mat7=manual7?material:float3(gp7.x*rtEnvironment2.w,gp7.y,0);
             [branch] if(depthMatches && actorKind==0 && mat7.x>0.03 && (manual7 ? reflection.x>0 : rtEnvironment2.w>0)) {
                 if(manual7) hdr=blendTracedReflection(hdr,p7,n7,rd,mat7,input.position.xy,0.0);
-                else {   // automatic reflections come from their own denoised pass (psReflect -> temporal -> a-trous)
+                else if(emit7<0.5) {   // automatic reflections come from their own denoised pass (psReflect -> temporal -> a-trous); glowing surfaces (lamps, strips, screens) keep the game's own pixel: the reflection layer blended over a lamp turned it into dark streaks of its grime texture for a few frames at a time
                     float st; reflectionTerm(p7,normalize(n7+bump7),rd,mat7,input.position.xy,1.0,false,st);
                     float3 specShare=st.xxx;
                     if(customSpec) specShare=mapReflectance(worldLook,alb7,gp7.x*0.25,mat7.y,saturate(dot(normalize(n7+bump7),-rd)))*rtEnvironment2.w;

@@ -27,12 +27,21 @@ float4 temporalPS(VOut i) : SV_Target {
     float2 puv=float2(0.5-0.5*dot(v,pLeft.xyz)/(z*pFwd.w), 0.5-0.5*dot(v,pUp.xyz)/(z*pLeft.w));
     float count=0; float3 hist=raw.rgb;
     if(prm.y<0.5 && z>1 && all(puv>0) && all(puv<1)) {
-        int2 ppx=int2(puv*float2(pEye.w,pUp.w));
-        float4 pn=tPN.Load(int3(ppx,0));
-        if(pn.w>0 && abs(pn.w-z)<max(4,z*0.03) && dot(pn.xyz,n.xyz)>0.9) {
-            float4 h=tB.SampleLevel(linClamp,puv,0);
-            if(h.a>0.5) { hist=h.rgb; count=h.a; }
+        // The history is a bilinear blend of the four previous texels around the reprojected point, and each of the four has to be
+        // this same surface (distance and normal) and to hold light. One check on the nearest texel followed by a plain bilinear
+        // fetch let the texels beside a silhouette (a soldier that just moved, the sky, holes) bleed into the history of the wall
+        // behind: dark and bright ragged pieces trailing along every moving edge for the length of the history.
+        float2 fp=puv*float2(pEye.w,pUp.w)-0.5;
+        int2 p0=int2(floor(fp)); float2 fr=fp-float2(p0);
+        float4 acc=float4(0,0,0,0); float wsum=0;
+        [unroll] for(int k=0;k<4;k++) {
+            int2 q=p0+int2(k&1,k>>1);
+            float4 pn=tPN.Load(int3(q,0));      // outside the texture: all zero, so w = 0 and the tap is left out
+            float4 h=tB.Load(int3(q,0));
+            float w=((k&1)!=0 ? fr.x : 1-fr.x)*((k&2)!=0 ? fr.y : 1-fr.y);
+            if(pn.w>0 && abs(pn.w-z)<max(4,z*0.03) && dot(pn.xyz,n.xyz)>0.9 && h.a>0.5) { acc+=h*w; wsum+=w; }
         }
+        if(wsum>1e-3) { hist=acc.rgb/wsum; count=acc.a/wsum; }
     }
     if(skipped || missing) return count>0 ? float4(hist,count) : float4(0,0,0,0);
     // anti-ghosting: old light may not leave the range of what was just measured around this pixel (prm.w > 0.5, used for the smooth helper light)
