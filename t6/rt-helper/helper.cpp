@@ -379,6 +379,8 @@ int wmain(int argc,wchar_t** argv){
     uint32_t actorCountStat=0;
     uint32_t lastFrame=sh->frameId, produced=0; ULONGLONG lastBeat=0, statTick=GetTickCount64(); unsigned statFrames=0; double statGpu=0, statWall=0; unsigned statWaits=0, statGaveUp=0; double statWaitMs=0;   // (the last three: waits for the plugin's reads of a texture, below)
     auto lastTraceStart=std::chrono::steady_clock::now();   // for the plugin's limit on traces a second
+    auto shareHold=std::chrono::steady_clock::time_point{};   // (v712) no trace starts before this: the plugin's limit on the share of the video card (sceneLightPad[2]), see below
+    double busyAvg=0, statBusy=0; unsigned statActRetries=0, statActKept=0, statActAhead=0;   // average time a trace kept the GPU; for the log: copies of the players made again, times the earlier players stayed, times the next frame's camera was taken
     for(;;){
         const ULONGLONG now=GetTickCount64();
         if(now-lastBeat>100){ sh->heartbeat=sh->heartbeat+1; lastBeat=now; }
@@ -395,11 +397,15 @@ int wmain(int argc,wchar_t** argv){
                 CloseHandle(proc);
             } else std::cerr<<"OpenProcess failed: "<<GetLastError()<<'\n';
         }
-        const uint32_t f=sh->frameId;
+        uint32_t f=sh->frameId;   // (not const: a trace may take the next frame's camera, see the players below)
         if(f==lastFrame||sh->width!=W||sh->height!=H){ Sleep(1); continue; }
         // The plugin may ask for at most so many traces a second (fxPad[2], 0: every frame it publishes). The frames in between
         // are left out, and the newest one is taken when the time is up: the GPU is shared with the game, and this is its share.
         if(const uint32_t rate=sh->fxPad[2]; rate>0 && rate<=240 && std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-lastTraceStart).count()<1000.0/rate){ Sleep(1); continue; }
+        // (v712) The plugin may also ask that the helper keeps the video card busy for no more than a share of the time (sceneLightPad[2],
+        // percent, 0: no limit). After a trace that kept it B ms, the next one starts B x (100 / share - 1) ms later. A big scene (a crowd,
+        // many lamps) makes every trace long, so they come less often and the game's own frames keep their pace; a light scene is not slowed.
+        if(std::chrono::steady_clock::now()<shareHold){ Sleep(1); continue; }
         lastFrame=f;
         auto wall0=std::chrono::steady_clock::now(); lastTraceStart=wall0;
         float cam[16],sun[4],sunColor[4],sky[4],misc[4];
@@ -472,16 +478,42 @@ int wmain(int argc,wchar_t** argv){
         // this frame's posed actors: copy out of shared memory (seqlock), rebuild the dynamic BLAS, then the TLAS with the static map + actors
         // (v710) The plugin spends over a millisecond of every game frame writing them, and three tries in a row all fell inside one
         // such write about once in a dozen traces: that trace then had no players at all, and they went dark for a frame or two,
-        // a flicker a few times a second. Now it waits for the write to end (5 ms at most), and if it still cannot read them the
-        // players of the trace before stay.
+        // a flicker a few times a second. Now it waits for the write to end, and if it still cannot read them the players of the
+        // trace before stay.
+        // (v712) With a crowd the write lasts several milliseconds of every frame and the copy took longer still (13 MB into memory the
+        // video card reads), so the plugin's next write often began inside the copy. The copy went straight into the buffer the video card
+        // builds from, and when the time ran out the torn one stayed: half its players a frame ahead of the rest. Now the copy is made in
+        // ordinary memory (quick) and reaches the buffer only when the plugin did not write over it meanwhile, and the helper waits 12 ms.
         static UINT lastActorVerts=0;
+        static std::vector<char> actScratch;   // positions (n x 12 bytes), then one packed normal each (n x 4), then one colour each (n x 4)
         UINT actorVerts=lastActorVerts;
         if(act){ LARGE_INTEGER actFreq, actStart; QueryPerformanceFrequency(&actFreq); QueryPerformanceCounter(&actStart);
+          bool clean=false; uint32_t stamp=0;
           for(int tries=0;;++tries){
-            if(tries>=3){ LARGE_INTEGER now; QueryPerformanceCounter(&now); if((now.QuadPart-actStart.QuadPart)*1000>=actFreq.QuadPart*5) break; SwitchToThread(); }
-            const uint32_t s1=act->seq; if(s1&1u)continue; MemoryBarrier(); const UINT n=std::min<UINT>(act->vertexCount,MAXV)/3*3;
-            if(n){ std::memcpy(dynMapped,act->verts,(size_t)n*12); if(actNormals) { std::memcpy(reinterpret_cast<char*>(dynMapped)+(size_t)MAXV*12,actNormals,(size_t)n*4); std::memcpy(reinterpret_cast<char*>(dynMapped)+(size_t)MAXV*16,actNormals+MAXV,(size_t)n*4); } }
-            MemoryBarrier(); if(act->seq==s1){ actorVerts=n; lastActorVerts=n; actorCountStat=act->actors; break; } } }
+            if(tries>=3){ LARGE_INTEGER now; QueryPerformanceCounter(&now); if((now.QuadPart-actStart.QuadPart)*1000>=actFreq.QuadPart*12) break; SwitchToThread(); }
+            const uint32_t s1=act->seq; if(s1&1u)continue; MemoryBarrier(); const UINT n=std::min<UINT>(act->vertexCount,MAXV)/3*3; const uint32_t st=act->frame;
+            if(n){ if(actScratch.empty()) actScratch.resize((size_t)MAXV*20);
+                std::memcpy(actScratch.data(),act->verts,(size_t)n*12);
+                if(actNormals){ std::memcpy(actScratch.data()+(size_t)n*12,actNormals,(size_t)n*4); std::memcpy(actScratch.data()+(size_t)n*16,actNormals+MAXV,(size_t)n*4); } }
+            MemoryBarrier();
+            if(act->seq==s1){   // nobody wrote while this was copied: it is one frame of players
+                if(n){ std::memcpy(dynMapped,actScratch.data(),(size_t)n*12);
+                    if(actNormals){ std::memcpy(reinterpret_cast<char*>(dynMapped)+(size_t)MAXV*12,actScratch.data()+(size_t)n*12,(size_t)n*4); std::memcpy(reinterpret_cast<char*>(dynMapped)+(size_t)MAXV*16,actScratch.data()+(size_t)n*16,(size_t)n*4); } }
+                actorVerts=n; lastActorVerts=n; actorCountStat=act->actors; stamp=st; clean=true; break; }
+            ++statActRetries; }
+          if(!clean) ++statActKept;
+          // (v712) The plugin writes the players, then, some milliseconds later in the same frame, the camera of that frame, and stamps the
+          // players with the number it is about to give that frame (bit 31 set). A trace that began in between had the camera of the frame
+          // before and the players of this one: they stood one frame of their movement away from where the plugin looks for them. With the
+          // video card busy the helper begins its traces at any moment, and about a third of them fell in that gap. It now takes the camera
+          // of the players' own frame, as soon as the plugin has published it.
+          if(clean && (stamp&0x80000000u)){
+            const uint32_t want=stamp&0x7fffffffu, ahead=(want-(f&0x7fffffffu))&0x7fffffffu;
+            if(ahead>=1 && ahead<=8){
+              const auto until=std::chrono::steady_clock::now()+std::chrono::milliseconds(20);
+              auto reached=[&]{ return (((sh->frameId&0x7fffffffu)-want)&0x7fffffffu)<0x40000000u; };
+              while(!reached() && std::chrono::steady_clock::now()<until) SwitchToThread();
+              if(reached()){ MemoryBarrier(); f=sh->frameId; lastFrame=f; std::memcpy(cam,sh->cam,64); std::memcpy(cb,cam,64); cb[34]=f; ++statActAhead; } } } }
         {
             if(actorVerts){
                 D3D12_RAYTRACING_GEOMETRY_DESC g2=dg; g2.Triangles.VertexCount=actorVerts;
@@ -562,7 +594,9 @@ int wmain(int argc,wchar_t** argv){
         list->Dispatch((W+7)/8,(H+7)/8,1);
         }
         list->EndQuery(qheap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);
+        const auto busy0=std::chrono::steady_clock::now();
         flush(true);   // the trace itself; its result goes into the shared texture below, once the plugin is through reading what that texture held
+        const double traceBusyMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-busy0).count();   // (v712) how long it kept the GPU, builds and passes
         {   // The plugin may still have frames in its GPU queue that read this texture (the one it was told to use two traces ago), and the
             // textures have no lock: copying over it now would light those frames with a newer trace than the camera they reproject with.
             // sceneLightPad[slot] counts the plugin's frames that read the slot (low half) and those its GPU got past (high half).
@@ -596,7 +630,13 @@ int wmain(int argc,wchar_t** argv){
         std::memcpy(sh->doneCam,cam,64); sh->doneIndex=idx; sh->doneMode=pathNow?1u:0u;
         sh->doneFrame=f;
         InterlockedIncrement(completedSequence);
-        statWall+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-wall0).count(); ++statFrames;
+        statWall+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-wall0).count(); ++statFrames; statBusy+=traceBusyMs;
+        {   // (v712) the next trace waits so that the helper keeps the video card busy for the plugin's share of the time at most (see the top of the loop)
+            const uint32_t share=sh->sceneLightPad[2];
+            const double sample=(std::min)(traceBusyMs,150.0);   // (the first traces after start-up take seconds: they must not hold the rest back)
+            busyAvg=busyAvg>0?busyAvg*0.7+sample*0.3:sample;
+            shareHold=(share>=1 && share<=99)?std::chrono::steady_clock::now()+std::chrono::microseconds((long long)((std::min)(busyAvg*(100.0/share-1.0),400.0)*1000.0)):std::chrono::steady_clock::time_point{};
+        }
         // safety: a frame that keeps the GPU too long can reset the graphics driver. Drop the glowing-surface lights if frames get slow.
         // (frames right after start-up are ignored; the lights come back after 5 s, and stay off after the third time)
         { static double lastTotal=0; static unsigned slow=0, trips=0; static ULONGLONG offSince=0; if(statReset){ lastTotal=0; statReset=false; } const double ms=statGpu-lastTotal; lastTotal=statGpu;
@@ -604,8 +644,10 @@ int wmain(int argc,wchar_t** argv){
           if(slow>=5 && !emitterOff){ emitterOff=true; offSince=GetTickCount64(); ++trips; slow=0; std::cout<<"GPU frames above 90 ms: emitter lights switched off (time "<<trips<<")\n"<<std::flush; }
           if(emitterOff && trips<3 && GetTickCount64()-offSince>5000){ emitterOff=false; std::cout<<"Emitter lights on again\n"<<std::flush; } }
         if(GetTickCount64()-statTick>2000){
-            std::cout<<std::fixed<<std::setprecision(2)<<statFrames/2.0<<" frames/s, GPU "<<statGpu/statFrames<<" ms, wall "<<statWall/statFrames<<" ms per frame, actors "<<actorCountStat<<" (last frame "<<actorVerts/3<<" triangles), reads waited "<<statWaits<<" times ("<<(statWaits?statWaitMs/statWaits:0.0)<<" ms each), gave up "<<statGaveUp<<"\n"<<std::flush;
-            statTick=GetTickCount64(); statFrames=0; statGpu=statWall=0; statWaits=statGaveUp=0; statWaitMs=0; statReset=true;
+            std::cout<<std::fixed<<std::setprecision(2)<<statFrames/2.0<<" frames/s, GPU "<<statGpu/statFrames<<" ms, wall "<<statWall/statFrames<<" ms per frame, actors "<<actorCountStat<<" (last frame "<<actorVerts/3<<" triangles), reads waited "<<statWaits<<" times ("<<(statWaits?statWaitMs/statWaits:0.0)<<" ms each), gave up "<<statGaveUp
+                <<", players copied again "<<statActRetries<<" times, earlier players kept "<<statActKept<<" times, next frame's camera taken "<<statActAhead<<" times, a trace kept the GPU "<<statBusy/statFrames<<" ms"
+                <<(sh->sceneLightPad[2]>=1&&sh->sceneLightPad[2]<=99?" (share limit "+std::to_string(sh->sceneLightPad[2])+" %)":std::string(" (no share limit)"))<<"\n"<<std::flush;
+            statTick=GetTickCount64(); statFrames=0; statGpu=statWall=statBusy=0; statWaits=statGaveUp=0; statWaitMs=0; statActRetries=statActKept=statActAhead=0; statReset=true;
         }
     }
  }catch(const std::exception& e){ std::cerr<<e.what()<<'\n'; return 1; }

@@ -200,6 +200,7 @@ struct RtSettings
     bool helper = true;         // use the external 64-bit DXR helper for the raw lighting (request key "rt_helper")
     bool helperAutoStart = true; // the plugin exports the map and starts the helper itself ("rt_helper_autostart")
     int helperRate = 30;        // the helper traces at most this many frames a second; 0: every frame the game draws ("rt_helper_rate"). 30 since v711: with no limit it took most of the video card, the game's frames came out uneven and the players' light shimmered
+    int helperShare = 25;       // the helper keeps the video card busy for at most this many percent of the time; 100: no limit ("rt_helper_share", v712). A trace of a big scene costs a lot, and at 30 a second the helper took half the card: the game's frames came out uneven and the players' light shimmered again
     bool helperSync = true;     // the helper waits until the game's frames are through reading a light texture before it writes it again ("rt_helper_sync", RtHelper.inl)
     bool outlineClean = true;   // water beside an edge (a palm in it, a boat, a beach umbrella) that is far brighter than the water around it is brought back ("rt_outline_clean", RtOutlineRepair.inl)
     bool waterProbe = true;     // v706 diagnostics: every few seconds the log gets the numbers of the strongest glow beside an object in water ("rt_water_probe", RtWaterProbe.inl)
@@ -223,6 +224,7 @@ template <class Each> void RtLookValues(Each each)
     each("rt_fog_noise", r.fogNoise); each("rt_fog_noise_size", r.fogNoiseSize); each("rt_fog_wind", r.fogWind); each("rt_fog_sky", r.fogSky);
     each("rt_frame_lock", r.frameLock);
     each("rt_helper_rate", r.helperRate);
+    each("rt_helper_share", r.helperShare);
     each("rt_helper_sync", r.helperSync);
     each("rt_outline_clean", r.outlineClean);
     each("rt_water_probe", r.waterProbe);
@@ -255,6 +257,7 @@ void ReadRtLookValues(const nlohmann::json& from)
     rtSettings.fogDensity = std::clamp(rtSettings.fogDensity, 0.0f, 0.004f); rtSettings.fogDistance = std::clamp(rtSettings.fogDistance, 200.0f, 12000.0f);
     rtSettings.fogAnisotropy = std::clamp(rtSettings.fogAnisotropy, -0.8f, 0.8f);
     rtSettings.helperRate = std::clamp(rtSettings.helperRate, 0, 240);
+    rtSettings.helperShare = std::clamp(rtSettings.helperShare, 5, 100);
 }
 void LoadRtLookSettings()
 {
@@ -463,6 +466,7 @@ void PollLightingLabRequest()
         rtSettings.cleanPicture = request.value("rt_clean_picture", rtSettings.cleanPicture);
         rtSettings.helperAutoStart = request.value("rt_helper_autostart", rtSettings.helperAutoStart);
         rtSettings.helperRate = std::clamp(request.value("rt_helper_rate", rtSettings.helperRate), 0, 240);
+        rtSettings.helperShare = std::clamp(request.value("rt_helper_share", rtSettings.helperShare), 5, 100);
         rtSettings.helperSync = request.value("rt_helper_sync", rtSettings.helperSync);
         rtSettings.outlineClean = request.value("rt_outline_clean", rtSettings.outlineClean);
         rtSettings.waterProbe = request.value("rt_water_probe", rtSettings.waterProbe);

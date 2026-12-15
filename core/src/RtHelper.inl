@@ -44,6 +44,9 @@ std::string rtHelperProblem;        // why it is not running: the end of its own
 bool rtHelperRestart = false;       // the panel's "start again": launch it on the map that is already exported
 float rtHelperGpuMs = 0, rtHelperRate = 0;   // what the helper last said of itself (its log, every 2 s): GPU ms for each trace, traces a second
 ULONGLONG rtHelperStatsAt = 0, rtHelperStatsLoggedAt = 0;
+// How even the game's frames were, and how old the helper's light was when they used it (v712): for the game's log, every 30 s (RtHelperReadStats).
+LARGE_INTEGER rtPaceLast{}; double rtPaceSum = 0, rtPaceMax = 0, rtPaceJitter = 0, rtPaceLastMs = 0; std::uint32_t rtPaceCount = 0, rtPaceBins[64] = {};
+std::uint64_t rtAgeSum = 0; std::uint32_t rtAgeMax = 0, rtAgeCount = 0;
 // Frames of this plugin that read one of the helper's two light textures and that the GPU has not got past yet (RtHelperReadsClose / Poll).
 struct RtReadFrame { ID3D11Query* query = nullptr; std::uint32_t slot = 0; std::uint16_t token = 0; ULONGLONG at = 0; };
 constexpr int RT_READ_FRAMES = 8;
@@ -108,7 +111,9 @@ void RtActorsPublish()
         }
         vertices += d.count;
     }
-    rtAct->vertexCount = static_cast<std::uint32_t>(vertices); rtAct->actors = rtActorFrame.actors; rtAct->frame = rtAct->frame + 1;
+    rtAct->vertexCount = static_cast<std::uint32_t>(vertices); rtAct->actors = rtActorFrame.actors;
+    // (v712) the number the frame will have when RtHelperUpdate publishes its camera a few ms from now, bit 31 set: the helper takes the camera of the frame the players belong to
+    rtAct->frame = 0x80000000u | ((rtSh ? rtSh->frameId : 0u) + 1u);
     MemoryBarrier(); rtAct->seq = rtAct->seq + 1;
     QueryPerformanceCounter(&t1);
     static double sumMs = 0; static unsigned frames = 0;
@@ -236,7 +241,7 @@ void RtHelperReadStats(ULONGLONG now)
     std::ifstream log(std::filesystem::path(rtHelperFolder) / "helper.out.txt", std::ios::binary | std::ios::ate);
     if (!log) return;
     const auto size = static_cast<std::streamoff>(log.tellg());
-    const auto from = std::max<std::streamoff>(0, size - 600);
+    const auto from = std::max<std::streamoff>(0, size - 1200);
     log.seekg(from);
     std::string tail(static_cast<std::size_t>(size - from), '\0');
     if (!log.read(tail.data(), static_cast<std::streamsize>(tail.size()))) return;
@@ -254,8 +259,17 @@ void RtHelperReadStats(ULONGLONG now)
     rtHelperRate = rate; rtHelperGpuMs = ms;
     if (now - rtHelperStatsLoggedAt >= 30000) {
         rtHelperStatsLoggedAt = now;
-        LOG_INFO("RT helper: {:.1f} traces a second, {:.2f} ms of the GPU for each (limit {})", rate, ms,
-                 rtSettings.frameLock || rtSettings.pathTrace || rtSettings.helperRate <= 0 ? std::string("none") : std::format("{} a second", rtSettings.helperRate));
+        LOG_INFO("RT helper: {:.1f} traces a second, {:.2f} ms of the GPU for each (limit {}, share {})", rate, ms,
+                 rtSettings.frameLock || rtSettings.pathTrace || rtSettings.helperRate <= 0 ? std::string("none") : std::format("{} a second", rtSettings.helperRate),
+                 rtSettings.frameLock || rtSettings.pathTrace || rtSettings.helperShare >= 100 ? std::string("none") : std::format("{} %", rtSettings.helperShare));
+        if (rtPaceCount > 10) {   // how even the game's frames were (the shimmer of the players' light followed the video card's load), and how old the light was
+            std::uint32_t seen = 0, p95 = 0; const std::uint32_t want = rtPaceCount * 95 / 100;
+            for (std::uint32_t b = 0; b < 64; ++b) { seen += rtPaceBins[b]; if (seen >= want) { p95 = b + 1; break; } }
+            LOG_INFO("RT helper: the game's frames took {:.1f} ms on average ({:.0f} a second), 95% of them under {} ms, the slowest {:.0f} ms, {:.1f} ms more or less than the frame before; the helper's light was {:.1f} frames old when they used it (oldest {})",
+                     rtPaceSum / rtPaceCount, 1000.0 * rtPaceCount / std::max(rtPaceSum, 1.0), p95, rtPaceMax, rtPaceJitter / rtPaceCount,
+                     rtAgeCount ? static_cast<double>(rtAgeSum) / rtAgeCount : 0.0, rtAgeMax);
+        }
+        rtPaceSum = 0; rtPaceMax = 0; rtPaceJitter = 0; rtPaceCount = 0; std::fill(std::begin(rtPaceBins), std::end(rtPaceBins), 0u); rtAgeSum = 0; rtAgeMax = 0; rtAgeCount = 0;
         // how long this GPU took to get past a frame's reads of the light textures, and what the helper did about waiting for it (its own line)
         const auto waited = tail.find("reads waited", at);
         LOG_INFO("RT helper: the GPU finished a frame's reads of the light textures {:.1f} ms after it queued them on average (worst {:.0f} ms, up to {} frames queued); helper {}",
@@ -335,6 +349,19 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
     rtSettings.pathTrace = false;   // the helper has no path tracer in this version (helper.cpp, kPathTracing)
     RtHelperReadsClose(); RtHelperReadsPoll();   // last frame's reads: closed if its lab frame did not get to it, and those the GPU has got past
     if (!rtSettings.helper) return false;
+    {   // the pace of the game's frames: the time from the last call to this one
+        LARGE_INTEGER nowQ, freqQ; QueryPerformanceCounter(&nowQ); QueryPerformanceFrequency(&freqQ);
+        if (rtPaceLast.QuadPart) {
+            const double ms = static_cast<double>(nowQ.QuadPart - rtPaceLast.QuadPart) * 1000.0 / static_cast<double>(freqQ.QuadPart);
+            if (ms < 1000.0) {   // (a pause or a loading screen is not a frame)
+                rtPaceSum += ms; rtPaceMax = std::max(rtPaceMax, ms); ++rtPaceCount;
+                if (rtPaceLastMs > 0) rtPaceJitter += std::fabs(ms - rtPaceLastMs);
+                rtPaceLastMs = ms;
+                ++rtPaceBins[std::min<std::size_t>(static_cast<std::size_t>(ms), 63)];
+            } else rtPaceLastMs = 0;
+        }
+        rtPaceLast = nowQ;
+    }
     if (rtHelperProcess && WaitForSingleObject(rtHelperProcess, 0) == WAIT_OBJECT_0) RtHelperQuit();
     else if (rtHelperProcess && rtHelperPhase == 2 && !rtHelperSlowLogged && GetTickCount64() - rtHelperStartedAt > 60000) {   // running, but silent: say so once, with its last words
         rtHelperSlowLogged = true;
@@ -445,6 +472,7 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
         std::memcpy(dst + 4, &c.lights[i].directionOuter, sizeof(glm::vec4));
         std::memcpy(dst + 8, &c.lights[i].colorInner, sizeof(glm::vec4));
     }
+    rtSh->sceneLightPad[2] = rtSettings.frameLock || rtSettings.pathTrace || rtSettings.helperShare >= 100 ? 0u : static_cast<std::uint32_t>(std::clamp(rtSettings.helperShare, 5, 99));   // (v712) the most of the video card it may keep busy, percent (0: no limit; helper.cpp)
     rtSh->fxPad[2] = rtSettings.frameLock || rtSettings.pathTrace ? 0u : static_cast<std::uint32_t>(std::clamp(rtSettings.helperRate, 0, 240));   // at most so many traces a second (0: every frame); the frame lock and the path tracer need every one
     MemoryBarrier();
     rtSh->frameId = rtSh->frameId + 1;
@@ -495,6 +523,7 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
         SwitchToThread();
     }
     if (!coherent || done==0 || !rtHelperSRV[idx]) return false;
+    { const std::uint32_t age = std::min(rtSh->frameId - done, 32u); rtAgeSum += age; rtAgeMax = std::max(rtAgeMax, age); ++rtAgeCount; }   // frames between the camera the light was traced from and this one
     rtHelperPath=rtSettings.pathTrace && mode==1;
     if (!rtHelperCb) {
         D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 80; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;

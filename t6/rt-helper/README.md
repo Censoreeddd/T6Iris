@@ -43,7 +43,14 @@ allowed, took most of the card, made the game's frames uneven and the players' l
 Performance, "DXR helper" shows what a trace costs and how many a second there are (the game's log repeats it every 30 s:
 `RT helper: ... traces a second, ... ms of the GPU for each`). "Most helper traces a second" (`rt_helper_rate` in `rt-look.json`) limits them:
 the plugin writes the number into the shared memory (`fxPad[2]`) and the helper leaves frames out until the time is up (0: every frame). It is not
-used while the frame lock or the path tracer is on. With the helper running, the plugin lets go of its own memory copy of the map's BVH (105 MB on the nightclub; the video card
+used while the frame lock or the path tracer is on.
+"Most of the video card the helper may use" (`rt_helper_share`, 25 % unless changed; v712) limits what a trace may cost the game: after a trace that kept
+the card busy for B ms, the next one starts B x (100 / share - 1) ms later (the plugin writes the percent into `sceneLightPad[2]`; 0: no limit). In a
+light scene this changes nothing (the 30 a second bind first); in a big one (the nightclub with 17 players and civilians: a trace of 25 ms and more) the
+helper traces 8-12 times a second instead of 18 and the game's frames keep their pace. The game's log says every 30 s how even its frames were and how old
+the helper's light was when they used it (`RT helper: the game's frames took ...`), and the helper's own line (repeated in that log) counts how often a copy
+of the players was torn by the plugin's next write and made again, and how often the helper took the camera of the frame the players belong to
+(the plugin stamps the players with that frame's number, bit 31 set, in `ActorShared::frame`). With the helper running, the plugin lets go of its own memory copy of the map's BVH (105 MB on the nightclub; the video card
 keeps one): the LED screens' sound is then not blocked by walls.
 
 The two shared textures have no lock, and the plugin's frames wait a while in the game's GPU queue before they run, so the helper must not
