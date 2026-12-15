@@ -785,6 +785,29 @@ namespace IWXMVM::T6::Theater
 #endif
         }
 
+        // The game's error as Com_Error puts it in these dvars for its popup, read from the watching thread: the frame
+        // loop's own note of them (see the diagnostic there) isn't reached once the game is frozen, and a film the game
+        // drops freezes it, as the teardown after Com_Error waits for drawing that never finishes. Empty when none.
+        std::string DescribeGameError()
+        {
+            constexpr std::array<const char*, 4> NAMES = {"ui_errorTitle", "ui_errorMessage", "ui_errorMessageDebug",
+                                                          "com_errorMessage"};
+            std::string text;
+            for (const auto* name : NAMES)
+            {
+                const auto dvar = Functions::FindDvar(name);
+                if (!dvar || IsBadReadPtr(dvar, sizeof(*dvar)) || dvar->type != Structures::DVAR_TYPE_STRING)
+                    continue;
+                const char* value = dvar->current.string;
+                if (!value || IsBadReadPtr(value, 1) || !*value)
+                    continue;
+                std::string copy(value, strnlen(value, 400));
+                std::ranges::replace(copy, '\n', ' ');
+                text += std::format("{}{} '{}'", text.empty() ? "" : ", ", name, copy);
+            }
+            return text;
+        }
+
         void WatchForFreezes()
         {
             static std::once_flag started;
@@ -826,6 +849,8 @@ namespace IWXMVM::T6::Theater
                         reportedAt = now;
                         LOG_WARN("T6: the game hasn't drawn a frame for {} s; memory: {}; what its threads are doing:",
                                  (now - last) / 1000, Faults::DescribeMemory());
+                        if (const auto error = DescribeGameError(); !error.empty())
+                            LOG_WARN("T6: the game's last error, if it stopped on one: {}", error);
                         // (all read first, then logged: those running the game's code first, as a busy one is
                         // likely what it's stuck in, then the drawing thread, then the rest)
                         const auto mainId = mainThreadId.load();

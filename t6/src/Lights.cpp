@@ -768,6 +768,37 @@ namespace IWXMVM::T6::Lights
             addingOwnLight = false;
 #endif
         }
+        // The game gives each spot light R_AddSpotLightToScene adds (it starts with its type, 2, and a 1 for whether it may
+        // take a shadow map) a place in its spot shadow map when the camera is near enough, and the surfaces it lights
+        // then read that map as the code texture shadowmapSamplerSpot. The multiplayer game never made one (its maps
+        // hold no spot light that casts a shadow), so there was nothing to read: with the camera near the editor's spot,
+        // Com_Error(ERR_DROP, "Code texture 'shadowmapSamplerSpot' isn't valid") ended the film, and the game then
+        // waited for good on the drawing it had left (the log's "hasn't drawn a frame" line, see Theater.cpp). A light
+        // added with no right to a shadow map lights as a spot far from the camera does: plainly.
+        std::size_t TakeShadowMapFromSpots(const std::int32_t lightsBefore)
+        {
+            constexpr std::int32_t MOST_LIGHTS = 32;
+            constexpr std::size_t LIGHT_SIZE = 0x160;
+            const auto& addresses = GetGameAddresses();
+            const auto countAddress = addresses.sceneLightCount();
+            const auto firstAddress = addresses.sceneLights();
+            if (!countAddress || !firstAddress)
+                return 0;
+            const std::int32_t stored = *reinterpret_cast<const volatile std::int32_t*>(countAddress);
+            const auto count = std::min(stored, MOST_LIGHTS);
+            std::size_t changed = 0;
+            // (the lights added since: ours, and another thread's now and then, which gets the same)
+            for (auto number = std::max(lightsBefore, std::int32_t{0}) + 1; number <= count; ++number)
+            {
+                const auto light = reinterpret_cast<std::uint8_t*>(firstAddress + number * LIGHT_SIZE);
+                if (light[0] == 2 && light[1] == 1)
+                {
+                    light[1] = 0;
+                    ++changed;
+                }
+            }
+            return changed;
+        }
         void AddSpot(const LightLogic::State& state, const LightLogic::Placed& placed)
         {
             typedef void(__cdecl * R_AddSpotLightToScene_t)(const float* origin, const float* axis, float radius,
@@ -793,8 +824,17 @@ namespace IWXMVM::T6::Lights
             const auto halfAngle = glm::radians(std::clamp(state.cone, 2.0f, 170.0f) * 0.5f);
             const auto endRadius = state.radius * std::tan(halfAngle);
             const auto innerFraction = std::clamp(1.0f - state.softness, 0.0f, 0.99f);
+            const auto countAddress = GetGameAddresses().sceneLightCount();
+            const auto lightsBefore = countAddress ? *reinterpret_cast<const volatile std::int32_t*>(countAddress) : 0;
             R_AddSpotLightToScene(&placed.position.x, axis, state.radius, innerFraction, 0.0f, endRadius,
                                   ToGamma(color.r), ToGamma(color.g), ToGamma(color.b), brightest, nullptr);
+            static bool noted = false;
+            if (TakeShadowMapFromSpots(lightsBefore) > 0 && !noted)
+            {
+                noted = true;
+                LOG_DEBUG("T6: the editor's spot lights are added with no place in the game's spot shadow map (it has "
+                          "none to give in multiplayer: a lit surface reading it ended the film)");
+            }
         }
 
         struct ViewGunFrame
