@@ -784,14 +784,15 @@ void DrawRtSceneControls()
             preset("Thick", 0.0011f, 1.0f, 0.0f, 0.2f, 6.0f, 0.25f); ImGui::SameLine();
             preset("Ground mist", 0.0014f, 1.0f, 0.02f, 0.6f, 12.0f, 0.2f);
             ImGui::BeginDisabled(!r.fogEnabled);
-            changed |= ImGui::SliderFloat("Density", &r.fogDensity, 0.0f, 0.003f, "%.5f");
+            changed |= ImGui::SliderFloat("Density", &r.fogDensity, 0.0f, 0.004f, "%.5f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);   // (v726: finer where the fog is thin, and up to the 0.004 a saved file may hold)
+            ImGui::SetItemTooltip("How thick the fog is. A light haze is around 0.0001 to 0.0005, so the slider is finer at the thin end. Ctrl-click it to type a number.");
             changed |= ImGui::SliderFloat("Brightness", &r.fogBrightness, 0.0f, 6.0f, "%.2f");
             changed |= ImGui::ColorEdit3("Colour", r.fogColor);
             changed |= ImGui::SliderFloat("Reach (game units)", &r.fogDistance, 300.0f, 10000.0f, "%.0f");
             changed |= ImGui::SliderFloat("Glow towards lights", &r.fogAnisotropy, -0.7f, 0.8f, "%.2f");
             changed |= ImGui::SliderFloat("Lamp and screen light", &r.fogLamps, 0.0f, 6.0f, "%.2f");
             ImGui::SetItemTooltip("How much the map's own lamps and screens light the air.");
-            changed |= ImGui::SliderFloat("Glow of your lights", &r.fogLights, 0.0f, 6.0f, "%.2f");
+            changed |= ImGui::SliderFloat("Glow of your lights", &r.fogLights, 0.0f, 6.0f, "%.2f", ImGuiSliderFlags_Logarithmic);   // (v726: finer at the low end, where the glow reads as a glow and not a white-out)
             ImGui::SetItemTooltip("How much the lights you place (Add > Light) light the air: a point light's glow, a spot's beam, shadowed by what stands in the way. It needs the Ray Tracing addon of this version (the DXR helper draws it).");
             changed |= ImGui::SliderFloat("Sun light", &r.fogSunAmount, 0.0f, 6.0f, "%.2f");
             changed |= ImGui::SliderFloat("Ambient light", &r.fogAmbient, 0.0f, 4.0f, "%.2f");

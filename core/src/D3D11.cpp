@@ -13197,13 +13197,29 @@ float4 main(PS_INPUT input) : SV_Target
             ImGui::TextWrapped("Ray tracing is drawing the picture, so these set the ray-traced fog: the same settings as Atmosphere > Volumetric fog above.");
             if (!rtHelperActive) ImGui::TextDisabled("The DXR helper draws that fog and is not running right now.");
             changed |= ImGui::Checkbox("Fog on", &r.fogEnabled);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Reset fog")) {
+                // (v726) every fog setting back to what the ray tracer starts with: a fog pushed far enough to white the picture out is undone in one click
+                const RtSettings fresh{};
+                r.fogEnabled = fresh.fogEnabled; r.fogDensity = fresh.fogDensity; r.fogBrightness = fresh.fogBrightness;
+                r.fogDistance = fresh.fogDistance; r.fogAnisotropy = fresh.fogAnisotropy;
+                for (int i = 0; i < 3; ++i) r.fogColor[i] = fresh.fogColor[i];
+                r.fogSunAmount = fresh.fogSunAmount; r.fogLamps = fresh.fogLamps; r.fogLights = fresh.fogLights; r.fogAmbient = fresh.fogAmbient;
+                r.fogHeight = fresh.fogHeight; r.fogFalloff = fresh.fogFalloff;
+                r.fogNoise = fresh.fogNoise; r.fogNoiseSize = fresh.fogNoiseSize; r.fogWind = fresh.fogWind; r.fogSky = fresh.fogSky;
+                changed = true;
+            }
+            ImGui::SetItemTooltip("Puts every fog setting back to what the ray tracer starts with, here and in Atmosphere > Volumetric fog.");
             ImGui::BeginDisabled(!r.fogEnabled);
-            changed |= ImGui::SliderFloat("Fog density", &r.fogDensity, 0.0f, 0.004f, "%.5f");
-            ImGui::SetItemTooltip("How thick the fog is.");
+            // (v726) finer where the fog is thin: the useful densities are a small part of 0 to 0.004, which a straight slider crammed into its first few pixels
+            changed |= ImGui::SliderFloat("Fog density", &r.fogDensity, 0.0f, 0.004f, "%.5f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
+            ImGui::SetItemTooltip("How thick the fog is. A light haze is around 0.0001 to 0.0005, so the slider is finer at the thin end. Ctrl-click it to type a number.");
             changed |= ImGui::SliderFloat("Scattering gain", &r.fogBrightness, 0.0f, 6.0f, "%.2f");
-            ImGui::SetItemTooltip("How brightly the light in the fog shows.");
+            ImGui::SetItemTooltip("How brightly the light in the fog shows: it multiplies every light that lights the fog. If the picture is whited out, lower this, the glow of your lights or the density.");
+            changed |= ImGui::SliderFloat("Glow of your lights", &r.fogLights, 0.0f, 6.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+            ImGui::SetItemTooltip("How much the lights you place (Add > Light) light the fog: a point light's glow, a spot's beam. With no sun, sky or lamps in the fog they are all the light it has, so this is the control of how bright it gets. Needs the Ray Tracing addon of this version (the DXR helper draws it).");
             changed |= ImGui::SliderFloat("Fog distance", &r.fogDistance, 300.0f, 10000.0f, "%.0f");
-            ImGui::SetItemTooltip("How far from the camera the fog reaches, in game units.");
+            ImGui::SetItemTooltip("How far from the camera the fog is worked out, in game units. Everything past it has the same fog as at this distance, so keep it beyond the farthest wall: a short distance covers the whole background with one flat veil.");
             changed |= ImGui::SliderFloat("Ambient haze", &r.fogAmbient, 0.0f, 4.0f, "%.2f");
             ImGui::SetItemTooltip("How much of the sky's light the fog scatters. 1 is the normal amount.");
             changed |= ImGui::SliderFloat("Forward scattering", &r.fogAnisotropy, -0.7f, 0.8f, "%.2f");
