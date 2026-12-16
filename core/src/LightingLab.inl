@@ -1483,6 +1483,9 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
     ID3D11ShaderResourceView* views[5]={blurFrameView,multisampled?nullptr:depth,labShadowSRV,multisampled?depth:nullptr,labReceiverSRV}; context->PSSetShaderResources(0,5,views);
     ID3D11SamplerState* oldS2=nullptr;context->PSGetSamplers(2,1,&oldS2);
     if(rtReady){context->PSSetSamplers(2,1,&rtWrapSampler);ID3D11ShaderResourceView* rtViews[9]={rtNodeSRV,rtTriSRV,rtGBufferReady?rtGbAlbedoSRV:nullptr,rtGBufferReady?rtGbNormalSRV:nullptr,rtMatSRV,rtDenoised?rtDenoisedSRV:nullptr,rtGBufferReady?rtHitTextures:nullptr,rtUvSRV,rtMapLightSRV};context->PSSetShaderResources(5,9,rtViews);context->PSSetConstantBuffers(1,1,&rtParamBuffer);}
+    else {   // (v725) no ray tracing this frame: an empty slot reads as zeros, "no ray tracing", so the original fog is what is drawn. It used to read whatever the game had bound there.
+        ID3D11Buffer* noRayTracing=nullptr; context->PSSetConstantBuffers(1,1,&noRayTracing);
+    }
     ID3D11SamplerState* oldS4 = nullptr;
     context->PSGetSamplers(4, 1, &oldS4);
     ID3D11Buffer* oldPS4Cb = nullptr; context->PSGetConstantBuffers(4, 1, &oldPS4Cb);

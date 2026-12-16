@@ -13186,16 +13186,62 @@ float4 main(PS_INPUT input) : SV_Target
         ImGui::Checkbox("Depth diagnostic", &labSettings.diagnostic);
         ImGui::Checkbox("Light 1 shadow-map diagnostic", &labSettings.shadowDiagnostic);
         ImGui::Combo("Depth interpretation", &labSettings.depthSource, "Linear distance\0Normal Z\0Reversed Z\0");
-        ImGui::SliderFloat("Fog density", &labSettings.density, 0.0f, 0.004f, "%.5f");
-        ImGui::SliderFloat("Scattering gain", &labSettings.gain, 0.0f, 10.0f);
-        ImGui::SliderFloat("Fog distance", &labSettings.distance, 100.0f, 10000.0f);
-        ImGui::SliderFloat("Ambient haze", &labSettings.ambient, 0.0f, 0.5f);
-        ImGui::SliderFloat("Forward scattering", &labSettings.anisotropy, -0.75f, 0.75f);
-        ImGui::SliderInt("Ray samples", &labSettings.steps, 16, 128);
-        ImGui::SliderFloat("Fog turbulence", &labSettings.noise, 0.0f, 1.0f);
-        ImGui::SliderFloat("Turbulence scale", &labSettings.noiseScale, 0.001f, 0.05f, "%.3f");
-        ImGui::SliderFloat("Height falloff", &labSettings.heightFalloff, 0.0f, 0.02f, "%.4f");
-        ImGui::DragFloat("Fog reference height", &labSettings.fogHeight, 1.0f);
+        ImGui::SetItemTooltip("How the game's depth buffer is read. Black Ops 2 uses Reversed Z; the other two are for other games.");
+        // (v725) The fog. These sliders only ever fed the old composite below, which is not what is on screen while ray tracing draws
+        // the picture: the picture's fog is the ray tracer's own volumetric fog (Atmosphere > Volumetric fog). So with ray tracing
+        // drawing, the same sliders set that fog, the one thing on screen they can change.
+        const bool tracedFog = labSettings.enabled && rtSettings.enabled && RtLitView(rtSettings.debugView);
+        if (tracedFog) {
+            auto& r = rtSettings;
+            bool changed = false;
+            ImGui::TextWrapped("Ray tracing is drawing the picture, so these set the ray-traced fog: the same settings as Atmosphere > Volumetric fog above.");
+            if (!rtHelperActive) ImGui::TextDisabled("The DXR helper draws that fog and is not running right now.");
+            changed |= ImGui::Checkbox("Fog on", &r.fogEnabled);
+            ImGui::BeginDisabled(!r.fogEnabled);
+            changed |= ImGui::SliderFloat("Fog density", &r.fogDensity, 0.0f, 0.004f, "%.5f");
+            ImGui::SetItemTooltip("How thick the fog is.");
+            changed |= ImGui::SliderFloat("Scattering gain", &r.fogBrightness, 0.0f, 6.0f, "%.2f");
+            ImGui::SetItemTooltip("How brightly the light in the fog shows.");
+            changed |= ImGui::SliderFloat("Fog distance", &r.fogDistance, 300.0f, 10000.0f, "%.0f");
+            ImGui::SetItemTooltip("How far from the camera the fog reaches, in game units.");
+            changed |= ImGui::SliderFloat("Ambient haze", &r.fogAmbient, 0.0f, 4.0f, "%.2f");
+            ImGui::SetItemTooltip("How much of the sky's light the fog scatters. 1 is the normal amount.");
+            changed |= ImGui::SliderFloat("Forward scattering", &r.fogAnisotropy, -0.7f, 0.8f, "%.2f");
+            ImGui::SetItemTooltip("Above 0 the fog glows when you look towards a light; below 0 it glows when the light is behind you.");
+            changed |= ImGui::SliderFloat("Fog turbulence", &r.fogNoise, 0.0f, 1.0f, "%.2f");
+            ImGui::SetItemTooltip("How patchy the fog is. 0 is an even fog.");
+            changed |= ImGui::SliderFloat("Turbulence patch size", &r.fogNoiseSize, 40.0f, 900.0f, "%.0f");
+            ImGui::SetItemTooltip("Size of the patches in game units: a bigger number makes bigger patches (the original Turbulence scale was the other way round). Does nothing at turbulence 0.");
+            changed |= ImGui::SliderFloat("Height falloff", &r.fogFalloff, 0.0f, 0.05f, "%.4f");
+            ImGui::SetItemTooltip("How quickly the fog thins above the reference height. 0 is the same fog at every height.");
+            changed |= ImGui::DragFloat("Fog reference height", &r.fogHeight, 1.0f, -10000.0f, 10000.0f, "%.0f");
+            ImGui::SetItemTooltip("The height, in game units, where the thinning starts. Does nothing while Height falloff is 0.");
+            ImGui::EndDisabled();
+            static bool unsaved = false; unsaved |= changed;   // (kept for the next start, once the slider is let go, as in the Ray Tracing panel)
+            if (unsaved && !ImGui::IsAnyItemActive()) { SaveRtLookSettings(); unsaved = false; }
+        } else {
+            if (!labSettings.enabled) ImGui::TextDisabled("Off: tick \"Enable legacy lighting controls\" and these show on the picture.");
+            ImGui::SliderFloat("Fog density", &labSettings.density, 0.0f, 0.004f, "%.5f");
+            ImGui::SetItemTooltip("How thick the fog is. It darkens what lies far away.");
+            ImGui::SliderFloat("Scattering gain", &labSettings.gain, 0.0f, 10.0f);
+            ImGui::SetItemTooltip("How brightly the lights shine through the fog (the test spotlights and the lights you place). With no light on there is nothing for it to show.");
+            ImGui::SliderFloat("Fog distance", &labSettings.distance, 100.0f, 10000.0f);
+            ImGui::SetItemTooltip("How far from the camera the fog is worked out, in game units.");
+            ImGui::SliderFloat("Ambient haze", &labSettings.ambient, 0.0f, 0.5f);
+            ImGui::SetItemTooltip("A flat glow through the fog, so it shows where no light reaches.");
+            ImGui::SliderFloat("Forward scattering", &labSettings.anisotropy, -0.75f, 0.75f);
+            ImGui::SetItemTooltip("Above 0 the fog glows when you look towards a light; below 0 it glows when the light is behind you. Needs a light.");
+            ImGui::SliderInt("Ray samples", &labSettings.steps, 16, 128);
+            ImGui::SetItemTooltip("Steps along each ray through the fog: more is smoother and slower.");
+            ImGui::SliderFloat("Fog turbulence", &labSettings.noise, 0.0f, 1.0f);
+            ImGui::SetItemTooltip("How patchy the fog is. 0 is an even fog.");
+            ImGui::SliderFloat("Turbulence scale", &labSettings.noiseScale, 0.001f, 0.05f, "%.3f");
+            ImGui::SetItemTooltip("Size of the patches: a smaller number makes bigger patches. Does nothing at turbulence 0.");
+            ImGui::SliderFloat("Height falloff", &labSettings.heightFalloff, 0.0f, 0.02f, "%.4f");
+            ImGui::SetItemTooltip("How quickly the fog thins above the reference height. 0 is the same fog at every height.");
+            ImGui::DragFloat("Fog reference height", &labSettings.fogHeight, 1.0f);
+            ImGui::SetItemTooltip("The height, in game units, where the thinning starts. Does nothing while Height falloff is 0.");
+        }
         ImGui::TextWrapped("SSR receivers use explicitly selected material names on static map and opaque props, at any orientation. Unselected materials receive no custom SSR. Native specular textures and animated/transparent receivers are not integrated yet.");
         ImGui::SliderFloat("Material SSR strength", &labSettings.reflectionStrength, 0.0f, 1.0f);
         ImGui::Checkbox("Reflection receiver mask", &labSettings.materialDiagnostic);
