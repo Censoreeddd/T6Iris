@@ -12355,6 +12355,7 @@ float4 shutterOut(VS_OUTPUT input) : SV_Target
 #ifdef IRIS_RT
                 try { DrawLightingLab(swapChain); }
                 catch (const std::bad_alloc&) { RtSwitchOff("the game ran out of memory"); }   // (not every frame again: it is a 32-bit game)
+                DrawLabFilmtweaks(swapChain);   // (the Filmtweaks over the traced picture: the game's grade, which has them, is put aside for it)
 #endif
                 DrawOcclusion(swapChain);
                 DrawShine(swapChain);
@@ -13097,6 +13098,15 @@ float4 main(PS_INPUT input) : SV_Target
     bool ShouldBypassNativeFilmGrade()
     {
         return labOwnsFilmGrade.load();
+    }
+
+    void SetLabFilmtweaks(const float* values)
+    {
+        std::lock_guard lock(labFilmtweaksMutex);
+        labFilmtweaksOn = values != nullptr;
+        if (values)
+            std::memcpy(labFilmtweaksRows, values, sizeof(labFilmtweaksRows));
+        labFilmtweaksAt = GetTickCount64();
     }
 
     bool IsLedScreenPicking() { return rtLedPicking; }

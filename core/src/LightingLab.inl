@@ -288,6 +288,28 @@ void LoadRtLookSettings()
     } catch (const std::exception& e) { LOG_ERROR("rt-look.json: {}", e.what()); }
 }
 std::atomic<bool> labOwnsFilmGrade{false};
+// The editor's Filmtweaks over the traced picture. The game's own grade is put aside for it (above), so the Filmtweaks, which the game's
+// grade carries, would never reach the picture: D3D11::SetLabFilmtweaks (the game thread, each frame it puts its grade aside) hands the
+// matrices over, and DrawLabFilmtweaks applies them to the finished frame. A pass and shader of its own, so a fault in it can't touch the picture.
+std::mutex labFilmtweaksMutex;
+bool labFilmtweaksOn = false;
+float labFilmtweaksRows[40] = {};   // shadows', midtones', highlights' matrices (each the red, green and blue rows of (weights, offset)), then where the ranges meet
+ULONGLONG labFilmtweaksAt = 0;
+ID3D11VertexShader* labGradeVS = nullptr;
+ID3D11PixelShader* labGradePS = nullptr;
+ID3D11Buffer* labGradeConstants = nullptr;
+ID3D11RasterizerState* labGradeRasterizer = nullptr;
+ID3D11DepthStencilState* labGradeDepth = nullptr;
+bool labGradeTried = false;
+void ReleaseLabFilmtweaks()
+{
+    SafeRelease(labGradeVS);
+    SafeRelease(labGradePS);
+    SafeRelease(labGradeConstants);
+    SafeRelease(labGradeRasterizer);
+    SafeRelease(labGradeDepth);
+    labGradeTried = false;
+}
 std::atomic<bool> labOwnsCustomLights{false};
 std::atomic<bool> labSuppressesNativeLights{false};
 // The Ray Tracing addon (the Addons tab). D3D11::SetRayTracingAddon says where it is once it is installed, checked and switched on, and
@@ -724,6 +746,7 @@ long long RtCaptureMsLeft();
 void ReleaseLightingLab()
 {
     labOwnsFilmGrade.store(false);
+    ReleaseLabFilmtweaks();
     labOwnsCustomLights.store(false);
     labSuppressesNativeLights.store(false);
     ReleaseRtScene();
@@ -1225,6 +1248,154 @@ void RtApplyAddon()
     rtSurfacePicking = false; rtWorldPicking = false; rtActorPicking = false; CancelRtLedPicking();   // (a picker the view was waiting on)
     try { RtHelperCloseOld(); ReleaseLightingLab(); } catch (...) {}
     RtCleanPicture(false);   // (rtAddonOn is false now: the dvars it changed come back, the lens flares are no longer hidden)
+}
+
+// The Filmtweaks' shader: the frame graded in its display values by the three ranges' matrices, each weighted by the pixel's luma
+// (shadows below the first edge, highlights above the second, the midtones between, the edges soft). Brightness, contrast, saturation
+// and tints that hold for all three ranges come out the same wherever the ranges meet.
+constexpr char LAB_FILMTWEAKS_SHADER[] = R"(
+Texture2D frame : register(t0);
+cbuffer Grade : register(b0)
+{
+    float4 matrices[9];  // shadows', midtones', highlights': each the red, green and blue rows as (weights, offset)
+    float4 edges;        // x: where the shadows end, y: where the highlights start, z and w: how far each edge softens to either side
+};
+struct VS_OUTPUT { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+VS_OUTPUT vs(uint id : SV_VertexID)
+{
+    VS_OUTPUT output;
+    output.uv = float2((id << 1) & 2, id & 2);
+    output.pos = float4(output.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
+    return output;
+}
+float3 gradeBy(int first, float3 colour)
+{
+    return float3(dot(matrices[first].xyz, colour) + matrices[first].w,
+                  dot(matrices[first + 1].xyz, colour) + matrices[first + 1].w,
+                  dot(matrices[first + 2].xyz, colour) + matrices[first + 2].w);
+}
+float4 ps(VS_OUTPUT input) : SV_Target
+{
+    float4 source = frame.Load(int3(int2(input.pos.xy), 0));
+    float3 colour = saturate(source.rgb);
+    float luma = dot(colour, float3(0.2126f, 0.7152f, 0.0722f));
+    float shadows = 1.0f - smoothstep(edges.x - edges.z, edges.x + edges.z, luma);
+    float highlights = smoothstep(edges.y - edges.w, edges.y + edges.w, luma);
+    float midtones = max(1.0f - shadows - highlights, 0.0f);
+    float total = shadows + midtones + highlights;
+    float3 graded = (gradeBy(0, colour) * shadows + gradeBy(3, colour) * midtones + gradeBy(6, colour) * highlights) / total;
+    return float4(saturate(graded), source.a);
+}
+)";
+
+bool MakeLabFilmtweaks()
+{
+    if (std::exchange(labGradeTried, true))
+        return labGradePS != nullptr;
+    const auto compile = [](const char* entry, const char* target, ID3DBlob*& code) {
+        ID3DBlob* errors = nullptr;
+        const auto result = GuardedCompile(LAB_FILMTWEAKS_SHADER, sizeof(LAB_FILMTWEAKS_SHADER) - 1, "LabFilmtweaks", nullptr, nullptr,
+                                            entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+        if (FAILED(result))
+            LOG_ERROR("Couldn't compile the Filmtweaks' pass for the ray tracing's picture: {} ({})", entry,
+                      errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
+        SafeRelease(errors);
+        return SUCCEEDED(result);
+    };
+    ID3DBlob* vertexCode = nullptr;
+    ID3DBlob* pixelCode = nullptr;
+    bool made = compile("vs", "vs_4_0", vertexCode) && compile("ps", "ps_4_0", pixelCode);
+    made = made && SUCCEEDED(device->CreateVertexShader(vertexCode->GetBufferPointer(), vertexCode->GetBufferSize(), nullptr, &labGradeVS));
+    made = made && SUCCEEDED(device->CreatePixelShader(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(), nullptr, &labGradePS));
+    SafeRelease(vertexCode);
+    SafeRelease(pixelCode);
+
+    D3D11_BUFFER_DESC constantsDesc{};
+    constantsDesc.ByteWidth = sizeof(labFilmtweaksRows);
+    constantsDesc.Usage = D3D11_USAGE_DYNAMIC;
+    constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    constantsDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    made = made && SUCCEEDED(device->CreateBuffer(&constantsDesc, nullptr, &labGradeConstants));
+
+    D3D11_RASTERIZER_DESC rasterizerDesc{};
+    rasterizerDesc.FillMode = D3D11_FILL_SOLID;
+    rasterizerDesc.CullMode = D3D11_CULL_NONE;
+    rasterizerDesc.DepthClipEnable = TRUE;
+    made = made && SUCCEEDED(device->CreateRasterizerState(&rasterizerDesc, &labGradeRasterizer));
+    D3D11_DEPTH_STENCIL_DESC depthDesc{};   // (no depth, no stencil)
+    made = made && SUCCEEDED(device->CreateDepthStencilState(&depthDesc, &labGradeDepth));
+    if (!made)
+    {
+        LOG_ERROR("Couldn't make the Filmtweaks' pass for the ray tracing's picture; they don't apply to it");
+        ReleaseLabFilmtweaks();
+        labGradeTried = true;
+    }
+    return made;
+}
+
+// After the traced picture is in the back buffer: the Filmtweaks over it, when the game's grade has been put aside for it (they would
+// be applied twice otherwise) and the game thread has handed matrices over in the last second.
+void DrawLabFilmtweaks(IDXGISwapChain* swapChain)
+{
+    if (!labOwnsFilmGrade.load(std::memory_order_relaxed))
+        return;
+    float rows[40];
+    {
+        std::lock_guard lock(labFilmtweaksMutex);
+        if (!labFilmtweaksOn || GetTickCount64() - labFilmtweaksAt > 1000)
+            return;
+        std::memcpy(rows, labFilmtweaksRows, sizeof(rows));
+    }
+    // (matrices that change nothing are no pass: row r of each is the identity's when its weight r is 1 and the rest 0)
+    bool changes = false;
+    for (int row = 0; row < 9 && !changes; ++row)
+        for (int i = 0; i < 4; ++i)
+            if (std::fabs(rows[row * 4 + i] - (i == row % 3 ? 1.0f : 0.0f)) > 0.0005f)
+            {
+                changes = true;
+                break;
+            }
+    if (!changes)
+        return;
+    if ((!backBufferView && !CreateBackBufferView(swapChain)) || !MakeLabFilmtweaks())
+        return;
+    ID3D11Texture2D* backBuffer = nullptr;
+    if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer))))
+        return;
+    const bool copied = CopyFrameForBlur(backBuffer);
+    backBuffer->Release();
+    if (!copied)
+        return;
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(context->Map(labGradeConstants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+        return;
+    std::memcpy(mapped.pData, rows, sizeof(rows));
+    context->Unmap(labGradeConstants, 0);
+
+    static bool logged = false;
+    if (!std::exchange(logged, true))
+        LOG_INFO("Filmtweaks: applied to the ray tracing's picture by a pass of their own (the game's grade is put aside for it)");
+    ContextState state;
+    state.Save();
+    const D3D11_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(blurFrameDesc.Width), static_cast<float>(blurFrameDesc.Height), 0.0f, 1.0f};
+    context->RSSetViewports(1, &viewport);
+    context->RSSetState(labGradeRasterizer);
+    context->OMSetDepthStencilState(labGradeDepth, 0);
+    SetOpaqueBlending(nullptr, nullptr);
+    context->OMSetRenderTargets(1, &backBufferView, nullptr);
+    context->IASetInputLayout(nullptr);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->VSSetShader(labGradeVS, nullptr, 0);
+    context->GSSetShader(nullptr, nullptr, 0);
+    context->HSSetShader(nullptr, nullptr, 0);
+    context->DSSetShader(nullptr, nullptr, 0);
+    context->PSSetShader(labGradePS, nullptr, 0);
+    context->PSSetConstantBuffers(0, 1, &labGradeConstants);
+    context->PSSetShaderResources(0, 1, &blurFrameView);
+    context->Draw(3, 0);
+    ID3D11ShaderResourceView* none = nullptr;
+    context->PSSetShaderResources(0, 1, &none);
+    state.Restore();
 }
 
 void DrawLightingLab(IDXGISwapChain* swapChain)

@@ -2008,7 +2008,13 @@ float4 psSurface(VOut input) {
             // (the HDRI used to replace them: a wedge of sky over the buildings, dark rectangles behind the palms).
             const float depthMode=options.y>=3 ? options.y-3 : options.y;
             const bool farCard=depth>=20000 && depthMode>=0.5 && depth<options.z*500000;
-            if(farCard && !manualPane) return compose(2,game,eye.xyz+ray*30000,depth);
+            if(farCard && !manualPane) {
+                if(rtGradeDetail.w<0.5) return compose(2,game,eye.xyz+ray*30000,depth);
+                // with an HDRI (or time of day) the card is lit as a wall facing you is: its picture the colour, the sky behind you the light
+                float3 cf=normalize(float3(-rd.x,-rd.y,0.0001));
+                float3 cl=(2*environmentRadiance(cf,6)+environmentRadiance(normalize(cf+float3(0,0,1)),6)+0.5*environmentRadiance(normalize(cf-float3(0,0,1)),6))/3.5;
+                return compose(1,foggy(pow(max(game,0),2.2)*cl,eye.xyz+ray*30000),0,depth);
+            }
             if(depth>=20000 && !manualPane) {
                 if(rtGradeDetail.w<0.5) return compose(2,game,eye.xyz+ray*30000,depth);
                 // an HDRI is loaded: it is the sky, shown through the same exposure and tone curve as the lit scene

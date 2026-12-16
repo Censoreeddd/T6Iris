@@ -135,6 +135,11 @@ namespace IWXMVM::D3D11
     void DrawActorMaterialEditor();
     // Called by the game thread when preparing a demo frame's film constants.
     bool ShouldBypassNativeFilmGrade();
+    // The editor's Filmtweaks for the picture the ray tracing grades itself: the game's grade is put aside then (above), so they
+    // are applied to the finished picture. values: 40 floats, the shadows', midtones' and highlights' matrices (each three rows of
+    // (weights, offset)), then where the shadows end and the highlights start and how far each edge softens; null says the
+    // Filmtweaks are off. The game thread, each frame it puts the game's grade aside.
+    void SetLabFilmtweaks(const float* values);
 #endif  // IRIS_RT
     // Hooks Present and ResizeBuffers. Any thread, before or after the game made its swap chain.
     void Initialize();

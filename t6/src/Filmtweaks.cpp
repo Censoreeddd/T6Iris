@@ -191,6 +191,38 @@ namespace IWXMVM::T6::Filmtweaks
             vectors[FINAL_SATURATION] = glm::vec4(0.2126f, 0.7152f, 0.0722f, 1.0f);
             vectors[FINAL_BLEND] = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
         }
+
+        // With the game's grade put aside for the ray tracing's picture the Filmtweaks would never reach it (the game's grade is
+        // where they go): they're handed to the ray tracer's own pass, the three ranges' matrices as they'd be composed onto a
+        // neutral grade (none when they're off).
+        void HandFilmtweaksToRayTracing()
+        {
+            Types::Filmtweaks f;
+            {
+                std::lock_guard lock(mutex);
+                f = settings;
+            }
+            if (!f.enabled)
+            {
+                D3D11::SetLabFilmtweaks(nullptr);
+                return;
+            }
+            std::array<float, 40> values{};
+            for (int range = 0; range < 3; ++range)
+            {
+                const Rows matrix = EditorMatrix(f, range);
+                for (int row = 0; row < 3; ++row)
+                    for (int i = 0; i < 4; ++i)
+                        values[static_cast<std::size_t>((range * 3 + row) * 4 + i)] = matrix[static_cast<std::size_t>(row)][i];
+            }
+            // where the ranges meet (the map's own are put aside with its grade: these are the editor's, 0.25 and 0.75 unless set), each
+            // edge softened by at least a tenth either side so the grade doesn't step where one range gives way to the next
+            values[36] = std::clamp(f.midStart, 0.0f, 1.0f);
+            values[37] = std::clamp(f.midEnd, 0.0f, 1.0f);
+            values[38] = 0.1f + 0.2f * std::clamp(f.darkFeather, 0.0f, 1.0f);
+            values[39] = 0.1f + 0.2f * std::clamp(f.lightFeather, 0.0f, 1.0f);
+            D3D11::SetLabFilmtweaks(values.data());
+        }
 #endif
 
         void Apply(std::uint8_t* film)
@@ -302,6 +334,7 @@ namespace IWXMVM::T6::Filmtweaks
                     std::memcpy(&view, static_cast<const std::uint8_t*>(frame) + FRAME_VIEW, sizeof(view));
                 // Clearing the enable byte alone left the grade's values in effect (seen in game 2026-11-26), so the
                 // values the engine just wrote (from the map or the vc_ dvars) are replaced with neutral ones.
+                HandFilmtweaksToRayTracing();   // (the Filmtweaks go over the traced picture instead)
                 if (view)
                 {
                     view[VIEW_FILM_ENABLE] = 1;
