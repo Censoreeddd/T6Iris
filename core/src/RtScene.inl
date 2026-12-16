@@ -837,6 +837,8 @@ void DrawRtSceneControls()
         ImGui::SetItemTooltip("Players, weapons and moving props cast shadows and appear in reflections.");
         saved(ImGui::Checkbox("Light players and weapons with their own materials", &rtSettings.actorGBuffer));
         saved(ImGui::Checkbox("Skin, cloth, leather, metal and goggle shading on players", &rtSettings.actorMaterials));
+        saved(ImGui::SliderFloat("Shine on players and weapons", &rtSettings.actorShine, 0.0f, 2.0f, rtSettings.actorShine <= 0.001f ? "matte" : "%.2f"));
+        ImGui::SetItemTooltip("How much clothes, gear, skin and guns shine under a bright light (1 unless you change it). Lower: duller, more matte. Higher: glossier. Goggles and eyes keep their glints. Takes effect at once.");
         saved(ImGui::Checkbox("Weapon camos (the game's own colour where it swaps a texture)", &rtSettings.camoFromGame));
         ImGui::SetItemTooltip("A camo is not in the weapon's own textures: the game swaps them as it draws the gun. With this on, the parts of a weapon the game draws with a camo take their colour from the game's picture and are lit by the traced light. Off: the weapon's plain textures, as before. Takes effect on the next frame.");
         saved(ImGui::Checkbox("First-person weapon lighting and reflections", &rtSettings.viewmodel));

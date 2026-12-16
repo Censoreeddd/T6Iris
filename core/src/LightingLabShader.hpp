@@ -1522,7 +1522,7 @@ float3 actorSurface(int kind,float3 albedo,float3 light,float3 n,float3 flat,flo
     const float3 luma=float3(0.299,0.587,0.114);
     float3 v=-rd; float nv=saturate(dot(n,v))+1e-4;
     float rough=props.y, f0=props.z, open=saturate((props.w-0.76)/0.24);
-    if(kind==4) rough=lerp(0.45,0.85,saturate((rough-0.62)/0.33));   // weatherproof field clothing has a soft sheen on its folds
+    if(kind==4) rough=lerp(0.72,0.92,saturate((rough-0.62)/0.33));   // matte (v723; was 0.45: chalky camo under one strong light); the sheen is the fibre term
     if(kind==1) { f0=0.028; rough=clamp(rough,0.38,0.6); }   // skin: F0 0.028 and an oily layer of moderate gloss (UE4 skin)
     float amount=length(support.xyz);
     float3 l=normalize(flat+float3(0,0,1.05));
@@ -1553,7 +1553,8 @@ float3 actorSurface(int kind,float3 albedo,float3 light,float3 n,float3 flat,flo
     float k=a*0.5, visible=0.25/max((nl*(1-k)+k)*(nv*(1-k)+k),1e-4);
     float3 F=F0+(1-F0)*pow(1-vh,5);
     float3 irradiance=3.14159265*light*directional/max(saturate(dot(flat,l)),0.35);
-    float3 highlight=min(d*visible,16)*F*irradiance*nl*lerp(0.3,1,open);
+    float shine=(kind==2 || kind==3) ? 1.0 : clamp(actorPick.y,0.0,2.0)*0.6;   // "Shine on players" (v723); eyes and goggles keep their glints
+    float3 highlight=min(d*visible,16)*F*irradiance*nl*lerp(0.3,1,open)*shine;
     // the room in the surface: the traced mirror image, blurred by roughness; rough surfaces see the average light
     float4 seen=gReflect.SampleLevel(pointClamp,uv,0);
     float3 room=seen.a>=0.5 ? seen.rgb : light;
@@ -2257,7 +2258,8 @@ R"HLSL(            bool fromHelper7=false, foliage7=false, actorLit=false, nativ
 R"HLSL(                hdr=lerp(hdr,mirrored,saturate(share));
                 if(glassGlow.w>0) hdr+=glassGlow.rgb;
             }
-            [branch] if(depthMatches && gp7.x>0.03 && emit7<0.5 && rtEnvironment2.w>0.001) {
+            // (v723: not players: their highlight is in actorSurface; this took their 0.9 "reflects" flag for a 22% reflectance: chalky)
+            [branch] if(depthMatches && actorKind==0 && gp7.x>0.03 && emit7<0.5 && rtEnvironment2.w>0.001) {
                 float f0=min(gp7.x*0.25,0.245)*saturate(rtEnvironment2.w);
                 hdr+=tracedEditorContribution(p7,normalize(n7+bump7),-rd,f0,gp7.y);
             }

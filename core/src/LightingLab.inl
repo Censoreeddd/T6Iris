@@ -162,6 +162,7 @@ struct RtSettings
     float todSunIntensity = 3.5f, todSkyStrength = 1.0f, todNightExposure = 6.0f, todMoon = 1.0f / 300.0f; bool todAutoExposure = true;
     bool playerViewGuns = false;  // players hold the first-person gun models ("rt_player_view_guns"; T6 Props.cpp). Off: those models are built only for the side the first-person eye sees, so from the left they are hollow (user, 2026-12-01)
     bool actorMaterials = true;   // players and weapons shaded by what they are made of: skin, cloth, leather, metal, glass ("rt_actor_materials")
+    float actorShine = 1.0f;      // how much players' clothes, gear, skin and guns shine under a bright light: 0 matte, 1 as shipped, 2 glossier ("rt_actor_shine", v723)
     bool actorGBuffer = true;   // players and weapons drawn into the G-buffer with their textures, lit by the ray tracer ("rt_actor_gbuffer")
     bool camoFromGame = true;   // a weapon's camo: the surfaces the game draws with a swapped image or material take their colour from the game's picture ("rt_camo_from_game")
     bool cleanPicture = true;   // game HUD, sun flare and glare off while the lighting lab runs ("rt_clean_picture")
@@ -236,6 +237,7 @@ template <class Each> void RtLookValues(Each each)
     each("rt_helper_sync", r.helperSync);
     each("rt_actor_blend", r.actorBlend);
     each("rt_actor_smooth", r.actorSmooth);
+    each("rt_actor_shine", r.actorShine);
     each("rt_outline_clean", r.outlineClean);
     each("rt_water_probe", r.waterProbe);
     each("rt_adaptive_exposure", r.adaptiveExposure);
@@ -269,6 +271,7 @@ void ReadRtLookValues(const nlohmann::json& from)
     rtSettings.helperRate = std::clamp(rtSettings.helperRate, 0, 240);
     rtSettings.helperShare = std::clamp(rtSettings.helperShare, 5, 100);
     rtSettings.actorSmooth = std::clamp(rtSettings.actorSmooth, 0.0f, 1.0f);
+    rtSettings.actorShine = std::clamp(rtSettings.actorShine, 0.0f, 2.0f);
 }
 void LoadRtLookSettings()
 {
@@ -493,6 +496,7 @@ void PollLightingLabRequest()
         rtSettings.helperSync = request.value("rt_helper_sync", rtSettings.helperSync);
         rtSettings.actorBlend = request.value("rt_actor_blend", rtSettings.actorBlend);
         rtSettings.actorSmooth = std::clamp(request.value("rt_actor_smooth", rtSettings.actorSmooth), 0.0f, 1.0f);
+        rtSettings.actorShine = std::clamp(request.value("rt_actor_shine", rtSettings.actorShine), 0.0f, 2.0f);
         rtSettings.outlineClean = request.value("rt_outline_clean", rtSettings.outlineClean);
         rtSettings.waterProbe = request.value("rt_water_probe", rtSettings.waterProbe);
         rtSettings.actorGBuffer = request.value("rt_actor_gbuffer", rtSettings.actorGBuffer);

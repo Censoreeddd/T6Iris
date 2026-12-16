@@ -305,7 +305,7 @@ R"HLSL(    // reflectivity from the material itself: F0 (specular map colour) ma
         //                     none   skin   eye    glass  cloth  leath  gear   plast  weapon other
         const float f0Low[10]={0.04, 0.028, 0.025, 0.05,  0.02,  0.03,  0.03,  0.04,  0.035,  0.03};
         const float f0High[10]={0.04,0.028, 0.05,  0.12,  0.045, 0.06,  0.06,  0.07,  0.55,   0.06};
-        const float roughLow[10]={0.5,0.34, 0.05,  0.04,  0.62,  0.32,  0.46,  0.24,  0.16,   0.40};
+        const float roughLow[10]={0.5,0.34, 0.05,  0.04,  0.62,  0.50,  0.60,  0.40,  0.35,   0.50};   // (v723: leather, gear, plastic, weapons and the rest were as glossy as 0.32 / 0.46 / 0.24 / 0.16 / 0.40: plastic under one strong light)
         const float roughHigh[10]={0.8,0.55,0.12,  0.10,  0.95,  0.62,  0.80,  0.50,  0.55,   0.80};
         float shine=dot(spec.rgb,float3(0.299,0.587,0.114));
         float ao=pomQuality.y>0.5 ? saturate(occlusionMap.SampleGrad(wrapSampler,uvm,g1,g2).r) : 1;
@@ -544,7 +544,7 @@ public:
     RtActorLookBinding() {
         context->PSGetConstantBuffers(7, 1, &old);
         static RtActorLookData data;
-        data.pick = glm::vec4((rtActorHighlight || GetTickCount64() < rtActorPreviewUntil) ? static_cast<float>(rtActorSelected) : 0.0f, 0, 0, 0);
+        data.pick = glm::vec4((rtActorHighlight || GetTickCount64() < rtActorPreviewUntil) ? static_cast<float>(rtActorSelected) : 0.0f, std::clamp(rtSettings.actorShine, 0.0f, 2.0f), 0, 0);   // y: "Shine on players" (v723)
         for (int slot = 0; slot < RT_ACTOR_SLOTS; ++slot) {
             const auto* look = RtActorLookOf(slot);
             data.a[slot] = look ? glm::vec4(look->metallic, look->sheen, look->coat, look->reflectance) : glm::vec4(-1, -1, 0, -1);
