@@ -251,6 +251,7 @@ std::vector<float> rtLearn(RT_ENV_LOW_W * RT_ENV_LOW_H * 4, 0.0f);   // rgb + we
 bool rtLearnDirty = false, rtLearnHasData = false;
 float rtSkyAutoLevel = 1.0f;   // the sky level the sky learning measured: the flat fallback sky's brightness, and what the learned panorama is divided by (LightingLab.inl)
 glm::vec3 rtSkyAutoColour{RT_SKY_COLOUR[0], RT_SKY_COLOUR[1], RT_SKY_COLOUR[2]}; bool rtSkyAutoFlat = false;   // (v731) the colour it measured, and whether it has measured one on this map.
+float rtGameStops = 0.0f;   // (v732) Global Lighting's stops while the picture follows them (UploadRtParams): the game's own sky is that much brighter or darker than the map's, and the traced picture's exposure takes the same stops, so what is learned from the sky takes them out again (LightingLab.inl)
 // They used to be written into the Sky colour and Sky intensity sliders, which then showed the learning's leftovers (207 228 255, 0.774) and could not be told from the user's own.
 void RtLearnAddSample(const glm::vec3& direction, const glm::vec3& linearColor)
 {

@@ -182,7 +182,7 @@ struct RtSettings
     bool cleanPicture = true;   // game HUD, sun flare and glare off while the lighting lab runs ("rt_clean_picture")
     bool gameFlares = false;    // with the clean picture: the game's own sun flare and the map's lens flare effects stay on ("rt_game_flares"). The editor's Lens Flare and Lens Dirt (Camera tab) are not touched by the clean picture
     bool actorEveryFrame = true, actorDelay = false;   // while playing: capture every frame, and publish the pose the picture shows ("rt_actor_every_frame", "rt_actor_delay")
-    bool sunFromMap = false;   // sun direction / colour / strength from the map's own sun (request "rt_match_map")
+    bool sunFromMap = true;    // (v732, on by default) the sun and Global Lighting follow the editor's Sun section (the game's own sun, the map's until it is changed); key "rt_sun_follows_editor", request "rt_match_map"
     bool skyAuto = true;       // learn the lighting environment from the sky pixels of the game's own frame (when no HDRI / Sky Replace image is active)
     float sunMapScale = 0.1f;  // multiplier on the map sun's brightness (request "rt_sun_map_scale"): at 1 the nightclub's night sun (brightness 7) burned the outdoors white
     bool sunMapFlip = false;   // flip the direction convention if the shadows fall the wrong way (request "rt_sun_map_flip")
@@ -256,7 +256,8 @@ template <class Each> void RtLookValues(Each each)
     each("rt_water_probe", r.waterProbe);
     each("rt_adaptive_exposure", r.adaptiveExposure);
     each("rt_use_native_lights", r.useNativeLights);
-    each("rt_sun_from_map", r.sunFromMap);
+    // "rt_sun_follows_editor": was "rt_sun_from_map", which every saved file holds as the old default, off
+    each("rt_sun_follows_editor", r.sunFromMap);
     each("rt_map_visible_only", r.mapVisibleOnly);
     each("rt_stable_reflections", r.stableReflections);
     each("rt_specular_aa", r.specularAA);
@@ -270,12 +271,39 @@ template <class Each> void RtLookValues(Each each)
     each("rt_smoke_thickness", r.smokeThickness);
     each("rt_flash_softness", r.flashSoftness);
     each("rt_clean_picture", r.cleanPicture); each("rt_game_flares", r.gameFlares); each("rt_actor_gbuffer", r.actorGBuffer); each("rt_camo_from_game", r.camoFromGame); each("rt_actor_materials", r.actorMaterials); each("rt_viewmodel", r.viewmodel); each("rt_local_lights", r.localLights); each("rt_unseen_lights", r.unseenLights); each("rt_loose_contact", r.looseContact); each("rt_reflect_history", r.reflectHistory); each("rt_reflect_frames", r.reflectFrames); each("rt_hide_particles", r.hideParticles); each("rt_flash_lights", r.flashLights); each("rt_flash_strength", r.flashStrength); each("rt_flash_threshold", r.flashThreshold);
+    // (v732) The rest of what the Ray Tracing panel sets, which was lost at every start: the keys are the requests' own where there is one
+    each("rt_exposure", r.exposureEV);
+    each("rt_grade", r.cinematicGrade); each("rt_grade_game_color", r.gradeGameColor); each("rt_grade_replace_native", r.replaceNativeFilmGrade);
+    each("rt_grade_warmth", r.gradeWarmth); each("rt_grade_tint", r.gradeTint); each("rt_grade_contrast", r.gradeContrast);
+    each("rt_grade_saturation", r.gradeSaturation); each("rt_grade_separation", r.gradeSeparation); each("rt_grade_clarity", r.gradeClarity);
+    each("rt_hdri_rotation", r.environmentRotation); each("rt_hdri_exposure", r.environmentExposure); each("rt_hdri_add_sun", r.hdriAddSun);
+    each("rt_sun_azimuth", r.sunAzimuth); each("rt_sun_elevation", r.sunElevation); each("rt_sun_strength", r.sunStrength); each("rt_sun_softness", r.sunSoftness);
+    each("rt_sun_red", r.sunColor[0]); each("rt_sun_green", r.sunColor[1]); each("rt_sun_blue", r.sunColor[2]);
+    each("rt_sky_red", r.skyColor[0]); each("rt_sky_green", r.skyColor[1]); each("rt_sky_blue", r.skyColor[2]);
+    each("rt_sky_intensity", r.skyIntensity); each("rt_sky_auto", r.skyAuto);
+    each("rt_emitter_gain", r.emitterGain); each("rt_bounce", r.bounce);
+    each("rt_auto_reflect", r.autoReflect); each("rt_matte_sheen", r.matteSheen); each("rt_normal_strength", r.normalStrength);
+    each("rt_reflect_screen", r.reflectScreen); each("rt_reflect_plane", r.reflectPlane);
+    each("rt_sun_shafts", r.fogSun);   // (not "rt_fog_sun": that was Sun light's key in the files saved before v725)
+    each("rt_keep_effects", r.keepEffects); each("rt_actors", r.actors);
+    each("rt_map_gain", r.mapGain); each("rt_map_shadows", r.mapShadows); each("rt_map_softness", r.mapSoftness);
+    each("rt_gi_rays", r.giRays); each("rt_sun_rays", r.sunRays); each("rt_map_samples", r.mapSamples);
 }
-void SaveRtLookSettings()
+// What is remembered between sessions, as it is now: the values above and the panorama in use (a path, kept as UTF-8)
+nlohmann::json RtLookJson()
 {
     nlohmann::json out = nlohmann::json::object();
     RtLookValues([&](const char* key, auto& value) { out[key] = value; });
+    out["rt_hdri_file"] = HdrLibrary::Utf8(rtSettings.environmentPath);
+    return out;
+}
+std::string rtLookWritten;     // what rt-look.json holds now, or was read from it: a change is whatever differs
+bool rtLookLoaded = false;     // the file has been read (what the panel shows is not written over it before that)
+void SaveRtLookSettings()
+{
+    const auto out = RtLookJson();
     std::ofstream file(PathUtils::GetModPath() / "rt-look.json", std::ios::trunc); file << out.dump(2);
+    rtLookWritten = out.dump();
 }
 void ReadRtLookValues(const nlohmann::json& from)
 {
@@ -286,13 +314,48 @@ void ReadRtLookValues(const nlohmann::json& from)
     rtSettings.helperRate = std::clamp(rtSettings.helperRate, 0, 240);
     rtSettings.helperShare = std::clamp(rtSettings.helperShare, 5, 100);
     rtSettings.actorSmooth = std::clamp(rtSettings.actorSmooth, 0.0f, 1.0f);
+    // (v732) the ranges of the panel's own sliders
+    auto& r = rtSettings;
+    r.exposureEV = std::clamp(r.exposureEV, -6.0f, 6.0f);
+    r.gradeWarmth = std::clamp(r.gradeWarmth, -1.0f, 1.0f); r.gradeTint = std::clamp(r.gradeTint, -1.0f, 1.0f);
+    r.gradeContrast = std::clamp(r.gradeContrast, 0.8f, 1.4f); r.gradeSaturation = std::clamp(r.gradeSaturation, 0.0f, 1.4f);
+    r.gradeSeparation = std::clamp(r.gradeSeparation, 0.0f, 1.0f); r.gradeClarity = std::clamp(r.gradeClarity, 0.0f, 1.0f);
+    r.environmentRotation = std::isfinite(r.environmentRotation) ? std::remainder(r.environmentRotation, 360.0f) : 0.0f;
+    r.environmentExposure = std::clamp(r.environmentExposure, -10.0f, 10.0f);
+    r.sunAzimuth = std::clamp(r.sunAzimuth, 0.0f, 360.0f); r.sunElevation = std::clamp(r.sunElevation, 1.0f, 90.0f);
+    r.sunStrength = std::clamp(r.sunStrength, 0.0f, 4.0f); r.sunSoftness = std::clamp(r.sunSoftness, 0.05f, 6.0f);
+    for (float* colour : {&r.sunColor[0], &r.sunColor[1], &r.sunColor[2], &r.skyColor[0], &r.skyColor[1], &r.skyColor[2]}) *colour = std::clamp(*colour, 0.0f, 4.0f);
+    r.skyIntensity = std::clamp(r.skyIntensity, 0.0f, 4.0f); r.emitterGain = std::clamp(r.emitterGain, 0.0f, 64.0f); r.bounce = std::clamp(r.bounce, 0.0f, 4.0f);
+    r.autoReflect = std::clamp(r.autoReflect, 0.0f, 2.0f); r.matteSheen = std::clamp(r.matteSheen, 0.0f, 1.0f); r.normalStrength = std::clamp(r.normalStrength, 0.0f, 3.0f);
+    r.reflectFrames = std::clamp(r.reflectFrames, 1.0f, 32.0f); r.fogSun = std::clamp(r.fogSun, 0.0f, 10.0f);
+    r.mapGain = std::clamp(r.mapGain, 0.0f, 8.0f); r.mapSoftness = std::clamp(r.mapSoftness, 0.0f, 4.0f);
+    r.giRays = std::clamp(r.giRays, 1, 16); r.sunRays = std::clamp(r.sunRays, 1, 8); r.mapSamples = std::clamp(r.mapSamples, 1, 8);
 }
 void LoadRtLookSettings()
 {
     try {
         std::ifstream file(PathUtils::GetModPath() / "rt-look.json");
-        if (file) ReadRtLookValues(nlohmann::json::parse(file));
+        if (file) {
+            const auto saved = nlohmann::json::parse(file);
+            ReadRtLookValues(saved);
+            // the panorama that was in use comes back with the rest (the lab loads it when the picture is drawn). Not read by ReadRtLookValues, which the requests
+            // also go through: they name their own with "rt_hdri", and one named already is kept
+            if (rtSettings.environmentPath.empty() && saved.contains("rt_hdri_file") && saved["rt_hdri_file"].is_string())
+                if (const auto text = saved["rt_hdri_file"].get<std::string>(); !text.empty()) rtSettings.environmentPath = HdrLibrary::FromUtf8(text);
+        }
     } catch (const std::exception& e) { LOG_ERROR("rt-look.json: {}", e.what()); }
+    rtLookLoaded = true;
+    rtLookWritten = RtLookJson().dump();
+}
+// (v732) What the Ray Tracing panel remembers is written when it changes, once no control is being dragged: only the controls that asked for it were
+// written before, so most of the panel (the sun and sky, the exposure and grade, the HDRI, the reflections) was back at its start in every session.
+// Looked at every few frames (a hundred values to compare); what was just read from the file does not count as a change.
+void RtLookAutosave()
+{
+    static int calls = 0;
+    if (!rtLookLoaded || ImGui::IsAnyItemActive() || ++calls < 4) return;
+    calls = 0;
+    try { if (RtLookJson().dump() != rtLookWritten) SaveRtLookSettings(); } catch (const std::exception& e) { LOG_ERROR("rt-look.json: {}", e.what()); }
 }
 std::atomic<bool> labOwnsFilmGrade{false};
 // The editor's Filmtweaks over the traced picture. The game's own grade is put aside for it (above), so the Filmtweaks, which the game's
@@ -1719,11 +1782,14 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
                 skyPending = false;
                 const glm::vec3 fwd(then.forward), left(then.left), up(then.up); const float tanX = then.forward.w, tanY = then.left.w;
                 glm::vec3 sum(0); int n = 0;
+                // (v732) The game's sky is brighter or darker by Global Lighting's stops, and the traced picture's exposure applies the same stops to its own light, so the sky
+                // is learned as it is with none: counted twice, a night (-1.5 stops) would light the shade 3 stops down and the sun 1.5.
+                const float stopsOut = std::exp2(-std::clamp(rtGameStops, -8.0f, 8.0f));
                 for (UINT y = 0; y < SKY_H; ++y) {
                     const auto* row = reinterpret_cast<const std::uint16_t*>(static_cast<const char*>(m.pData) + y * m.RowPitch);
                     for (UINT x = 0; x < SKY_W; ++x) {
                         if (EnvHalf(row[x * 4 + 3]) <= 0.5f) continue;
-                        const glm::vec3 color(EnvHalf(row[x * 4]), EnvHalf(row[x * 4 + 1]), EnvHalf(row[x * 4 + 2]));
+                        const glm::vec3 color = glm::vec3(EnvHalf(row[x * 4]), EnvHalf(row[x * 4 + 1]), EnvHalf(row[x * 4 + 2])) * stopsOut;
                         const float u = (x + 0.5f) / SKY_W, v = (y + 0.5f) / SKY_H;
                         const glm::vec3 direction = glm::normalize(fwd - left * ((u * 2 - 1) * tanX) + up * ((1 - v * 2) * tanY));
                         RtLearnAddSample(direction, color); sum += color; ++n;
