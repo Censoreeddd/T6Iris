@@ -1,4 +1,4 @@
-# T6Iris 1.5.0
+# T6Iris 1.5.1
 
 A movie-making editor for **Black Ops II** films (theater demos), on the Redacted client.
 
@@ -6,7 +6,7 @@ A movie-making editor for **Black Ops II** films (theater demos), on the Redacte
 
 ## Download
 
-Get **T6iris-1.5.0.zip** from the assets below, then follow `INSTALL.txt` inside it:
+Get **T6iris-1.5.1.zip** from the assets below, then follow `INSTALL.txt` inside it:
 
 1. Close the game.
 2. Copy the `Plugins` folder from the zip into your Black Ops II folder (the one with the Redacted client) and let it merge. That is all the copying: the packs of the campaign's and the Zombies' animations and of the characters are in it (`Plugins\T6iris\packs`), so there are no other files to place. If `T6iris-*.bin` files from an earlier version are next to `t6mp.exe`, delete them.
@@ -52,6 +52,20 @@ If the game crashes as it starts, try it with other plugins taken out of the `Pl
 ![The Normals pass: surfaces coloured by which way they face, with the list of streams](https://raw.githubusercontent.com/Censoreeddd/T6Iris/main/docs/images/t6/normals.webp)
 
 **Normals pass and the streams.** Surfaces coloured by the way they face, for relighting in compositing. Multi-pass recording captures any of these streams at once, frame for frame: **Full frame**, **Green screen**, **World only**, **Depth**, **Normals** and **Wireframe**.
+
+## New in 1.5.1
+
+The Ray Tracing addon itself is unchanged (it is still 1.0.0), so an install of it from 1.5.0 keeps working; these are changes of the plugin.
+
+- **The editor's Sun and Global Lighting light the ray traced picture.** The Look tab's *Sun* section (*Color*, *Temperature*, *Strength*, *Elevation*, *Rotation*, *Night* and *Day*) and *Global Lighting* changed only the game's own picture, so the ray traced players, guns and buildings did not answer to them. The traced sun is the editor's sun now, and Global Lighting's stops are stops of the traced picture's exposure (+1 doubles the light, -1 halves it). With an HDRI loaded, the HDRI is the sky and the editor's sun is the sun (before, the HDRI's own sun was the only one, and an HDRI's own sun can be very faint). *Follow the editor's Sun and Global Lighting* in the Ray Tracing panel (on by default) turns this off, which leaves the panel's own sun, the map's or the HDRI's. A sun that moves (keyed in the Sun section, or *Night* and *Day*) shortens the bounce light's memory the way a time of day does.
+- **HDRI rotation X, Y and Z.** An HDRI could only be turned round the up axis. *HDRI rotation* now has X, Y and Z (-180 to 180) and a *Reset HDRI rotation* button, and the sky light, the sky itself and the reflections turn with the picture. With *Follow the editor's Sun and Global Lighting* on, a line under it gives where the HDRI's own sun is (Elevation and Rotation, as the Sun section gives them) beside where the editor's sun is, so the two can be lined up.
+- **An HDRI lights the far skyline.** The maps draw their skyline and hills as flat cards far away, and ray tracing left those in the game's own daylight, so a dark HDRI sat over a bright skyline. With an HDRI or a time of day on, they are lit like a wall facing you, by the sky behind the camera.
+- **Filmtweaks work over the ray traced picture.** The ray tracer grades its own picture and puts the game's grade (where the Filmtweaks are) aside, so the Filmtweaks' sliders did nothing with it on. They are applied to the traced picture now, in a pass of their own that runs only while the game's grade is put aside, so they are never applied twice.
+- **The Ray Tracing panel is remembered.** Its exposure and grade, the HDRI (its file, rotation and exposure), the sun and sky sliders, the reflections, the map's lights and the quality choices are saved to `iris\rt-look.json` when they change and come back at the next start; most of the panel started over in every session before. A file written by 1.5.0 has *Sun azimuth*, *Sun elevation* and *Sun strength* and the fog's *Sun light* and *Sun shafts in fog* put back to their starting values once, since they had been pushed to make up for a sun that did nothing.
+- **The sun and sky sliders work with an HDRI and with the map's sun.** *Sun azimuth*, *Sun elevation*, *Sun strength* and *Sun colour* adjust whichever sun lights the picture (the panel's own, the map's, the editor's or an HDRI's), measured from where they start, so the starting values change nothing. *Sky colour* and *Sky intensity* tint and scale an HDRI, the learned sky or a *Sky Replace* image: the light it gives, the sky itself and what it reflects. An HDRI with no sun in it can be given one with *Add a sun to this HDRI*. *Sun shafts in fog* adds to the fog's *Sun light* in the ray traced picture; it only fed the old fog before.
+- **Reflections start stronger.** *Reflection strength* starts at 2.00 and *Surface detail* at 3.00 (*Matte surface sheen* at 0.25), where both started at 1.00; values you have saved are kept.
+- **Shine on players and weapons starts at 2.00 every time.** It is no longer saved, so an older saved 1.00 cannot hold it down.
+- **The panel says why a control does nothing.** A control the picture isn't reading at that moment is greyed out with a line that says why: the helper's trace limits and the smoothing of the players' light while *Lock ray tracing to each frame* is on, the in-game tracer's *Light rays per pixel* and *Map shadow rays per light* while the helper lights the picture, and *Learn lighting from the map sky* while an HDRI is the sky. *Shadow darkness* shows only in the two sun debug views that read it.
 
 ## New in 1.5.0
 
