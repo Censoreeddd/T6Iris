@@ -330,7 +330,7 @@ void UpdateRtMapLights()
         LOG_ERROR("Could not upload RT map lights");
     }
 }
-struct RtParams { glm::vec4 sun; glm::vec4 control; glm::vec4 counts; glm::vec4 sky; glm::vec4 fogp; glm::vec4 map; glm::vec4 environment; glm::vec4 environment2; glm::vec4 gradeWhite; glm::vec4 gradeLook; glm::vec4 gradeDetail; glm::vec4 reflectOpt; glm::vec4 occlusion; glm::vec4 cloudA; glm::vec4 cloudB; }; // cloudA: cover, altitude, 1/size, opacity; cloudB: wind offset xy, on, -. sun.xyz toward-sun dir, w strength; control: debugView, darkness; environment: HDRI on, rotation, exposure scale, fog gain
+struct RtParams { glm::vec4 sun; glm::vec4 control; glm::vec4 counts; glm::vec4 sky; glm::vec4 fogp; glm::vec4 map; glm::vec4 environment; glm::vec4 environment2; glm::vec4 gradeWhite; glm::vec4 gradeLook; glm::vec4 gradeDetail; glm::vec4 reflectOpt; glm::vec4 occlusion; glm::vec4 cloudA; glm::vec4 cloudB; glm::vec4 envRow0, envRow1, envRow2; }; // cloudA: cover, altitude, 1/size, opacity; cloudB: wind offset xy, on, -; envRow0..2 (v733): the rows of rtEnvMatrix, world direction -> panorama direction. sun.xyz toward-sun dir, w strength; control: debugView, darkness; environment: HDRI on, rotation, exposure scale, fog gain
 RtParams rtLastParams{}; // last values uploaded; the external DXR helper receives the same numbers
 bool UploadRtParams()
 {
@@ -345,41 +345,30 @@ bool UploadRtParams()
     // (v732) The editor's Sun section (Looks tab) and its Global Lighting, as the game has them. The editor sets the game's own sun (its dvars) and the game's
     // exposure, which only the game's own lighting reads: the traced picture ignored both, so the players and buildings in it did not answer to the sun or to
     // Global Lighting at all (a user: "the sun or global lighting doesnt effect the character model or any of the building models"). Following them (the
-    // default) the traced sun is the game's sun as the editor has it: with no HDRI the sun itself; with an HDRI how much stronger, how differently coloured
-    // and how far turned it is than the map's own sun, applied to the HDRI's. Global Lighting's stops are stops of exposure here: +1 doubles the traced
+    // default) the traced sun is the game's sun as the editor has it, and Global Lighting's stops are stops of exposure here: +1 doubles the traced
     // light, as it doubles the game's. What the editor keys (a day turning to night) plays through the same way.
+    // (v733) With an HDRI loaded too: the HDRI is the sky and the editor's sun is the sun. (v732 only turned, dimmed and tinted the HDRI's own sun by how far the
+    // editor's was from the map's, and an HDRI's own sun is often faint: one in a user's session lit with (0.05, 0.02, 0.01), so the sun did nothing: "the sun doesn't
+    // produce any light on the character model still".)
     struct EditorSun {
         bool follows = false, valid = false;
         glm::vec3 toward{0.0f, 0.0f, 1.0f}, colour{1.0f}; float brightness = 0.0f;   // the sun now: the way to it, its colour and strength
         float stops = 0.0f;                                                            // Global Lighting
-        float turn = 0.0f, lift = 0.0f, gain = 1.0f; glm::vec3 tint{1.0f};            // and how it differs from the map's own (radians; factors)
     } editor;
     if (rtSettings.sunFromMap) {
         editor.follows = true;
         const auto finite3 = [](const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
-        const auto towardOf = [&](const glm::vec3& angles) {   // the way to the sun, above the horizon, from the game's sun angles: as the editor marks it
-            glm::vec3 toward = MathUtils::AnglesToAxis(angles)[0];
-            if (toward.z < 0.0f) toward = -toward;
-            if (rtSettings.sunMapFlip) { toward.x = -toward.x; toward.y = -toward.y; }
-            return toward;
-        };
         const auto sun = Mod::GetGameInterface()->GetSun();
         if (std::isfinite(sun.globalLight)) editor.stops = std::clamp(sun.globalLight, -8.0f, 8.0f);
-        const glm::vec3 toward = towardOf(sun.direction);
+        glm::vec3 toward = MathUtils::AnglesToAxis(sun.direction)[0];   // the way to the sun, above the horizon, from the game's sun angles: as the editor marks it
+        if (toward.z < 0.0f) toward = -toward;
+        if (rtSettings.sunMapFlip) { toward.x = -toward.x; toward.y = -toward.y; }
         if (finite3(toward) && finite3(sun.color) && std::isfinite(sun.brightness)) {
             editor.valid = true; editor.toward = toward; editor.colour = glm::max(sun.color, glm::vec3(0.0f)); editor.brightness = std::max(sun.brightness, 0.0f);
-            if (rtHdriView) if (const auto map = Mod::GetGameInterface()->GetMapVisuals()) {   // the map's own sun: what an HDRI's is turned, dimmed and tinted by
-                const glm::vec3 then = towardOf(map->sun.direction);
-                if (finite3(then) && finite3(map->sun.color) && std::isfinite(map->sun.brightness)) {
-                    editor.turn = std::remainder(std::atan2(toward.y, toward.x) - std::atan2(then.y, then.x), 6.2831853f);
-                    editor.lift = std::asin(std::clamp(toward.z, -1.0f, 1.0f)) - std::asin(std::clamp(then.z, -1.0f, 1.0f));
-                    if (map->sun.brightness > 1e-3f) editor.gain = std::clamp(editor.brightness / map->sun.brightness, 0.0f, 8.0f);
-                    for (int i = 0; i < 3; ++i) if (map->sun.color[i] > 0.02f) editor.tint[i] = std::clamp(editor.colour[i] / map->sun.color[i], 0.0f, 4.0f);
-                }
-            }
         }
     }
     rtGameStops = editor.stops;   // (the sky learning takes them out of what it learns: the traced picture's exposure has them)
+    rtEditorSunValid = editor.valid; if (editor.valid) rtEditorSunToward = editor.toward;
     const bool useMeter = rtSettings.adaptiveExposure && rtSettings.debugView == 8 && !rtSettings.pathTrace;
     const float exposure = rtSettings.exposureEV + (useMeter ? rtAdaptedEV : 0.f) + editor.stops;
     p.control = glm::vec4(static_cast<float>(rtSettings.debugView), rtSettings.shadowDarkness, exposure, rtSettings.sunSoftness);
@@ -403,8 +392,8 @@ bool UploadRtParams()
         const float elevation = std::clamp(elevation0 + lift, std::min(elevation0, glm::radians(1.0f)), glm::radians(90.0f));   // stays above the horizon, unless it began below
         return glm::vec3(std::cos(elevation) * std::cos(azimuth), std::cos(elevation) * std::sin(azimuth), std::sin(elevation));
     };
-    auto turnSun = [&](const glm::vec3& towardSun, float turn = 0.0f, float lift = 0.0f) {   // the sliders' azimuth and elevation, as a turn away from where the sun is (and more, where asked)
-        return rotateSun(towardSun, glm::radians(rtSettings.sunAzimuth - RT_SUN_AZIMUTH) + turn, glm::radians(rtSettings.sunElevation - RT_SUN_ELEVATION) + lift);
+    auto turnSun = [&](const glm::vec3& towardSun) {   // the sliders' azimuth and elevation, as a turn away from where the sun is
+        return rotateSun(towardSun, glm::radians(rtSettings.sunAzimuth - RT_SUN_AZIMUTH), glm::radians(rtSettings.sunElevation - RT_SUN_ELEVATION));
     };
     // The editor's sun with no HDRI: the sun itself, in the tracer's units (the map's brightness, 13 or so, counts a tenth), turned, dimmed and tinted by the sliders
     // as for an HDRI's. (Not with the time of day, which has its own sun, below.)
@@ -421,6 +410,9 @@ bool UploadRtParams()
     p.map = glm::vec4(rtMapLightSRV?static_cast<float>(rtMapLightCount):0.0f, rtSettings.mapGain, rtSettings.mapSoftness, rtSettings.mapShadows?static_cast<float>(rtSettings.mapSamples):0.0f);
     p.fogp = glm::vec4(rtSettings.fogSun, static_cast<float>(rtSettings.giRays), static_cast<float>(rtSettings.sunRays), rtSettings.bounce);
     p.environment = glm::vec4(static_cast<float>(rtEnvironmentView ? rtEnvMode : 0), rtEnvRotation, rtEnvScale, rtSettings.environmentFog);   // mode 1 HDR, 2 LDR, 3 learned
+    p.envRow0 = glm::vec4(rtEnvMatrix[0][0], rtEnvMatrix[1][0], rtEnvMatrix[2][0], 0.0f);   // (v733) the panorama's turn and tilt: the rows of the matrix (glm's are columns)
+    p.envRow1 = glm::vec4(rtEnvMatrix[0][1], rtEnvMatrix[1][1], rtEnvMatrix[2][1], 0.0f);
+    p.envRow2 = glm::vec4(rtEnvMatrix[0][2], rtEnvMatrix[1][2], rtEnvMatrix[2][2], 0.0f);
     p.environment2 = glm::vec4(rtEnvTint * (pictureSky ? skyTint : glm::vec3(1.0f)), rtSettings.autoReflect);   // .w: automatic reflection strength; (v731) .xyz: the sky picture's tint, times the Sky colour sliders' tint
     // Channel gains for a relative warm/cool and green/magenta balance.
     // Normalize the luminance of white so a balance change leaves exposure independent.
@@ -432,23 +424,29 @@ bool UploadRtParams()
     p.reflectOpt = glm::vec4(rtSettings.reflectScreen ? 1.0f : 0.0f, rtSettings.reflectPlane ? 1.0f : 0.0f, rtSettings.looseContact ? 1.0f : 0.0f, rtSettings.particleLight);
     p.occlusion=glm::vec4(rtSettings.gtao?0.65f:0.0f,rtSettings.gtso?0.85f:0.0f,32.0f,rtSettings.occlusionPreview?1.0f:0.0f);
     glm::vec4 skySun = p.sun;   // where the picture's own sky has its sun (for the lens flare): the HDRI's or the time of day's, whatever the sun sliders do to the light
-    if (rtHdriView) {   // a loaded HDRI replaces the map's sky and sun: its picture, its sky light, and its own sun with shadows
+    if (rtHdriView) {   // a loaded HDRI replaces the map's sky: its picture and its sky light. The sun is the editor's (following it), or the HDRI's own with shadows
         skySun = glm::vec4(0.0f, 0.0f, 1.0f, 0.0f);
+        glm::vec3 where(0.0f, 0.0f, 1.0f);   // where the HDRI shows its own sun in the world (the rotation and tilt taken in)
         if (rtHdriHasSun) {
-            const float yaw = rtHdriSunYaw - rtEnvRotation, pitch = rtHdriSunPitch;
-            const glm::vec3 where(std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch));
+            const glm::vec3 inPanorama(std::cos(rtHdriSunPitch) * std::cos(rtHdriSunYaw), std::cos(rtHdriSunPitch) * std::sin(rtHdriSunYaw), std::sin(rtHdriSunPitch));
+            where = glm::transpose(rtEnvMatrix) * inPanorama;   // (a rotation: its inverse is its transpose)
             skySun = glm::vec4(where, 1.0f);
+        }
+        if (editor.follows && editor.valid) {
+            // (v733) The editor's sun, whatever the HDRI has: its direction, colour and strength (the sliders turn, tint and scale it as with no HDRI), in the HDRI's
+            // units so that HDRI exposure scales it with the sky. The HDRI's own sun was painted out of its sky light (RtExtractSun), so it is not counted twice.
+            p.sun = glm::vec4(turnSun(editor.toward), editor.brightness * rtSettings.sunMapScale * rtSettings.sunStrength);
+            p.counts.y = editor.colour.r * sunTint.x * rtEnvScale; p.counts.z = editor.colour.g * sunTint.y * rtEnvScale; p.counts.w = editor.colour.b * sunTint.z * rtEnvScale;
+            if (!rtHdriHasSun) skySun = glm::vec4(glm::vec3(p.sun), 1.0f);   // (the flare goes where the HDRI has its sun, or else where the editor has it)
+        } else if (rtHdriHasSun) {
             // (v731) strength 1 is the HDRI's own sun: Sun strength scales it (0 takes the sun, its shadows and its beams in the fog away), azimuth and elevation
             // turn it from where the picture shows it, colour tints it and softness is the shadows' softness (0.6, as before, at its start).
-            // (v732) The editor's Sun section does the same from the map's own sun: its Strength and Color, and how far its Elevation and Rotation are turned.
-            p.sun = glm::vec4(turnSun(where, editor.turn, editor.lift), rtSettings.sunStrength * editor.gain);
-            const glm::vec3 sun = rtHdriSunLight * rtEnvScale / (3.0f * 3.14159265f) * sunTint * editor.tint;   // the light shader adds colour x strength x 3 x cos
+            p.sun = glm::vec4(turnSun(where), rtSettings.sunStrength);
+            const glm::vec3 sun = rtHdriSunLight * rtEnvScale / (3.0f * 3.14159265f) * sunTint;   // the light shader adds colour x strength x 3 x cos
             p.counts.y = sun.r; p.counts.z = sun.g; p.counts.w = sun.b;
         } else if (rtSettings.hdriAddSun) {
-            // no sun in the picture: the sun of the sliders, as it is with no HDRI, lights it too (in the HDRI's units, so HDRI exposure scales it with the sky),
-            // and the editor's Sun section turns, dims and tints it as it does an HDRI's
-            p.counts.y *= rtEnvScale * editor.tint.x; p.counts.z *= rtEnvScale * editor.tint.y; p.counts.w *= rtEnvScale * editor.tint.z;
-            p.sun = glm::vec4(rotateSun(glm::vec3(p.sun), editor.turn, editor.lift), p.sun.w * editor.gain);
+            // no sun in the picture: the sun of the sliders, as it is with no HDRI, lights it too (in the HDRI's units, so HDRI exposure scales it with the sky)
+            p.counts.y *= rtEnvScale; p.counts.z *= rtEnvScale; p.counts.w *= rtEnvScale;
         } else p.sun.w = 0.0f;
         p.sky = glm::vec4(skyTint, skyGain);
         p.gradeDetail.w = 1.0f;   // the composite draws the HDRI where the map's sky was
@@ -804,7 +802,15 @@ void DrawRtSceneControls()
             ImGui::EndPopup();
         }
         if (!rtSettings.environmentPath.empty()) {
-            ImGui::SliderFloat("HDRI rotation", &rtSettings.environmentRotation, -180.0f, 180.0f, "%.0f");
+            // (v733) The HDRI can be turned any way: X and Y lean it, Z turns it round the up axis (the one rotation it had). A sunset's sun, say, can be raised to where the editor's is.
+            ImGui::SliderFloat("HDRI rotation X", &rtSettings.environmentTiltX, -180.0f, 180.0f, "%.0f");
+            ImGui::SetItemTooltip("Rotates the HDRI about the map's X axis (tilts it: the horizon leans toward one side and away from the other). Ctrl-click to type a value.");
+            ImGui::SliderFloat("HDRI rotation Y", &rtSettings.environmentTiltY, -180.0f, 180.0f, "%.0f");
+            ImGui::SetItemTooltip("Rotates the HDRI about the map's Y axis (tilts it the other way). Ctrl-click to type a value.");
+            ImGui::SliderFloat("HDRI rotation Z", &rtSettings.environmentRotation, -180.0f, 180.0f, "%.0f");
+            ImGui::SetItemTooltip("Turns the HDRI round the up axis: its sun and sky move along the horizon. Ctrl-click to type a value.");
+            if ((rtSettings.environmentTiltX != 0.0f || rtSettings.environmentTiltY != 0.0f || rtSettings.environmentRotation != 0.0f) && ImGui::SmallButton("Reset HDRI rotation"))
+                rtSettings.environmentTiltX = rtSettings.environmentTiltY = rtSettings.environmentRotation = 0.0f;
             ImGui::SliderFloat("HDRI exposure (stops)", &rtSettings.environmentExposure, -10.0f, 10.0f, "%.2f");
         }
     }
@@ -816,16 +822,25 @@ void DrawRtSceneControls()
         const bool follows = rtSettings.sunFromMap;
         const bool mapSunOn = follows && !hdriLights;
         const bool pictureSky = rtEnvironmentView && rtEnvMode != 0;
-        const bool adjusts = (hdriLights && rtHdriHasSun) || mapSunOn;   // the sun sliders turn, dim and tint a sun that comes from elsewhere
-        const char* from = hdriLights ? "the HDRI" : "the editor's Sun section";
+        const bool adjusts = follows || (hdriLights && rtHdriHasSun);   // the sun sliders turn, dim and tint a sun that comes from elsewhere
+        const char* from = follows ? "the editor's Sun section" : "the HDRI";
         ImGui::Checkbox("Follow the editor's Sun and Global Lighting", &rtSettings.sunFromMap);
         ImGui::SetItemTooltip("On: the Sun section of the Looks tab (Color, Temperature, Strength, Elevation, Rotation, Night and Day, and what you key there) and Global Lighting "
                               "light the ray-traced picture too, players and buildings included: the sun's colour, strength and direction, and how many stops of light the world has "
                               "(+1 doubles it). The sun sliders below then adjust that further.\n"
-                              "With an HDRI loaded, the HDRI's own sun is dimmed, tinted and turned by how far the editor's sun is from the map's own.\n"
-                              "Off: only the sliders here set the sun, and the editor's Sun and Global Lighting change the game's own picture alone (the sky, and what the game draws itself).");
-        if (hdriLights && rtHdriHasSun) note(follows ? "The HDRI's own sun lights the picture. The editor's Sun section and the sun sliders below turn it away from where the HDRI has it, dim it and tint it; the sky sliders brighten and tint the HDRI's light."
-                                                     : "The HDRI's own sun lights the picture. The sun sliders turn it away from where the HDRI has it, dim it and tint it; the sky sliders brighten and tint the HDRI's light.");
+                              "With an HDRI loaded, the HDRI is the sky and the editor's sun is the sun (turn the HDRI to put its own sun where the editor's is).\n"
+                              "Off: only the sliders here set the sun (or the HDRI's own sun does), and the editor's Sun and Global Lighting change the game's own picture alone (the sky, and what the game draws itself).");
+        if (hdriLights && follows) {
+            note("The HDRI is the sky and the editor's Sun section is the sun: its colour, strength and direction light the players and the map. The sun sliders below turn, dim and tint it. Turn the HDRI (rotation X, Y, Z above) to put the sun in it where the editor's sun is.");
+            if (rtHdriHasSun) {   // where the HDRI has its sun, in the editor's own terms, to line the two up by
+                const auto angles = [](const glm::vec3& toward) { return glm::vec2(glm::degrees(std::asin(std::clamp(toward.z, -1.0f, 1.0f))), std::fmod(glm::degrees(std::atan2(toward.y, toward.x)) + 360.0f, 360.0f)); };
+                const glm::vec3 inPanorama(std::cos(rtHdriSunPitch) * std::cos(rtHdriSunYaw), std::cos(rtHdriSunPitch) * std::sin(rtHdriSunYaw), std::sin(rtHdriSunPitch));
+                const glm::vec2 hdri = angles(glm::transpose(rtEnvMatrix) * inPanorama), editorSun = angles(rtEditorSunToward);
+                const std::string where = rtEditorSunValid ? std::format("The HDRI's sun is at Elevation {:.1f}, Rotation {:.1f}; the editor's sun is at {:.1f}, {:.1f}.", hdri.x, hdri.y, editorSun.x, editorSun.y)
+                                                           : std::format("The HDRI's sun is at Elevation {:.1f}, Rotation {:.1f}.", hdri.x, hdri.y);
+                note(where.c_str());
+            }
+        } else if (hdriLights && rtHdriHasSun) note("The HDRI's own sun lights the picture. The sun sliders below turn it away from where the HDRI has it, dim it and tint it; the sky sliders brighten and tint the HDRI's light.");
         else if (hdriLights) {
             ImGui::Checkbox("Add a sun to this HDRI", &rtSettings.hdriAddSun);
             ImGui::SetItemTooltip("This HDRI has no sun in it, so it casts no sun shadows. Tick this to light it with the sun below: its direction, strength, softness and colour.");

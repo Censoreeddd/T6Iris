@@ -161,7 +161,7 @@ float3 screenReflection(float3 p,float3 rd,float3 n,float3 scene,float2 material
 }
 Buffer<float4> bvhNodes : register(t5); // 2 float4 per node: (lo.xyz, a bits), (hi.xyz, b bits); b>0 leaf(first=a,count=b), else inner(left=a, right=a+1)
 Buffer<float4> bvhTris : register(t6);  // 3 float4 per triangle
-cbuffer Rt : register(b1) { float4 rtSun; float4 rtControl; float4 rtCounts; float4 rtSky; float4 rtFog; float4 rtMap; float4 rtEnvironment; float4 rtEnvironment2; float4 rtGradeWhite; float4 rtGradeLook; float4 rtGradeDetail; float4 rtReflectOpt; float4 rtOcclusion; float4 rtCloudA; float4 rtCloudB; }
+cbuffer Rt : register(b1) { float4 rtSun; float4 rtControl; float4 rtCounts; float4 rtSky; float4 rtFog; float4 rtMap; float4 rtEnvironment; float4 rtEnvironment2; float4 rtGradeWhite; float4 rtGradeLook; float4 rtGradeDetail; float4 rtReflectOpt; float4 rtOcclusion; float4 rtCloudA; float4 rtCloudB; float4 rtEnvRow0; float4 rtEnvRow1; float4 rtEnvRow2; }
 
 float3 gradeSceneColor(float3 color) {
     color=max(color,0)*rtGradeWhite.xyz;
@@ -224,15 +224,15 @@ SamplerState environmentSampler : register(s4);
 // Distant radiance for rays that leave the map: the HDRI panorama (rtEnvironment.x = 1) rotated by .y, scaled by .z (exposure) and the sky intensity,
 // otherwise the plain sky colour. lod blurs the panorama for rough / diffuse lookups.
 // rtEnvironment: x = mode (0 none -> flat sky colour, 1 linearColor HDR texture, 2 LDR display-encoded texture, 3 sky learned from the game's frame),
-// y = rotation (radians), z = exposure * brightness, w = fog gain; rtEnvironment2.xyz = tint. Mapping = Sky Replace's: u = frac(0.5 - (yaw + rotation)/2pi).
+// y = rotation (radians; it and the HDRI's tilt are in rtEnvRow0..2, the rows of the matrix), z = exposure * brightness, w = fog gain; rtEnvironment2.xyz = tint. Mapping = Sky Replace's: u = frac(0.5 - (yaw + rotation)/2pi).
 // The sky seen directly, in mirrors and on glass: the HDRI (time of day and clouds were removed 2026-12-01).
 float3 environmentRadiance(float3 direction, float lod);
 float3 skyWithClouds(float3 direction, float lod) { return environmentRadiance(direction, lod); }
 float3 environmentRadiance(float3 direction, float lod) {
     if (rtEnvironment.x < 0.5)
         return rtSky.xyz * rtSky.w * (0.55 + 0.45 * saturate(direction.z));
-    float yaw = atan2(direction.y, direction.x) + rtEnvironment.y;
-    float2 uv = float2(frac(0.5 - yaw / 6.283185307), 0.5 - asin(clamp(direction.z,-1,1)) / 3.141592654);
+    float3 envDirection = float3(dot(rtEnvRow0.xyz, direction), dot(rtEnvRow1.xyz, direction), dot(rtEnvRow2.xyz, direction));   // the panorama's turn about the up axis (rtEnvironment.y), then its tilt
+    float2 uv = float2(frac(0.5 - atan2(envDirection.y, envDirection.x) / 6.283185307), 0.5 - asin(clamp(envDirection.z,-1,1)) / 3.141592654);
     float3 c = environmentMap.SampleLevel(environmentSampler, uv, lod).rgb;
     if (rtEnvironment.x > 1.5 && rtEnvironment.x < 2.5) c = pow(max(c,0), 2.2);   // an LDR image holds display values
     c *= rtEnvironment.z * rtEnvironment2.xyz * rtSky.w;

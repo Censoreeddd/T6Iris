@@ -129,7 +129,7 @@ struct RtSettings
     float sunStrength = RT_SUN_STRENGTH;
     float skyColor[3]{RT_SKY_COLOUR[0], RT_SKY_COLOUR[1], RT_SKY_COLOUR[2]};
     float skyIntensity = RT_SKY_INTENSITY;
-    float normalStrength = 1.0f; bool normalFlip = false;   // normal-map detail in reflections (requests "rt_normal_strength", "rt_normal_flip")
+    float normalStrength = 3.0f; bool normalFlip = false;   // normal-map detail in reflections (requests "rt_normal_strength", "rt_normal_flip"); (v733) starts at 3, as the user has it
     bool frameLock = false;    // wait for the helper every frame: steady in motion, slower (request "rt_frame_lock")
     bool pathTrace = false;    // the helper draws the whole picture (path tracing); needs frame lock (request "rt_path")
     float pathExposure = 0.0f, pathGlow = 1.0f;   // exposure in stops over the automatic one, strength of glowing surfaces ("rt_path_exposure", "rt_path_glow")
@@ -166,7 +166,7 @@ struct RtSettings
     float flashStrength = 25.0f, flashThreshold = 0.6f;
     float flashSoftness = 0.7f; // how widely effect light spreads: gentler near the source, soft shadows (request "rt_flash_softness")
     float matteSheen = 0.25f;  // reflected light on very rough surfaces (request "rt_matte_sheen"): 1 greyed the dark walls of the nightclub
-    float autoReflect = 1.0f;// strength of the automatic reflections (reflectivity from each material's specular map + name rules); 0 = only manually flagged materials (request "rt_auto_reflect")
+    float autoReflect = 2.0f;// strength of the automatic reflections (reflectivity from each material's specular map + name rules); 0 = only manually flagged materials (request "rt_auto_reflect"); (v733) starts at 2, as the user has it
     bool actors = true;        // send posed players, weapons and the map's moving props to the DXR helper (request "rt_actors")
     bool viewmodel = true;
     // time of day (RtTimeOfDay.inl): the sun or moon and a physical sky from the hour, latitude and day of the year
@@ -189,7 +189,8 @@ struct RtSettings
     std::filesystem::path environmentPath;   // lighting HDRI (.hdr / .exr, 2:1 panorama); empty = plain sky colour
     std::string hdriFolder;                  // a folder of the user's own that the HDRI browser lists too (UTF-8; "rt_hdri_folder"); empty: none
     std::vector<std::string> hdriRecent;     // the panoramas loaded lately, newest first, wherever they are (UTF-8 paths; "rt_hdri_recent"; HdrLibrary.hpp)
-    float environmentRotation = 0.0f;
+    float environmentRotation = 0.0f;   // degrees about the up axis (Z)
+    float environmentTiltX = 0.0f, environmentTiltY = 0.0f;   // (v733) degrees about X and about Y: the panorama can be turned any way ("rt_hdri_rotation_x", "rt_hdri_rotation_y")
     float environmentExposure = 0.0f;
     float environmentFog = 0.0f;
     bool mapShadows = true;
@@ -276,7 +277,8 @@ template <class Each> void RtLookValues(Each each)
     each("rt_grade", r.cinematicGrade); each("rt_grade_game_color", r.gradeGameColor); each("rt_grade_replace_native", r.replaceNativeFilmGrade);
     each("rt_grade_warmth", r.gradeWarmth); each("rt_grade_tint", r.gradeTint); each("rt_grade_contrast", r.gradeContrast);
     each("rt_grade_saturation", r.gradeSaturation); each("rt_grade_separation", r.gradeSeparation); each("rt_grade_clarity", r.gradeClarity);
-    each("rt_hdri_rotation", r.environmentRotation); each("rt_hdri_exposure", r.environmentExposure); each("rt_hdri_add_sun", r.hdriAddSun);
+    each("rt_hdri_rotation", r.environmentRotation); each("rt_hdri_rotation_x", r.environmentTiltX); each("rt_hdri_rotation_y", r.environmentTiltY);
+    each("rt_hdri_exposure", r.environmentExposure); each("rt_hdri_add_sun", r.hdriAddSun);
     each("rt_sun_azimuth", r.sunAzimuth); each("rt_sun_elevation", r.sunElevation); each("rt_sun_strength", r.sunStrength); each("rt_sun_softness", r.sunSoftness);
     each("rt_sun_red", r.sunColor[0]); each("rt_sun_green", r.sunColor[1]); each("rt_sun_blue", r.sunColor[2]);
     each("rt_sky_red", r.skyColor[0]); each("rt_sky_green", r.skyColor[1]); each("rt_sky_blue", r.skyColor[2]);
@@ -289,12 +291,17 @@ template <class Each> void RtLookValues(Each each)
     each("rt_map_gain", r.mapGain); each("rt_map_shadows", r.mapShadows); each("rt_map_softness", r.mapSoftness);
     each("rt_gi_rays", r.giRays); each("rt_sun_rays", r.sunRays); each("rt_map_samples", r.mapSamples);
 }
+// Which version of the panel's settings a rt-look.json was written for (a file with none is older than v733). v733: the sun sliders and the fog's sun light
+// measure from where they start and work on the editor's sun, which the traced picture now follows; what an older file holds there was set against a sun
+// that did nothing (an HDRI's own, which is faint: strength 4, shafts 10 and so on to get any light), and would now turn, brighten and blow out the editor's.
+constexpr int RT_LOOK_VERSION = 733;
 // What is remembered between sessions, as it is now: the values above and the panorama in use (a path, kept as UTF-8)
 nlohmann::json RtLookJson()
 {
     nlohmann::json out = nlohmann::json::object();
     RtLookValues([&](const char* key, auto& value) { out[key] = value; });
     out["rt_hdri_file"] = HdrLibrary::Utf8(rtSettings.environmentPath);
+    out["rt_look_version"] = RT_LOOK_VERSION;
     return out;
 }
 std::string rtLookWritten;     // what rt-look.json holds now, or was read from it: a change is whatever differs
@@ -321,6 +328,8 @@ void ReadRtLookValues(const nlohmann::json& from)
     r.gradeContrast = std::clamp(r.gradeContrast, 0.8f, 1.4f); r.gradeSaturation = std::clamp(r.gradeSaturation, 0.0f, 1.4f);
     r.gradeSeparation = std::clamp(r.gradeSeparation, 0.0f, 1.0f); r.gradeClarity = std::clamp(r.gradeClarity, 0.0f, 1.0f);
     r.environmentRotation = std::isfinite(r.environmentRotation) ? std::remainder(r.environmentRotation, 360.0f) : 0.0f;
+    r.environmentTiltX = std::isfinite(r.environmentTiltX) ? std::remainder(r.environmentTiltX, 360.0f) : 0.0f;
+    r.environmentTiltY = std::isfinite(r.environmentTiltY) ? std::remainder(r.environmentTiltY, 360.0f) : 0.0f;
     r.environmentExposure = std::clamp(r.environmentExposure, -10.0f, 10.0f);
     r.sunAzimuth = std::clamp(r.sunAzimuth, 0.0f, 360.0f); r.sunElevation = std::clamp(r.sunElevation, 1.0f, 90.0f);
     r.sunStrength = std::clamp(r.sunStrength, 0.0f, 4.0f); r.sunSoftness = std::clamp(r.sunSoftness, 0.05f, 6.0f);
@@ -333,11 +342,17 @@ void ReadRtLookValues(const nlohmann::json& from)
 }
 void LoadRtLookSettings()
 {
+    bool migrated = false;
     try {
         std::ifstream file(PathUtils::GetModPath() / "rt-look.json");
         if (file) {
             const auto saved = nlohmann::json::parse(file);
             ReadRtLookValues(saved);
+            if (saved.value("rt_look_version", 0) < RT_LOOK_VERSION) {   // written before v733: the sun's sliders and the fog's sun light start again (see RT_LOOK_VERSION)
+                rtSettings.sunAzimuth = RT_SUN_AZIMUTH; rtSettings.sunElevation = RT_SUN_ELEVATION; rtSettings.sunStrength = RT_SUN_STRENGTH;
+                rtSettings.fogSun = 0.0f; rtSettings.fogSunAmount = 1.0f;
+                migrated = true;
+            }
             // the panorama that was in use comes back with the rest (the lab loads it when the picture is drawn). Not read by ReadRtLookValues, which the requests
             // also go through: they name their own with "rt_hdri", and one named already is kept
             if (rtSettings.environmentPath.empty() && saved.contains("rt_hdri_file") && saved["rt_hdri_file"].is_string())
@@ -346,6 +361,7 @@ void LoadRtLookSettings()
     } catch (const std::exception& e) { LOG_ERROR("rt-look.json: {}", e.what()); }
     rtLookLoaded = true;
     rtLookWritten = RtLookJson().dump();
+    if (migrated) SaveRtLookSettings();   // (so the file says which version it is, and the starting values are not put back at every start)
 }
 // (v732) What the Ray Tracing panel remembers is written when it changes, once no control is being dragged: only the controls that asked for it were
 // written before, so most of the panel (the sun and sky, the exposure and grade, the HDRI, the reflections) was back at its start in every session.

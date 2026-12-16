@@ -4,7 +4,7 @@
 //   2. the editor's Sky Replace image, while it is on (same rotation / exposure / tint as the sky that is drawn) -> mode 1 (HDR) or 2 (LDR, display-encoded)
 //   3. a panorama LEARNED from the sky pixels of the game's own frame (any map's real skybox, filled in as the camera looks around) -> mode 3 (linear)
 //   otherwise nothing: the flat sky colour.
-// All modes use Sky Replace's equirect mapping: u = frac(0.5 - (atan2(y,x) + rotation) / 2pi), v = 0.5 - asin(z) / pi.
+// All modes use Sky Replace's equirect mapping: u = frac(0.5 - (atan2(y,x) + rotation) / 2pi), v = 0.5 - asin(z) / pi. (v733: an HDRI can also be tilted, rtEnvMatrix.)
 // A small linear copy (64 x 32) of the active environment is kept for the DXR helper (rtEnvLow, rtEnvVersion).
 constexpr UINT RT_ENV_LOW_W = 64, RT_ENV_LOW_H = 32;
 ID3D11ShaderResourceView* rtEnvironmentView = nullptr;   // the ACTIVE environment texture bound at t14 (not owned); null = none
@@ -64,6 +64,46 @@ void RtEnvDownsample(const float* rgba, UINT width, UINT height, std::vector<flo
             for (int k = 0; k < 3; ++k) o[k] = n ? static_cast<float>(sum[k] / n) : 0.0f;
             o[3] = 1.0f;
         }
+}
+
+// (v733) The panorama can be turned any way. Its turn about the up axis is the HDRI rotation it has always had (applied first); then a rotation about Y and one about X.
+// RtEnvTilt is those last two: the matrix that takes a direction, already turned about the up axis, to where the panorama is looked up. rtEnvMatrix is all three: world
+// direction to panorama direction, the rows the lab shader uses (RtParams envRow0..2; HDRIs only have the tilt).
+glm::mat3 RtEnvTilt(float xDegrees, float yDegrees)
+{
+    const float x = glm::radians(xDegrees), y = glm::radians(yDegrees);
+    const float cx = std::cos(x), sx = std::sin(x), cy = std::cos(y), sy = std::sin(y);
+    const glm::mat3 aboutX(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, cx, sx), glm::vec3(0.0f, -sx, cx));
+    const glm::mat3 aboutY(glm::vec3(cy, 0.0f, -sy), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(sy, 0.0f, cy));
+    return aboutX * aboutY;
+}
+glm::mat3 rtEnvMatrix{1.0f};
+// The helper's 64 x 32 copy with the tilt in it: what the shader finds in the panorama at tilt * direction is put at that direction (bilinear). The helper still turns
+// it about the up axis itself. The panorama's direction convention: yaw = (0.5 - u) * 2 pi, pitch = (0.5 - v) * pi.
+std::vector<float> RtEnvTilted(const std::vector<float>& low, const glm::mat3& tilt)
+{
+    constexpr float PI = 3.14159265f;
+    const int width = static_cast<int>(RT_ENV_LOW_W), height = static_cast<int>(RT_ENV_LOW_H);
+    std::vector<float> out(low.size(), 0.0f);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const float yaw = (0.5f - (x + 0.5f) / width) * 2.0f * PI, pitch = (0.5f - (y + 0.5f) / height) * PI;
+            const glm::vec3 look = tilt * glm::vec3(std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch));
+            const float u = 0.5f - std::atan2(look.y, look.x) / (2.0f * PI), v = 0.5f - std::asin(std::clamp(look.z, -1.0f, 1.0f)) / PI;
+            const float fx = u * width - 0.5f, fy = v * height - 0.5f;
+            const int x0 = static_cast<int>(std::floor(fx)), y0 = static_cast<int>(std::floor(fy));
+            const float tx = fx - static_cast<float>(x0), ty = fy - static_cast<float>(y0);
+            float* o = &out[(static_cast<std::size_t>(y) * width + x) * 4];
+            for (int j = 0; j < 2; ++j)
+                for (int i = 0; i < 2; ++i) {
+                    const int sx = ((x0 + i) % width + width) % width;   // round the panorama
+                    const int sy = std::clamp(y0 + j, 0, height - 1);
+                    const float weight = (i ? tx : 1.0f - tx) * (j ? ty : 1.0f - ty);
+                    const float* c = &low[(static_cast<std::size_t>(sy) * width + sx) * 4];
+                    for (int k = 0; k < 4; ++k) o[k] += c[k] * weight;
+                }
+        }
+    return out;
 }
 
 // The sun of a loaded HDRI, taken out of it so that it can light the map as a direct light with sharp shadows.
@@ -251,6 +291,7 @@ std::vector<float> rtLearn(RT_ENV_LOW_W * RT_ENV_LOW_H * 4, 0.0f);   // rgb + we
 bool rtLearnDirty = false, rtLearnHasData = false;
 float rtSkyAutoLevel = 1.0f;   // the sky level the sky learning measured: the flat fallback sky's brightness, and what the learned panorama is divided by (LightingLab.inl)
 glm::vec3 rtSkyAutoColour{RT_SKY_COLOUR[0], RT_SKY_COLOUR[1], RT_SKY_COLOUR[2]}; bool rtSkyAutoFlat = false;   // (v731) the colour it measured, and whether it has measured one on this map.
+glm::vec3 rtEditorSunToward{0.0f, 0.0f, 1.0f}; bool rtEditorSunValid = false;   // (v733) the way to the editor's sun as UploadRtParams last read it (for the panel: where the HDRI's sun is, next to it)
 float rtGameStops = 0.0f;   // (v732) Global Lighting's stops while the picture follows them (UploadRtParams): the game's own sky is that much brighter or darker than the map's, and the traced picture's exposure takes the same stops, so what is learned from the sky takes them out again (LightingLab.inl)
 // They used to be written into the Sky colour and Sky intensity sliders, which then showed the learning's leftovers (207 228 255, 0.774) and could not be told from the user's own.
 void RtLearnAddSample(const glm::vec3& direction, const glm::vec3& linearColor)
@@ -328,7 +369,19 @@ void RtEnvironmentUpdate()
         else if (rtEnvMode == 3) { source = &rtLearnLow; version = rtLearnLowVer; }
         else if (rtHdriView) { source = &rtHdriLow; version = rtHdriLowVer; }
         else if (rtEnvMode == 1 || rtEnvMode == 2) { source = &rtSkyLow; version = rtSkyLowVer; }
-        if (source && (source != rtEnvLowSeen || version != rtEnvLowVerSeen)) { rtEnvLow = *source; rtEnvLowSeen = source; rtEnvLowVerSeen = version; ++rtEnvVersion; }
+        // (v733) the HDRI's X and Y rotation are in the helper's copy (the lab shader has the matrix, below)
+        static float tiltSeenX = 0.0f, tiltSeenY = 0.0f;
+        const bool tilts = source == &rtHdriLow && (rtSettings.environmentTiltX != 0.0f || rtSettings.environmentTiltY != 0.0f);
+        const float tiltX = tilts ? rtSettings.environmentTiltX : 0.0f, tiltY = tilts ? rtSettings.environmentTiltY : 0.0f;
+        if (source && (source != rtEnvLowSeen || version != rtEnvLowVerSeen || tiltX != tiltSeenX || tiltY != tiltSeenY)) {
+            rtEnvLow = tilts ? RtEnvTilted(*source, RtEnvTilt(tiltX, tiltY)) : *source;
+            rtEnvLowSeen = source; rtEnvLowVerSeen = version; tiltSeenX = tiltX; tiltSeenY = tiltY; ++rtEnvVersion;
+        }
+    }
+    {   // world direction -> panorama direction: the turn about the up axis (Sky Replace and the HDRI), then the HDRI's tilt
+        const float c = std::cos(rtEnvRotation), s = std::sin(rtEnvRotation);
+        const glm::mat3 turn(glm::vec3(c, s, 0.0f), glm::vec3(-s, c, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        rtEnvMatrix = (rtHdriView && rtEnvironmentView == rtHdriView ? RtEnvTilt(rtSettings.environmentTiltX, rtSettings.environmentTiltY) : glm::mat3(1.0f)) * turn;
     }
     if (rtEnvironmentView != previous || rtEnvMode != previousMode) {
         rtEnvironmentHistoryReset = true;
