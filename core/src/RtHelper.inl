@@ -551,7 +551,8 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
     rtSh->fog[0] = std::max(rtSettings.fogEnabled ? rtSettings.fogDensity : 0.0f, rtSettings.keepEffects && rtSettings.particleLight > 0 ? 1e-7f : 0.0f); rtSh->fog[1] = rtSettings.fogBrightness; rtSh->fog[2] = rtSettings.fogAnisotropy; rtSh->fog[3] = rtSettings.fogDistance;
     {   // the rest of the fog controls; entry 12 changes whenever one of them does, so the smoothed history catches up at once
         const float lightsGlow = std::clamp(rtSettings.fogLights, 0.0f, RT_FOG_LIGHTS_MAX);   // (v727: whatever sets it, a request included, stays within the slider)
-        float more[16] = {rtSettings.fogColor[0], rtSettings.fogColor[1], rtSettings.fogColor[2], rtSettings.fogSunAmount,
+        // (v731) [3]: the sun's share of the light in the air is "Sun light" (Volumetric fog) plus "Sun shafts in fog" (Atmosphere), which only fed the old in-game fog before
+        float more[16] = {rtSettings.fogColor[0], rtSettings.fogColor[1], rtSettings.fogColor[2], std::max(rtSettings.fogSunAmount, 0.0f) + std::max(rtSettings.fogSun, 0.0f),
             rtSettings.fogLamps, rtSettings.fogAmbient, rtSettings.fogHeight, rtSettings.fogFalloff,
             rtSettings.fogNoise, rtSettings.fogNoiseSize, rtSettings.fogWind, static_cast<float>(std::fmod(GetTickCount64() * 0.001, 3600.0)),
             0, rtSettings.localLights ? 1.0f : 0.0f, lightsGlow, 0};   // [13]: lights chosen per surface (helper.hlsl, lightsAt); [14]: the editor's own lights in the air (helper.hlsl, fogLightShare)
@@ -564,7 +565,7 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
     {   // the lighting environment (HDRI / Sky Replace image / learned sky): parameters every frame, the 64x32 pixels when they changed
         static std::uint32_t sentVersion = 0xffffffffu;
         rtSh->envp[0] = rtEnvironmentView ? static_cast<float>(rtEnvMode) : 0.0f; rtSh->envp[1] = rtEnvRotation; rtSh->envp[2] = rtEnvScale;
-        rtSh->envp[3] = rtEnvTint.x; rtSh->envp[4] = rtEnvTint.y; rtSh->envp[5] = rtEnvTint.z; rtSh->envp[6] = static_cast<float>(rtEnvVersion); rtSh->envp[7] = 0;
+        rtSh->envp[3] = p.environment2.x; rtSh->envp[4] = p.environment2.y; rtSh->envp[5] = p.environment2.z; rtSh->envp[6] = static_cast<float>(rtEnvVersion); rtSh->envp[7] = 0;   // (v731: the sky picture's tint times the Sky colour sliders')
         if (!rtEnvironmentView) rtSh->skySh[3] = 0.0f;
         if (rtEnvironmentView && sentVersion != rtEnvVersion) {
             for (std::size_t i = 0; i < rtEnvLow.size(); ++i) rtSh->env[i] = HdrImage::ToHalf(i % 4 == 3 ? 1.0f : rtEnvLow[i]);

@@ -13214,7 +13214,7 @@ float4 main(PS_INPUT input) : SV_Target
                 r.fogEnabled = fresh.fogEnabled; r.fogDensity = fresh.fogDensity; r.fogBrightness = fresh.fogBrightness;
                 r.fogDistance = fresh.fogDistance; r.fogAnisotropy = fresh.fogAnisotropy;
                 for (int i = 0; i < 3; ++i) r.fogColor[i] = fresh.fogColor[i];
-                r.fogSunAmount = fresh.fogSunAmount; r.fogLamps = fresh.fogLamps; r.fogLights = fresh.fogLights; r.fogAmbient = fresh.fogAmbient;
+                r.fogSunAmount = fresh.fogSunAmount; r.fogSun = fresh.fogSun; r.fogLamps = fresh.fogLamps; r.fogLights = fresh.fogLights; r.fogAmbient = fresh.fogAmbient;   // (v731: the sun shafts slider in Atmosphere too: it lights the fog now)
                 r.fogHeight = fresh.fogHeight; r.fogFalloff = fresh.fogFalloff;
                 r.fogNoise = fresh.fogNoise; r.fogNoiseSize = fresh.fogNoiseSize; r.fogWind = fresh.fogWind; r.fogSky = fresh.fogSky;
                 changed = true;

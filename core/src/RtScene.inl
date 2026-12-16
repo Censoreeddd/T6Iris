@@ -219,8 +219,7 @@ bool UpdateRtScene()
         if (!learnedOnWorld.empty()) {
             std::fill(rtLearn.begin(), rtLearn.end(), 0.0f);
             rtLearnHasData = false; rtLearnDirty = false;
-            if (rtSettings.skyIntensity == rtSkyAutoLevel) rtSettings.skyIntensity = 1.0f;   // only the level the learning set, not the user's
-            rtSkyAutoLevel = 1.0f; rtEnvironmentHistoryReset = true;
+            rtSkyAutoLevel = 1.0f; rtSkyAutoFlat = false; rtSkyAutoColour = glm::vec3(RT_SKY_COLOUR[0], RT_SKY_COLOUR[1], RT_SKY_COLOUR[2]); rtEnvironmentHistoryReset = true;   // (v731: the sliders are not touched, the learning keeps its own)
             LOG_INFO("RT: new map {}: the learned sky starts again", mesh->world);
         }
         learnedOnWorld = mesh->world; rtLastWorldName = mesh->world;
@@ -347,6 +346,26 @@ bool UploadRtParams()
     const float exposure = rtSettings.exposureEV + (useMeter ? rtAdaptedEV : 0.f);
     p.control = glm::vec4(static_cast<float>(rtSettings.debugView), rtSettings.shadowDarkness, exposure, rtSettings.sunSoftness);
     p.counts = glm::vec4(static_cast<float>(rtCpu ? rtCpu->triangleCount : 0), rtSettings.sunColor[0], rtSettings.sunColor[1], rtSettings.sunColor[2]);
+    // (v731) The sun and sky sliders work whatever lights the picture. The sun is the sliders' own, or the map's, or a loaded HDRI's; the sliders
+    // are measured from where they start (RT_SUN_*, RT_SKY_*): the starting values leave a sun as it is, anything else turns it (azimuth, elevation),
+    // dims it (strength) or tints it (colour). With the sliders' own sun that is simply the sliders. They used to do nothing once an HDRI or the
+    // map's sun took over (a user: "Why don't these work").
+    glm::vec3 sunTint(1.0f), skyTint(1.0f);
+    for (int i = 0; i < 3; ++i) {
+        sunTint[i] = std::max(rtSettings.sunColor[i], 0.0f) / RT_SUN_COLOUR[i];
+        skyTint[i] = std::max(rtSettings.skyColor[i], 0.0f) / RT_SKY_COLOUR[i];
+    }
+    const float skyGain = std::max(rtSettings.skyIntensity, 0.0f) / RT_SKY_INTENSITY;
+    auto turnSun = [&](const glm::vec3& towardSun) {   // the sliders' azimuth and elevation, as a turn away from where the sun is
+        const float length = glm::length(towardSun);
+        if (!(length > 1e-6f) || !std::isfinite(length)) return towardSun;
+        const glm::vec3 d = towardSun / length;
+        const float turn = glm::radians(rtSettings.sunAzimuth - RT_SUN_AZIMUTH), lift = glm::radians(rtSettings.sunElevation - RT_SUN_ELEVATION);
+        if (turn == 0.0f && lift == 0.0f) return d;
+        const float azimuth = std::atan2(d.y, d.x) + turn, elevation0 = std::asin(std::clamp(d.z, -1.0f, 1.0f));
+        const float elevation = std::clamp(elevation0 + lift, std::min(elevation0, glm::radians(1.0f)), glm::radians(90.0f));   // stays above the horizon, unless it began below
+        return glm::vec3(std::cos(elevation) * std::cos(azimuth), std::cos(elevation) * std::sin(azimuth), std::sin(elevation));
+    };
     // Read the authored sun for the tracer independently of whether native local lights are allowed.
     // Keep the manual sun settings intact so switching back restores them.
     if (rtSettings.sunFromMap && !rtHdriView) {
@@ -356,15 +375,20 @@ bool UploadRtParams()
         if (rtSettings.sunMapFlip) { towardSun.x = -towardSun.x; towardSun.y = -towardSun.y; }
         if (std::isfinite(towardSun.x) && std::isfinite(towardSun.y) && std::isfinite(towardSun.z) &&
             std::isfinite(sun.brightness) && std::isfinite(sun.color.r) && std::isfinite(sun.color.g) && std::isfinite(sun.color.b)) {
-            p.sun = glm::vec4(towardSun, std::max(sun.brightness, 0.0f) * rtSettings.sunMapScale);
-            p.counts.y = sun.color.r; p.counts.z = sun.color.g; p.counts.w = sun.color.b;
+            p.sun = glm::vec4(turnSun(towardSun), std::max(sun.brightness, 0.0f) * rtSettings.sunMapScale * rtSettings.sunStrength);
+            p.counts.y = sun.color.r * sunTint.x; p.counts.z = sun.color.g * sunTint.y; p.counts.w = sun.color.b * sunTint.z;
         }
     }
-    p.sky = glm::vec4(rtSettings.skyColor[0], rtSettings.skyColor[1], rtSettings.skyColor[2], rtSettings.skyIntensity);
+    // The sky: a sky picture (an HDRI, a Sky Replace image, the sky learned from the game's frame) is lit as it is, tinted by Sky colour compared with
+    // its start and scaled by Sky intensity. With no picture the flat sky is the sky learned from the frame (once it has one) or the starting colour, adjusted the same way.
+    const bool pictureSky = rtEnvironmentView && rtEnvMode != 0;
+    glm::vec3 skyBase(RT_SKY_COLOUR[0], RT_SKY_COLOUR[1], RT_SKY_COLOUR[2]); float skyLevel = 1.0f;
+    if (pictureSky ? rtEnvMode == 3 : (rtSettings.skyAuto && rtSkyAutoFlat)) { skyBase = rtSkyAutoColour; skyLevel = rtSkyAutoLevel; }   // (the learned panorama is divided by this level: RtEnvironmentUpdate)
+    p.sky = glm::vec4(skyBase * skyTint, skyLevel * skyGain);
     p.map = glm::vec4(rtMapLightSRV?static_cast<float>(rtMapLightCount):0.0f, rtSettings.mapGain, rtSettings.mapSoftness, rtSettings.mapShadows?static_cast<float>(rtSettings.mapSamples):0.0f);
     p.fogp = glm::vec4(rtSettings.fogSun, static_cast<float>(rtSettings.giRays), static_cast<float>(rtSettings.sunRays), rtSettings.bounce);
     p.environment = glm::vec4(static_cast<float>(rtEnvironmentView ? rtEnvMode : 0), rtEnvRotation, rtEnvScale, rtSettings.environmentFog);   // mode 1 HDR, 2 LDR, 3 learned
-    p.environment2 = glm::vec4(rtEnvTint, rtSettings.autoReflect);   // .w: automatic reflection strength
+    p.environment2 = glm::vec4(rtEnvTint * (pictureSky ? skyTint : glm::vec3(1.0f)), rtSettings.autoReflect);   // .w: automatic reflection strength; (v731) .xyz: the sky picture's tint, times the Sky colour sliders' tint
     // Channel gains for a relative warm/cool and green/magenta balance.
     // Normalize the luminance of white so a balance change leaves exposure independent.
     const glm::vec3 white(std::exp2(0.45f * rtSettings.gradeWarmth),
@@ -374,17 +398,23 @@ bool UploadRtParams()
     p.gradeDetail = glm::vec4(rtSettings.gradeClarity, rtSettings.emitterGain, rtSettings.matteSheen, 0.0f);   // .y: glowing-surface radiance, shared with the reflections
     p.reflectOpt = glm::vec4(rtSettings.reflectScreen ? 1.0f : 0.0f, rtSettings.reflectPlane ? 1.0f : 0.0f, rtSettings.looseContact ? 1.0f : 0.0f, rtSettings.particleLight);
     p.occlusion=glm::vec4(rtSettings.gtao?0.65f:0.0f,rtSettings.gtso?0.85f:0.0f,32.0f,rtSettings.occlusionPreview?1.0f:0.0f);
+    glm::vec4 skySun = p.sun;   // where the picture's own sky has its sun (for the lens flare): the HDRI's or the time of day's, whatever the sun sliders do to the light
     if (rtHdriView) {   // a loaded HDRI replaces the map's sky and sun: its picture, its sky light, and its own sun with shadows
-        p.sun.w = 0.0f;
+        skySun = glm::vec4(0.0f, 0.0f, 1.0f, 0.0f);
         if (rtHdriHasSun) {
             const float yaw = rtHdriSunYaw - rtEnvRotation, pitch = rtHdriSunPitch;
-            // (strength 1: the Sun strength slider does not scale an HDRI sun. A saved 0 there turned the sun off and left lit areas dark.)
-            p.sun = glm::vec4(std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch), 1.0f);
-            const glm::vec3 sun = rtHdriSunLight * rtEnvScale / (3.0f * 3.14159265f);   // the light shader adds colour x strength x 3 x cos
+            const glm::vec3 where(std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch));
+            skySun = glm::vec4(where, 1.0f);
+            // (v731) strength 1 is the HDRI's own sun: Sun strength scales it (0 takes the sun, its shadows and its beams in the fog away), azimuth and elevation
+            // turn it from where the picture shows it, colour tints it and softness is the shadows' softness (0.6, as before, at its start).
+            p.sun = glm::vec4(turnSun(where), rtSettings.sunStrength);
+            const glm::vec3 sun = rtHdriSunLight * rtEnvScale / (3.0f * 3.14159265f) * sunTint;   // the light shader adds colour x strength x 3 x cos
             p.counts.y = sun.r; p.counts.z = sun.g; p.counts.w = sun.b;
-            p.control.w = 0.6f;
-        }
-        p.sky = glm::vec4(1.0f);
+        } else if (rtSettings.hdriAddSun) {
+            // no sun in the picture: the sun of the sliders, as it is with no HDRI, lights it too (in the HDRI's units, so HDRI exposure scales it with the sky)
+            p.counts.y *= rtEnvScale; p.counts.z *= rtEnvScale; p.counts.w *= rtEnvScale;
+        } else p.sun.w = 0.0f;
+        p.sky = glm::vec4(skyTint, skyGain);
         p.gradeDetail.w = 1.0f;   // the composite draws the HDRI where the map's sky was
     }
     if (rtSettings.todEnabled && rtTodReady && rtEnvironmentView == rtTodView) {
@@ -396,6 +426,7 @@ bool UploadRtParams()
         p.control.w = 0.5f;   // the sun's and the moon's discs are both about half a degree
         p.sky = glm::vec4(1.0f);
         p.gradeDetail.w = 1.0f;
+        skySun = p.sun;
         p.control.z += RtTodExposure();
         if (rtSettings.cloudsEnabled) {
             // a cloud layer at a world height drifting with the wind over the film's own time (seeking and recording match);
@@ -426,12 +457,12 @@ bool UploadRtParams()
     }
     rtLastParams = p;
     {   // the editor's lens flare goes where the picture's own sky has its sun (gradeDetail.w: the composite draws the HDRI or the time of day's sky)
-        const glm::vec3 toSun(p.sun);
+        const glm::vec3 toSun(skySun);
         const float length = glm::length(toSun);
         if (p.gradeDetail.w > 0.5f && std::isfinite(length) && length > 1e-4f) {
             const glm::vec3 unit = toSun / length;
             rtSkySunState.x.store(unit.x, std::memory_order_relaxed); rtSkySunState.y.store(unit.y, std::memory_order_relaxed); rtSkySunState.z.store(unit.z, std::memory_order_relaxed);
-            rtSkySunState.visible.store(p.sun.w > 0.0f && unit.z > 0.0f, std::memory_order_relaxed);   // (no sun in the HDRI, or below the horizon: no flare)
+            rtSkySunState.visible.store(skySun.w > 0.0f && unit.z > 0.0f, std::memory_order_relaxed);   // (no sun in the HDRI, or below the horizon: no flare)
             rtSkySunState.at.store(GetTickCount64(), std::memory_order_release);
         } else rtSkySunState.at.store(0, std::memory_order_release);
     }
@@ -736,36 +767,43 @@ void DrawRtSceneControls()
             ImGui::SliderFloat("HDRI exposure (stops)", &rtSettings.environmentExposure, -10.0f, 10.0f, "%.2f");
         }
     }
-    {   // (v730) What lights the picture: a loaded HDRI replaces the map's sun and sky; the map's own sun (Map light sources) replaces the
-        // sun of these sliders; a sky learned from the game's frame replaces the flat sky colour. A slider that is overruled is greyed out.
+    {   // (v731) What lights the picture. A loaded HDRI brings a sun and a sky of its own, the map's own sun (Map light sources) a sun, and a sky learned from
+        // the game's frame or a Sky Replace image a sky. The sun and sky sliders adjust whichever is in use (UploadRtParams), measured from where they start:
+        // the starting values change nothing. (v730 greyed them out instead, which is not what they are for.)
         const bool hdriLights = rtHdriView != nullptr;
         const bool mapSunOn = rtSettings.sunFromMap && !hdriLights;
-        const bool envSky = !hdriLights && rtEnvironmentView && rtEnvMode != 0;   // a sky picture (learned from the game's frame, or a Sky Replace image) lights the scene
-        if (hdriLights) note("An HDRI is loaded: it replaces the map's sun and sky, so the sun and sky sliders below change nothing. Use HDRI exposure and rotation.");
-        else if (mapSunOn) note("The map's own sun is on (Map light sources), so the sun's direction, strength, softness and colour below are not used.");
-        ImGui::BeginDisabled(hdriLights || mapSunOn);
+        const bool pictureSky = rtEnvironmentView && rtEnvMode != 0;
+        const bool adjusts = (hdriLights && rtHdriHasSun) || mapSunOn;   // the sun sliders turn, dim and tint a sun that comes from elsewhere
+        const char* from = hdriLights ? "the HDRI" : "the map";
+        if (hdriLights && rtHdriHasSun) note("The HDRI's own sun lights the picture. The sun sliders turn it away from where the HDRI has it, dim it and tint it; the sky sliders brighten and tint the HDRI's light.");
+        else if (hdriLights) {
+            ImGui::Checkbox("Add a sun to this HDRI", &rtSettings.hdriAddSun);
+            ImGui::SetItemTooltip("This HDRI has no sun in it, so it casts no sun shadows. Tick this to light it with the sun below: its direction, strength, softness and colour.");
+            if (!rtSettings.hdriAddSun) note("This HDRI has no sun in it, so there are no sun shadows. Tick the box to add the sun below.");
+        } else if (mapSunOn) note("The map's own sun is on (Map light sources). The sun sliders turn it away from where the map has it, dim it and tint it.");
         ImGui::SliderFloat("Sun azimuth", &rtSettings.sunAzimuth, 0.0f, 360.0f);
+        if (adjusts) ImGui::SetItemTooltip("Turns the sun round from where %s has it. At %.0f it stays there; move the slider away from that to turn it by the difference.", from, RT_SUN_AZIMUTH);
         ImGui::SliderFloat("Sun elevation", &rtSettings.sunElevation, 1.0f, 90.0f);
+        if (adjusts) ImGui::SetItemTooltip("Raises or lowers the sun from where %s has it. At %.0f it stays there; move the slider away from that to raise or lower it by the difference.", from, RT_SUN_ELEVATION);
         ImGui::SliderFloat("Sun strength", &rtSettings.sunStrength, 0.0f, 4.0f);
+        if (adjusts) ImGui::SetItemTooltip("How bright the sun is: 1 is as %s has it, 0 takes the sun away (no sun shadows, no sun in the fog).", from);
         ImGui::SliderFloat("Sun softness (degrees)", &rtSettings.sunSoftness, 0.05f, 6.0f);
+        ImGui::SetItemTooltip("The size of the sun in degrees: bigger gives softer shadows.");
         ImGui::ColorEdit3("Sun colour", rtSettings.sunColor);
-        ImGui::EndDisabled();
+        if (adjusts) ImGui::SetItemTooltip("Tints the sun. The starting colour leaves it as %s has it.", from);
         // The shadows of the lit picture come from the sun's rays and the light left in the shade (Sky intensity, Bounce light):
         // this darkness is only part of the two simple sun debug views.
         if (rtSettings.debugView == 2 || rtSettings.debugView == 3) ImGui::SliderFloat("Shadow darkness", &rtSettings.shadowDarkness, 0.0f, 1.0f);
-        ImGui::BeginDisabled(hdriLights || envSky);
-        ImGui::ColorEdit3("Sky colour (reflections)", rtSettings.skyColor);
-        ImGui::EndDisabled();
-        ImGui::BeginDisabled(hdriLights);
+        ImGui::ColorEdit3("Sky colour", rtSettings.skyColor);
+        ImGui::SetItemTooltip(pictureSky ? "Tints the sky's light, the sky itself and what it reflects. The starting colour leaves it as it is." : "The colour of the sky's light and of what it reflects, while there is no HDRI or sky picture.");
         ImGui::SliderFloat("Sky intensity", &rtSettings.skyIntensity, 0.0f, 4.0f);
-        ImGui::EndDisabled();
-        if (envSky) note(rtEnvMode == 3 ? "The sky learned from the map is lighting the scene, so Sky colour is not used (Sky intensity still is). Untick 'Learn lighting from the map sky' to choose the sky colour yourself."
-                                        : "A sky image (Sky Replace) is lighting the scene, so Sky colour is not used (Sky intensity still is).");
+        ImGui::SetItemTooltip(pictureSky ? "How bright the sky is: the light it gives, the sky itself and what it reflects. 1 leaves it as it is." : "How bright the flat sky is: its light and what it reflects.");
         ImGui::SliderFloat("Emissive light", &rtSettings.emitterGain, 0.0f, 64.0f, "%.2f");
         ImGui::SliderFloat("Bounce light", &rtSettings.bounce, 0.0f, 4.0f);
         ImGui::BeginDisabled(hdriLights);
         ImGui::Checkbox("Learn lighting from the map sky", &rtSettings.skyAuto);
         ImGui::EndDisabled();
+        if (hdriLights) note("(The HDRI is the sky, so the sky is not learned from the map.)");
     }
         ImGui::TreePop();
     }
@@ -836,10 +874,8 @@ void DrawRtSceneControls()
             if (unsaved && !ImGui::IsAnyItemActive()) { SaveRtLookSettings(); unsaved = false; }
             ImGui::TreePop();
         }
-        ImGui::BeginDisabled(litView);
-        ImGui::SliderFloat("Sun shafts in fog", &rtSettings.fogSun, 0.0f, 10.0f);
-        ImGui::EndDisabled();
-        if (litView) note("In the ray-traced picture the fog's sunlight is the Sun light slider under Volumetric fog. This one is for the other debug views.");
+        ImGui::SliderFloat("Sun shafts in fog", &rtSettings.fogSun, 0.0f, 10.0f, "%.2f");
+        ImGui::SetItemTooltip("Adds sun light to the fog so the sun's beams through it show more: it is added to Volumetric fog > Sun light, and 0 leaves the fog as that sets it. The beams need fog (Density above 0), a sun, and a view towards the sun or through gaps in what shades it.");
         ImGui::TreePop();
     }
     if (ImGui::TreeNode("Particles and effect light")) {
@@ -870,8 +906,8 @@ void DrawRtSceneControls()
         ImGui::SetItemTooltip("Players, weapons and moving props cast shadows and appear in reflections.");
         saved(ImGui::Checkbox("Light players and weapons with their own materials", &rtSettings.actorGBuffer));
         saved(ImGui::Checkbox("Skin, cloth, leather, metal and goggle shading on players", &rtSettings.actorMaterials));
-        saved(ImGui::SliderFloat("Shine on players and weapons", &rtSettings.actorShine, 0.0f, 2.0f, rtSettings.actorShine <= 0.001f ? "matte" : "%.2f"));
-        ImGui::SetItemTooltip("How much clothes, gear, skin and guns shine under a bright light (1 unless you change it). Lower: duller, more matte. Higher: glossier. Goggles and eyes keep their glints. Takes effect at once.");
+        ImGui::SliderFloat("Shine on players and weapons", &rtSettings.actorShine, 0.0f, 2.0f, rtSettings.actorShine <= 0.001f ? "matte" : "%.2f");
+        ImGui::SetItemTooltip("How much clothes, gear, skin and guns shine under a bright light. It starts at 2.00, the glossiest, every time the game starts. Lower: duller, more matte. Goggles and eyes keep their glints. Takes effect at once.");
         saved(ImGui::Checkbox("Weapon camos (the game's own colour where it swaps a texture)", &rtSettings.camoFromGame));
         ImGui::SetItemTooltip("A camo is not in the weapon's own textures: the game swaps them as it draws the gun. With this on, the parts of a weapon the game draws with a camo take their colour from the game's picture and are lit by the traced light. Off: the weapon's plain textures, as before. Takes effect on the next frame.");
         saved(ImGui::Checkbox("First-person weapon lighting and reflections", &rtSettings.viewmodel));
@@ -924,7 +960,7 @@ void DrawRtSceneControls()
         // (v730) The map's own sun is its own switch: it was only listed while the BO2 light sources were on, so a sun ticked there stayed on
         // (and the sun sliders stayed dead) with no checkbox left to untick.
         saved(ImGui::Checkbox("Use the map's own sun", &rtSettings.sunFromMap));
-        ImGui::SetItemTooltip("The sun's direction, colour and strength come from the map, in place of the sun sliders in Lighting. Not used while an HDRI is loaded.");
+        ImGui::SetItemTooltip("The sun's direction, colour and strength come from the map. The sun sliders in Lighting then turn, dim and tint the map's sun from there. Not used while an HDRI is loaded: that has its own sun.");
         saved(ImGui::Checkbox("Use BO2 light sources", &rtSettings.useNativeLights));
         if (rtSettings.useNativeLights) {
             saved(ImGui::Checkbox("Hide invisible map fill lights", &rtSettings.mapVisibleOnly));

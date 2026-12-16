@@ -249,7 +249,9 @@ bool RtEnvFromSkyImage(ID3D11Texture2D* image, UINT width, UINT height, bool hdr
 // Learned sky: a 64 x 32 equirect panorama filled from the sky pixels the camera sees, kept as a small texture. The shader samples it like any environment.
 std::vector<float> rtLearn(RT_ENV_LOW_W * RT_ENV_LOW_H * 4, 0.0f);   // rgb + weight (how much has been seen)
 bool rtLearnDirty = false, rtLearnHasData = false;
-float rtSkyAutoLevel = 1.0f;   // the sky intensity the sky learning set for its flat fallback colour (LightingLab.inl)
+float rtSkyAutoLevel = 1.0f;   // the sky level the sky learning measured: the flat fallback sky's brightness, and what the learned panorama is divided by (LightingLab.inl)
+glm::vec3 rtSkyAutoColour{RT_SKY_COLOUR[0], RT_SKY_COLOUR[1], RT_SKY_COLOUR[2]}; bool rtSkyAutoFlat = false;   // (v731) the colour it measured, and whether it has measured one on this map.
+// They used to be written into the Sky colour and Sky intensity sliders, which then showed the learning's leftovers (207 228 255, 0.774) and could not be told from the user's own.
 void RtLearnAddSample(const glm::vec3& direction, const glm::vec3& linearColor)
 {
     const float yaw = std::atan2(direction.y, direction.x), pitch = std::asin(std::clamp(direction.z, -1.0f, 1.0f));

@@ -112,15 +112,23 @@ LabSettings labSettings;
 // players without their colours). At 2 only the air close to the light reaches it. Scattering gain multiplies the same light for a shot
 // that wants more.
 constexpr float RT_FOG_LIGHTS_MAX = 2.0f;
+// (v731) Where the sun and sky sliders start. A loaded HDRI, the map's own sun or a sky picture lights the scene with a sun and sky of its own,
+// so the sliders are measured from these: the starting values change nothing, anything else turns, dims or tints what is lighting the picture.
+// (With no HDRI and no map sun the sun is the sliders' own, which is the same thing: the start plus the difference is the slider.)
+constexpr float RT_SUN_AZIMUTH = 135.0f, RT_SUN_ELEVATION = 50.0f, RT_SUN_STRENGTH = 1.0f, RT_SUN_SOFTNESS = 0.6f;
+constexpr float RT_SUN_COLOUR[3]{1.0f, 0.93f, 0.82f}, RT_SKY_COLOUR[3]{0.45f, 0.50f, 0.58f};
+constexpr float RT_SKY_INTENSITY = 1.0f;
+// How much glossier than shipped the players' and weapons' materials start (the slider "Shine on players and weapons", 0 to 2; v731: always 2).
+constexpr float RT_ACTOR_SHINE = 2.0f;
 struct RtSettings
 {
     bool enabled = false;       // (off until Enable ray tracing is ticked in the Ray Tracing panel)
     int debugView = 8;          // 0 off, 1 camera-ray alignment vs depth, 2 sun visibility over the scene
-    float sunAzimuth = 135.0f;  // degrees, around the up axis
-    float sunElevation = 50.0f; // degrees above the horizon
-    float sunStrength = 1.0f;
-    float skyColor[3]{0.45f, 0.50f, 0.58f};
-    float skyIntensity = 1.0f;
+    float sunAzimuth = RT_SUN_AZIMUTH;  // degrees, around the up axis
+    float sunElevation = RT_SUN_ELEVATION; // degrees above the horizon
+    float sunStrength = RT_SUN_STRENGTH;
+    float skyColor[3]{RT_SKY_COLOUR[0], RT_SKY_COLOUR[1], RT_SKY_COLOUR[2]};
+    float skyIntensity = RT_SKY_INTENSITY;
     float normalStrength = 1.0f; bool normalFlip = false;   // normal-map detail in reflections (requests "rt_normal_strength", "rt_normal_flip")
     bool frameLock = false;    // wait for the helper every frame: steady in motion, slower (request "rt_frame_lock")
     bool pathTrace = false;    // the helper draws the whole picture (path tracing); needs frame lock (request "rt_path")
@@ -168,7 +176,7 @@ struct RtSettings
     float todSunIntensity = 3.5f, todSkyStrength = 1.0f, todNightExposure = 6.0f, todMoon = 1.0f / 300.0f; bool todAutoExposure = true;
     bool playerViewGuns = false;  // players hold the first-person gun models ("rt_player_view_guns"; T6 Props.cpp). Off: those models are built only for the side the first-person eye sees, so from the left they are hollow (user, 2026-12-01)
     bool actorMaterials = true;   // players and weapons shaded by what they are made of: skin, cloth, leather, metal, glass ("rt_actor_materials")
-    float actorShine = 1.0f;      // how much players' clothes, gear, skin and guns shine under a bright light: 0 matte, 1 as shipped, 2 glossier ("rt_actor_shine", v723)
+    float actorShine = RT_ACTOR_SHINE;   // how much players' clothes, gear, skin and guns shine under a bright light: 0 matte, 1 as shipped, 2 glossiest ("rt_actor_shine", v723). v731: starts at 2 every time, it is not saved
     bool actorGBuffer = true;   // players and weapons drawn into the G-buffer with their textures, lit by the ray tracer ("rt_actor_gbuffer")
     bool camoFromGame = true;   // a weapon's camo: the surfaces the game draws with a swapped image or material take their colour from the game's picture ("rt_camo_from_game")
     bool cleanPicture = true;   // game HUD, sun flare and glare off while the lighting lab runs ("rt_clean_picture")
@@ -206,8 +214,9 @@ struct RtSettings
     float gradeWarmth = 0.0f, gradeTint = 0.0f;
     float gradeContrast = 1.0f, gradeSaturation = 1.0f;
     float gradeClarity = 0.0f, gradeSeparation = 0.0f;
-    float sunSoftness = 0.6f;   // sun angular radius, degrees
-    float sunColor[3]{1.0f, 0.93f, 0.82f};
+    float sunSoftness = RT_SUN_SOFTNESS;   // sun angular radius, degrees
+    float sunColor[3]{RT_SUN_COLOUR[0], RT_SUN_COLOUR[1], RT_SUN_COLOUR[2]};
+    bool hdriAddSun = false;   // (v731) an HDRI with no sun in it casts no sun shadows: this adds the sun of the sliders to it
     float shadowDarkness = 0.75f;
     bool helper = true;         // use the external 64-bit DXR helper for the raw lighting (request key "rt_helper")
     bool helperAutoStart = true; // the plugin exports the map and starts the helper itself ("rt_helper_autostart")
@@ -243,7 +252,6 @@ template <class Each> void RtLookValues(Each each)
     each("rt_helper_sync", r.helperSync);
     each("rt_actor_blend", r.actorBlend);
     each("rt_actor_smooth", r.actorSmooth);
-    each("rt_actor_shine", r.actorShine);
     each("rt_outline_clean", r.outlineClean);
     each("rt_water_probe", r.waterProbe);
     each("rt_adaptive_exposure", r.adaptiveExposure);
@@ -278,7 +286,6 @@ void ReadRtLookValues(const nlohmann::json& from)
     rtSettings.helperRate = std::clamp(rtSettings.helperRate, 0, 240);
     rtSettings.helperShare = std::clamp(rtSettings.helperShare, 5, 100);
     rtSettings.actorSmooth = std::clamp(rtSettings.actorSmooth, 0.0f, 1.0f);
-    rtSettings.actorShine = std::clamp(rtSettings.actorShine, 0.0f, 2.0f);
 }
 void LoadRtLookSettings()
 {
@@ -1727,9 +1734,12 @@ void DrawLightingLab(IDXGISwapChain* swapChain)
                     RtLearnUpload();
                     const glm::vec3 mean = sum / static_cast<float>(n);
                     if (rtEnvMode == 0) {   // no panorama yet: fall back to the flat sky colour from the mean
+                        // (v731) kept apart from the Sky colour and Sky intensity sliders, which are the user's: UploadRtParams starts the flat sky from
+                        // these and the sliders adjust it. Writing the sliders left them showing the learning's own numbers, and an HDRI loaded
+                        // afterwards then took those as the user's choice.
                         const float peak = std::max({mean.r, mean.g, mean.b, 1e-4f});
-                        rtSettings.skyColor[0] = mean.r / peak; rtSettings.skyColor[1] = mean.g / peak; rtSettings.skyColor[2] = mean.b / peak;
-                        rtSettings.skyIntensity = rtSkyAutoLevel = std::clamp(peak, 0.001f, 4.0f);
+                        rtSkyAutoColour = glm::vec3(mean.r / peak, mean.g / peak, mean.b / peak); rtSkyAutoFlat = true;
+                        rtSkyAutoLevel = std::clamp(peak, 0.001f, 4.0f);
                     }
                     static unsigned skyLog = 0;
                     if ((skyLog++ % 20) == 0) LOG_INFO("Sky learn: {} sky samples, mean linear colour ({:.4f},{:.4f},{:.4f}), panorama {}", n, mean.r, mean.g, mean.b, rtLearnHasData ? "filling" : "empty");
