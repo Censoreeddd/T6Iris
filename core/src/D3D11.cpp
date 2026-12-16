@@ -13216,8 +13216,8 @@ float4 main(PS_INPUT input) : SV_Target
             ImGui::SetItemTooltip("How thick the fog is. A light haze is around 0.0001 to 0.0005, so the slider is finer at the thin end. Ctrl-click it to type a number.");
             changed |= ImGui::SliderFloat("Scattering gain", &r.fogBrightness, 0.0f, 6.0f, "%.2f");
             ImGui::SetItemTooltip("How brightly the light in the fog shows: it multiplies every light that lights the fog. If the picture is whited out, lower this, the glow of your lights or the density.");
-            changed |= ImGui::SliderFloat("Glow of your lights", &r.fogLights, 0.0f, 6.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
-            ImGui::SetItemTooltip("How much the lights you place (Add > Light) light the fog: a point light's glow, a spot's beam. With no sun, sky or lamps in the fog they are all the light it has, so this is the control of how bright it gets. Needs the Ray Tracing addon of this version (the DXR helper draws it).");
+            changed |= ImGui::SliderFloat("Glow of your lights", &r.fogLights, 0.0f, RT_FOG_LIGHTS_MAX, "%.2f", ImGuiSliderFlags_Logarithmic);
+            ImGui::SetItemTooltip("How much the lights you place (Add > Light) light the fog: a point light's glow, a spot's beam. With no sun, sky or lamps in the fog they are all the light it has, so this is the control of how bright it gets. 0.5 is a soft glow and 2 a strong one; higher would cover the whole picture in the light's colour, so for more raise Scattering gain. Needs the Ray Tracing addon of this version (the DXR helper draws it).");
             changed |= ImGui::SliderFloat("Fog distance", &r.fogDistance, 300.0f, 10000.0f, "%.0f");
             ImGui::SetItemTooltip("How far from the camera the fog is worked out, in game units. Everything past it has the same fog as at this distance, so keep it beyond the farthest wall: a short distance covers the whole background with one flat veil.");
             changed |= ImGui::SliderFloat("Ambient haze", &r.fogAmbient, 0.0f, 4.0f, "%.2f");

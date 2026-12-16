@@ -106,6 +106,12 @@ struct LabSettings
     int steps = 48, depthSource = 2;
 };
 LabSettings labSettings;
+// (v727) How far Glow of your lights goes. The helper puts a placed light into the air as its light x this, and caps that at 12 a colour
+// (helper.hlsl, fogScatter). With a light as bright as the editor's own (intensity 8) the cap is reached across most of a room at 6, the old
+// top: the glow was then one flat veil of the light's colour over the whole picture, no brighter near the light (the "chalky" look, the
+// players without their colours). At 2 only the air close to the light reaches it. Scattering gain multiplies the same light for a shot
+// that wants more.
+constexpr float RT_FOG_LIGHTS_MAX = 2.0f;
 struct RtSettings
 {
     bool enabled = false;       // (off until Enable ray tracing is ticked in the Ray Tracing panel)
@@ -144,7 +150,7 @@ struct RtSettings
     float fogDistance = 2500.0f;   // how far the fog reaches
     float fogAnisotropy = 0.35f;   // above 0: glows towards the lights (haze), below: lit from behind the camera
     float fogSunAmount = 1.0f, fogLamps = 1.0f, fogAmbient = 1.0f;   // share of each kind of light in the air
-    float fogLights = 0.5f;   // the editor's own lights (Add > Light) seen in the air, apart from the map's lamps and screens above: a point light's glow, a spot's beam ("rt_fog_lights"; its own default, not the lamps')
+    float fogLights = 0.5f;   // the editor's own lights (Add > Light) seen in the air, apart from the map's lamps and screens above: a point light's glow, a spot's beam ("rt_fog_lights"; its own default, not the lamps'; 0 to RT_FOG_LIGHTS_MAX)
     float fogHeight = -100.0f, fogFalloff = 0.0f;   // above this height the fog thins by exp(-falloff x units)
     float fogNoise = 0.0f, fogNoiseSize = 220.0f, fogWind = 0.0f;   // drifting patches
     float fogSky = 0.35f;          // how much of the fog lies over the sky
@@ -268,6 +274,7 @@ void ReadRtLookValues(const nlohmann::json& from)
     RtLookValues([&](const char* key, auto& value) { try { value = from.value(key, value); } catch (const std::exception&) {} });
     rtSettings.fogDensity = std::clamp(rtSettings.fogDensity, 0.0f, 0.004f); rtSettings.fogDistance = std::clamp(rtSettings.fogDistance, 200.0f, 12000.0f);
     rtSettings.fogAnisotropy = std::clamp(rtSettings.fogAnisotropy, -0.8f, 0.8f);
+    rtSettings.fogLights = std::clamp(rtSettings.fogLights, 0.0f, RT_FOG_LIGHTS_MAX);   // (v727: a file saved with the old 0 to 6 range comes back at the new top)
     rtSettings.helperRate = std::clamp(rtSettings.helperRate, 0, 240);
     rtSettings.helperShare = std::clamp(rtSettings.helperShare, 5, 100);
     rtSettings.actorSmooth = std::clamp(rtSettings.actorSmooth, 0.0f, 1.0f);

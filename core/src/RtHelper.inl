@@ -550,13 +550,14 @@ bool RtHelperUpdate(const LabConstants& c, UINT w, UINT h)
     // particles are lit from the fog's volume: with the fog off it still has to be filled, with next to no density
     rtSh->fog[0] = std::max(rtSettings.fogEnabled ? rtSettings.fogDensity : 0.0f, rtSettings.keepEffects && rtSettings.particleLight > 0 ? 1e-7f : 0.0f); rtSh->fog[1] = rtSettings.fogBrightness; rtSh->fog[2] = rtSettings.fogAnisotropy; rtSh->fog[3] = rtSettings.fogDistance;
     {   // the rest of the fog controls; entry 12 changes whenever one of them does, so the smoothed history catches up at once
+        const float lightsGlow = std::clamp(rtSettings.fogLights, 0.0f, RT_FOG_LIGHTS_MAX);   // (v727: whatever sets it, a request included, stays within the slider)
         float more[16] = {rtSettings.fogColor[0], rtSettings.fogColor[1], rtSettings.fogColor[2], rtSettings.fogSunAmount,
             rtSettings.fogLamps, rtSettings.fogAmbient, rtSettings.fogHeight, rtSettings.fogFalloff,
             rtSettings.fogNoise, rtSettings.fogNoiseSize, rtSettings.fogWind, static_cast<float>(std::fmod(GetTickCount64() * 0.001, 3600.0)),
-            0, rtSettings.localLights ? 1.0f : 0.0f, rtSettings.fogLights, 0};   // [13]: lights chosen per surface (helper.hlsl, lightsAt); [14]: the editor's own lights in the air (helper.hlsl, fogLightShare)
+            0, rtSettings.localLights ? 1.0f : 0.0f, lightsGlow, 0};   // [13]: lights chosen per surface (helper.hlsl, lightsAt); [14]: the editor's own lights in the air (helper.hlsl, fogLightShare)
         float mark = rtSh->fog[0] * 7919.0f + rtSettings.fogDistance * 0.013f + rtSettings.fogBrightness + rtSettings.fogAnisotropy * 3.1f;
         for (int i = 0; i < 11; ++i) mark = std::fmod(mark * 1.618f + more[i], 1000.0f);
-        mark = std::fmod(mark * 1.618f + rtSettings.fogLights, 1000.0f);
+        mark = std::fmod(mark * 1.618f + lightsGlow, 1000.0f);
         more[12] = 1.0f + std::fabs(mark);
         std::memcpy(rtSh->fogMore, more, sizeof(more));
     }

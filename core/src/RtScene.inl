@@ -792,8 +792,8 @@ void DrawRtSceneControls()
             changed |= ImGui::SliderFloat("Glow towards lights", &r.fogAnisotropy, -0.7f, 0.8f, "%.2f");
             changed |= ImGui::SliderFloat("Lamp and screen light", &r.fogLamps, 0.0f, 6.0f, "%.2f");
             ImGui::SetItemTooltip("How much the map's own lamps and screens light the air.");
-            changed |= ImGui::SliderFloat("Glow of your lights", &r.fogLights, 0.0f, 6.0f, "%.2f", ImGuiSliderFlags_Logarithmic);   // (v726: finer at the low end, where the glow reads as a glow and not a white-out)
-            ImGui::SetItemTooltip("How much the lights you place (Add > Light) light the air: a point light's glow, a spot's beam, shadowed by what stands in the way. It needs the Ray Tracing addon of this version (the DXR helper draws it).");
+            changed |= ImGui::SliderFloat("Glow of your lights", &r.fogLights, 0.0f, RT_FOG_LIGHTS_MAX, "%.2f", ImGuiSliderFlags_Logarithmic);   // (v726: finer at the low end, where the glow reads as a glow and not a white-out; v727: tops out at 2)
+            ImGui::SetItemTooltip("How much the lights you place (Add > Light) light the air: a point light's glow, a spot's beam, shadowed by what stands in the way. 0.5 is a soft glow and 2 a strong one; higher would cover the whole picture in the light's colour, so for more raise Brightness above. It needs the Ray Tracing addon of this version (the DXR helper draws it).");
             changed |= ImGui::SliderFloat("Sun light", &r.fogSunAmount, 0.0f, 6.0f, "%.2f");
             changed |= ImGui::SliderFloat("Ambient light", &r.fogAmbient, 0.0f, 4.0f, "%.2f");
             changed |= ImGui::SliderFloat("Fog over the sky", &r.fogSky, 0.0f, 1.0f, "%.2f");
