@@ -160,6 +160,23 @@ with tan(fov/2) 0.8494, 0.4778 (16:9) and the fov 65 beside it; the pointer at 0
 | 0x3553BFC | the scene's added lights this frame (32 at most), 0x160 bytes each from 0x3553C00; `r_dlightLimit` (0x343488C, at most 4) of them light a surface (0x73E5E0) |
 | r_lightTweakSunColor | type 11, a linear colour of three floats (registered at 0x5C5050); the sun's dvars apply when marked modified (0x712460, 0x74E910) |
 
+Why T6iris never adds the game's own spot light (v724; the multiplayer game was not made to draw one):
+
+- The scene's lights are cleared each frame (0x730B00) and added again. At the scene's setup (0x72F47B) the frame's first
+  light (0x72E530 copies up to four, `r_dlightLimit`, to the view at +0x1B0) is replaced by the first spot of the scene's
+  list when it is one, and 0x72C0A0 makes that spot the frame's main spot: `[frameData + 0x48B1E0] = 1`, the light copied to
+  frameData + 0x48B080, and, only when byte 1 of the light (the "may take a shadow map" that R_AddSpotLightToScene sets,
+  its first word is 0x102) is not 0, appended to the frame's lights (frameData + 0x4751D0, 0x160 each, count at
+  + 0x48B070, wants-shadow byte at 0x3521E80 + its number) so that R_UpdateSpotShadowLights (0x73D220, from 0x72F8BD) can
+  give it a shadow view. With byte 1 cleared (v722) the spot still is the main spot: 0x48B1E0 stays 1, and the view lists
+  for the spot's views are made (0x76DBA6).
+- Logs of the demos that kept crashing (the editor's Spot 1 added by R_AddSpotLightToScene each time, seconds before):
+  three crashes at 0x7799B8 in the draw list decoder (0x779940: a u32 count, then that many u16 numbers of 80-byte batch
+  records, padded to a dword, repeated until a count of 0), reading a count of millions off a stream in the frame's pool
+  (frameData + 0x48000, 0x10000 dwords) until the end of the image (0x43EC000); and one Com_Error (0x77DEAE, format at
+  0xD31FA0) "Code texture 'shadowmapSamplerSpot' isn't valid", after which the game waited for good (Theater.cpp's
+  "hasn't drawn a frame" report). A point light (R_AddOmniLightToScene, what the effects use) shows none of it.
+
 ## Frame timing, debug views (found for passes, which were taken out again) and the party
 
 - The game has a render thread of its own: the thread names at 0xD5EA60 are Main, Backend, Worker0 to 7. Present runs

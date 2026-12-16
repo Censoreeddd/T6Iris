@@ -6,8 +6,10 @@
 // up to 32 a frame into the scene's list (count 0x3553BFC, 0x160 bytes each from 0x3553C00). The renderer draws as many
 // of them as r_dlightLimit (at most 4) per surface.
 //
-// Spots through R_AddSpotLightToScene (0x727110), their cone from Cone and their soft edge from Softness. Without a
-// trace of the map, a new light goes 120 units in front of the camera instead of on the surface it looks at.
+// A spot is a point light along its beam there, not the game's own spot light (R_AddSpotLightToScene, 0x727110: the
+// multiplayer game crashes or hangs on one, see SubmitLight in Lights.cpp). Its cone from Cone and its soft edge from
+// Softness show in the air (the Volumetric light) and, with ray tracing on, on the surfaces. Without a trace of the
+// map, a new light goes 120 units in front of the camera instead of on the surface it looks at.
 namespace IWXMVM::T6::Lights
 {
 #ifdef IRIS_RT

@@ -768,74 +768,6 @@ namespace IWXMVM::T6::Lights
             addingOwnLight = false;
 #endif
         }
-        // The game gives each spot light R_AddSpotLightToScene adds (it starts with its type, 2, and a 1 for whether it may
-        // take a shadow map) a place in its spot shadow map when the camera is near enough, and the surfaces it lights
-        // then read that map as the code texture shadowmapSamplerSpot. The multiplayer game never made one (its maps
-        // hold no spot light that casts a shadow), so there was nothing to read: with the camera near the editor's spot,
-        // Com_Error(ERR_DROP, "Code texture 'shadowmapSamplerSpot' isn't valid") ended the film, and the game then
-        // waited for good on the drawing it had left (the log's "hasn't drawn a frame" line, see Theater.cpp). A light
-        // added with no right to a shadow map lights as a spot far from the camera does: plainly.
-        std::size_t TakeShadowMapFromSpots(const std::int32_t lightsBefore)
-        {
-            constexpr std::int32_t MOST_LIGHTS = 32;
-            constexpr std::size_t LIGHT_SIZE = 0x160;
-            const auto& addresses = GetGameAddresses();
-            const auto countAddress = addresses.sceneLightCount();
-            const auto firstAddress = addresses.sceneLights();
-            if (!countAddress || !firstAddress)
-                return 0;
-            const std::int32_t stored = *reinterpret_cast<const volatile std::int32_t*>(countAddress);
-            const auto count = std::min(stored, MOST_LIGHTS);
-            std::size_t changed = 0;
-            // (the lights added since: ours, and another thread's now and then, which gets the same)
-            for (auto number = std::max(lightsBefore, std::int32_t{0}) + 1; number <= count; ++number)
-            {
-                const auto light = reinterpret_cast<std::uint8_t*>(firstAddress + number * LIGHT_SIZE);
-                if (light[0] == 2 && light[1] == 1)
-                {
-                    light[1] = 0;
-                    ++changed;
-                }
-            }
-            return changed;
-        }
-        void AddSpot(const LightLogic::State& state, const LightLogic::Placed& placed)
-        {
-            typedef void(__cdecl * R_AddSpotLightToScene_t)(const float* origin, const float* axis, float radius,
-                                                            float innerFraction, float startRadius, float endRadius,
-                                                            float r, float g, float b, float intensity,
-                                                            const void* def);
-            const auto R_AddSpotLightToScene =
-                reinterpret_cast<R_AddSpotLightToScene_t>(GetGameAddresses().R_AddSpotLightToScene());
-            const auto brightest = std::max({state.color.r, state.color.g, state.color.b});
-            if (brightest <= 0.0f || state.radius <= 0.0f || glm::length(placed.direction) < 0.001f)
-                return;
-            const auto color = state.color / brightest;
-
-            // its axes: forward along its aim, then its side and up
-            const auto forward = glm::normalize(placed.direction);
-            auto side = glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), forward);
-            if (glm::length(side) < 0.001f)
-                side = glm::vec3(0.0f, 1.0f, 0.0f);
-            side = glm::normalize(side);
-            const auto up = glm::cross(forward, side);
-            const float axis[9] = {forward.x, forward.y, forward.z, side.x, side.y, side.z, up.x, up.y, up.z};
-
-            const auto halfAngle = glm::radians(std::clamp(state.cone, 2.0f, 170.0f) * 0.5f);
-            const auto endRadius = state.radius * std::tan(halfAngle);
-            const auto innerFraction = std::clamp(1.0f - state.softness, 0.0f, 0.99f);
-            const auto countAddress = GetGameAddresses().sceneLightCount();
-            const auto lightsBefore = countAddress ? *reinterpret_cast<const volatile std::int32_t*>(countAddress) : 0;
-            R_AddSpotLightToScene(&placed.position.x, axis, state.radius, innerFraction, 0.0f, endRadius,
-                                  ToGamma(color.r), ToGamma(color.g), ToGamma(color.b), brightest, nullptr);
-            static bool noted = false;
-            if (TakeShadowMapFromSpots(lightsBefore) > 0 && !noted)
-            {
-                noted = true;
-                LOG_DEBUG("T6: the editor's spot lights are added with no place in the game's spot shadow map (it has "
-                          "none to give in multiplayer: a lit surface reading it ended the film)");
-            }
-        }
 
         struct ViewGunFrame
         {
@@ -906,37 +838,40 @@ namespace IWXMVM::T6::Lights
                               .softness = state.softness});
         }
 
-        // What the light gives the game's own scene: the game lights its surfaces with it
-        void SubmitLight(const Types::Actor& actor, const LightLogic::State& placedState,
-                         const LightLogic::Placed& placed, bool& spotUsed)
+        // What the light gives the game's own scene: the game lights its surfaces with it.
+        //
+        // A spot is a point light along its beam here, and never the game's own spot light (R_AddSpotLightToScene,
+        // 0x727110). The multiplayer game was never made to draw one: a scene whose first light is a spot gets the
+        // spot's own passes (its shadow views and its lit stage), and in the logs of the demos that kept crashing, each
+        // one came within seconds of the editor's Spot 1 reaching the game: a draw list the game read with a count of
+        // millions (t6mpv43.exe+0x3799b8) three times, and Com_Error "Code texture 'shadowmapSamplerSpot' isn't valid"
+        // once, after which the game waited for good on its drawing (the log's "hasn't drawn a frame" line). A point
+        // light is what the game's effects add all the time, so it lights without any of that. The cone itself is
+        // still seen: in the air as the Volumetric light (AddVolume), and on the surfaces with ray tracing, which lights
+        // from the cone and not from these.
+        void SubmitLight(const Types::Actor& actor, const LightLogic::State& state, const LightLogic::Placed& placed)
         {
-            const auto* state = &placedState;
-            if (state->kind == Types::LightKind::Spot && !spotUsed)
-            {
-                spotUsed = true;
-                AddSpot(*state, placed);
-            }
-            else if (state->kind == Types::LightKind::Spot && glm::length(placed.direction) > 0.001f)
+            if (state.kind == Types::LightKind::Spot && glm::length(placed.direction) > 0.001f)
             {
                 // (a point light a third of the way along the beam, as wide as the cone is there and a little more)
-                auto point = *state;
+                auto point = state;
                 const auto& follow = actor.light->follow;
                 if (follow && follow->distance > 0.0f)
                 {
                     // (one set back from a bone: at the bone, reaching as far past it as its Radius says)
-                    point.radius = std::max(state->radius - follow->distance, 8.0f);
+                    point.radius = std::max(state.radius - follow->distance, 8.0f);
                     AddOmni(point, placed.position + glm::normalize(placed.direction) * follow->distance);
                     return;
                 }
-                const auto along = state->radius * 0.35f;
-                const auto halfAngle = glm::radians(std::clamp(state->cone, 2.0f, 170.0f) * 0.5f);
+                const auto along = state.radius * 0.35f;
+                const auto halfAngle = glm::radians(std::clamp(state.cone, 2.0f, 170.0f) * 0.5f);
                 // (no smaller than 32 units, unless the light is: a small one keeps its own)
-                point.radius = std::clamp(along * std::tan(halfAngle) * 2.0f + state->radius * 0.25f,
-                                          std::min(32.0f, state->radius), state->radius);
+                point.radius = std::clamp(along * std::tan(halfAngle) * 2.0f + state.radius * 0.25f,
+                                          std::min(32.0f, state.radius), state.radius);
                 AddOmni(point, placed.position + glm::normalize(placed.direction) * along);
             }
             else
-                AddOmni(*state, placed.position);
+                AddOmni(state, placed.position);
         }
 
         std::optional<Types::TargetBone> ViewGunBone(const Types::LightFollow& follow, void* object,
@@ -1229,9 +1164,6 @@ namespace IWXMVM::T6::Lights
         const bool reporting = GetTickCount64() - lastReport > 3000;
         if (reporting)
             lastReport = GetTickCount64();
-        // the game draws one spot light a frame (more are added to its list, but only one lights anything), so the
-        // first spot is a spot and the others are drawn as point lights where their beams land, as near as it goes
-        bool spotUsed = false;
 #ifdef IRIS_RT
         const bool traced = D3D11::RayTracingOwnsCustomLights();
         std::vector<D3D11::LabLight> labLights;
@@ -1303,7 +1235,7 @@ namespace IWXMVM::T6::Lights
             if (traced && labLights.size() <= 8)
                 continue;
 #endif
-            SubmitLight(actor, *state, placed, spotUsed);
+            SubmitLight(actor, *state, placed);
         }
 #ifdef IRIS_RT
         D3D11::SetLabLights(labLights);
