@@ -520,6 +520,15 @@ void DrawRtSceneControls()
         ImGui::TextDisabled("The slower in-game tracer draws the picture until it runs again.");
         if (ImGui::Button("Start the helper again")) rtHelperRestart = true;
     }
+    // (v730) A control that another setting or the way the picture is made has overruled stays on the panel, greyed out, with the
+    // reason under it, instead of moving without changing anything.
+    auto note = [](const char* text) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", text);
+        ImGui::PopStyleColor();
+    };
+    const bool litView = RtLitView(rtSettings.debugView);   // the ray-traced picture itself (not the alignment, sun or reflection debug views)
+    const bool viaHelper = rtHelperActive && litView;   // the DXR helper lights it: its own rays count, the in-game tracer's do not
 
     {   // quality in one click: the preset in use is highlighted
         struct Quality { int gi, sun, shadows; bool lock; };
@@ -549,7 +558,7 @@ void DrawRtSceneControls()
         ImGui::Text("Meter %+.2f EV", rtAdaptedEV);
     }
     if (ImGui::Checkbox("Blender Filmic", &rtSettings.blenderFilmic)) SaveRtLookSettings();
-    ImGui::SetItemTooltip("Uses Blender Filmic on ray-traced HDR lighting before display. Exposure compensation still applies.");
+    ImGui::SetItemTooltip("Uses Blender Filmic on ray-traced HDR lighting before display. Exposure compensation still applies, and so do the Filmtweaks of the Looks tab: they are laid over the ray-traced picture afterwards.");
     if (rtSettings.blenderFilmic && rtFilmicTried && !rtFilmicView) ImGui::TextDisabled("Filmic lookup texture is unavailable.");
     ImGui::Checkbox("Cinematic color grade", &rtSettings.cinematicGrade);
     if (rtSettings.cinematicGrade) {
@@ -561,7 +570,7 @@ void DrawRtSceneControls()
         ImGui::SliderFloat("Clarity", &rtSettings.gradeClarity, 0.0f, 1.0f, "%.2f");
         ImGui::SetItemTooltip("Local midtone contrast with limited response at hard edges.");
         ImGui::Checkbox("Replace BO2 film grade", &rtSettings.replaceNativeFilmGrade);
-        ImGui::SetItemTooltip("Bypasses BO2's map and editor film adjustments while cinematic relighting is active.");
+        ImGui::SetItemTooltip("Leaves BO2's own film grade (the map's and the Looks tab's Filmtweaks) off the game's picture while the cinematic grade is on, and lays the Filmtweaks over the ray-traced picture instead, so nothing is graded twice.");
         ImGui::Checkbox("Match game-rendered colors", &rtSettings.gradeGameColor);
     }
         ImGui::TreePop();
@@ -727,17 +736,37 @@ void DrawRtSceneControls()
             ImGui::SliderFloat("HDRI exposure (stops)", &rtSettings.environmentExposure, -10.0f, 10.0f, "%.2f");
         }
     }
-    ImGui::SliderFloat("Sun azimuth", &rtSettings.sunAzimuth, 0.0f, 360.0f);
-    ImGui::SliderFloat("Sun elevation", &rtSettings.sunElevation, 1.0f, 90.0f);
-    ImGui::SliderFloat("Shadow darkness", &rtSettings.shadowDarkness, 0.0f, 1.0f);
-    ImGui::SliderFloat("Sun strength", &rtSettings.sunStrength, 0.0f, 4.0f);
-    ImGui::SliderFloat("Sun softness (degrees)", &rtSettings.sunSoftness, 0.05f, 6.0f);
-    ImGui::ColorEdit3("Sun colour", rtSettings.sunColor);
-    ImGui::ColorEdit3("Sky colour (reflections)", rtSettings.skyColor);
-    ImGui::SliderFloat("Sky intensity", &rtSettings.skyIntensity, 0.0f, 4.0f);
+    {   // (v730) What lights the picture: a loaded HDRI replaces the map's sun and sky; the map's own sun (Map light sources) replaces the
+        // sun of these sliders; a sky learned from the game's frame replaces the flat sky colour. A slider that is overruled is greyed out.
+        const bool hdriLights = rtHdriView != nullptr;
+        const bool mapSunOn = rtSettings.sunFromMap && !hdriLights;
+        const bool envSky = !hdriLights && rtEnvironmentView && rtEnvMode != 0;   // a sky picture (learned from the game's frame, or a Sky Replace image) lights the scene
+        if (hdriLights) note("An HDRI is loaded: it replaces the map's sun and sky, so the sun and sky sliders below change nothing. Use HDRI exposure and rotation.");
+        else if (mapSunOn) note("The map's own sun is on (Map light sources), so the sun's direction, strength, softness and colour below are not used.");
+        ImGui::BeginDisabled(hdriLights || mapSunOn);
+        ImGui::SliderFloat("Sun azimuth", &rtSettings.sunAzimuth, 0.0f, 360.0f);
+        ImGui::SliderFloat("Sun elevation", &rtSettings.sunElevation, 1.0f, 90.0f);
+        ImGui::SliderFloat("Sun strength", &rtSettings.sunStrength, 0.0f, 4.0f);
+        ImGui::SliderFloat("Sun softness (degrees)", &rtSettings.sunSoftness, 0.05f, 6.0f);
+        ImGui::ColorEdit3("Sun colour", rtSettings.sunColor);
+        ImGui::EndDisabled();
+        // The shadows of the lit picture come from the sun's rays and the light left in the shade (Sky intensity, Bounce light):
+        // this darkness is only part of the two simple sun debug views.
+        if (rtSettings.debugView == 2 || rtSettings.debugView == 3) ImGui::SliderFloat("Shadow darkness", &rtSettings.shadowDarkness, 0.0f, 1.0f);
+        ImGui::BeginDisabled(hdriLights || envSky);
+        ImGui::ColorEdit3("Sky colour (reflections)", rtSettings.skyColor);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(hdriLights);
+        ImGui::SliderFloat("Sky intensity", &rtSettings.skyIntensity, 0.0f, 4.0f);
+        ImGui::EndDisabled();
+        if (envSky) note(rtEnvMode == 3 ? "The sky learned from the map is lighting the scene, so Sky colour is not used (Sky intensity still is). Untick 'Learn lighting from the map sky' to choose the sky colour yourself."
+                                        : "A sky image (Sky Replace) is lighting the scene, so Sky colour is not used (Sky intensity still is).");
         ImGui::SliderFloat("Emissive light", &rtSettings.emitterGain, 0.0f, 64.0f, "%.2f");
         ImGui::SliderFloat("Bounce light", &rtSettings.bounce, 0.0f, 4.0f);
+        ImGui::BeginDisabled(hdriLights);
         ImGui::Checkbox("Learn lighting from the map sky", &rtSettings.skyAuto);
+        ImGui::EndDisabled();
+    }
         ImGui::TreePop();
     }
     // A setting that is remembered between sessions: saved once the control is released.
@@ -807,7 +836,10 @@ void DrawRtSceneControls()
             if (unsaved && !ImGui::IsAnyItemActive()) { SaveRtLookSettings(); unsaved = false; }
             ImGui::TreePop();
         }
+        ImGui::BeginDisabled(litView);
         ImGui::SliderFloat("Sun shafts in fog", &rtSettings.fogSun, 0.0f, 10.0f);
+        ImGui::EndDisabled();
+        if (litView) note("In the ray-traced picture the fog's sunlight is the Sun light slider under Volumetric fog. This one is for the other debug views.");
         ImGui::TreePop();
     }
     if (ImGui::TreeNode("Particles and effect light")) {
@@ -855,16 +887,22 @@ void DrawRtSceneControls()
             ImGui::Text("DXR helper  %.1f ms of the GPU for each trace, %.0f traces a second", rtHelperGpuMs, rtHelperRate);
             ImGui::SetItemTooltip("The helper shares the video card with the game. Its share is about this many ms times the traces a second.");
         }
+        // (v730) With "Lock ray tracing to each frame" the helper traces every frame the game draws, whatever these four say.
+        if (rtSettings.frameLock) note("Lock ray tracing to each frame is on (below): the helper traces every frame, so the trace limits and the smoothing of the players' light are not used.");
+        ImGui::BeginDisabled(rtSettings.frameLock);
         saved(ImGui::SliderInt("Most helper traces a second", &rtSettings.helperRate, 0, 120, rtSettings.helperRate == 0 ? "every frame" : "%d"));
         ImGui::SetItemTooltip("The helper traces a new picture of the light at most this many times a second (30 unless you change it). That leaves the rest of the video card to the game, which keeps its frames even and the players' light steady; the picture of the light then trails the camera a little more. Every frame (0) traces as fast as the video card allows, which can take most of it. Not used while the frame lock or the path tracer is on.");
         saved(ImGui::SliderInt("Most of the video card the helper may use", &rtSettings.helperShare, 5, 100, rtSettings.helperShare >= 100 ? "no limit" : "%d%%"));
         ImGui::SetItemTooltip("After each trace the helper waits, so that it keeps the video card busy for no more than this share of the time (25% unless you change it). A big scene (a crowd, many lamps) makes every trace long: the helper then traces less often, and the game keeps its frames even and the players' light steady; the picture of the light trails the camera a little more. Lower it if the players' light shimmers, raise it if the light of the room lags behind. 100: no limit. Not used while the frame lock or the path tracer is on.");
+        ImGui::EndDisabled();
         saved(ImGui::Checkbox("Helper waits for the game's frames", &rtSettings.helperSync));
         ImGui::SetItemTooltip("The helper writes its light into two textures that the game reads a few frames later. With this on, it waits until the game is through with a texture before it writes it again, so no frame is lit from a newer trace than its camera (a flicker of the whole picture); it then traces fewer pictures a second, and uses less of the video card. Off: it never waits (the earlier behaviour).");
+        ImGui::BeginDisabled(rtSettings.frameLock);
         saved(ImGui::Checkbox("Smooth the players' light over time", &rtSettings.actorBlend));
         ImGui::SetItemTooltip("The helper's picture of the players is swapped for its next trace a few times a second (about 8 in a big scene), and the light it finds on a player differs a little from one trace to the next (the camera moved, a lamp flickered). Without this the light on a player changes in a step each time. With it the plugin keeps a smoothed copy of that light and mixes the newest trace into it every frame, following the player from trace to trace: steady light, which follows a change a moment later. Off: the newest trace alone.");
         saved(ImGui::SliderFloat("Smoothing time", &rtSettings.actorSmooth, 0.0f, 1.0f, rtSettings.actorSmooth <= 0.001f ? "off" : "%.2f s"));
         ImGui::SetItemTooltip("About how long the players' light takes to follow a change (0.25 s unless you change it). More: steadier, but the light on a player trails when he walks into or out of a lamp's reach. Less: follows quicker, flickers more. 0: off.");
+        ImGui::EndDisabled();
         if (rtFrameShown && rtSettings.debugView == 8 && labDenoiseTimer.averageMs > 0) {
             const double reflections = rtReflectSRV ? labReflectionTimer.averageMs : 0;
             ImGui::Text("Lighting and denoise  %.1f ms", std::max(0.0, labDenoiseTimer.averageMs - reflections));
@@ -872,7 +910,10 @@ void DrawRtSceneControls()
             ImGui::Text("G-buffer  %.1f ms", labGbufferTimer.averageMs);
             ImGui::Text(rtSettings.fogEnabled ? "Composite incl. fog  %.1f ms" : "Composite  %.1f ms", labGpuTimer.averageMs);
         }
+        ImGui::BeginDisabled(viaHelper);
         ImGui::SliderInt("Light rays per pixel (sky + bounce)", &rtSettings.giRays, 1, 16);
+        ImGui::EndDisabled();
+        if (viaHelper) note("The DXR helper lights the picture from its own light probes, so this ray count (the in-game tracer's) is not used.");
         ImGui::SliderInt("Sun shadow rays per pixel", &rtSettings.sunRays, 1, 8);
         saved(ImGui::Checkbox("Lock ray tracing to each frame (steady for recording, slower)", &rtSettings.frameLock));
         saved(ImGui::Checkbox("GTAO contact occlusion", &rtSettings.gtao));
@@ -880,15 +921,21 @@ void DrawRtSceneControls()
         ImGui::TreePop();
     }
     if (ImGui::TreeNode("Map light sources")) {
+        // (v730) The map's own sun is its own switch: it was only listed while the BO2 light sources were on, so a sun ticked there stayed on
+        // (and the sun sliders stayed dead) with no checkbox left to untick.
+        saved(ImGui::Checkbox("Use the map's own sun", &rtSettings.sunFromMap));
+        ImGui::SetItemTooltip("The sun's direction, colour and strength come from the map, in place of the sun sliders in Lighting. Not used while an HDRI is loaded.");
         saved(ImGui::Checkbox("Use BO2 light sources", &rtSettings.useNativeLights));
         if (rtSettings.useNativeLights) {
-            saved(ImGui::Checkbox("Use the map's own sun", &rtSettings.sunFromMap));
             saved(ImGui::Checkbox("Hide invisible map fill lights", &rtSettings.mapVisibleOnly));
             ImGui::SetItemTooltip("Only imports BO2 map lights near a glowing fixture.");
             ImGui::SliderFloat("Map light strength", &rtSettings.mapGain, 0.0f, 8.0f);
             ImGui::Checkbox("Map light shadows", &rtSettings.mapShadows);
             ImGui::SliderFloat("Map light source size", &rtSettings.mapSoftness, 0.0f, 4.0f);
+            ImGui::BeginDisabled(viaHelper);
             ImGui::SliderInt("Map shadow rays per light", &rtSettings.mapSamples, 1, 8);
+            ImGui::EndDisabled();
+            if (viaHelper) note("The DXR helper samples the map's lights itself, so this ray count (the in-game tracer's) is not used.");
         }
         saved(ImGui::Checkbox("Each surface picks its own lights (whole map)", &rtSettings.localLights));
         saved(ImGui::Checkbox("Light from lamps not yet seen", &rtSettings.unseenLights));
